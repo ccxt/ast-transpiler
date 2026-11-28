@@ -44084,5 +44084,5 @@ goChainAround('goTypeOfInitializer', function (prev, initializer, printedValue: 
     const shipped = prev.call(this, initializer, printedValue);
     if ((shipped !== undefined) || (initializer?.kind !== SyntaxKind.ElementAccessExpression) || !goInRangeStringListReadNode(this, initializer)) { return shipped; }
     const printed = (printedValue ?? '').trim();
-    return /^\w+\[[^\[\]\n]+\]$/.test(printed) ? 'string' : undefined;
+    return /^\w+\[[^[\]\n]+\]$/.test(printed) ? 'string' : undefined;
 });
