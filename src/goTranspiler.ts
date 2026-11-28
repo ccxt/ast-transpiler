@@ -22970,6 +22970,8 @@ ${this.getIden(identation)}PanicOnError(${varName})`;
             const parent: any = n.parent;
             // `return x` from the *string family method that owns x: handed on as the same *string
             if ((goType === '*string') && (parent?.kind === SyntaxKind.ReturnStatement) && strPtrFamilyOwnParamReturn(param, parent)) { return true; }
+            if ((goType === '*string') && goNilGuardedSelfReturn(this, n)) { return true; } // printed `return nil`
+            if ((goType === '*string') && (param?.type?.getText?.()?.trim() === 'Str') && (goSplitCallOfReceiver(this, n) !== undefined) && this.goHasExitingNilGuard(n)) { return true; } // printed `*x`
             if ((goType === '*int64') && (this.goHasEnclosingNilGuard(n) || this.goHasEarlyExitNilGuard(n))) {
                 if ((parent?.kind === SyntaxKind.CallExpression) && (parent.expression?.kind === SyntaxKind.PropertyAccessExpression)
                     && (this.goUnifiedNumericSlotType(parent.expression.name?.text, (parent.arguments ?? []).indexOf(n), parent) === 'int64')) { return true; }
@@ -31571,6 +31573,161 @@ function goChainAround(method: string, fn: (this: any, prev: any, ...args: any[]
 function goChainRewriteDefined(method: string, fn: (this: any, printed: any, ...args: any[]) => any) {
     goChainRewrite(method, function (printed: any, a?: any, b?: any, c?: any) { const h = fn.call(this, printed, a, b, c); return (h !== undefined) ? h : printed; });
 }
+// the receiver identifier of `x.split (arg)` (through parens / `as`) when `ref` is that receiver and
+// the argument prints as a Go string
+function goSplitCallOfReceiver(go, ref): any {
+    let use = ref;
+    while ((use.parent?.kind === SyntaxKind.ParenthesizedExpression) || (use.parent?.kind === SyntaxKind.AsExpression)) { use = use.parent; }
+    const access = use.parent;
+    const call = access?.parent;
+    if ((access?.kind !== SyntaxKind.PropertyAccessExpression) || (access.name?.text !== 'split') || (goUnwrapTypeExpr(access.expression) !== ref)
+        || (call?.kind !== SyntaxKind.CallExpression) || (call.arguments?.length !== 1) || (goUnwrapTypeExpr(call.expression?.expression) !== ref)) { return undefined; }
+    const arg = call.arguments[0];
+    if (arg.kind === SyntaxKind.StringLiteral) { return call; }
+    return (go.goOperandStaticType(arg, go.printNode(arg, 0)) === 'string') ? call : undefined;
+}
+function goSameDeclaration(go, a, b): boolean {
+    const da = go.goValueDecl(a);
+    return (da !== undefined) && (da.pos === go.goValueDecl(b)?.pos);
+}
+// `typeof x === 'string'` alone or joined with `x !== undefined`: the tested identifier
+function goTypeofStringTestOperand(go, test): any {
+    const direct = go.goTypeofStringCheck(test, false);
+    if (direct !== undefined) { return direct; }
+    const and = go.goUnwrapParenthesizedNode(test);
+    if ((and?.kind !== SyntaxKind.BinaryExpression) || (and.operatorToken?.kind !== SyntaxKind.AmpersandAmpersandToken)) { return undefined; }
+    for (const [ nilSide, typeSide ] of [ [ and.left, and.right ], [ and.right, and.left ] ]) {
+        const operand = go.goTypeofStringCheck(typeSide, false);
+        const nilTest = go.goUnwrapParenthesizedNode(nilSide);
+        const op = nilTest?.operatorToken?.kind;
+        if ((operand === undefined) || (nilTest?.kind !== SyntaxKind.BinaryExpression)
+            || ((op !== SyntaxKind.ExclamationEqualsEqualsToken) && (op !== SyntaxKind.ExclamationEqualsToken))) { continue; }
+        const named = (e) => (e?.kind === SyntaxKind.Identifier) && (e.text === operand.text);
+        if ((named(nilTest.left) && goIsNilNode(nilTest.right)) || (named(nilTest.right) && goIsNilNode(nilTest.left))) { return operand; }
+    }
+    return undefined;
+}
+// `if (typeof x === 'string') { .. x.split (sep) .. }` on an untyped box whose every use in the
+// then-block is a split receiver: the comma-ok temp carries the Go string into those splits
+function goTypeofSplitThenMatch(go, ifStmt): { src: any, tmp: string } | undefined {
+    if ((ifStmt?.kind !== SyntaxKind.IfStatement) || (ifStmt.thenStatement?.kind !== SyntaxKind.Block)) { return undefined; }
+    const src = goTypeofStringTestOperand(go, ifStmt.expression);
+    if (src === undefined) { return undefined; }
+    const decl: any = go.goValueDecl(src);
+    const anyParam = (decl?.kind === SyntaxKind.Parameter) && (decl.initializer === undefined) && (decl.questionToken === undefined)
+        && (decl.dotDotDotToken === undefined) && (go.goDeclaredTypeOfIdentifier(src) === undefined);
+    if (!anyParam && !go.goIsAwaitedAnyLocal(src)) { return undefined; }
+    const fn = go.goEnclosingFunction(ifStmt);
+    const tmp = src.text + 'Str';
+    if ((fn === undefined) || (go.goScopeIdents(fn, tmp).length > 0) || (go.goScopeIdents(fn, 'ok').length > 0)) { return undefined; }
+    let splits = 0;
+    const foreign = goSubtreeSome(ifStmt.thenStatement, (n) => {
+        if ((n.kind !== SyntaxKind.Identifier) || (n.text !== src.text)) { return false; }
+        if ((n.parent?.kind === SyntaxKind.PropertyAccessExpression) && (n.parent.name === n)) { return false; }
+        if ((go.goEnclosingFunction(n)?.pos !== fn.pos) || (goSplitCallOfReceiver(go, n) === undefined)) { return true; }
+        splits++;
+        return false;
+    });
+    return (!foreign && (splits > 0) && go.goStdlibImportIsPlaceable()) ? { src, tmp } : undefined;
+}
+// `if (typeof x !== 'string') { ..; return/throw }` at the top of a function body with x never written
+// afterwards: later `x.split (sep)` calls of that body read the comma-ok temp
+function goEarlyExitTypeofSplitMatch(go, ifStmt): { src: any, tmp: string, splits: any[] } | undefined {
+    if ((ifStmt?.kind !== SyntaxKind.IfStatement) || (ifStmt.elseStatement !== undefined) || (ifStmt.parent?.kind !== SyntaxKind.Block)) { return undefined; }
+    const src = go.goTypeofStringCheck(ifStmt.expression, true);
+    if ((src === undefined) || !go.goIsAwaitedAnyLocal(src) || (go.goEarlyExitTypeofStringNextDecl(ifStmt) !== undefined)) { return undefined; }
+    const bodyStmts = (ifStmt.thenStatement?.kind === SyntaxKind.Block) ? (ifStmt.thenStatement.statements ?? []) : [ ifStmt.thenStatement ];
+    const last = bodyStmts[bodyStmts.length - 1];
+    if ((last?.kind !== SyntaxKind.ReturnStatement) && (last?.kind !== SyntaxKind.ThrowStatement)) { return undefined; }
+    const fn = go.goEnclosingFunction(ifStmt);
+    const tmp = src.text + 'Str';
+    const okName = 'is' + src.text.charAt(0).toUpperCase() + src.text.slice(1) + 'Str';
+    if ((fn?.body === undefined) || (fn.body.pos !== ifStmt.parent.pos) || (fn.body.end !== ifStmt.parent.end)
+        || (go.goScopeIdents(fn, tmp).length > 0) || (go.goScopeIdents(fn, okName).length > 0)) { return undefined; }
+    const writes = [ SyntaxKind.EqualsToken, SyntaxKind.PlusEqualsToken, SyntaxKind.MinusEqualsToken, SyntaxKind.QuestionQuestionEqualsToken, SyntaxKind.BarBarEqualsToken ];
+    const splits: any[] = [];
+    for (const n of go.goScopeIdents(fn, src.text)) {
+        if ((n.pos < ifStmt.end) || !goSameDeclaration(go, n, src)) { continue; }
+        const p: any = n.parent;
+        if (((p?.kind === SyntaxKind.BinaryExpression) && (p.left === n) && writes.includes(p.operatorToken?.kind))
+            || (p?.kind === SyntaxKind.PrefixUnaryExpression) || (p?.kind === SyntaxKind.PostfixUnaryExpression)
+            || (p?.kind === SyntaxKind.ArrayLiteralExpression) || (p?.kind === SyntaxKind.VariableDeclaration && p.name === n)) { return undefined; }
+        const call = (go.goEnclosingFunction(n)?.pos === fn.pos) ? goSplitCallOfReceiver(go, n) : undefined;
+        if (call !== undefined) { splits.push(call); }
+    }
+    return ((splits.length > 0) && go.goStdlibImportIsPlaceable()) ? { src, tmp, splits } : undefined;
+}
+// the comma-ok temp a split receiver reads: a typeof-narrowing then-block around the call, or an
+// earlier typeof early exit of the same function body
+function goTypeofNarrowedSplitTemp(go, call): string | undefined {
+    const receiver = goUnwrapTypeExpr(call?.expression?.expression);
+    if (receiver?.kind !== SyntaxKind.Identifier) { return undefined; }
+    const fn = go.goEnclosingFunction(call);
+    for (let up = call.parent; (up !== undefined) && (up !== fn); up = up.parent) {
+        const owner = up.parent;
+        if (up.kind !== SyntaxKind.Block) { continue; }
+        if ((owner?.kind === SyntaxKind.IfStatement) && (owner.thenStatement?.pos === up.pos) && (owner.thenStatement?.end === up.end)) {
+            const match = goTypeofSplitThenMatch(go, owner);
+            if ((match !== undefined) && (match.src.text === receiver.text) && goSameDeclaration(go, match.src, receiver)) { return match.tmp; }
+        }
+        if ((fn?.body === undefined) || (fn.body.pos !== up.pos) || (fn.body.end !== up.end)) { continue; }
+        for (const stmt of (up.statements ?? [])) {
+            if (stmt.end > call.pos) { break; }
+            if ((stmt.kind !== SyntaxKind.IfStatement) || (go.goTypeofStringCheck(stmt.expression, true)?.text !== receiver.text)) { continue; }
+            const match = goEarlyExitTypeofSplitMatch(go, stmt);
+            if ((match !== undefined) && match.splits.some((s) => (s.pos === call.pos) && (s.end === call.end))) { return match.tmp; }
+        }
+    }
+    return undefined;
+}
+goChainAround('goPrintTypeofStringIf', function (prev: any, node, identation) {
+    const known = prev.call(this, node, identation);
+    if (known !== undefined) { return known; }
+    const pad = this.getIden(identation);
+    const narrowed = goTypeofSplitThenMatch(this, node);
+    if (narrowed !== undefined) {
+        const srcName = this.printNode(narrowed.src, 0).trim();
+        const head = `${pad}if ${narrowed.tmp}, ok := ${srcName}.(string); ok ${this.printNode(node.thenStatement, identation).trimStart()}`;
+        const whole = (node.elseStatement !== undefined) ? `${head} else ${this.printNode(node.elseStatement, identation).trimStart()}` : head;
+        return this.printNodeCommentsIfAny(node, identation, whole);
+    }
+    const early = goEarlyExitTypeofSplitMatch(this, node);
+    if (early === undefined) { return undefined; }
+    const srcName = this.printNode(early.src, 0).trim();
+    const okName = 'is' + srcName.charAt(0).toUpperCase() + srcName.slice(1) + 'Str';
+    return `${pad}${early.tmp}, ${okName} := ${srcName}.(string)\n${pad}if !${okName} ${this.printNode(node.thenStatement, identation).trimStart()}`;
+});
+goChainAround('printSplitCall', function (prev: any, node, identation, name, parsedArg) {
+    const tmp = ((parsedArg !== undefined) && !String(parsedArg).includes('\n')) ? goTypeofNarrowedSplitTemp(this, node) : undefined;
+    if ((tmp === undefined) || !this.goStdlibImportIsPlaceable()) { return prev.call(this, node, identation, name, parsedArg); }
+    this.goFileStdlibImports.add('strings');
+    return `strings.Split(${tmp}, ${String(parsedArg).trim()})`;
+});
+// `if (x === undefined) { return x; }` in a sync method declared `any` / `Num`: the guarded return
+// hands back nil itself, so it is no use of a `*string` x
+function goNilGuardedSelfReturn(go, n): boolean {
+    const ret = n?.parent;
+    if ((n?.kind !== SyntaxKind.Identifier) || (ret?.kind !== SyntaxKind.ReturnStatement) || (ret.expression !== n)) { return false; }
+    const block = ret.parent;
+    const ifStmt = (block?.kind === SyntaxKind.Block) ? (((block.statements ?? []).length === 1) ? block.parent : undefined) : block;
+    if ((ifStmt?.kind !== SyntaxKind.IfStatement) || (ifStmt.thenStatement?.pos !== block.pos) || (ifStmt.thenStatement?.end !== block.end)) { return false; }
+    const test = go.goUnwrapParenthesizedNode(ifStmt.expression);
+    const op = test?.operatorToken?.kind;
+    if ((test?.kind !== SyntaxKind.BinaryExpression) || ((op !== SyntaxKind.EqualsEqualsEqualsToken) && (op !== SyntaxKind.EqualsEqualsToken))) { return false; }
+    const named = (e) => (e?.kind === SyntaxKind.Identifier) && (e.text === n.text);
+    const isUndefined = (e) => (e?.kind === SyntaxKind.Identifier) && (e.text === 'undefined');
+    if (!((named(test.left) && isUndefined(test.right)) || (named(test.right) && isUndefined(test.left)))) { return false; }
+    const fn = go.goEnclosingFunction(ret);
+    const declared = fn?.type?.getText?.();
+    return (fn?.kind === SyntaxKind.MethodDeclaration) && !(fn.modifiers ?? []).some((m) => m.kind === SyntaxKind.AsyncKeyword)
+        && ((declared === 'any') || (declared === 'Num'));
+}
+goChainAround('printReturnStatement', function (prev: any, node, identation) {
+    const value = node?.expression;
+    if (goNilGuardedSelfReturn(this, value) && (this.goValueDecl(value)?.kind === SyntaxKind.Parameter)
+        && (this.goDeclaredTypeOfIdentifier(value) === '*string')) { return this.getIden(identation) + 'return nil'; }
+    return prev.call(this, node, identation);
+});
 // a scan of `name`'s uses: a rebinding or a foreign reference is unsafe outright, member names are skipped,
 // and every other use of `declaration` is unsafe when `use` answers true
 function goLocalUsesUnsafe(goTranspiler, scope, declaration, name: string, match: 'refers' | 'decl', use: (n: any, parent: any) => boolean): boolean {
@@ -43659,4 +43816,78 @@ goChainRewrite('goNativeListElementRead', function (shipped: any, node, containe
     if (shipped !== `DerefScalar(${plain})`) { return shipped; }
     const list: any = node?.expression;
     return (goElementReadIsDerefOnly (this, node) || goStringSliceCutList (this, list) || goStringValueLiteralList (this, list)) ? plain : shipped;
+});
+// `xs[K]` on a const `[]string` local that is only pushed to, measured and read, K proven in range: a Go string.
+// Proofs: element 0 of `e.split ('<non-empty literal>')`; `xs[n - 1]` held in a const under `n > 0`; `xs[k]` / `xs[k - 1]`
+// in the last else of `if (k <= 0) .. else if (k >= n) .. else`, n a const `xs.length`
+function goInRangeStringListRead (go: GoTranspiler, node): boolean {
+    const list: any = node?.expression;
+    const key: any = go.goUnwrapParenthesizedNode (node?.argumentExpression);
+    const checker: any = go.checkerOrUndefined ();
+    const symbol = (list?.kind === SyntaxKind.Identifier) ? checker?.getSymbolAtLocation (list) : undefined;
+    const declaration: any = symbol?.valueDeclaration?.resolve?. ();
+    if ((key === undefined) || (declaration?.kind !== SyntaxKind.VariableDeclaration) || (((declaration.parent?.flags ?? 0) & NodeFlags.Const) === 0)
+        || (declaration.name?.kind !== SyntaxKind.Identifier) || !go.h27g21SliceKeepsLength (list)) { return false; }
+    // the list never escapes: every use is a push, a `.length` read or an element read
+    const scope = go.goEnclosingFunction (declaration);
+    const escapes = (scope === undefined) || go.goScopeIdents (scope, declaration.name.text).some ((n: any) => {
+        const p: any = n.parent;
+        if ((n === declaration.name) || (checker.getSymbolAtLocation (n) !== symbol)) { return false; }
+        if ((p?.kind === SyntaxKind.ElementAccessExpression) && (p.expression === n)) { return go.isGoElementAccessAssignmentTarget (p); }
+        if ((p?.kind !== SyntaxKind.PropertyAccessExpression) || (p.expression !== n)) { return true; }
+        if (p.name?.text === 'length') { return go.goRebindingTargetOf (p) !== undefined; }
+        return (p.name?.text !== 'push') || (p.parent?.kind !== SyntaxKind.CallExpression) || (p.parent.expression !== p);
+    });
+    if (escapes) { return false; }
+    const constInit = (id: any): any => {
+        const decl: any = (id?.kind === SyntaxKind.Identifier) ? go.goDeclarationOfIdentifier (id) : undefined;
+        return ((decl?.kind === SyntaxKind.VariableDeclaration) && (((decl.parent?.flags ?? 0) & NodeFlags.Const) !== 0)) ? go.goUnwrapParenthesizedNode (decl.initializer) : undefined;
+    };
+    const minusOne = (e: any): any => (((e?.kind === SyntaxKind.BinaryExpression) && (e.operatorToken.kind === SyntaxKind.MinusToken)
+        && (e.right.kind === SyntaxKind.NumericLiteral) && (e.right.text === '1')) ? go.goUnwrapParenthesizedNode (e.left) : undefined);
+    if ((key.kind === SyntaxKind.NumericLiteral) && (key.text === '0')) {
+        const init: any = go.goUnwrapParenthesizedNode (declaration.initializer);
+        return (init?.kind === SyntaxKind.CallExpression) && (init.expression?.kind === SyntaxKind.PropertyAccessExpression) && (init.expression.name?.text === 'split')
+            && (init.arguments?.length === 1) && (init.arguments[0].kind === SyntaxKind.StringLiteral) && (init.arguments[0].text.length > 0)
+            && go.printNode (init, 0).trim ().startsWith ('strings.Split(');
+    }
+    const isInt = (id: any): boolean => [ 'int', 'int64' ].includes (go.goDeclaredTypeOfIdentifier (id));
+    const last: any = minusOne (constInit (key));
+    if ((last?.kind === SyntaxKind.Identifier) && (constInit (last) !== undefined) && isInt (key) && go.h27g21IsLengthOf (last, symbol) && go.h27g21LengthGuarded (list, node, last)) { return true; }
+    const k: any = (key.kind === SyntaxKind.Identifier) ? key : minusOne (key);
+    const kSymbol = ((k?.kind === SyntaxKind.Identifier) && (constInit (k) !== undefined) && isInt (k)) ? checker?.getSymbolAtLocation (k) : undefined;
+    if (kSymbol === undefined) { return false; }
+    const compares = (condition: any, op: number, right: (r: any) => boolean): boolean => {
+        const c: any = go.goUnwrapParenthesizedNode (condition);
+        const left: any = go.goUnwrapParenthesizedNode (c?.left);
+        return (c?.kind === SyntaxKind.BinaryExpression) && (c.operatorToken.kind === op) && (left?.kind === SyntaxKind.Identifier)
+            && (checker.getSymbolAtLocation (left) === kSymbol) && right (go.goUnwrapParenthesizedNode (c.right));
+    };
+    let child: any = node;
+    for (let up: any = node.parent; up !== undefined; child = up, up = up.parent) {
+        if (isFunctionLike (up)) { return false; }
+        const outer: any = up.parent;
+        if ((up.kind === SyntaxKind.IfStatement) && (up.elseStatement === child) && (outer?.kind === SyntaxKind.IfStatement) && (outer.elseStatement === up)
+            && compares (up.expression, SyntaxKind.GreaterThanEqualsToken, (r) => (r?.kind === SyntaxKind.Identifier) && (constInit (r) !== undefined) && go.h27g21IsLengthOf (r, symbol))
+            && compares (outer.expression, SyntaxKind.LessThanEqualsToken, (r) => (r?.kind === SyntaxKind.NumericLiteral) && (r.text === '0'))) { return true; }
+    }
+    return false;
+}
+// the read as a whole: one key on a `[]string` local, not a write target
+function goInRangeStringListReadNode (go: GoTranspiler, node): boolean {
+    const read: any = go.goUnwrapParenthesizedNode (node);
+    return (read?.kind === SyntaxKind.ElementAccessExpression) && (read.expression?.kind === SyntaxKind.Identifier) && !go.isGoElementAccessAssignmentTarget (read)
+        && (go.goResolvedLocalGoType (read.expression) === GO_STRING_LIST_LOCAL_TYPE) && goInRangeStringListRead (go, read);
+}
+goChainAround('h27g33StringListLiteralRead', function (prev, node, baseExpr, keys: any[], containerStr: string, keyStrs: string[]) {
+    const shipped = prev.call(this, node, baseExpr, keys, containerStr, keyStrs);
+    if ((shipped !== undefined) || (keys.length !== 1) || containerStr.includes('\n') || keyStrs[0].includes('\n') || !goInRangeStringListReadNode(this, node)) { return shipped; }
+    return this.goPlainSlotTargetRead(node, containerStr, keyStrs);
+});
+// such a read holds a Go string, so a `let x = ''` local written from it stays a string and `'a' + xs[k]` adds natively
+goChainAround('goTypeOfInitializer', function (prev, initializer, printedValue: string) {
+    const shipped = prev.call(this, initializer, printedValue);
+    if ((shipped !== undefined) || (initializer?.kind !== SyntaxKind.ElementAccessExpression) || !goInRangeStringListReadNode(this, initializer)) { return shipped; }
+    const printed = (printedValue ?? '').trim();
+    return /^\w+\[[^\[\]\n]+\]$/.test(printed) ? 'string' : undefined;
 });
