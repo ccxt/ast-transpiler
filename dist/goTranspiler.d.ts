@@ -873,6 +873,7 @@ export declare class GoTranspiler extends BaseTranspiler {
     goNonNilPointerDivisionText(node: any, leftText: string, rightText: string): string | undefined;
     goPointerNumberIsNonNil(ident: any): boolean;
     goConstDefaultedSafeIntegerLocal(ident: any): boolean;
+    goConstantDefaultedSafeIntegerCall(node: any): boolean;
     goClockDefaultedSafeIntegerCall(node: any): boolean;
     goCheckerTypeIsNumberUnion(node: any): boolean;
     goCheckerTypeHasFlags(node: any, flags: number): boolean;
@@ -1206,7 +1207,7 @@ export declare class GoTranspiler extends BaseTranspiler {
     printOutOfOrderCallExpressionIfAny(node: any, identation: any): string;
     goTypeOfHelpers: Map<string, string>;
     goIsPureTypeOfOperand(expr: any): boolean;
-    handleTypeOfInsideBinaryExpression(node: any, identation: any): string;
+    handleTypeOfInsideBinaryExpression(node: any, identation: any): any;
     printCustomBinaryExpressionIfAny(node: any, identation: any): any;
     goDestructuringAssignment(node: any, identation: any): string | undefined;
     goElementWriteAssignment(node: any, identation: any): string | undefined;
@@ -1592,6 +1593,23 @@ export declare class GoTranspiler extends BaseTranspiler {
         src: any;
         decl: any;
     } | undefined;
+    goTypeofStringSubstitution: any;
+    GO_TYPEOF_STRING_SENTINEL: string;
+    goTypeofStringPlainProducers: Set<string>;
+    goTypeofStringNativeFile(): boolean;
+    goTypeofStringComparison(node: any): {
+        node: any;
+        operand: any;
+        negated: boolean;
+    } | undefined;
+    goTypeofStringPointerTest(node: any): string | undefined;
+    goTypeofStringPlainValue(node: any): boolean;
+    goTypeofStringPlainBoxActive: Set<any>;
+    goTypeofStringPlainBox(ident: any): boolean;
+    goTypeofStringPlainParameter(fn: any, param: any): boolean;
+    goTypeofStringPlainOperand(operand: any): string | undefined;
+    goTypeofStringIfInitClause(node: any): string | undefined;
+    goTypeofStringFlagDeclaration(node: any, declaration: any, identation: any): string | undefined;
     goPrintTypeofStringIf(node: any, identation: any): string | undefined;
     printIfStatement(node: any, identation: any): string;
     printCondition(node: any, identation: any): any;

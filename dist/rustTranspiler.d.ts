@@ -3586,6 +3586,10 @@ export declare class RustTranspiler extends BaseTranspiler {
     /** The sole extra operand of a base `this.extend (a, x)` / `this.deepExtend (a, x)` when it is a bare identifier. */
     rustHandedDictExtendOperand(call: any): any;
     private static readonly RUST_OPT_EXTEND;
+    private static readonly RUST_WS_VENUE_FILE;
+    private static readonly RUST_WS_COPY_SOURCES;
+    /** `const c: Dict = this.extend ({}, x)` in a ws venue file, `x` a local bound to `{}` or a base `safeDict` read: `x` is lent (`&[&x]`), never cloned. */
+    rustWsCopyOperand(call: any, operand: any): boolean;
     /** ral-40a: `n` is the sole extra operand of a base `this.extend (a, n)` (not `deepExtend`, which merges a list too). */
     rustOptExtendOperandUse(n: any): boolean;
     /** `self.extend(a, &[&x])` / `self.omit(&x, keys, &[])` lending a handed dict local. */

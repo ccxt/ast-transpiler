@@ -248,6 +248,8 @@ export declare class JavaTranspiler extends BaseTranspiler {
     javaLocalDeclaredAs(node: any, printed: string, type: string): boolean;
     javaDeclaredListContains(right: any, left: any, objText: string, keyText: string): string | undefined;
     handleTypeOfInsideBinaryExpression(node: any, _identation: any): string;
+    javaIsStringFieldFunctionTest(condition: any): boolean;
+    printIfStatement(node: any, identation: any): string;
     javaEnclosingName(node: any, test: (current: any) => boolean, fallback: string): string;
     getVarKey(node: any): string;
     javaNativeLengthKind(node: any): string;
