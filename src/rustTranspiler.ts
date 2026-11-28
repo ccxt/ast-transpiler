@@ -28065,8 +28065,9 @@ export class RustTranspiler extends BaseTranspiler {
     /** `const x: Dict = this.extend (..)` (base `extend`, which builds a `Value::Map` on every input). */
     rustDeclaredDictExtendCopy(declaration: any): boolean {
         if (!isVariableDeclaration(declaration) || declaration.initializer === undefined || declaration.type === undefined || !/^Dict$/.test(String(declaration.type.getText()))) return false;
-        // REST files only: a ws subscription copy may carry the tag keys `object_keys` filters out
-        if (!RustTranspiler.RUST_REST_FILE.test(String(declaration.getSourceFile().fileName).replace(/\\/g, '/'))) return false;
+        // REST and ws venue files: base `extend` answers a fresh map without the ws tag keys, so the copy lists its own keys
+        const file = String(declaration.getSourceFile().fileName).replace(/\\/g, '/');
+        if (!RustTranspiler.RUST_REST_FILE.test(file) && !RustTranspiler.RUST_WS_VENUE_FILE.test(file)) return false;
         return this.rustBaseCallNamed(this.rustSkipWrappers(declaration.initializer), new Set([ 'extend' ]));
     }
     // ── ral-ra: reassigned handed maps ── `let x = this.omit (m, k); .. x = this.omit (x, k2);` holds a map on every path when the initialiser and every write answer one: base `exten...
@@ -28322,6 +28323,19 @@ export class RustTranspiler extends BaseTranspiler {
         return this.rustBaseCallNamed(call, RustTranspiler.RUST_HANDED_DICT_EXTEND) ? call.arguments[1] : undefined;
     }
     private static readonly RUST_OPT_EXTEND = new Set([ 'extend' ]);
+    private static readonly RUST_WS_VENUE_FILE = /ts\/src\/pro\/[^/]+\.ts$/;
+    private static readonly RUST_WS_COPY_SOURCES = new Set([ 'safeDict' ]);
+    /** `const c: Dict = this.extend ({}, x)` in a ws venue file, `x` a local bound to `{}` or a base `safeDict` read: `x` is lent (`&[&x]`), never cloned. */
+    rustWsCopyOperand(call: any, operand: any): boolean {
+        const first: any = this.rustSkipWrappers(call.arguments[0]);
+        const owner: any = call.parent;
+        if (!this.rustOptExtendOperandUse(operand) || !isObjectLiteralExpression(first) || first.properties.length !== 0) return false;
+        if (!isVariableDeclaration(owner) || owner.initializer !== call || !RustTranspiler.RUST_WS_VENUE_FILE.test(String(call.getSourceFile().fileName).replace(/\\/g, '/')) || !this.rustDeclaredDictExtendCopy(owner)) return false;
+        const d: any = this.rustDeclarationOfIdentifier(operand);
+        if (d === undefined || d.name === operand || !isVariableDeclaration(d) || d.initializer === undefined) return false;
+        const init: any = this.rustSkipWrappers(d.initializer);
+        return isObjectLiteralExpression(init) || this.rustBaseCallNamed(init, RustTranspiler.RUST_WS_COPY_SOURCES);
+    }
     /** ral-40a: `n` is the sole extra operand of a base `this.extend (a, n)` (not `deepExtend`, which merges a list too). */
     rustOptExtendOperandUse(n: any): boolean { const call: any = n?.parent; return isCallExpression(call) && this.rustHandedDictExtendOperand(call) === n && this.rustBaseCallNamed(call, RustTranspiler.RUST_OPT_EXTEND); }
     /** `self.extend(a, &[&x])` / `self.omit(&x, keys, &[])` lending a handed dict local. */
@@ -28345,7 +28359,7 @@ export class RustTranspiler extends BaseTranspiler {
             return d !== undefined && d.name !== n && this.rustOptExtendOperandUse(n) && this.rustBorrowedLocalKind(d) === 'dict' && this.rustOptContainerLocals.has(d) && this.rustPrintedOptional.has(d);
         };
         const paramsOperand = (n: any) => this.rustOptExtendOperandUse(n) && this.rustParamsDictSlot(this.rustDeclarationOfIdentifier(n));
-        if (operand === undefined || !(lentDict(operand) || optOperand(operand) || paramsOperand(operand))) return undefined;
+        if (operand === undefined || !(lentDict(operand) || optOperand(operand) || paramsOperand(operand) || this.rustWsCopyOperand(node, operand))) return undefined;
         const head = this.printNode(first, identation).trim();
         const method = this.toSnakeCaseName(String((node.expression as any).name.text));
         return `self.${method}(${isIdentifier(first) && this.printExtendHeadArg(first, head) !== undefined ? head : RustTranspiler.cloneIfBareLocal(head)}, &[${lent(operand)}])`;
