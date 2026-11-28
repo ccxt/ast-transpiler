@@ -19,7 +19,7 @@ const src = (body: string) => [
     '    safeValue (a: any, b: any, c: any = undefined) { return undefined; }',
     '    safeString (a: any, b: any, c: any = undefined) { return undefined; }',
     '    handleMessage (client: Client, message: any) { }',
-    '    handleOne (client: Client, x: any) { }',
+    '    handleOne (client: Client, x: any) { return x; }',
     '}',
     'class ex extends Base {',
     body,

@@ -42,7 +42,7 @@ describe ('rust: Object.keys of a Dict-declared extend copy reads the typed map 
         expect (rest).toContain ('fn e(');
         expect (rest).not.toContain ('Value::Array(s.keys()');
     });
-    test ('negative: a ws file keeps the tag-filtering helper', () => {
-        expect (pro).toMatch (/let mut v: Value = self\.extend\(/);
+    test ('a ws file also uses the typed map now that extend strips ws tags (H58-R02)', () => {
+        expect (pro).toMatch (/let mut v: crate::value::Dict = self\.extend\(/);
     });
 });
