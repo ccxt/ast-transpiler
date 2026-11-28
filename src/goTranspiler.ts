@@ -14236,7 +14236,18 @@ func New${this.capitalize(this.className)}() *${(this.className)} {
     goConstDefaultedSafeIntegerLocal(ident): boolean {
         const declaration = (ident?.kind === SyntaxKind.Identifier) ? this.goDeclarationOfIdentifier(ident) : undefined;
         return (declaration?.parent?.kind === SyntaxKind.VariableDeclarationList) && ((declaration.parent.flags & NodeFlags.Const) !== 0)
-            && (this.goDefaultedSafeIntegerCall(declaration.initializer) || this.goClockDefaultedSafeIntegerCall(declaration.initializer));
+            && (this.goDefaultedSafeIntegerCall(declaration.initializer) || this.goClockDefaultedSafeIntegerCall(declaration.initializer)
+                || this.goConstantDefaultedSafeIntegerCall(declaration.initializer));
+    }
+
+    // `this.safeInteger (o, k, ROUND)`: a default naming a non-negative integer constant makes the reader's pointer non-nil
+    goConstantDefaultedSafeIntegerCall(node): boolean {
+        if ((this.goThisCallName(node) !== 'safeInteger') || (node.arguments?.length !== 3)) { return false; }
+        const last = node.arguments[2];
+        const checker: any = this.checkerOrUndefined();
+        if ((last?.kind !== SyntaxKind.Identifier) || (checker === undefined)) { return false; }
+        const type = checker.getTypeAtLocation(last);
+        return (type !== undefined) && ((type.flags & TypeFlags.NumberLiteral) !== 0) && /^[0-9]+$/.test(String(checker.typeToString(type) ?? ''));
     }
 
     // `this.safeInteger (o, k, this.milliseconds ())`: the int64 clock default makes the reader's pointer non-nil
@@ -21754,6 +21765,8 @@ ${this.getIden(identation)}PanicOnError(${varName})`;
             if (parent?.kind === SyntaxKind.CallExpression) {
                 const callee = this.printNode(parent.expression, 0);
                 if (this.comparisonHelpers.indexOf(callee) >= 0) { return `-${printedText}`; }
+                // the precision slot of Precise.stringDiv is a Go int: the constant takes that type
+                if ((parent.arguments?.[2] === node) && (parent.expression?.getText?.() === 'Precise.stringDiv')) { return `-${printedText}`; }
             }
             // `a > -1` prints as IsGreaterThan(a, …); the relational wrappers all normalise int/int64/float64 the same way the equality helpers do
             if (parent?.kind === SyntaxKind.BinaryExpression) {
