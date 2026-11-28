@@ -13059,6 +13059,7 @@ function retypeGoOmitTupleMapReturns (content: string, methods: string): string 
     return out + content.substring (cursor);
 }
 
+function goIsAssignmentOperatorKind (kind: any): boolean { return (kind >= SyntaxKind.FirstAssignment) && (kind <= SyntaxKind.LastAssignment); }
 function goIsNilNode (node: any): boolean { return (node?.kind === SyntaxKind.NullKeyword) || ((node?.kind === SyntaxKind.Identifier) && (node.text === 'undefined')); }
 function goIsThisCall (node: any, methodName?: string): boolean {
     return (node?.kind === SyntaxKind.CallExpression) && (node.expression?.kind === SyntaxKind.PropertyAccessExpression)
@@ -16855,6 +16856,9 @@ func New${this.capitalize(this.className)}() *${(this.className)} {
             return arrayBindingStatement;
         }
 
+        const typeofFlag = this.goTypeofStringFlagDeclaration(node, declaration, identation);
+        if (typeofFlag !== undefined) { return typeofFlag; }
+
         if (declaration?.initializer?.kind=== SyntaxKind.AwaitExpression) {
             const parsedName = this.printNode(declaration.name, 0);
             // the awaited call can carry a multi-line literal argument: printing it at the declaration's own level keeps that literal one level deeper
@@ -17860,6 +17864,10 @@ ${this.getIden(identation)}PanicOnError(${varName})`;
         const isDifferentOperator = op === SyntaxKind.ExclamationEqualsEqualsToken || op === SyntaxKind.ExclamationEqualsToken;
         const notOperator = isDifferentOperator ? this.NOT_TOKEN : "";
 
+        const substituted = this.goTypeofStringSubstitution?.get(node);
+        if (substituted !== undefined) { return substituted; }
+        const pointerTest = (right === 'string') ? this.goTypeofStringPointerTest(node) : undefined;
+        if (pointerTest !== undefined) { return pointerTest; }
         const target = this.printNode(expression, 0);
         if ((right === 'function') && this.goStdlibImportIsPlaceable()
             && !target.includes('\n') && this.goIsPureTypeOfOperand(expression)) {
@@ -22115,6 +22123,191 @@ ${this.getIden(identation)}PanicOnError(${varName})`;
         return { src, decl };
     }
 
+    // `typeof x === 'string'` on a box that never carries a pointer is the comma-ok assertion `x.(string)`;
+    // on a `*string` parameter it is the nil test
+    goTypeofStringSubstitution = undefined; // Map<typeof comparison, sentinel>, set while an if-init print runs
+    GO_TYPEOF_STRING_SENTINEL = 'goTypeofStringBoundOk';
+    goTypeofStringPlainProducers = new Set(['parseJson', 'safeValue', 'safeValue2', 'safeValueN', 'handleOption', 'fixStringifiedJsonMembers', 'safeList', 'safeDict']);
+
+    goTypeofStringNativeFile(): boolean {
+        const fileName = String(this.getSrc()?.fileName ?? '').replace(/\\/g, '/');
+        return /(^|\/)ts\/src\//.test(fileName) && !/\/test\//.test(fileName);
+    }
+
+    goTypeofStringComparison(node): { node: any, operand: any, negated: boolean } | undefined {
+        const inner: any = this.goUnwrapParenthesizedNode(node);
+        if ((inner?.kind !== SyntaxKind.BinaryExpression) || (inner.left?.kind !== SyntaxKind.TypeOfExpression)
+            || (inner.right?.kind !== SyntaxKind.StringLiteral) || (inner.right.text !== 'string')) { return undefined; }
+        const op = inner.operatorToken?.kind;
+        const negated = (op === SyntaxKind.ExclamationEqualsToken) || (op === SyntaxKind.ExclamationEqualsEqualsToken);
+        if (!negated && (op !== SyntaxKind.EqualsEqualsToken) && (op !== SyntaxKind.EqualsEqualsEqualsToken)) { return undefined; }
+        return { 'node': inner, 'operand': this.goUnwrapParenthesizedNode(inner.left.expression), negated };
+    }
+
+    goTypeofStringPointerTest(node): string | undefined {
+        const comparison = this.goTypeofStringComparison(node);
+        if ((comparison === undefined) || (comparison.operand?.kind !== SyntaxKind.Identifier) || !this.goTypeofStringNativeFile()) { return undefined; }
+        const decl: any = this.goValueDecl(comparison.operand);
+        if ((decl?.kind !== SyntaxKind.Parameter) || (this.goDeclaredTypeOfIdentifier(comparison.operand) !== '*string')) { return undefined; }
+        const name = this.printNode(comparison.operand, 0).trim();
+        if (!/^\w+$/.test(name)) { return undefined; }
+        const text = `${name} ${comparison.negated ? '==' : '!='} nil`;
+        return this.goIsControlClauseCondition(node) ? text : `(${text})`;
+    }
+
+    // a value that is never a pointer box: an awaited result, parsed JSON, a dereferencing reader, a typed non-pointer local
+    goTypeofStringPlainValue(node): boolean {
+        const value: any = this.goUnwrapPrintedAssertions(this.goUnwrapParenthesizedNode(node));
+        if (value === undefined) { return false; }
+        if (goIsNilNode(value)) { return true; }
+        switch (value.kind) {
+        case SyntaxKind.AwaitExpression:
+        case SyntaxKind.StringLiteral:
+        case SyntaxKind.NoSubstitutionTemplateLiteral: return true;
+        case SyntaxKind.Identifier: {
+            const goType = this.goPrintedArgType(value);
+            if (goType !== undefined) { return (goType !== 'any') && !goType.startsWith('*'); }
+            // a required `string[]` parameter is a slice, never a pointer
+            const valueDecl: any = this.goValueDecl(value);
+            if ((valueDecl?.kind === SyntaxKind.Parameter) && (valueDecl.initializer === undefined) && (valueDecl.questionToken === undefined)
+                && (valueDecl.type?.kind === SyntaxKind.ArrayType) && (valueDecl.type.elementType?.kind === SyntaxKind.StringKeyword)) { return true; }
+            return this.goTypeofStringPlainBox(value);
+        }
+        case SyntaxKind.ElementAccessExpression: return this.printNode(value, 0).trim().startsWith('GetValue('); // GetValue dereferences
+        case SyntaxKind.CallExpression: {
+            const callee: any = value.expression;
+            if (callee?.kind !== SyntaxKind.PropertyAccessExpression) { return false; }
+            if ((callee.expression?.kind === SyntaxKind.Identifier) && (callee.expression.text === 'JSON') && (callee.name?.text === 'parse')) { return true; }
+            return (callee.expression?.kind === SyntaxKind.ThisKeyword) && this.goTypeofStringPlainProducers.has(callee.name?.text);
+        }
+        }
+        return false;
+    }
+
+    // an `any` local (or GetArg-bound optional parameter) every write of which is a plain value
+    goTypeofStringPlainBoxActive = new Set<any>();
+    goTypeofStringPlainBox(ident): boolean {
+        const decl: any = this.goValueDecl(ident);
+        const scope = this.goEnclosingFunction(decl);
+        if ((scope === undefined) || (decl?.name?.kind !== SyntaxKind.Identifier) || this.goTypeofStringPlainBoxActive.has(decl)) { return false; }
+        if (decl.kind === SyntaxKind.Parameter) {
+            if ((decl.dotDotDotToken !== undefined) || (scope.kind !== SyntaxKind.MethodDeclaration) || (decl.parent !== scope)) { return false; }
+            // an optional slot is bound through GetArg, which dereferences
+            if (decl.initializer !== undefined) {
+                if (!goIsNilNode(decl.initializer) || (this.goGetArgParameterType(decl) !== undefined)) { return false; }
+            } else if (!this.goTypeofStringPlainParameter(scope, decl)) { return false; }
+        } else if (decl.kind !== SyntaxKind.VariableDeclaration) { return false; }
+        this.goTypeofStringPlainBoxActive.add(decl);
+        try {
+            for (const n of this.goScopeIdents(scope, ident.text)) {
+                const p: any = n.parent;
+                if ((p?.kind === SyntaxKind.VariableDeclaration) && (p.name === n)) {
+                    if ((p.parent?.parent?.kind !== SyntaxKind.VariableStatement) || ((p.initializer !== undefined) && !this.goTypeofStringPlainValue(p.initializer))) { return false; }
+                } else if ((p?.kind === SyntaxKind.Parameter) && (p.name === n)) {
+                    if (p !== decl) { return false; }
+                } else if ((p?.kind === SyntaxKind.BinaryExpression) && (p.left === n)) {
+                    const op = p.operatorToken?.kind;
+                    if ((op === SyntaxKind.EqualsToken) ? !this.goTypeofStringPlainValue(p.right) : goIsAssignmentOperatorKind(op)) { return false; }
+                } else if ((p?.kind === SyntaxKind.BindingElement) || ((p?.kind === SyntaxKind.ArrayLiteralExpression) && (p.parent?.kind === SyntaxKind.BinaryExpression) && (p.parent.left === p))) {
+                    return false;
+                }
+            }
+        } finally {
+            this.goTypeofStringPlainBoxActive.delete(decl);
+        }
+        return true;
+    }
+
+    // a required parameter declared as a raw row union naming `string` (`Dict | List | string`), or an `any`
+    // parameter of a venue-local method whose every caller hands it a plain value
+    goTypeofStringPlainParameter(fn, param): boolean {
+        if ((param.questionToken !== undefined) || (fn.name?.kind !== SyntaxKind.Identifier)) { return false; }
+        const typeNode: any = param.type;
+        if (typeNode?.kind === SyntaxKind.UnionType) {
+            const members: any[] = Array.from(typeNode.types ?? []);
+            return members.some((t) => t.kind === SyntaxKind.StringKeyword) && members.some((t) => (t.kind === SyntaxKind.TypeReference) && ['Dict', 'List'].includes(t.typeName?.text))
+                && members.every((t) => (t.kind === SyntaxKind.StringKeyword) || ((t.kind === SyntaxKind.TypeReference) && ['Dict', 'List'].includes(t.typeName?.text)));
+        }
+        if ((typeNode?.kind !== SyntaxKind.AnyKeyword) || this.goMethodKeepsBaseSignature(fn)) { return false; }
+        const name = fn.name.text;
+        const index = fn.parameters.indexOf(param);
+        const calls = this.goSameFileCallsOf(fn, name);
+        if ((calls.length === 0) || calls.some((call: any) => (call.runner !== undefined) || (call.arguments?.[index] === undefined)
+            || (call.arguments[index].kind === SyntaxKind.SpreadElement) || !this.goTypeofStringPlainValue(call.arguments[index]))) { return false; }
+        const tree = this.goTsSrcTree(fn.getSourceFile());
+        if (tree === undefined) { return false; }
+        const myClass = this.goEnclosingClassName(fn);
+        const myFile = tree.relativeOf.get(path.resolve(fn.getSourceFile().fileName));
+        return !(tree.callIndex.get(name) ?? []).some((site: any) => (site.file !== myFile) && this.goTsSrcFileDerivesFrom(tree, site.file, myClass));
+    }
+
+    // the printed operand of a `typeof` test the comma-ok assertion may read
+    goTypeofStringPlainOperand(operand): string | undefined {
+        if (!this.goTypeofStringNativeFile()) { return undefined; }
+        const isUrlsSlot = (operand?.kind === SyntaxKind.ElementAccessExpression) && (operand.argumentExpression?.kind === SyntaxKind.StringLiteral)
+            && (operand.expression?.kind === SyntaxKind.PropertyAccessExpression) && (operand.expression.expression?.kind === SyntaxKind.ThisKeyword)
+            && (operand.expression.name?.text === 'urls');
+        if (!isUrlsSlot && ((operand?.kind !== SyntaxKind.Identifier) || (this.goPrintedArgType(operand) !== undefined) || !this.goTypeofStringPlainBox(operand))) { return undefined; }
+        const text = this.printNode(operand, 0).trim();
+        return /^[\w.]+(\["[^"\n\\]*"\])?$/.test(text) ? text : undefined;
+    }
+
+    goTypeofStringIfInitClause(node): string | undefined {
+        const parent = node?.parent;
+        if ((parent?.kind !== SyntaxKind.IfStatement) || (parent.expression !== node) || (this.goTypeofStringSubstitution !== undefined)) { return undefined; }
+        const found: any[] = [];
+        const walk = (n) => {
+            const inner: any = this.goUnwrapParenthesizedNode(n);
+            const comparison = this.goTypeofStringComparison(inner);
+            if (comparison !== undefined) { found.push(comparison); return; }
+            const op = (inner?.kind === SyntaxKind.BinaryExpression) ? inner.operatorToken?.kind : undefined;
+            if ((op === SyntaxKind.AmpersandAmpersandToken) || (op === SyntaxKind.BarBarToken)) { walk(inner.left); walk(inner.right); }
+        };
+        walk(node);
+        if (found.length !== 1) { return undefined; }
+        const comparison = found[0];
+        // a second type test, an `in` read or an `Array.isArray` pair keeps the rules that own those shapes
+        if (this.hasNodeWhere(node, (n: any) => ((n.kind === SyntaxKind.TypeOfExpression) && (n !== comparison.node.left))
+            || ((n.kind === SyntaxKind.BinaryExpression) && (n.operatorToken?.kind === SyntaxKind.InKeyword))
+            || ((n.kind === SyntaxKind.PropertyAccessExpression) && (n.name?.text === 'isArray')))) { return undefined; }
+        const operandText = this.goTypeofStringPlainOperand(comparison.operand);
+        if (operandText === undefined) { return undefined; }
+        const idents = this.goScopeIndex(this.goEnclosingFunction(node) ?? parent).idents;
+        const name = ['isStr', 'isStr2', 'isStr3'].find((candidate) => !idents.has(candidate));
+        if ((name === undefined) || idents.has('string')) { return undefined; } // a local named `string` shadows the type
+        const sentinel = this.GO_TYPEOF_STRING_SENTINEL;
+        this.goTypeofStringSubstitution = new Map([[comparison.node, sentinel]]);
+        let text;
+        try {
+            text = this.printNode(node, 0);
+        } finally {
+            this.goTypeofStringSubstitution = undefined;
+        }
+        if ((typeof text !== 'string') || text.includes('\n') || (text.split(sentinel).length !== 2)) { return undefined; }
+        let condition = text.trim();
+        for (;;) {
+            const collapsed = condition.split('(' + sentinel + ')').join(sentinel);
+            if (collapsed === condition) { break; }
+            condition = collapsed;
+        }
+        return `_, ${name} := ${operandText}.(string); ${condition.split(sentinel).join(comparison.negated ? '!' + name : name)}`;
+    }
+
+    // `const flag = typeof x === 'string'` binds the comma-ok result itself
+    goTypeofStringFlagDeclaration(node, declaration, identation): string | undefined {
+        if ((node?.parent?.kind !== SyntaxKind.VariableStatement) || (node.declarations?.length !== 1) || (declaration?.name?.kind !== SyntaxKind.Identifier)
+            || (declaration.initializer === undefined)) { return undefined; }
+        const comparison = this.goTypeofStringComparison(declaration.initializer);
+        if ((comparison === undefined) || comparison.negated) { return undefined; }
+        const scope = this.goEnclosingFunction(declaration);
+        if ((scope === undefined) || this.goScopeIndex(scope).idents.has('string') || this.goScopeIdents(scope, declaration.name.text).some((n: any) => (n !== declaration.name)
+            && ((n.parent?.kind !== SyntaxKind.BinaryExpression && n.parent?.kind !== SyntaxKind.PrefixUnaryExpression && n.parent?.kind !== SyntaxKind.IfStatement
+                && n.parent?.kind !== SyntaxKind.ParenthesizedExpression) || (n.parent.left === n && goIsAssignmentOperatorKind(n.parent.operatorToken?.kind))))) { return undefined; }
+        const operandText = this.goTypeofStringPlainOperand(comparison.operand);
+        if (operandText === undefined) { return undefined; }
+        return `${this.getIden(identation)}_, ${this.printNode(declaration.name, 0).trim()} := ${operandText}.(string)`;
+    }
+
     goPrintTypeofStringIf(node, identation): string | undefined {
         const assign = this.goTypeofStringAssignMatch(node);
         if ((assign !== undefined) && (this.goDeclaredTypeOfIdentifier(assign.target) === '*string')) {
@@ -22159,6 +22352,8 @@ ${this.getIden(identation)}PanicOnError(${varName})`;
         if (substituted !== undefined) { return `${this.getIden(identation)}${substituted}`; }
         const initClause = this.goInOpIfInitClause(node);
         if (initClause !== undefined) { return `${this.getIden(identation)}${initClause}`; }
+        const typeofInit = this.goTypeofStringIfInitClause(node);
+        if (typeofInit !== undefined) { return `${this.getIden(identation)}${typeofInit}`; }
         // `(this.f !== undefined && this.f !== null)` collapses to one nil test of the cache field, which needs no parentheses as an operand of `&&` / `||`
         const cacheDup = ((node?.kind === SyntaxKind.ParenthesizedExpression) && (node.expression?.kind === SyntaxKind.BinaryExpression)
             && (node.parent?.kind === SyntaxKind.BinaryExpression)
