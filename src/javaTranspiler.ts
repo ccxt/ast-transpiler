@@ -175,6 +175,8 @@ const JAVA_BOXED_NUMERIC_TYPES: Set<string> = new Set<string>(['Integer', 'Long'
 // the typed table a `method.call (this, client, message)` dispatches through: it maps each key to the handler's method name, and the dispatch is a switch of direct calls on that name
 const JAVA_HANDLER_NAME_TYPE = 'String';
 const JAVA_HANDLER_TABLE_TYPE = 'java.util.Map<String, String>';
+// base members the hand-written Java declares String: a `typeof this.<name> === 'function'` test on one is constant false
+const JAVA_STRING_DECLARED_FIELDS = [ 'proxy' ];
 // TS classes/interfaces whose hand-written java counterpart extends java.util.ArrayList<Object> (java/lib/.../ws/ArrayCache.java and ws/OrderBookSide.java, plus the IndexedOrderBo...
 const JAVA_LIST_BACKED_TS_CLASSES: Set<string> = new Set([
     'ArrayCache', 'ArrayCacheByTimestamp', 'ArrayCacheBySymbolById', 'ArrayCacheByOutcomeById', 'ArrayCacheBySymbolBySide', 'OrderBookSide', 'IndexedOrderBookSide', 'Asks', 'Bids', 'IndexedAsks', 'IndexedBids',
@@ -2525,6 +2527,25 @@ export class JavaTranspiler extends BaseTranspiler {
         const table = { string: ['String'], number: ['Long', 'Integer', 'Float', 'Double'], boolean: ['Boolean'], object: ['java.util.Map'], function: ['java.util.concurrent.Callable'], };
         const classes = Object.prototype.hasOwnProperty.call(table, node.right.text) ? table[node.right.text] : undefined;
         return classes && `${notOperator}(${classes.map((c) => `${target} instanceof ${c}`).join(' || ')})`;
+    }
+    // true for `typeof this.<name> === 'function'` on a member of JAVA_STRING_DECLARED_FIELDS
+    javaIsStringFieldFunctionTest(condition): boolean {
+        const test = this.unwrapParenthesized(condition);
+        if (test?.kind !== SyntaxKind.BinaryExpression || test.left?.kind !== SyntaxKind.TypeOfExpression) { return false; }
+        const op = test.operatorToken?.kind;
+        if (op !== SyntaxKind.EqualsEqualsEqualsToken && op !== SyntaxKind.EqualsEqualsToken) { return false; }
+        const operand = this.unwrapParenthesized(test.left.expression);
+        if (!isPropertyAccessExpression(operand) || operand.expression?.kind !== SyntaxKind.ThisKeyword) { return false; }
+        return test.right?.text === 'function' && JAVA_STRING_DECLARED_FIELDS.indexOf(operand.name?.text as string) >= 0;
+    }
+    // an `if` whose test is constant false prints only its else statements; an else-if link, a non-block else or an else that declares a local keeps the plain form
+    printIfStatement(node, identation) {
+        const elseStatement = node.elseStatement;
+        const foldable = node.parent?.kind !== SyntaxKind.IfStatement && (elseStatement === undefined || elseStatement.kind === SyntaxKind.Block);
+        if (!foldable || !this.javaIsStringFieldFunctionTest(node.expression)) { return super.printIfStatement(node, identation); }
+        const statements = elseStatement?.statements ?? [];
+        if (statements.some((s) => s.kind !== SyntaxKind.ExpressionStatement)) { return super.printIfStatement(node, identation); }
+        return this.printNodeCommentsIfAny(node, identation, statements.map((s) => this.printNode(s, identation)).join("\n"));
     }
     // raw AST name of the nearest enclosing declaration `test` accepts (only a scoping key, and printNode on an identifier consults the type checker)
     javaEnclosingName(node, test: (current) => boolean, fallback: string): string {
