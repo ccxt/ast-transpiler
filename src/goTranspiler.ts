@@ -863,7 +863,8 @@ export const CCXT_GO_STRING_PTR_METHOD_NAMES = [ 'NetworkIdToCode', 'FindTimefra
     'CommonCurrencyCode', 'MarketId', 'GetBaseDomainFromUrl', 'CostToPrecision', 'FeeToPrecision',
     'ParsePrecision', 'IntegerPrecisionToAmount', 'ConvertExpireDate', 'ConvertExpireDateToMarketIdDate', 'CreateCcxtTradeId', 'OmitZero', 'FormatVaultAddress',
     'OutcomeSearchQuery',
-    'CheckAddress' ];
+    'CheckAddress',
+    'FindTimeframeByGranularity' ];
 
 export const CCXT_GO_HELPER_RETURN_TYPES = {
     // Typed twins of GetArg (go/v4/exchange_helpers.go) -- the `var x <T> = GetArg<T>(...)` locals the printer declares for a provable optional argument
@@ -37809,7 +37810,9 @@ function h26g20NilTested (goTranspiler, declaration): boolean {
         return (p?.kind === SyntaxKind.CallExpression) && (p.arguments.length === 1) && (p.arguments[0] === n) && (callee?.kind === SyntaxKind.PropertyAccessExpression)
             && (callee.expression?.getText?.() === 'Object') && (callee.name.text === 'keys');
     };
-    return (scope === undefined) || goTranspiler.hasNodeWhere(scope, (n: any) => (n.kind === SyntaxKind.Identifier) && (n.text === name) && (n !== declaration.name) && !readOk(n));
+    // in the base file a `this.safeString (x, k)` read is an element read too: the reader indexes the same map
+    const baseRead = (n: any): boolean => isBaseExchange(n) && goTranspiler.h42g22ReaderArgument(n);
+    return (scope === undefined) || goTranspiler.hasNodeWhere(scope, (n: any) => (n.kind === SyntaxKind.Identifier) && (n.text === name) && (n !== declaration.name) && !readOk(n) && !baseRead(n));
 }
 // `const hasLimit = (limit !== undefined); const x = hasLimit ? limit : 0`: the alias proves `limit` defined
 // on that branch only when neither the alias nor `limit` is ever written after the alias is bound.
