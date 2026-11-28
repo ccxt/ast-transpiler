@@ -43561,3 +43561,102 @@ goChainAround('printArrayPushCall', function (prev, node: CallExpression, identa
     const ind = this.getIden(identation);
     return `if ${m[1]}, ok := ${m[2]}.([]any); ok {\n${ind}\t${m[2]} = append(${m[1]}, ${m[3]})\n${ind}}`;
 });
+// every read of the binding is an argument a reader derefScalars at entry (arg 0 of this.safe*, Array.isArray, or a
+// method parameter read the same way): a scalar pointer and the value it points at read alike there
+function goDerefOnlyBinding (goTranspiler: GoTranspiler, scope: any, declaration: any, depth: number): boolean {
+    const name = declaration?.name?.text;
+    if ((scope === undefined) || (typeof name !== 'string') || (goTranspiler.goNameWriteSites (scope, name, declaration).length > 0)) { return false; }
+    return goTranspiler.goScopeIdents (scope, name).every ((n: any) => {
+        const found: any = (n === declaration.name) ? undefined : goTranspiler.goSymbolValueDecl (n);
+        if (n.parent?.kind === SyntaxKind.ShorthandPropertyAssignment) { return false; }
+        if ((found === undefined) || ((found !== declaration) && ((found.pos !== declaration.pos) || (found.end !== declaration.end)))) { return (n === declaration.name) || (found !== undefined); }
+        let child: any = n;
+        let call: any = n.parent;
+        while ((call?.kind === SyntaxKind.ParenthesizedExpression) || (call?.kind === SyntaxKind.AsExpression)) {
+            child = call;
+            call = call.parent;
+        }
+        const index: number = (call?.kind === SyntaxKind.CallExpression) ? call.arguments.indexOf (child) : -1;
+        if (index < 0) { return false; }
+        const callee: any = call.expression;
+        if ((callee?.kind === SyntaxKind.PropertyAccessExpression) && (callee.expression?.kind === SyntaxKind.Identifier)
+            && (callee.expression.text === 'Array') && (callee.name?.text === 'isArray')) { return true; }
+        if (!goIsThisCall (call)) { return false; }
+        const calleeName = `${callee.name?.text ?? ''}`;
+        if ((index === 0) && (GO_DEREF_AT_ENTRY_SAFE_ARG0.test (calleeName) || GO_DEREF_AT_ENTRY_METHOD_ARG0.has (calleeName))) { return true; }
+        return (depth < 2) && goDerefOnlyParameter (goTranspiler, goTranspiler.goResolvedCallParameter (call, index), depth + 1);
+    });
+}
+// the parameter of a venue method no deriving file redeclares (the Go call cannot dispatch to another body)
+function goDerefOnlyParameter (goTranspiler: GoTranspiler, param: any, depth: number): boolean {
+    const fn: any = param?.parent;
+    if ((param?.kind !== SyntaxKind.Parameter) || (param.name?.kind !== SyntaxKind.Identifier) || (param.dotDotDotToken !== undefined)
+        || (fn?.kind !== SyntaxKind.MethodDeclaration) || (fn.name?.kind !== SyntaxKind.Identifier) || (fn.body === undefined)) { return false; }
+    const cache: WeakMap<object, boolean> = (goTranspiler as any).goDerefOnlyParameterCache ?? ((goTranspiler as any).goDerefOnlyParameterCache = new WeakMap ());
+    if (cache.has (param)) { return cache.get (param)!; }
+    cache.set (param, false); // a recursive method proves nothing
+    // a base method may have a hand-written Go body its ts source does not describe
+    if (/(^|[\\/])ts[\\/]src[\\/]base[\\/]/.test (String (fn.getSourceFile ().fileName))) { return false; }
+    const tree: any = goTranspiler.goTsSrcTree (fn.getSourceFile ());
+    const myClass = goTranspiler.goEnclosingClassName (fn);
+    if ((tree === undefined) || (myClass === undefined)) { return false; }
+    const myFile = tree.relativeOf.get (path.resolve (fn.getSourceFile ().fileName));
+    const declared = new RegExp ('^[ \\t]+(?:override[ \\t]+)?(?:async[ \\t]+)?' + fn.name.text + ' ?\\(', 'm');
+    for (const [ file, text ] of tree.fileText) {
+        if ((file !== myFile) && declared.test (text) && goTranspiler.goTsSrcFileDerivesFrom (tree, file, myClass)) { return false; }
+    }
+    const proven = goDerefOnlyBinding (goTranspiler, fn.body, param, depth);
+    cache.set (param, proven);
+    return proven;
+}
+// `xs[i]` handed whole to such a parameter, or bound to a const local read only that way; a list this function
+// writes or pushes into stays on the shipped read
+function goElementReadIsDerefOnly (goTranspiler: GoTranspiler, node: any): boolean {
+    const list: any = node?.expression;
+    const listDeclaration: any = (list?.kind === SyntaxKind.Identifier) ? goTranspiler.goSymbolValueDecl (list) : undefined;
+    if ((listDeclaration === undefined) || (goTranspiler.goNameWriteSites (goTranspiler.goEnclosingFunction (node), list.text, listDeclaration).length > 0)) { return false; }
+    let child: any = node;
+    let parent: any = node?.parent;
+    while ((parent?.kind === SyntaxKind.ParenthesizedExpression) || (parent?.kind === SyntaxKind.AsExpression)) {
+        child = parent;
+        parent = parent.parent;
+    }
+    if (goIsThisCall (parent)) {
+        const index: number = parent.arguments.indexOf (child);
+        return (index >= 0) && goDerefOnlyParameter (goTranspiler, goTranspiler.goResolvedCallParameter (parent, index), 0);
+    }
+    return (parent?.kind === SyntaxKind.VariableDeclaration) && (parent.initializer === child) && (parent.type === undefined)
+        && (parent.name?.kind === SyntaxKind.Identifier) && (((parent.parent?.flags ?? 0) & NodeFlags.Const) !== 0)
+        && goDerefOnlyBinding (goTranspiler, goTranspiler.goEnclosingFunction (parent), parent, 0);
+}
+// `const xs = this.arraySlice (ss, a, b)` of a Go []string, never written: ArraySlice copies the strings into a fresh []any
+function goStringSliceCutList (goTranspiler: GoTranspiler, list: any): boolean {
+    const declaration: any = (list?.kind === SyntaxKind.Identifier) ? goTranspiler.goSymbolValueDecl (list) : undefined;
+    const init: any = goUnwrapParens (declaration?.initializer);
+    if ((declaration?.kind !== SyntaxKind.VariableDeclaration) || (((declaration.parent?.flags ?? 0) & NodeFlags.Const) === 0)
+        || !goIsThisCall (init, 'arraySlice') || (init.arguments.length < 2)) { return false; }
+    const source: any = goUnwrapParens (init.arguments[0]);
+    return (source?.kind === SyntaxKind.Identifier) && (goTranspiler.goDeclaredTypeOfIdentifier (source) === '[]string')
+        && (goTranspiler.goNameWriteSites (goTranspiler.goEnclosingFunction (declaration), list.text, declaration).length === 0);
+}
+// base methods whose Go body returns a plain `string` on every path (exchange_prediction.go)
+const GO_PLAIN_STRING_BASE_METHODS = new Set ([ 'rlpEncodeBytes' ]);
+// `const xs = [ this.rlpEncodeBytes (..), s ]`, never written: every element is a Go string value
+function goStringValueLiteralList (goTranspiler: GoTranspiler, list: any): boolean {
+    const declaration: any = (list?.kind === SyntaxKind.Identifier) ? goTranspiler.goSymbolValueDecl (list) : undefined;
+    const init: any = goUnwrapParens (declaration?.initializer);
+    if ((declaration?.kind !== SyntaxKind.VariableDeclaration) || (((declaration.parent?.flags ?? 0) & NodeFlags.Const) === 0)
+        || (init?.kind !== SyntaxKind.ArrayLiteralExpression) || (init.elements.length === 0)
+        || (goTranspiler.goNameWriteSites (goTranspiler.goEnclosingFunction (declaration), list.text, declaration).length > 0)) { return false; }
+    return init.elements.every ((element: any) => {
+        const value: any = goUnwrapParens (element);
+        if (value?.kind === SyntaxKind.Identifier) { return goTranspiler.goDeclaredTypeOfIdentifier (value) === 'string'; }
+        return goIsThisCall (value) && GO_PLAIN_STRING_BASE_METHODS.has (`${value.expression.name?.text ?? ''}`);
+    });
+}
+goChainRewrite('goNativeListElementRead', function (shipped: any, node, containerStr: string, keyNode, keyStr: string) {
+    const plain = `${containerStr}[${keyStr}]`;
+    if (shipped !== `DerefScalar(${plain})`) { return shipped; }
+    const list: any = node?.expression;
+    return (goElementReadIsDerefOnly (this, node) || goStringSliceCutList (this, list) || goStringValueLiteralList (this, list)) ? plain : shipped;
+});
