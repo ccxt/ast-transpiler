@@ -65387,7 +65387,7 @@ goChainAround("goTypeOfInitializer", function(prev, initializer, printedValue) {
     return shipped;
   }
   const printed = (_nullishCoalesce(printedValue, () => ( ""))).trim();
-  return /^\w+\[[^\[\]\n]+\]$/.test(printed) ? "string" : void 0;
+  return /^\w+\[[^[\]\n]+\]$/.test(printed) ? "string" : void 0;
 });
 
 // src/javaTranspiler.ts
