@@ -19183,7 +19183,17 @@ ${this.getIden(identation)}PanicOnError(${varName})`;
         return undefined;
     }
 
+    // a tabled `*int64` slot of a hand-written base method: an int64 local or parameter passes its address
+    goUnifiedNullableInt64Slot(name: string, index: number): boolean {
+        return (typeof name === 'string') && Object.prototype.hasOwnProperty.call(this.unifiedNullableInt64Params ?? {}, name) && this.unifiedNullableInt64Params[name].includes(index);
+    }
+
     goFormatUnifiedNumericArg(name: string, index: number, arg, printed: string): string {
+        if (this.goUnifiedNullableInt64Slot(name, index)) {
+            const ident = this.goUnwrapParenthesizedNode(arg);
+            const text = printed.trim();
+            return ((ident?.kind === SyntaxKind.Identifier) && /^\w+$/.test(text) && (this.goDeclaredTypeOfIdentifier(ident) === 'int64')) ? `&${text}` : printed;
+        }
         const slot = this.goUnifiedNumericSlotType(name, index, arg);
         if (slot === undefined) { return printed; }
         let inner = this.goUnwrapParenthesizedNode(arg);
@@ -19215,7 +19225,7 @@ ${this.getIden(identation)}PanicOnError(${varName})`;
         const hasInt = (this.unifiedInt64Params !== undefined) && Object.prototype.hasOwnProperty.call(this.unifiedInt64Params, name);
         const hasFloat = (this.unifiedFloat64Params !== undefined) && Object.prototype.hasOwnProperty.call(this.unifiedFloat64Params, name);
         const hasPredFloat = this.goIsPredictionFile(node) && Object.prototype.hasOwnProperty.call(this.predictionUnifiedFloat64Params ?? {}, name);
-        if ((typeof name !== 'string') || (!hasInt && !hasFloat && !hasPredFloat)) { return undefined; }
+        if ((typeof name !== 'string') || (!hasInt && !hasFloat && !hasPredFloat && !this.goUnifiedNullableInt64Slot(name, 0))) { return undefined; }
         const args = node.arguments ?? [];
         if ((args.length === 0) || args.some((a) => a.kind === SyntaxKind.SpreadElement)) { return undefined; }
         const depth = this.goExprDepth + ((args.length > 1) ? 1 : 0);
