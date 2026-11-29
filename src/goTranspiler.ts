@@ -45622,6 +45622,89 @@ goChainRewriteDefined ('printVariableDeclarationList', function (printed: any, n
     const list = [ name + 'List', name + 'Rows', name + 'Items' ].find ((candidate) => !idents.has (candidate));
     return (list === undefined) ? undefined : shape[1] + list + shape[2] + list + shape[4];
 });
+// ws tuple holders: `const [ symbol, timeframe, stored ] = await this.watchMultiple (..)` (or one `result[2]` read) receives through the
+// list-valued twin (WatchList / WatchMultipleList), so the holder is a []any and its slots are indexed. Proven only when a handler of the
+// file resolves such a triple and the two key slots reach nothing but getLimit / createOHLCVObject, which read a key through its pointer.
+const goWsTripleFiles = new WeakMap<any, boolean>();
+function goWsFileResolvesTriple(node: any): boolean {
+    const file = node?.getSourceFile?.();
+    if (file === undefined) { return false; }
+    if (!goWsTripleFiles.has(file)) {
+        const triple = (n: any) => (n?.kind === SyntaxKind.ArrayLiteralExpression) && (n.elements.length === 3) && n.elements.every((e: any) => e.kind === SyntaxKind.Identifier);
+        const locals = new Set<string>();
+        const resolved: any[] = [];
+        let overridden = false;
+        const visit = (n: any) => {
+            if ((n.kind === SyntaxKind.VariableDeclaration) && (n.name?.kind === SyntaxKind.Identifier) && triple(n.initializer)) { locals.add(n.name.text); }
+            if ((n.kind === SyntaxKind.MethodDeclaration) && /^(?:watch|watchMultiple|createOHLCVObject)$/.test(String(n.name?.text))) { overridden = true; }
+            if ((n.kind === SyntaxKind.CallExpression) && (n.expression?.kind === SyntaxKind.PropertyAccessExpression) && (n.expression.name?.text === 'resolve') && (n.arguments.length === 2)) { resolved.push(n.arguments[0]); }
+            n.forEachChild(visit);
+        };
+        file.forEachChild(visit);
+        goWsTripleFiles.set(file, !overridden && resolved.some((a) => triple(a) || ((a.kind === SyntaxKind.Identifier) && locals.has(a.text))));
+    }
+    return goWsTripleFiles.get(file) === true;
+}
+function goWsAwaitedWatch(node: any): boolean {
+    const awaited: any = goUnwrapParens(node);
+    const call: any = (awaited?.kind === SyntaxKind.AwaitExpression) ? goUnwrapParens(awaited.expression) : undefined;
+    return goIsThisCall(call) && /^(?:watch|watchMultiple)$/.test(String(call.expression.name?.text));
+}
+function goWsKeySlotUse(ref: any): boolean {
+    const call = ref.parent;
+    if ((call?.kind !== SyntaxKind.CallExpression) || (call.expression?.kind !== SyntaxKind.PropertyAccessExpression) || !call.arguments.some((a: any) => a === ref)) { return false; }
+    const name = call.expression.name?.text;
+    return (name === 'getLimit') || ((name === 'createOHLCVObject') && (call.expression.expression?.kind === SyntaxKind.ThisKeyword));
+}
+function goWsTuplePatternOk(go: any, pattern: any): boolean {
+    const scope = go.goEnclosingFunction(pattern);
+    // a const binding is unreadable before its declaration: an earlier identifier of the same name is another variable
+    if ((pattern?.kind !== SyntaxKind.ArrayBindingPattern) || (pattern.elements.length > 3) || (scope === undefined) || ((pattern.parent?.parent?.flags & ts.NodeFlags.Const) === 0)) { return false; }
+    const nodes = go.goDescendantsOf(scope);
+    return pattern.elements.every((element: any, slot: number) => {
+        if ((element.kind !== SyntaxKind.BindingElement) || (element.name?.kind !== SyntaxKind.Identifier) || (element.initializer !== undefined) || (element.dotDotDotToken !== undefined)) { return false; }
+        return (slot === 2) || !nodes.some((n: any) => (n.kind === SyntaxKind.Identifier) && (n.text === element.name.text) && (n.pos >= pattern.end) && !goWsKeySlotUse(n));
+    });
+}
+// a local bound to the awaited watch whose every use is a proven destructure or a `x[2]` initializer
+function goWsTupleHolderLocal(go: any, declaration: any): boolean {
+    const scope = go.goEnclosingFunction(declaration);
+    if ((declaration?.kind !== SyntaxKind.VariableDeclaration) || (declaration.name?.kind !== SyntaxKind.Identifier) || (declaration.initializer === undefined)
+        || !goWsAwaitedWatch(declaration.initializer) || (scope === undefined) || !goWsFileResolvesTriple(declaration)) { return false; }
+    const refs = go.goDescendantsOf(scope).filter((n: any) => (n.kind === SyntaxKind.Identifier) && (n.text === declaration.name.text) && (n !== declaration.name));
+    return (refs.length > 0) && refs.every((ref: any) => {
+        const parent = ref.parent;
+        if ((parent?.kind === SyntaxKind.VariableDeclaration) && (parent.initializer === ref)) { return goWsTuplePatternOk(go, parent.name); }
+        return (parent?.kind === SyntaxKind.ElementAccessExpression) && (parent.expression === ref) && (parent.argumentExpression?.kind === SyntaxKind.NumericLiteral)
+            && (parent.argumentExpression.text === '2') && (parent.parent?.kind === SyntaxKind.VariableDeclaration) && (parent.parent.initializer === parent)
+            && (parent.parent.name?.kind === SyntaxKind.Identifier);
+    });
+}
+function goWsTupleHolderRef(go: any, ref: any): boolean {
+    const scope = go.goEnclosingFunction(ref);
+    if ((ref?.kind !== SyntaxKind.Identifier) || (scope === undefined)) { return false; }
+    const declarations = go.goDescendantsOf(scope).filter((n: any) => (n.kind === SyntaxKind.VariableDeclaration) && (n.name?.kind === SyntaxKind.Identifier) && (n.name.text === ref.text));
+    return (declarations.length === 1) && goWsTupleHolderLocal(go, declarations[0]);
+}
+goChainRewriteDefined('printVariableDeclarationList', function (printed: any, node) {
+    const declaration: any = (node?.declarations?.length === 1) ? node.declarations[0] : undefined;
+    if ((typeof printed !== 'string') || (declaration?.initializer === undefined) || ((printed.indexOf('GetValue(') < 0) && (printed.indexOf('(<-this.Watch') < 0))) { return undefined; }
+    const init: any = goUnwrapParens(declaration.initializer);
+    const received = /^\s*\w+ := \(<-this\.(?:Watch|WatchMultiple)\(/;
+    const twin = (text: string) => text.replace(/\(<-this\.(Watch|WatchMultiple)\(/, '(<-this.$1List(');
+    const reads = (text: string, holder: string) => text.replace(new RegExp('(?<![\\w.])GetValue\\(' + holder + ', ([012])\\)', 'g'), holder + '[$1]');
+    if (declaration.name?.kind === SyntaxKind.ArrayBindingPattern) {
+        const head = /^\s*(\w+Variable) := /.exec(printed);
+        if (head === null) { return undefined; }
+        if (goWsAwaitedWatch(init)) {
+            return (received.test(printed) && goWsFileResolvesTriple(declaration) && goWsTuplePatternOk(this, declaration.name)) ? reads(twin(printed), head[1]) : undefined;
+        }
+        return goWsTupleHolderRef(this, init) ? reads(printed, head[1]) : undefined;
+    }
+    if (declaration.name?.kind !== SyntaxKind.Identifier) { return undefined; }
+    if (goWsAwaitedWatch(init)) { return (received.test(printed) && goWsTupleHolderLocal(this, declaration)) ? twin(printed) : undefined; }
+    return ((init?.kind === SyntaxKind.ElementAccessExpression) && goWsTupleHolderRef(this, init.expression)) ? reads(printed, init.expression.text) : undefined;
+});
 // `this.forceString (x)` resolving to the base/Exchange.ts declaration (go/v4/exchange_number.go returns *string)
 function goIsBaseForceStringCall (go: any, call: any): boolean {
     if (!goIsThisCall (call, 'forceString') || (call.arguments.length !== 1)) { return false; }
