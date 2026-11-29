@@ -45745,6 +45745,8 @@ function goIsArrayFlagListName (go: any, flagDeclaration: any): string | undefin
     const shape = new RegExp ('\\n[ \\t]*if ' + flag + ' \\{\\n[ \\t]*\\w+ = ArrayTyped\\(' + operand.text + '\\)\\n');
     goIsArrayFlagProbing.add (flagDeclaration);
     try {
+        const flagBound = /^([\s\S]*?)_(, (\w+) := \w+\.\(\[\]any\))$/.exec (String (go.printNode (flagDeclaration.parent, 0)));
+        if ((flagBound === null) || (flagBound[3] !== flag)) { return undefined; }
         if (!consumers.every ((c) => shape.test ('\n' + String (go.printNode (c, 0)) + '\n'))) { return undefined; }
     } finally {
         goIsArrayFlagProbing.delete (flagDeclaration);

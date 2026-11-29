@@ -63,6 +63,12 @@ describe ('h62g13: Array.isArray flag feeding a list ternary', () => {
         const out = print (HEAD + '        const isList = Array.isArray (response);\n        if (isList) {\n            this.other (a);\n        }\n        return 1;\n    }\n');
         expect (out).toContain ('_, isList := response.([]any)');
     });
+    test ('negative: an unproven Array.isArray flag stays IsArray and keeps ArrayTyped', () => {
+        const out = print ('    async m (a: any) {\n        const response = this.other (a);\n' + FLAG + TAIL);
+        expect (out).toContain ('var isList bool = IsArray(response)');
+        expect (out).toContain ('rows = ArrayTyped(response)');
+        expect (out).not.toContain ('responseList');
+    });
 });
 
 // slot 0 of a venue `[string, Dict]` pair holder read into a *string local is the address of the slot local
