@@ -71,6 +71,7 @@ const JAVA_THIS_RETURN_TYPES: { [name: string]: string } = { 'milliseconds': 'lo
 // files the table was audited against: the base class or its overload-stripped copy (build/stripOverloads.ts); elsewhere is a venue override printing its own signature. `extend`/`...
 const JAVA_FRESH_EXTEND_FILE = /(^|[\\/])ts[\\/]src[\\/]base[\\/](functions[\\/]generic|Exchange(\.nooverloads\.\d+)?)\.ts$/;
 const JAVA_THIS_RETURN_TYPES_BASE_FILE = /(^|[\\/])ts[\\/]src[\\/]base[\\/]Exchange(\.nooverloads\.\d+)?\.ts$/;
+const JAVA_PREDICTION_BASE_FILE = /(^|[\\/])ts[\\/]src[\\/]base[\\/]PredictionExchange(\.nooverloads\.\d+)?\.ts$/;
 // `milliseconds = milliseconds` (Exchange.ts) mixes in the functions/time.ts helper, so the same call may resolve to the Date.now signature in a typescript lib.d.ts instead.
 const JAVA_THIS_RETURN_TYPES_LIB_FILE = /(^|[\\/])node_modules[\\/](?:[^\\/]+[\\/]node_modules[\\/])?typescript6?[\\/]lib[\\/]lib\.[^\\/]*\.d\.ts$/;
 // every assignment operator (`=`, `+=`, `??=`, ...) but no comparison (`===`, `!==`, `<=`, `>=`): an element access on the left of one of these is a write site and keeps the base ...
@@ -3308,7 +3309,15 @@ export class JavaTranspiler extends BaseTranspiler {
                 && emptyLiteral(call.arguments[2]) && this.javaCalleeResolves(call)
                 && JAVA_THIS_RETURN_TYPES_BASE_FILE.test(this.javaCalleeFileName(call, checker) ?? '');
         };
-        if (freshPut(statement)) { return true; }
+        // a row put that prints `this.ohlcvs.get(s).put(k, v)` dereferences the row, so the row is a non-null Map once it has run
+        const rowPut = (candidate): boolean => {
+            if (candidate === undefined || !isExpressionStatement(candidate)) { return false; }
+            const put = candidate.expression;
+            if (!isBinaryExpression(put) || put.operatorToken.kind !== SyntaxKind.EqualsToken || !isElementAccessExpression(put.left)) { return false; }
+            const row = this.unwrapPrintTransparentExpression(put.left.expression);
+            return row !== undefined && isElementAccessExpression(row) && this.javaIsOhlcvsField(row.expression) && isSymbol(row.argumentExpression) && this.javaOhlcvsElementWrite(put.left, '', put.right) !== undefined;
+        };
+        if (freshPut(statement) || rowPut(statement)) { return true; }
         if (!isIfStatement(statement) || statement.elseStatement !== undefined) { return false; }
         const condition = this.unwrapParenthesized(statement.expression);
         if (condition === undefined || !isPrefixUnaryExpression(condition) || condition.operator !== SyntaxKind.ExclamationToken) { return false; }
@@ -3508,12 +3517,27 @@ export class JavaTranspiler extends BaseTranspiler {
         const read = this.javaBaseDeclaredMapCacheField(receiver) ? target : `((java.util.Map<?, ?>)${target})`;
         return `(${this.printNode(operand.expression, 0)} == null || ${target} == null ? null : ${read}.get(${this.printNode(key, 0)}))`;
     }
+    // `this.events[keys[i]]` (PredictionExchange declares the field `Map<String, Object>`), keys a `string[]` local read at a counter: the key is a side-effect-free String-or-null list read, so the helper's Map branch is the null-guarded get
+    javaPredictionCacheKeyedRead(receiver, key): string | undefined {
+        if (receiver?.name?.text !== 'events' || !isElementAccessExpression(key) || !isIdentifier(key.expression) || !this.javaPrimitiveCounterIndex(key.argumentExpression)) { return undefined; }
+        const checker: any = this.checkerOrUndefined();
+        if (checker === undefined) { return undefined; }
+        const declaration = checker.getSymbolAtLocation(receiver.name)?.valueDeclaration?.resolve();
+        const fileName = declaration?.getSourceFile?.()?.fileName;
+        if (typeof fileName !== 'string' || !JAVA_PREDICTION_BASE_FILE.test(fileName)) { return undefined; }
+        const keyType = this.javaTry(() => checker.getTypeAtLocation(key));
+        if (keyType === undefined || keyType.getAliasSymbol?.() !== undefined || keyType.flags !== TypeFlags.String) { return undefined; }
+        const keyText = this.printNode(key, 0);
+        if (!keyText.startsWith('(') || keyText.includes('Helpers.')) { return undefined; }
+        const target = this.printNode(receiver, 0);
+        return this.javaNullGuardedGet(target, keyText, keyText);
+    }
     // `this.<field>[k]` on a hand-written base map field (JAVA_FIELD_TYPES): the helper's Map branch is the native `get`. The helper answers null for a null receiver or key, so both s...
     javaFieldMapReadText(receiver, key): string | undefined {
         if (receiver === undefined || receiver.kind !== SyntaxKind.PropertyAccessExpression || receiver.expression?.kind !== SyntaxKind.ThisKeyword) { return undefined; }
         const name = receiver.name?.text;
         const field = (typeof name === 'string') ? JAVA_FIELD_TYPES[name] : undefined;
-        if (field === undefined || field.map !== true) { return this.javaHashMapFieldReadText(receiver, key) ?? this.javaPlainCacheReadText(receiver, key) ?? this.javaAssertedKeyMapFieldRead(receiver, key); }
+        if (field === undefined || field.map !== true) { return this.javaHashMapFieldReadText(receiver, key) ?? this.javaPlainCacheReadText(receiver, key) ?? this.javaAssertedKeyMapFieldRead(receiver, key) ?? this.javaPredictionCacheKeyedRead(receiver, key); }
         const keyText = this.printNode(key, 0);
         let keyGuarded = false;
         const checker: any = this.checkerOrUndefined();
