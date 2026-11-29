@@ -14393,7 +14393,7 @@ func New${this.capitalize(this.className)}() *${(this.className)} {
         const decl: any = this.goSymbolValueDecl(arg);
         const init: any = this.goUnwrapParenthesizedNode(decl?.initializer);
         if ((decl?.kind !== SyntaxKind.VariableDeclaration) || this.goDeclaredTypeInProgress.has(decl)
-            || ((init?.kind !== SyntaxKind.Identifier) && !((init?.kind === SyntaxKind.CallExpression) && /^safeString[2N]?$/.test(`${init.expression?.name?.text ?? ''}`)))) { return false; }
+            || ((init?.kind !== SyntaxKind.Identifier) && !((init?.kind === SyntaxKind.CallExpression) && /^(?:safeString[2N]?|numberToString)$/.test(`${init.expression?.name?.text ?? ''}`)))) { return false; }
         return (this.goNativeAppendReceiver(pushNode) !== undefined) && this.goInOpPointerKeyProvenNonNil(pushNode.parent, arg);
     }
 
@@ -28871,7 +28871,7 @@ ${tryBodyBlock}
         const decl: any = this.goSymbolValueDecl(arg);
         const init: any = this.goUnwrapParenthesizedNode(decl?.initializer);
         if ((decl?.kind !== SyntaxKind.VariableDeclaration) || this.goDeclaredTypeInProgress.has(decl)
-            || ((init?.kind !== SyntaxKind.Identifier) && !((init?.kind === SyntaxKind.CallExpression) && /^safeString[2N]?$/.test(`${init.expression?.name?.text ?? ''}`)))) { return false; }
+            || ((init?.kind !== SyntaxKind.Identifier) && !((init?.kind === SyntaxKind.CallExpression) && /^(?:safeString[2N]?|numberToString)$/.test(`${init.expression?.name?.text ?? ''}`)))) { return false; }
         return this.goInOpPointerKeyProvenNonNil(pushNode.parent, arg);
     }
     // a pro handler's non-frame list parameter (`handleUnsubscriptions (client, messageHashes: string[])`) takes the
@@ -31398,7 +31398,7 @@ ${tryBodyBlock}
         const decl: any = this.goSymbolValueDecl(arg);
         const init: any = this.goUnwrapParenthesizedNode(decl?.initializer);
         if ((decl?.kind !== SyntaxKind.VariableDeclaration) || this.goDeclaredTypeInProgress.has(decl)
-            || !((init?.kind === SyntaxKind.CallExpression) && /^safeString[2N]?$/.test(`${init.expression?.name?.text ?? ''}`))) { return false; }
+            || !((init?.kind === SyntaxKind.CallExpression) && /^(?:safeString[2N]?|numberToString)$/.test(`${init.expression?.name?.text ?? ''}`))) { return false; }
         return this.goInOpPointerKeyProvenNonNil(pushNode.parent, arg);
     }
     // a `Strings` copy of a nil-defaulted []string parameter refilled from scratch: `r = []` opens `[]string{}` (non-nil and
@@ -41469,6 +41469,8 @@ function h28t02StringListLocal (goTranspiler: GoTranspiler, declaration): boolea
             const write = (parent.parent?.kind === SyntaxKind.BinaryExpression) && (parent.parent.left === parent);
             return write || !go92g2LoopIndexOver(goTranspiler, parent.argumentExpression, declaration, parent);
         }
+        if ((parent?.kind === SyntaxKind.PropertyAccessExpression) && (parent.expression === n) && (parent.name?.text === 'join')
+            && (parent.parent?.kind === SyntaxKind.CallExpression) && (parent.parent.expression === parent)) { return false; } // strings.Join reads a nil []string as ""
         if (go93g2StringListElementRead(n, parent)) { return !go92g2LoopIndexOver(goTranspiler, parent.arguments[1], declaration, parent); }
         // `target = xs;` / `request[k] = xs;` under a non-nil guard
         if ((parent?.kind === SyntaxKind.BinaryExpression) && (parent.right === n) && (parent.operatorToken?.kind === SyntaxKind.EqualsToken)
