@@ -44671,3 +44671,178 @@ function goPlainTableSlot (go: any, node: any): boolean {
 goChainAround('goTypeofStringPlainValue', function (prev: any, node) {
     return prev.call(this, node) || goPlainTableSlot(this, node);
 });
+// A `DerefScalar(xs[i])` read prints bare when every element `xs` can hold is a decoded JSON value (map, list, string,
+// number, bool or nil, never a Go scalar pointer): lists cut by this.safeList from a JSON document or built only from such values.
+const GO_JSON_SUBDOCUMENT_READERS = /^(?:safeValue|safeDict|safeDict2|omit)$/;
+// `await Promise.all (ps)` with `ps` an empty literal that only receives pushed implicit endpoint calls
+function goAwaitsEndpointPromises (go: any, expression: any): boolean {
+    const call: any = goUnwrapParens (expression);
+    const callee: any = call?.expression;
+    if ((call?.kind !== SyntaxKind.CallExpression) || (callee?.kind !== SyntaxKind.PropertyAccessExpression) || (callee.expression?.kind !== SyntaxKind.Identifier)
+        || (callee.expression.text !== 'Promise') || (callee.name?.text !== 'all') || (call.arguments.length !== 1)) { return false; }
+    const list: any = goUnwrapParens (call.arguments[0]);
+    const declaration: any = (list?.kind === SyntaxKind.Identifier) ? go.goSymbolValueDecl (list) : undefined;
+    const init: any = goUnwrapParens (declaration?.initializer);
+    const scope: any = (declaration === undefined) ? undefined : go.goEnclosingFunction (list);
+    if ((declaration?.kind !== SyntaxKind.VariableDeclaration) || (init?.kind !== SyntaxKind.ArrayLiteralExpression) || (init.elements.length !== 0) || (scope === undefined)) { return false; }
+    return go.goNameWriteSites (scope, list.text, declaration).every ((site: any) => {
+        const push: any = site.parent;
+        const pushed: any = push?.parent;
+        return (push?.kind === SyntaxKind.PropertyAccessExpression) && (push.expression === site) && (push.name?.text === 'push') && (pushed?.kind === SyntaxKind.CallExpression)
+            && (pushed.expression === push) && (pushed.arguments.length === 1) && (go.goAwaitedCallIsImplicitEndpoint (pushed.arguments[0]) || go.goAwaitedCallIsRequestStub (pushed.arguments[0]));
+    });
+}
+// a never-rebound JSON document: a parameter, an awaited endpoint response, or a keyed read / omit of one
+function goJsonDocumentLocal (go: any, node: any, depth = 0): boolean {
+    const container: any = goUnwrapTypeNonNull (node);
+    if ((container?.kind !== SyntaxKind.Identifier) || (depth > 4)) { return false; }
+    const declaration: any = go.goSymbolValueDecl (container);
+    const scope: any = go.goEnclosingFunction (container);
+    if ((declaration === undefined) || (scope === undefined)) { return false; }
+    const writes: any[] = go.goNameWriteSites (scope, container.text, declaration);
+    const init: any = goUnwrapTypeNonNull (declaration.initializer);
+    const endpoint = (e: any): boolean => (e?.kind === SyntaxKind.AwaitExpression) && (go.goAwaitedCallIsImplicitEndpoint (e.expression) || go.goAwaitedCallIsRequestStub (e.expression));
+    if ((writes.length > 0) && (declaration.kind === SyntaxKind.VariableDeclaration) && (init?.kind === SyntaxKind.Identifier) && (init.text === 'undefined')) {
+        // `let response = undefined` rebound only by awaited endpoint calls
+        return writes.every ((site: any) => (site.parent?.kind === SyntaxKind.BinaryExpression) && (site.parent.left === site)
+            && (site.parent.operatorToken.kind === SyntaxKind.EqualsToken) && endpoint (goUnwrapParens (site.parent.right)));
+    }
+    if (writes.length > 0) { return false; }
+    if (declaration.kind === SyntaxKind.Parameter) { return declaration.dotDotDotToken === undefined; }
+    if ((declaration.kind !== SyntaxKind.VariableDeclaration) || (declaration.name?.kind !== SyntaxKind.Identifier)) { return false; }
+    if (init?.kind === SyntaxKind.AwaitExpression) { return endpoint (init) || goAwaitsEndpointPromises (go, init.expression); }
+    return goIsThisCall (init) && GO_JSON_SUBDOCUMENT_READERS.test (`${init.expression.name?.text ?? ''}`) && (init.arguments.length >= 2)
+        && goJsonDocumentLocal (go, init.arguments[0], depth + 1);
+}
+// one value stored in such a list: a JSON document, an element of a JSON list, or a this.safeDict result (a map or nil)
+function goJsonValueElement (go: any, node: any, depth: number): boolean {
+    const value: any = goUnwrapTypeNonNull (node);
+    if (depth > 12) { return false; }
+    if (value?.kind === SyntaxKind.ElementAccessExpression) { return goJsonValueList (go, value.expression, depth + 1); }
+    if (goIsThisCall (value)) { return /^safeDict2?$/.test (`${value.expression.name?.text ?? ''}`) && value.arguments.every ((x: any, k: number) => (k < 2) || (x.kind === SyntaxKind.ObjectLiteralExpression)); }
+    if (value?.kind !== SyntaxKind.Identifier) { return false; }
+    const declaration: any = go.goSymbolValueDecl (value);
+    const scope: any = go.goEnclosingFunction (value);
+    if ((declaration?.kind !== SyntaxKind.VariableDeclaration) || (declaration.initializer === undefined) || (scope === undefined)
+        || (go.goNameWriteSites (scope, value.text, declaration).length > 0)) { return false; }
+    const init: any = goUnwrapTypeNonNull (declaration.initializer);
+    if (init?.kind === SyntaxKind.AwaitExpression) { return go.goAwaitedCallIsImplicitEndpoint (init.expression) || go.goAwaitedCallIsRequestStub (init.expression); }
+    return goJsonValueElement (go, init, depth + 1);
+}
+// every use of the list keeps it unaliased: its length, an element, a push or rebind (checked as writes), a base
+// reader, a return, or a same-file method parameter that is itself only read
+function goJsonValueListUsesStayPlain (go: any, scope: any, declaration: any, name: string, depth: number): boolean {
+    if (depth > 12) { return false; }
+    return go.goScopeIdents (scope, name).every ((n: any) => {
+        if ((n === declaration.name) || (go.goSymbolValueDecl (n) !== declaration)) { return true; }
+        let use: any = n;
+        while (((use.parent?.kind === SyntaxKind.AsExpression) || (use.parent?.kind === SyntaxKind.NonNullExpression) || (use.parent?.kind === SyntaxKind.ParenthesizedExpression))
+            && (use.parent.expression === use)) { use = use.parent; }
+        const parent: any = use.parent;
+        if (parent?.kind === SyntaxKind.PropertyAccessExpression) { return (parent.expression === use) && /^(length|push)$/.test (`${parent.name?.text ?? ''}`); }
+        if (parent?.kind === SyntaxKind.ElementAccessExpression) { return parent.expression === use; }
+        if (parent?.kind === SyntaxKind.BinaryExpression) { return (parent.left === use) && (parent.operatorToken.kind === SyntaxKind.EqualsToken); }
+        if (parent?.kind === SyntaxKind.ReturnStatement) { return true; }
+        if (!goIsThisCall (parent)) { return false; }
+        const callee = `${parent.expression.name?.text ?? ''}`;
+        const index: number = parent.arguments.indexOf (use);
+        if (callee === 'arrayConcat') { return true; }
+        if (/^safe[A-Z]\w*$/.test (callee)) { return index === 0; }
+        let fn: any;
+        try { fn = go.goResolvedCallDecl (parent); } catch (e) { return false; }
+        const param: any = fn?.parameters?.[index];
+        return (index >= 0) && (fn?.kind === SyntaxKind.MethodDeclaration) && (fn.body !== undefined) && (fn.getSourceFile () === n.getSourceFile ()) && goJsonValueListParameterIsOnlyRead (go, param, depth + 1);
+    });
+}
+// an `any[]` parameter its method never writes, stores through or aliases
+function goJsonValueListParameterIsOnlyRead (go: any, param: any, depth: number): boolean {
+    const fn: any = param?.parent;
+    return (param?.name?.kind === SyntaxKind.Identifier) && (param.dotDotDotToken === undefined) && (fn?.body !== undefined)
+        && (param.type?.kind === SyntaxKind.ArrayType) && (param.type.elementType?.kind === SyntaxKind.AnyKeyword)
+        && (go.goNameWriteSites (fn.body, param.name.text, param).length === 0) && !goJsonValueListHasElementStore (go, fn.body, param.name.text)
+        && goJsonValueListUsesStayPlain (go, fn.body, param, param.name.text, depth);
+}
+// no `xs[k] = v` (or deeper) store through the list anywhere in the scope
+function goJsonValueListHasElementStore (go: any, scope: any, name: string): boolean {
+    return go.goScopeIdents (scope, name).some ((n: any) => {
+        let read: any = n;
+        while ((read.parent?.kind === SyntaxKind.ElementAccessExpression) && (read.parent.expression === read)) { read = read.parent; }
+        return (read !== n) && go.isGoElementAccessAssignmentTarget (read);
+    });
+}
+// an `any[]` parameter of a venue method reached only by same-file `this.<name> (..)` calls that hand over JSON lists
+function goJsonValueListParameter (go: any, param: any, depth: number): boolean {
+    const fn: any = param.parent;
+    if ((fn?.kind !== SyntaxKind.MethodDeclaration) || (fn.name?.kind !== SyntaxKind.Identifier) || go.goMethodKeepsBaseSignature (fn)
+        || !goJsonValueListParameterIsOnlyRead (go, param, depth)) { return false; }
+    const name: string = fn.name.text;
+    const index: number = fn.parameters.indexOf (param);
+    const file: any = fn.getSourceFile ();
+    const tree: any = go.goTsSrcTree (file);
+    if (tree === undefined) { return false; }
+    const myFile = tree.relativeOf.get (path.resolve (file.fileName));
+    const myClass = go.goEnclosingClassName (fn);
+    if ((tree.callIndex.get (name) ?? []).some ((site: any) => (site.file !== myFile) && go.goTsSrcFileDerivesFrom (tree, site.file, myClass))) { return false; }
+    // a by-name or by-reference dispatch hands over arguments this proof cannot see
+    if (goTreeHasQuotedName (tree, name) || go.goSourceFilePropAccesses (file, name).some ((pa: any) => (pa.parent?.kind !== SyntaxKind.CallExpression) || (pa.parent.expression !== pa))) { return false; }
+    const calls: any[] = go.goSameFileCallsOf (fn, name);
+    if ((calls.length === 0) || calls.some ((c: any) => c.expression?.expression?.kind !== SyntaxKind.ThisKeyword)) { return false; }
+    return calls.every ((call: any) => {
+        const arg: any = goUnwrapParens (call.arguments?.[index]);
+        if (arg?.kind === SyntaxKind.ArrayLiteralExpression) { return (arg.elements.length > 0) && arg.elements.every ((el: any) => goJsonValueElement (go, el, depth + 1)); }
+        return goJsonValueList (go, arg, depth + 1);
+    });
+}
+// `this.m (..)` on a same-file method of a class nothing derives from, whose every return hands back such a list
+const goJsonListMethodsBusy = new Set<any> ();
+function goJsonListMethodCall (go: any, expression: any, depth: number): boolean {
+    const call: any = goUnwrapParens (expression);
+    if (!goIsThisCall (call) || (depth > 12)) { return false; }
+    let fn: any;
+    try { fn = go.goResolvedCallDecl (call); } catch (e) { return false; }
+    const file: any = call.getSourceFile ();
+    if ((fn?.kind !== SyntaxKind.MethodDeclaration) || (fn.body === undefined) || (fn.getSourceFile () !== file) || go.goMethodKeepsBaseSignature (fn) || goJsonListMethodsBusy.has (fn)) { return false; }
+    const tree: any = go.goTsSrcTree (file);
+    if (tree === undefined) { return false; }
+    const myFile = tree.relativeOf.get (path.resolve (file.fileName));
+    const myClass = go.goEnclosingClassName (fn);
+    for (const other of tree.fileText.keys ()) { if ((other !== myFile) && go.goTsSrcFileDerivesFrom (tree, other, myClass)) { return false; } }
+    const returns: any[] = [];
+    const visit = (n: any) => { if (isFunctionLike (n)) { return; } if (n.kind === SyntaxKind.ReturnStatement) { returns.push (n); } n.forEachChild (visit); };
+    fn.body.forEachChild (visit);
+    goJsonListMethodsBusy.add (fn);
+    try {
+        return (returns.length > 0) && returns.every ((r: any) => (r.expression !== undefined) && goJsonValueList (go, r.expression, depth + 1));
+    } finally { goJsonListMethodsBusy.delete (fn); }
+}
+function goJsonValueList (go: any, node: any, depth = 0): boolean {
+    const list: any = goUnwrapTypeNonNull (node);
+    if ((list?.kind !== SyntaxKind.Identifier) || (depth > 12)) { return false; }
+    const declaration: any = go.goSymbolValueDecl (list);
+    if (declaration?.kind === SyntaxKind.Parameter) { return goJsonValueListParameter (go, declaration, depth); }
+    const scope: any = go.goEnclosingFunction (list);
+    if ((declaration?.kind !== SyntaxKind.VariableDeclaration) || (declaration.name?.kind !== SyntaxKind.Identifier) || (declaration.initializer === undefined)
+        || (scope === undefined) || goJsonValueListHasElementStore (go, scope, list.text) || !goJsonValueListUsesStayPlain (go, scope, declaration, list.text, depth)) { return false; }
+    const listValue = (e: any): boolean => {
+        const v: any = goUnwrapTypeNonNull (e);
+        if (v?.kind === SyntaxKind.ArrayLiteralExpression) { return v.elements.every ((el: any) => goJsonValueElement (go, el, depth + 1)); }
+        if (v?.kind === SyntaxKind.Identifier) { return (go.goSymbolValueDecl (v) === declaration) || goJsonValueList (go, v, depth + 1); }
+        if (v?.kind === SyntaxKind.AwaitExpression) { return goJsonListMethodCall (go, v.expression, depth + 1); }
+        if (!goIsThisCall (v)) { return false; }
+        const callee = `${v.expression.name?.text ?? ''}`;
+        if (/^safeList2?$/.test (callee)) { return (v.arguments.length >= 2) && goJsonDocumentLocal (go, v.arguments[0]); }
+        return (callee === 'arrayConcat') && (v.arguments.length === 2) && v.arguments.every (listValue);
+    };
+    if (!listValue (declaration.initializer)) { return false; }
+    return go.goNameWriteSites (scope, list.text, declaration).every ((site: any) => {
+        const parent: any = site.parent;
+        if ((parent?.kind === SyntaxKind.BinaryExpression) && (parent.left === site) && (parent.operatorToken.kind === SyntaxKind.EqualsToken)) { return listValue (parent.right); }
+        const call: any = parent?.parent;
+        return (parent?.kind === SyntaxKind.PropertyAccessExpression) && (parent.expression === site) && (parent.name?.text === 'push') && (call?.kind === SyntaxKind.CallExpression)
+            && (call.expression === parent) && (call.arguments.length > 0) && call.arguments.every ((a: any) => goJsonValueElement (go, a, depth + 1));
+    });
+}
+goChainRewrite('goNativeListElementRead', function (shipped: any, node, containerStr: string, keyNode, keyStr: string) {
+    const plain = `${containerStr}[${keyStr}]`;
+    return ((shipped === `DerefScalar(${plain})`) && goJsonValueList (this, node?.expression)) ? plain : shipped;
+});
