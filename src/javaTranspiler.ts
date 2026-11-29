@@ -4269,6 +4269,8 @@ export class JavaTranspiler extends BaseTranspiler {
             const index = Number(keys[0].text);
             if (this.isJavaListStructureType(tuple) && Number.isInteger(index) && index < this.tupleRequiredElementCount(tuple)) { return `${acc}.set(${index}, ${rhs})`; }
         }
+        const rowPut = this.javaRowContainerPut(left, baseExpr, keys, right, lastKey, rhs); if (rowPut !== undefined) { return rowPut; }
+        if (keys.length === 1 && this.javaLoopBoundedListWrite(node, baseExpr, keys[0])) { return `${acc}.set(${lastKey}, ${rhs})`; }
         return `Helpers.addElementToObject(${acc}, ${lastKey}, ${rhs})`;
     }
     // a local the Java print declares with the class of a TS interface from ts/src/base/types.ts: every such class is a TypedMap view (a Map<String, Object>), so get/put bind on the d...
@@ -7314,6 +7316,39 @@ export class JavaTranspiler extends BaseTranspiler {
         return `${future}.allOf(${list}.toArray(new ${future}<?>[0])).thenApply((promiseAllDone) -> ` + `new java.util.ArrayList<Object>(${list}.stream().<Object>map(${future}::join).toList()))`;
     }
     // ===== end h30-J06
+    // `c[k1][k2] = m` on a const row container (every row a fresh HashMap declared Map<String, Object>), k2 a String-declared name and m a fresh map local: the put on the typed row is the helper's Map branch
+    javaRowContainerPut(left, baseExpr, keys: any[], right, lastKey: string, rhs: string): string | undefined {
+        if (keys.length !== 2 || !isIdentifier(baseExpr) || !isIdentifier(keys[1]) || !this.javaDeclaredStringType(keys[1]) || !this.javaFreshMapLocalValue(right)) { return undefined; }
+        const row = this.h53J40RowText(left.expression);
+        return row === undefined ? undefined : `${row}.put(${lastKey}, ${rhs})`;
+    }
+    // `x[i] = v` in the own body of `for (let i = n; i < x.length; i++)` over a List<Object> / ArrayCache local that is only element-read or length-read before the write: i is in range, where the helper's List branch is List.set
+    javaLoopBoundedListWrite(node, baseExpr, key): boolean {
+        if (node?.parent?.kind !== SyntaxKind.ExpressionStatement || !isIdentifier(baseExpr) || !isIdentifier(key) || !this.javaPrimitiveCounterIndex(key)) { return false; }
+        const declared = (this.javaDeclaredTypeOf(baseExpr) ?? '').replace(/\s+/g, '');
+        if (!/^(java\.util\.)?(List|ArrayList)<Object>$/.test(declared) && declared !== JAVA_DECLARED_ARRAY_CACHE_TYPE) { return false; }
+        const checker: any = this.getChecker();
+        const counter = checker.getSymbolAtLocation(key);
+        const list = checker.getSymbolAtLocation(baseExpr);
+        const loop: any = this.javaForCounterStatement(counter?.valueDeclaration?.resolve() ?? counter?.declarations?.[0]?.resolve());
+        const test: any = loop?.condition;
+        if (counter === undefined || list === undefined || loop === undefined || loop.incrementor?.operator !== SyntaxKind.PlusPlusToken || !this.javaCounterHasNoBoxWrite(key, counter)) { return false; }
+        if (!test || !isBinaryExpression(test) || test.operatorToken.kind !== SyntaxKind.LessThanToken || !isIdentifier(test.left) || checker.getSymbolAtLocation(test.left) !== counter) { return false; }
+        const bound: any = test.right;
+        if (!isPropertyAccessExpression(bound) || bound.name?.text !== 'length' || !isIdentifier(bound.expression) || checker.getSymbolAtLocation(bound.expression) !== list) { return false; }
+        // a nested loop or closure between the bound test and the write could run the write unchecked
+        const loops = [SyntaxKind.ForStatement, SyntaxKind.ForInStatement, SyntaxKind.ForOfStatement, SyntaxKind.WhileStatement, SyntaxKind.DoStatement];
+        for (let current = node.parent.parent; current !== loop; current = current.parent) {
+            if (current === undefined || isFunctionLike(current) || loops.includes(current.kind)) { return false; }
+        }
+        const end = node.end;
+        return !this.javaTreeSome(loop.statement, (current: any) => {
+            if (!isIdentifier(current) || current === baseExpr || current.pos >= end || checker.getSymbolAtLocation(current) !== list) { return undefined; }
+            const parent: any = current.parent;
+            const read = parent !== undefined && parent.expression === current && (isElementAccessExpression(parent) || (isPropertyAccessExpression(parent) && parent.name?.text === 'length' && !this.isLeftSideOfAssignment(parent)));
+            return read ? undefined : true;
+        });
+    }
 }
 // `this.parseNumber ('0.0025')` inside a `tiers` row is a constant: BaseExchange.parseNumber returns the Double of Double.parseDouble(text), which is the correctly rounded value t...
 function javaFeeTierLiteral(node: any): string | undefined {
