@@ -4259,6 +4259,8 @@ export class JavaTranspiler extends BaseTranspiler {
             if (putRules.some((rule) => rule())) { return put; }
             // `this.<owner store>[lit] = v`: the store's `put(key, null)` removes the key like the helper's null write does, so a null literal prints the removal and any other value the put
             if (this.javaOwnerStoreFieldReceiver(baseExpr) && isStringLiteralLikeNode(keys[0])) { return this.isNullishLiteral(this.unwrapPrintTransparentExpression(right)) ? `${acc}.remove(${lastKey})` : put; }
+            // the same store under a String-declared local: its put takes any value (a null one removes the key), which is the helper's own Map write; a parameter key keeps the helper
+            if (this.javaOwnerStoreFieldReceiver(baseExpr) && isIdentifier(key) && this.javaDeclaredStringType(key) && this.javaDeclarationOfIdentifier(key)?.kind === SyntaxKind.VariableDeclaration) { return put; }
             // a statement-level write of a plain map field from an owner-executor member, String key and no box cast in either operand: the field is never null, so put takes any value
             if (node.parent?.kind === SyntaxKind.ExpressionStatement && this.javaPlainMapFieldReceiver(baseExpr) && stringKey(key) && this.javaInOwnerMember(node) && !JAVA_BOX_CAST.test(lastKey) && !JAVA_BOX_CAST.test(rhs)) return put;
         }
