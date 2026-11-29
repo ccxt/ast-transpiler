@@ -45692,3 +45692,34 @@ function ccxtGoVenueTripleStringWritten (goTranspiler, node) {
     }
     return cache.get (declaration);
 }
+// `const row = this.safeList (xs, i, [])` with i the counter of a loop bounded by the read-only JSON list xs: the element
+// is in range, so the comma-ok read plus the `[]` fallback answers what SafeListSlice did for a nil or non-list element
+goChainRewrite ('h27a08RowRead', function (done: any, declaration, declaredType: string, varName: string, identation: number, declaredValue: string) {
+    if ((done !== undefined) || (declaredType !== GO_SAFE_LIST_LOCAL_TYPE)) { return done; }
+    const init: any = goUnwrapTypeNonNull (declaration?.initializer);
+    if ((init?.expression?.name?.text !== 'safeList') || (init.arguments?.length !== 3)) { return undefined; }
+    const args: any = this.goSafeAccessorLocalArgs (init, 'safeList');
+    const list: any = args?.container;
+    const key: any = args?.key;
+    if ((list?.kind !== SyntaxKind.Identifier) || (key?.kind !== SyntaxKind.Identifier) || (key.text === list.text)
+        || !this.goDeclaredListIdentifier (list) || !(this.h27a08JsonList (list) || this.h28a10JsonList (list) || goJsonToArrayList (this, list))) { return undefined; }
+    const xs = this.printNode (list, 0);
+    const k = this.printNode (key, 0);
+    if (![ `this.SafeListSlice(${xs}, ${k}, []any{})`, `SafeListTypedDefault(${xs}, ${k}, []any{})` ].includes (declaredValue.trim ())
+        || (this.goLoopBoundedIndexRead (init, list, key, xs, k) === undefined)) { return undefined; }
+    const iden = this.getIden (identation);
+    return `${iden}var ${varName}, _ = ${xs}[${k}].([]any)\n${iden}if ${varName} == nil {\n${this.getIden (identation + 1)}${varName} = []any{}\n${iden}}`;
+});
+// a never-rebound `const xs: List = this.toArray (c)` over a read-only decoded JSON container: its elements are JSON values
+function goJsonToArrayList (go: any, list: any): boolean {
+    const declaration: any = go.goAnyBoxLocalDeclaration (list);
+    if ((declaration?.kind !== SyntaxKind.VariableDeclaration) || (declaration.name?.kind !== SyntaxKind.Identifier)
+        || (declaration.parent?.parent?.kind !== SyntaxKind.FirstStatement)) { return false; }
+    const call: any = goUnwrapTypeNonNull (declaration.initializer);
+    const source: any = goIsThisCall (call, 'toArray') && (call.arguments.length === 1) ? go.goUnwrapParenthesizedNode (call.arguments[0]) : undefined;
+    // the container is a const endpoint response (or a keyed safeDict hop of one) that is only read or handed to toArray
+    const seed: any = (source?.kind === SyntaxKind.Identifier) ? go.goJsonOriginSeedDecl (source, 0, true, false, false, (c: any, d: number) => go.goJsonOriginContainer (c, d)) : undefined;
+    if ((seed === undefined) || !go.goJsonOriginBindingIsReadOnly (seed, (n: any, name: string) => go.goJsonOriginUseIsReadOnly (n, name)
+        || (goIsThisCall (n.parent, 'toArray') && (n.parent.arguments.length === 1) && (n.parent.arguments[0] === n)))) { return false; }
+    return go.goJsonOriginBindingIsReadOnly (declaration, (n: any, name: string) => go.goJsonOriginListUseIsReadOnly (n, name) || go.h27a09SafeReaderArg (n, name));
+}
