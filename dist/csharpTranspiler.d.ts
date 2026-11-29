@@ -566,6 +566,7 @@ export declare class CSharpTranspiler extends BaseTranspiler {
     csharpDeclaredLengthExpression(node: any): string | undefined;
     csharpNameWrittenBefore(node: any, name: string): boolean;
     csharpNativeLengthExpression(expression: any): string | undefined;
+    csharpTypedLengthExpression(expression: any): string | undefined;
     csharpLengthReceiverType(expression: any): string | undefined;
     csharpCollectionReturnType(node: any): string | undefined;
     csharpProveCollectionReturn(node: any): string | undefined;
@@ -717,4 +718,21 @@ export declare class CSharpTranspiler extends BaseTranspiler {
     h30c05WritesAll(scope: any, declaration: any, accept: any): boolean;
     h30c05AssignedBeforeUse(scope: any, declaration: any): boolean;
     csharpNonNullIntegerSumArgument(argument: any): string | undefined;
+    csharpIsArrayGuards: WeakMap<any, {
+        name: string;
+        declaration: any;
+    }>;
+    csharpIsArrayGuardIndex(index: any): boolean;
+    csharpIsArrayGuardReads(range: any, declaration: any): any[];
+    csharpIsArrayGuardStable(ifStatement: any, declaration: any): boolean;
+    csharpIsArrayGuardFinalWrite(ifStatement: any, identifier: any, declaration: any): boolean;
+    csharpIsArrayGuardTest(call: any, parsedArg: any): string | undefined;
+    csharpIsArrayGuardName(expression: any): string | undefined;
+    csharpIsArrayGuardRead(node: any): string | undefined;
+    csharpFlagGuardPrinting: boolean;
+    csharpIsArrayGuardingIf(call: any): any;
+    csharpIsArrayGuardShape(ifStatement: any): any;
+    csharpIsArrayLengthGuard(ifStatement: any): string | undefined;
+    csharpIsArrayGuardedLengthRead(identifier: any, ifStatement: any, negated: boolean): boolean;
+    csharpIsArrayGuardedLength(expression: any): string | undefined;
 }

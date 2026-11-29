@@ -4491,6 +4491,10 @@ export declare class RustTranspiler extends BaseTranspiler {
     rustH49MemberDictKeys(node: any): string | undefined;
     rustTypedListRowDictText(initializer: any): string | undefined;
     rustPrintedListKind: WeakMap<any, "list" | "opt">;
+    rustNativeListTake(init: any, text: string): string;
     rustP28OrderRowsParamUncached(param: any): boolean;
+    printWsCacheRowRead(node: any): string | undefined;
+    /** The `i64` text of a cache row index: a literal, a registered `i64` counter, or an expression printed as `Value::Int(..)`. */
+    rustWsCacheRowIndex(keyNode: any): string | undefined;
 }
 export {};

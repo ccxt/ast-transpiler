@@ -690,5 +690,7 @@ export declare class JavaTranspiler extends BaseTranspiler {
     h30J06SeedListOf(declaration: any): import("typescript/ast").VariableDeclaration;
     h30J06ListPush(node: any, name: any, parsedArg: any): string | undefined;
     h30J06ListJoin(node: any): string | undefined;
+    javaRowContainerPut(left: any, baseExpr: any, keys: any[], right: any, lastKey: string, rhs: string): string | undefined;
+    javaLoopBoundedListWrite(node: any, baseExpr: any, key: any): boolean;
 }
 export {};

@@ -2947,6 +2947,9 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
     this.csharpBooleanParamProofs = /* @__PURE__ */ new WeakMap();
     this.csharpVenueNumberParamProofs = /* @__PURE__ */ new WeakMap();
     this.csharpVenueOverriddenMethods = /* @__PURE__ */ new Set();
+    // ==== `if (Array.isArray (x)) { .. x[i] .. }`: the test also binds x as the non-generic IList every C# list implements, and the branch reads elements through that binding ====
+    this.csharpIsArrayGuards = /* @__PURE__ */ new WeakMap();
+    this.csharpFlagGuardPrinting = false;
     this.requiresParameterType = true;
     this.requiresReturnType = true;
     this.asyncTranspiling = true;
@@ -4507,6 +4510,9 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
       }
       const decl = isIdentifier2(node) ? this.checkerOrUndefined()?.getSymbolAtLocation(node)?.valueDeclaration?.resolve() : void 0;
       const init = decl !== void 0 && isVariableDeclaration(decl) && ((decl.parent?.flags ?? 0) & NodeFlags2.Const) !== 0 ? decl.initializer : void 0;
+      if (init !== void 0 && isElementAccessExpression2(this.csharpUnwrapAssertion(init))) {
+        return member(init);
+      }
       if (init !== void 0 && isCallExpression4(init) && isPropertyAccessExpression2(init.expression) && init.expression.expression.kind === SyntaxKind4.ThisKeyword && init.expression.name.text === "safeDict" && init.arguments.length === 3 && isStringLiteralLikeNode2(init.arguments[1]) && isObjectLiteralExpression2(init.arguments[2]) && init.arguments[2].properties.length === 0) {
         const owner = member(init.arguments[0]);
         const view = owner === void 0 ? void 0 : this.csharpDeclaredMember(node, "this", owner)?.views?.[init.arguments[1].text];
@@ -7295,6 +7301,20 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
     if (node?.kind === SyntaxKind4.PrefixUnaryExpression && node.operator === SyntaxKind4.ExclamationToken) {
       return this.printPrefixUnaryExpression(node, identation);
     }
+    const flagGuard = node?.kind === SyntaxKind4.Identifier && node.parent !== void 0 && isIfStatement(node.parent) && node.parent.expression === node ? this.csharpIsArrayGuardShape(node.parent) : void 0;
+    const flagGuardName = flagGuard?.flag === void 0 ? void 0 : this.csharpIsArrayLengthGuard(node.parent);
+    if (flagGuardName !== void 0 && !this.csharpFlagGuardPrinting) {
+      this.csharpFlagGuardPrinting = true;
+      let plain;
+      try {
+        plain = this.printCondition(node, 0).trim();
+      } finally {
+        this.csharpFlagGuardPrinting = false;
+      }
+      if (plain === flagGuard.flag) {
+        return `${this.getIden(identation)}(${flagGuard.flag} && ${this.printNode(flagGuard.arg, 0).trim()} is System.Collections.IList ${flagGuardName})`;
+      }
+    }
     const nullableBool = this.csharpNullableBoolCondition(node);
     if (nullableBool !== void 0) {
       return `${this.getIden(identation)}${nullableBool}`;
@@ -9918,9 +9938,16 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
   }
   // `x.length` -> `x.Count`, same proof for the checker's array operands; strings keep the `((string)x).Length` branch and every unproven operand keeps getArrayLength
   csharpNativeLengthExpression(expression) {
+    return this.csharpTypedLengthExpression(expression) ?? this.csharpIsArrayGuardedLength(expression);
+  }
+  csharpTypedLengthExpression(expression) {
     const h30c05 = this.h30c05BoundListName(expression);
     if (h30c05 !== void 0) {
       return `${h30c05}.Count`;
+    }
+    const guardName = this.csharpIsArrayGuardName(expression);
+    if (guardName !== void 0) {
+      return `${guardName}.Count`;
     }
     if (csharpListParamDeclaration(this, expression)) {
       const declared = this.csharpDeclaredLengthExpression(expression);
@@ -10447,6 +10474,14 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
     if (h30c05 !== void 0) {
       return h30c05;
     }
+    const guardTest = this.csharpIsArrayGuardTest(node, parsedArg);
+    if (guardTest !== void 0) {
+      return guardTest;
+    }
+    const guardedLength = this.csharpIsArrayLengthGuard(this.csharpIsArrayGuardingIf(node));
+    if (guardedLength !== void 0) {
+      return `(((${parsedArg} is IList<object>) || (${parsedArg} is not null && ${parsedArg}.GetType().IsGenericType && ${parsedArg}.GetType().GetGenericTypeDefinition().IsAssignableFrom(typeof(List<>)))) && ${parsedArg} is System.Collections.IList ${guardedLength})`;
+    }
     if (!/^[\w.]+$/.test(String(parsedArg).trim())) {
       const v = "hxArr" + node.pos;
       return `((${parsedArg}) is var ${v} && ((${v} is IList<object>) || (${v} is not null && ${v}.GetType().IsGenericType && ${v}.GetType().GetGenericTypeDefinition().IsAssignableFrom(typeof(List<>)))))`;
@@ -10697,6 +10732,10 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
     const h30c05 = this.h30c05BoundListLoopRead(expression, argumentExpression);
     if (h30c05 !== void 0) {
       return h30c05;
+    }
+    const guardRead = this.csharpIsArrayGuardRead(node);
+    if (guardRead !== void 0) {
+      return guardRead;
     }
     const tupleSlot = this.csharpTupleElementSlotRead(node);
     if (tupleSlot !== void 0) {
@@ -12677,6 +12716,313 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
       return void 0;
     }
     return this.csharpPrintedArithmeticKind(node, this.printNode(node, 0)) === void 0 ? void 0 : "Int64";
+  }
+  // an int index the source spells: a small non-negative literal, or the counter of a `for (let i = <literal >= 0>; ..)`
+  csharpIsArrayGuardIndex(index) {
+    if (isNumericLiteral3(index)) {
+      return /^\d{1,9}$/.test(index.text);
+    }
+    if (!isIdentifier2(index)) {
+      return false;
+    }
+    const declaration = this.csharpReceiverBinding(index);
+    const list = declaration?.parent;
+    const init = declaration?.initializer;
+    return declaration?.kind === SyntaxKind4.VariableDeclaration && list?.kind === SyntaxKind4.VariableDeclarationList && isForStatement(list.parent) && list.parent.initializer === list && init !== void 0 && isNumericLiteral3(init) && /^\d{1,9}$/.test(init.text);
+  }
+  // the plain element reads of x inside `range` that no closure separates from it
+  csharpIsArrayGuardReads(range, declaration) {
+    const reads = [];
+    this.csharpWalkIdentifiers(range, (identifier) => {
+      const access = identifier.parent;
+      if (!isElementAccessExpression2(access) || access.expression !== identifier || !this.csharpIsSameDeclaration(identifier, declaration)) {
+        return;
+      }
+      if (this.csharpIsWriteTarget(access) || !this.csharpIsArrayGuardIndex(access.argumentExpression) || this.csharpExpressionTypeOf(access.argumentExpression) !== "int") {
+        return;
+      }
+      if (findAncestor(access, (n) => n === range || isFunctionLike(n)) !== range) {
+        return;
+      }
+      reads.push(access);
+    });
+    return reads;
+  }
+  // x keeps its value through the branch: no write inside it, and no closure of the method writes it
+  csharpIsArrayGuardStable(ifStatement, declaration) {
+    const scope = findAncestor(ifStatement, (n) => isFunctionLike(n));
+    if (scope === void 0) {
+      return false;
+    }
+    let stable = true;
+    this.csharpWalkIdentifiers(scope, (identifier) => {
+      if (!stable || !this.csharpIsSameDeclaration(identifier, declaration) || !this.csharpIsWriteTarget(identifier)) {
+        return;
+      }
+      const inBranch = this.csharpContains(ifStatement.thenStatement, identifier) && !this.csharpIsArrayGuardFinalWrite(ifStatement, identifier, declaration);
+      const inClosure = findAncestor(identifier, (n) => n === scope || isFunctionLike(n)) !== scope;
+      if (inBranch || inClosure) {
+        stable = false;
+      }
+    });
+    return stable;
+  }
+  // `x = <value>;` as a statement of the branch's own block with no mention of x after it: every read of the branch has run by then (no loop of the branch holds the write)
+  csharpIsArrayGuardFinalWrite(ifStatement, identifier, declaration) {
+    const assignment = identifier.parent;
+    const statement = assignment?.parent;
+    if (!isBinaryExpression2(assignment) || assignment.left !== identifier || assignment.operatorToken.kind !== SyntaxKind4.EqualsToken) {
+      return false;
+    }
+    if (!isExpressionStatement(statement) || !isBlock(ifStatement.thenStatement) || statement.parent !== ifStatement.thenStatement) {
+      return false;
+    }
+    let last = true;
+    this.csharpWalkIdentifiers(ifStatement.thenStatement, (other) => {
+      if (other !== identifier && other.getStart() >= statement.getStart() && this.csharpIsSameDeclaration(other, declaration)) {
+        last = false;
+      }
+    });
+    return last;
+  }
+  csharpIsArrayGuardTest(call, parsedArg) {
+    const printed = String(parsedArg ?? "").trim();
+    const arg = call?.arguments?.length === 1 ? this.csharpUnparenthesized(call.arguments[0]) : void 0;
+    const ifStatement = this.h30c05GuardingIf(call);
+    if (!/^\w+$/.test(printed) || !isIdentifier2(arg) || ifStatement === void 0) {
+      return void 0;
+    }
+    const declaration = this.csharpReceiverBinding(arg);
+    if (declaration?.kind !== SyntaxKind4.VariableDeclaration && declaration?.kind !== SyntaxKind4.Parameter) {
+      return void 0;
+    }
+    const known = this.csharpPrintedParamType(arg) ?? this.csharpDeclaredLocalType(arg) ?? this.csharpDeclaredLocalResolverType(arg);
+    if (known !== void 0 && known !== "object") {
+      return void 0;
+    }
+    if (this.csharpIsArrayGuardReads(ifStatement.thenStatement, declaration).length === 0 || !this.csharpIsArrayGuardStable(ifStatement, declaration)) {
+      return void 0;
+    }
+    const name = this.h30c05Name(ifStatement);
+    this.csharpIsArrayGuards.set(ifStatement, { name, declaration });
+    return `(${printed} is System.Collections.IList ${name} && ((${printed} is IList<object>) || (${printed}.GetType().IsGenericType && ${printed}.GetType().GetGenericTypeDefinition().IsAssignableFrom(typeof(List<>)))))`;
+  }
+  // the bound name for a read of x inside the then-branch of its own bound test
+  csharpIsArrayGuardName(expression) {
+    const x = this.csharpUnparenthesized(expression);
+    if (!isIdentifier2(x)) {
+      return void 0;
+    }
+    let node = x;
+    while (node.parent !== void 0) {
+      const parent = node.parent;
+      if (isFunctionLike(parent)) {
+        return void 0;
+      }
+      if (isIfStatement(parent) && parent.thenStatement === node) {
+        const guard = this.csharpIsArrayGuards.get(parent);
+        if (guard !== void 0 && this.csharpIsSameDeclaration(x, guard.declaration)) {
+          return guard.name;
+        }
+      }
+      node = parent;
+    }
+    return void 0;
+  }
+  // `x[i]` in the bound branch: the bare indexer under the counted loop that proves the range, else getValue's past-the-end null answer spelled on the binding
+  csharpIsArrayGuardRead(node) {
+    const { expression, argumentExpression } = node;
+    if (!this.csharpIsArrayGuardIndex(argumentExpression) || this.csharpExpressionTypeOf(argumentExpression) !== "int") {
+      return void 0;
+    }
+    const name = this.csharpIsArrayGuardName(expression);
+    if (name === void 0) {
+      return void 0;
+    }
+    const index = this.printNode(argumentExpression, 0);
+    const loop = isIdentifier2(argumentExpression) ? this.csharpCounterRangeLoop(argumentExpression, expression) : void 0;
+    if (loop !== void 0 && this.csharpCounterUnwrittenIn(loop.statement, argumentExpression) && this.csharpReceiverIntactIn(loop.statement, expression)) {
+      return `${name}[${index}]`;
+    }
+    return `(${index} < ${name}.Count ? ${name}[${index}] : null)`;
+  }
+  // the if statement whose whole condition is this Array.isArray call or its negation
+  csharpIsArrayGuardingIf(call) {
+    let node = call;
+    while (node.parent !== void 0 && (isParenthesizedExpression(node.parent) || isPrefixUnaryExpression(node.parent) && node.parent.operator === SyntaxKind4.ExclamationToken)) {
+      node = node.parent;
+    }
+    const parent = node.parent;
+    return parent !== void 0 && isIfStatement(parent) && parent.expression === node ? parent : void 0;
+  }
+  // the tested name of `if (Array.isArray (x))` (negated: false) or `if (!Array.isArray (x)) { ..; return / throw }` (negated: true)
+  csharpIsArrayGuardShape(ifStatement) {
+    if (ifStatement === void 0 || !isIfStatement(ifStatement)) {
+      return void 0;
+    }
+    let test = this.csharpUnparenthesized(ifStatement.expression);
+    const negated = isPrefixUnaryExpression(test) && test.operator === SyntaxKind4.ExclamationToken;
+    if (negated) {
+      test = this.csharpUnparenthesized(test.operand);
+    }
+    let flag = void 0;
+    if (!negated && isIdentifier2(test)) {
+      const flagDeclaration = this.csharpReceiverBinding(test);
+      const scope = flagDeclaration === void 0 ? void 0 : findAncestor(flagDeclaration, (n) => isFunctionLike(n));
+      if (scope === void 0 || flagDeclaration.kind !== SyntaxKind4.VariableDeclaration || (flagDeclaration.parent?.flags & NodeFlags2.Const) === 0 || flagDeclaration.initializer === void 0) {
+        return void 0;
+      }
+      const init = this.csharpUnparenthesized(flagDeclaration.initializer);
+      const tested = isCallExpression4(init) && init.arguments.length === 1 ? this.csharpReceiverBinding(this.csharpUnparenthesized(init.arguments[0])) : void 0;
+      if (tested === void 0 || !this.h30c05WritesAll(scope, tested, () => false)) {
+        return void 0;
+      }
+      flag = this.printNode(test, 0).trim();
+      test = init;
+    }
+    if (!isCallExpression4(test) || test.expression?.getText() !== "Array.isArray" || test.arguments.length !== 1) {
+      return void 0;
+    }
+    const arg = this.csharpUnparenthesized(test.arguments[0]);
+    if (!isIdentifier2(arg)) {
+      return void 0;
+    }
+    if (negated) {
+      const then = ifStatement.thenStatement;
+      const last = isBlock(then) ? then.statements[then.statements.length - 1] : then;
+      if (last === void 0 || !(isReturnStatement(last) || isThrowStatement(last)) || ifStatement.elseStatement !== void 0 || !isBlock(ifStatement.parent)) {
+        return void 0;
+      }
+    }
+    return { test, arg, negated, flag };
+  }
+  // `x.length` under an Array.isArray test of a local or parameter that is not rebound there: the test binds the list it proved once; the binding's name is returned when a `.length` read it guards has no typed form of its own
+  csharpIsArrayLengthGuard(ifStatement) {
+    const shape = this.csharpIsArrayGuardShape(ifStatement);
+    if (shape === void 0) {
+      return void 0;
+    }
+    const printed = this.printNode(shape.arg, 0).trim();
+    if (!/^\w+$/.test(printed)) {
+      return void 0;
+    }
+    if (!shape.negated && shape.flag === void 0 && (this.h30t01IsArrayBinding(shape.test, printed) !== void 0 || this.h30c05BoundListTest(shape.test) !== void 0)) {
+      return void 0;
+    }
+    const declaration = this.csharpReceiverBinding(shape.arg);
+    if (declaration === void 0 || declaration.kind !== SyntaxKind4.VariableDeclaration && !isParameterDeclaration(declaration)) {
+      return void 0;
+    }
+    const init = declaration.initializer;
+    if (declaration.kind === SyntaxKind4.VariableDeclaration && init !== void 0 && isCallExpression4(init) && init.expression?.getText() === "this.safeValue" && init.arguments.length >= 2 && isStringLiteral(init.arguments[1])) {
+      return void 0;
+    }
+    const regions = [];
+    if (shape.negated) {
+      const statements = ifStatement.parent.statements;
+      for (let i = statements.indexOf(ifStatement) + 1; i < statements.length; i++) {
+        regions.push(statements[i]);
+      }
+    } else {
+      regions.push(ifStatement.thenStatement);
+    }
+    let written = false;
+    let reads = 0;
+    let lastRead = -1;
+    let rebindAt = void 0;
+    for (const region of regions) {
+      this.csharpWalkIdentifiers(region, (identifier) => {
+        if (written || !this.csharpIsSameDeclaration(identifier, declaration)) {
+          return;
+        }
+        if (this.csharpIsWriteTarget(identifier)) {
+          const statement = identifier.parent?.parent;
+          const trailing = !shape.negated && isBinaryExpression2(identifier.parent) && identifier.parent.operatorToken.kind === SyntaxKind4.EqualsToken && statement !== void 0 && isExpressionStatement(statement) && statement.parent === region && isBlock(region);
+          if (!trailing || rebindAt !== void 0) {
+            written = true;
+            return;
+          }
+          rebindAt = statement.pos;
+          return;
+        }
+        if (this.csharpIsArrayGuardedLengthRead(identifier, ifStatement, shape.negated)) {
+          lastRead = Math.max(lastRead, identifier.pos);
+          if (this.csharpTypedLengthExpression(identifier) === void 0) {
+            reads++;
+          }
+        }
+      });
+    }
+    if (rebindAt !== void 0 && lastRead > rebindAt) {
+      written = true;
+    }
+    return written || reads === 0 ? void 0 : "hxLen" + ifStatement.pos;
+  }
+  // `x.length` in the region the test guards (then-branch, or the statements after an exiting negated test), through no closure
+  csharpIsArrayGuardedLengthRead(identifier, ifStatement, negated) {
+    let top = identifier;
+    while (top.parent !== void 0 && isParenthesizedExpression(top.parent)) {
+      top = top.parent;
+    }
+    const access = top.parent;
+    if (access === void 0 || !isPropertyAccessExpression2(access) || access.expression !== top || access.name?.text !== "length") {
+      return false;
+    }
+    let node = access;
+    while (node.parent !== void 0 && !isFunctionLike(node.parent)) {
+      if (!negated && node.parent === ifStatement) {
+        return ifStatement.thenStatement === node;
+      }
+      if (negated && node.parent === ifStatement.parent) {
+        return node.pos > ifStatement.pos;
+      }
+      node = node.parent;
+    }
+    return false;
+  }
+  // the member read on the binding of an enclosing (or preceding exiting) Array.isArray test of this `.length` receiver
+  csharpIsArrayGuardedLength(expression) {
+    const x = this.csharpUnparenthesized(expression);
+    if (!isIdentifier2(x)) {
+      return void 0;
+    }
+    const declaration = this.csharpReceiverBinding(x);
+    if (declaration === void 0) {
+      return void 0;
+    }
+    let node = x;
+    while (node.parent !== void 0 && !isFunctionLike(node.parent)) {
+      const parent = node.parent;
+      const candidates = [];
+      if (isIfStatement(parent) && parent.thenStatement === node) {
+        candidates.push(parent);
+      }
+      if (isBlock(parent)) {
+        for (const statement of parent.statements) {
+          if (statement === node) {
+            break;
+          }
+          if (isIfStatement(statement)) {
+            candidates.push(statement);
+          }
+        }
+      }
+      for (const candidate of candidates) {
+        const shape = this.csharpIsArrayGuardShape(candidate);
+        if (shape === void 0 || shape.negated !== (candidate !== parent) || !this.csharpIsSameDeclaration(shape.arg, declaration)) {
+          continue;
+        }
+        if (!this.csharpIsArrayGuardedLengthRead(x, candidate, shape.negated)) {
+          continue;
+        }
+        const name = this.csharpIsArrayLengthGuard(candidate);
+        if (name !== void 0) {
+          return `${name}.Count`;
+        }
+      }
+      node = parent;
+    }
+    return void 0;
   }
 };
 
@@ -29814,7 +30160,7 @@ func New${this.capitalize(this.className)}() *${this.className} {
     }
     const decl = this.goSymbolValueDecl(arg);
     const init = this.goUnwrapParenthesizedNode(decl?.initializer);
-    if (decl?.kind !== SyntaxKind5.VariableDeclaration || this.goDeclaredTypeInProgress.has(decl) || init?.kind !== SyntaxKind5.Identifier && !(init?.kind === SyntaxKind5.CallExpression && /^safeString[2N]?$/.test(`${init.expression?.name?.text ?? ""}`))) {
+    if (decl?.kind !== SyntaxKind5.VariableDeclaration || this.goDeclaredTypeInProgress.has(decl) || init?.kind !== SyntaxKind5.Identifier && !(init?.kind === SyntaxKind5.CallExpression && /^(?:safeString[2N]?|numberToString)$/.test(`${init.expression?.name?.text ?? ""}`))) {
       return false;
     }
     return this.goNativeAppendReceiver(pushNode) !== void 0 && this.goInOpPointerKeyProvenNonNil(pushNode.parent, arg);
@@ -40841,7 +41187,7 @@ ${pad}if !${okName} ${body.trimStart()}`;
         SyntaxKind5.GreaterThanToken,
         SyntaxKind5.GreaterThanEqualsToken
       ].includes(parent.operatorToken.kind);
-      return !nilTest && !ordered && !this.goHasEnclosingNilGuard(n) && !this.goHasExitingNilGuard(n);
+      return !nilTest && !ordered && !this.goHasEnclosingNilGuard(n) && !this.goHasExitingNilGuard(n) && !goSlotToStringUnderOrderedGuard(this, n);
     });
     return unread ? void 0 : "*int64";
   }
@@ -41681,12 +42027,12 @@ ${this.getIden(identation)}${returnStatement}`;
   goIsArrayCallOperand(node) {
     const call = this.goUnwrapParenthesizedNode(node);
     const arg = call?.arguments?.[0];
-    return call?.kind === SyntaxKind5.CallExpression && call.expression?.kind === SyntaxKind5.PropertyAccessExpression && call.expression.expression?.getText?.() === "Array" && call.expression.name?.text === "isArray" && call.arguments.length === 1 && arg?.kind === SyntaxKind5.Identifier ? call : void 0;
+    return call?.kind === SyntaxKind5.CallExpression && call.expression?.kind === SyntaxKind5.PropertyAccessExpression && call.expression.expression?.getText?.() === "Array" && call.expression.name?.text === "isArray" && call.arguments.length === 1 && (arg?.kind === SyntaxKind5.Identifier || this.goIsArraySlotOperand(arg)) ? call : void 0;
   }
   // a value read out of decoded JSON: an awaited generated endpoint, parsed JSON, a reader over such a value, or a box holding one
   goIsArrayDecodedValue(node, depth = 0) {
     const value = this.goUnwrapPrintedAssertions(this.goUnwrapParenthesizedNode(node));
-    if (value === void 0 || depth > 6) {
+    if (value === void 0 || depth > 16) {
       return false;
     }
     if (goIsNilNode(value)) {
@@ -41702,9 +42048,11 @@ ${this.getIden(identation)}${returnStatement}`;
       case SyntaxKind5.ArrayLiteralExpression:
         return this.printNode(value, 0).trim().startsWith("[]any{");
       case SyntaxKind5.Identifier:
-        return this.goIsArrayDecodedBox(value, depth + 1);
+        return this.goIsArrayDecodedBox(value, depth + 1) || this.goIsArrayEndpointResults(value);
       case SyntaxKind5.ElementAccessExpression:
         return this.goIsArrayDecodedValue(value.expression, depth + 1);
+      case SyntaxKind5.ConditionalExpression:
+        return this.goIsArrayDecodedValue(value.whenTrue, depth + 1) && this.goIsArrayDecodedValue(value.whenFalse, depth + 1);
       case SyntaxKind5.CallExpression: {
         const callee = value.expression;
         if (callee?.kind !== SyntaxKind5.PropertyAccessExpression) {
@@ -41743,7 +42091,7 @@ ${this.getIden(identation)}${returnStatement}`;
       return false;
     }
     if (decl.kind === SyntaxKind5.Parameter) {
-      if (decl.dotDotDotToken !== void 0 || decl.initializer !== void 0 || decl.questionToken !== void 0 || scope.kind !== SyntaxKind5.MethodDeclaration || decl.parent !== scope || !this.goIsArrayDecodedParameter(scope, decl, depth)) {
+      if (!this.goIsArrayWsFrame(decl) && (decl.dotDotDotToken !== void 0 || decl.initializer !== void 0 || decl.questionToken !== void 0 || scope.kind !== SyntaxKind5.MethodDeclaration || decl.parent !== scope || !this.goIsArrayDecodedParameter(scope, decl, depth))) {
         return false;
       }
     } else if (decl.kind !== SyntaxKind5.VariableDeclaration) {
@@ -41754,6 +42102,9 @@ ${this.getIden(identation)}${returnStatement}`;
       for (const n of this.goScopeIdents(scope, ident.text)) {
         const p = n.parent;
         if (p?.kind === SyntaxKind5.VariableDeclaration && p.name === n) {
+          if (p !== decl) {
+            continue;
+          }
           if (p.parent?.parent?.kind !== SyntaxKind5.VariableStatement || p.initializer !== void 0 && !this.goIsArrayDecodedValue(p.initializer, depth)) {
             return false;
           }
@@ -41815,7 +42166,7 @@ ${this.getIden(identation)}${returnStatement}`;
     if (calls.length === 0 || calls.some((call) => call.runner !== void 0 || call.arguments?.[index] === void 0 || call.arguments[index].kind === SyntaxKind5.SpreadElement || !this.goIsArrayDecodedValue(call.arguments[index], depth + 1))) {
       return false;
     }
-    return !venueSites.some((site) => site.file !== myFile);
+    return !venueSites.some((site) => site.file !== myFile && !(tree.fileMethodDecls.get(site.file)?.has(name) && !String(tree.fileText.get(site.file) ?? "").includes("super." + name)));
   }
   // the printed operand the comma-ok assertion may read: only where the helper call is what would print otherwise
   goIsArrayDecodedOperand(call) {
@@ -41824,14 +42175,16 @@ ${this.getIden(identation)}${returnStatement}`;
     }
     const operand = call.arguments[0];
     const text = this.printNode(operand, 0).trim();
-    if (!/^\w+$/.test(text) || this.printNode(call, 0).trim() !== `IsArray(${text})` || !this.goIsArrayDecodedBox(operand, 0, true)) {
+    const slot = operand.kind === SyntaxKind5.ElementAccessExpression;
+    if (!(slot ? /^\w+\["[^"\\]*"\]$/ : /^\w+$/).test(text) || this.printNode(call, 0).trim() !== `IsArray(${text})` || !(slot ? this.goIsArrayDecodedValue(operand.expression, 0) : this.goIsArrayDecodedBox(operand, 0, true))) {
       return void 0;
     }
     return text;
   }
   goIsArrayIfInitClause(node) {
     const parent = node?.parent;
-    if (parent?.kind !== SyntaxKind5.IfStatement || parent.expression !== node || this.goIsArraySubstitution !== void 0 || this.goTypeofStringSubstitution !== void 0) {
+    const heads = parent?.kind === SyntaxKind5.IfStatement && parent.expression === node || parent?.kind === SyntaxKind5.ConditionalExpression && parent.condition === node;
+    if (!heads || this.goIsArraySubstitution !== void 0 || this.goTypeofStringSubstitution !== void 0) {
       return void 0;
     }
     const found = [];
@@ -41908,6 +42261,60 @@ ${this.getIden(identation)}${returnStatement}`;
       return void 0;
     }
     return `${this.getIden(identation)}_, ${this.printNode(declaration.name, 0).trim()} := ${operandText}.([]any)`;
+  }
+  // `m['key']` on a map local or parameter: the slot the assertion reads in place
+  goIsArraySlotOperand(node) {
+    return node?.kind === SyntaxKind5.ElementAccessExpression && node.expression?.kind === SyntaxKind5.Identifier && node.argumentExpression?.kind === SyntaxKind5.StringLiteral;
+  }
+  // the decoded frame the ws dispatch hands a handler, never rebound and never stored into
+  goIsArrayWsFrame(param) {
+    return param?.parent?.kind === SyntaxKind5.MethodDeclaration && this.h27a11FrameParam(param) === true;
+  }
+  // a literal list of generated endpoint calls, or a local seeded with one whose only other uses are `.push (such a call)`
+  goIsArrayEndpointTasks(checker, node) {
+    const list = this.goUnwrapParenthesizedNode(node);
+    const isTask = (task) => ccxtGoAwaitsGeneratedEndpoint(checker, this.goUnwrapParenthesizedNode(task));
+    if (list?.kind === SyntaxKind5.ArrayLiteralExpression) {
+      return list.elements.length > 0 && list.elements.every(isTask);
+    }
+    const declaration = this.goStatementBoxLocal(list);
+    const init = this.goUnwrapParenthesizedNode(declaration?.initializer);
+    if (init?.kind !== SyntaxKind5.ArrayLiteralExpression || !init.elements.every(isTask)) {
+      return false;
+    }
+    return this.goScopeIdents(this.goEnclosingFunction(declaration), list.text).every((n) => {
+      const p = n.parent;
+      if (n === declaration.name || n === list || this.goValueDecl(n) !== declaration) {
+        return true;
+      }
+      const push = p?.kind === SyntaxKind5.PropertyAccessExpression && p.expression === n && p.name?.text === "push" ? p.parent : void 0;
+      return push?.kind === SyntaxKind5.CallExpression && push.expression === p && push.arguments.length === 1 && push.parent?.kind === SyntaxKind5.ExpressionStatement && isTask(push.arguments[0]);
+    });
+  }
+  // `rs = await Promise.all (tasks)` whose every task is a generated endpoint call and which is only read:
+  // each slot is the decoded body of one endpoint
+  goIsArrayEndpointResults(ident) {
+    const declaration = this.goStatementBoxLocal(ident);
+    const init = this.goUnwrapParenthesizedNode(declaration?.initializer);
+    const call = init?.kind === SyntaxKind5.AwaitExpression ? this.goUnwrapParenthesizedNode(init.expression) : void 0;
+    const callee = call?.expression;
+    const checker = this.checkerOrUndefined();
+    if (checker === void 0 || call?.kind !== SyntaxKind5.CallExpression || call.arguments.length !== 1 || callee?.kind !== SyntaxKind5.PropertyAccessExpression || callee.expression?.kind !== SyntaxKind5.Identifier || callee.expression.text !== "Promise" || callee.name?.text !== "all" || !this.goIsArrayEndpointTasks(checker, call.arguments[0])) {
+      return false;
+    }
+    return this.goScopeIdents(this.goEnclosingFunction(declaration), ident.text).every((n) => {
+      const p = n.parent;
+      if (n === declaration.name || this.goValueDecl(n) !== declaration) {
+        return true;
+      }
+      if (p?.kind === SyntaxKind5.ElementAccessExpression && p.expression === n) {
+        return !(p.parent?.kind === SyntaxKind5.BinaryExpression && p.parent.left === p) && p.parent?.kind !== SyntaxKind5.DeleteExpression;
+      }
+      if (p?.kind === SyntaxKind5.PropertyAccessExpression && p.expression === n) {
+        return p.name?.text === "length";
+      }
+      return p?.kind === SyntaxKind5.CallExpression && p.arguments[0] === n && p.expression?.kind === SyntaxKind5.PropertyAccessExpression && p.expression.expression?.kind === SyntaxKind5.ThisKeyword && this.goIsArrayDecodedReaders.has(p.expression.name?.text);
+    });
   }
   printObjectKeysCall(node, identation, parsedArg = void 0) {
     const cacheKeys = this.goWsCacheKeysText(node.arguments?.[0]);
@@ -47316,7 +47723,7 @@ ${this.getIden(identation)}${slot} = ${this.printNode(receiver, 0)}`;
     }
     const decl = this.goSymbolValueDecl(arg);
     const init = this.goUnwrapParenthesizedNode(decl?.initializer);
-    if (decl?.kind !== SyntaxKind5.VariableDeclaration || this.goDeclaredTypeInProgress.has(decl) || init?.kind !== SyntaxKind5.Identifier && !(init?.kind === SyntaxKind5.CallExpression && /^safeString[2N]?$/.test(`${init.expression?.name?.text ?? ""}`))) {
+    if (decl?.kind !== SyntaxKind5.VariableDeclaration || this.goDeclaredTypeInProgress.has(decl) || init?.kind !== SyntaxKind5.Identifier && !(init?.kind === SyntaxKind5.CallExpression && /^(?:safeString[2N]?|numberToString)$/.test(`${init.expression?.name?.text ?? ""}`))) {
       return false;
     }
     return this.goInOpPointerKeyProvenNonNil(pushNode.parent, arg);
@@ -50519,7 +50926,7 @@ ${iden}}${empty}`;
     }
     const decl = this.goSymbolValueDecl(arg);
     const init = this.goUnwrapParenthesizedNode(decl?.initializer);
-    if (decl?.kind !== SyntaxKind5.VariableDeclaration || this.goDeclaredTypeInProgress.has(decl) || !(init?.kind === SyntaxKind5.CallExpression && /^safeString[2N]?$/.test(`${init.expression?.name?.text ?? ""}`))) {
+    if (decl?.kind !== SyntaxKind5.VariableDeclaration || this.goDeclaredTypeInProgress.has(decl) || !(init?.kind === SyntaxKind5.CallExpression && /^(?:safeString[2N]?|numberToString)$/.test(`${init.expression?.name?.text ?? ""}`))) {
       return false;
     }
     return this.goInOpPointerKeyProvenNonNil(pushNode.parent, arg);
@@ -62374,6 +62781,9 @@ function h28t02StringListLocal(goTranspiler, declaration) {
       const write = parent.parent?.kind === SyntaxKind5.BinaryExpression && parent.parent.left === parent;
       return write || !go92g2LoopIndexOver(goTranspiler, parent.argumentExpression, declaration, parent);
     }
+    if (parent?.kind === SyntaxKind5.PropertyAccessExpression && parent.expression === n && parent.name?.text === "join" && parent.parent?.kind === SyntaxKind5.CallExpression && parent.parent.expression === parent) {
+      return false;
+    }
     if (go93g2StringListElementRead(n, parent)) {
       return !go92g2LoopIndexOver(goTranspiler, parent.arguments[1], declaration, parent);
     }
@@ -66182,6 +66592,758 @@ goChainAround("printInlineEquality", function(prev, left, right, leftText, right
     return `(${leftText} != ${rightText} && (${leftText} == nil || ${rightText} == nil || *${leftText} != *${rightText}))`;
   }
   return shipped;
+});
+function goBaseReaderCallOf(node, reader, key, optionsOwner) {
+  const callee = node?.expression;
+  if (node?.kind !== SyntaxKind5.CallExpression || callee?.kind !== SyntaxKind5.PropertyAccessExpression || callee.expression?.kind !== SyntaxKind5.ThisKeyword || callee.name?.text !== reader || node.arguments?.[1]?.kind !== SyntaxKind5.StringLiteral || node.arguments[1].text !== key) {
+    return false;
+  }
+  const owner = node.arguments[0];
+  return !optionsOwner || owner?.kind === SyntaxKind5.PropertyAccessExpression && owner.expression?.kind === SyntaxKind5.ThisKeyword && owner.name?.text === "options";
+}
+function goPlainTableSlot(go, node) {
+  const slot = go.goUnwrapPrintedAssertions(go.goUnwrapParenthesizedNode(node));
+  const fileName = String(go.getSrc()?.fileName ?? "").replace(/\\/g, "/");
+  if (slot?.kind !== SyntaxKind5.ElementAccessExpression || slot.expression?.kind !== SyntaxKind5.Identifier || !/(^|\/)ts\/src\/base\//.test(fileName)) {
+    return false;
+  }
+  const decl = go.goValueDecl(slot.expression);
+  if (decl?.kind === SyntaxKind5.VariableDeclaration) {
+    const isConst = ((decl.parent?.flags ?? 0) & ts.NodeFlags.Const) !== 0;
+    return isConst && goBaseReaderCallOf(go.goUnwrapParenthesizedNode(decl.initializer), "safeList", "tags", false);
+  }
+  const fn = decl?.parent;
+  if (decl?.kind !== SyntaxKind5.Parameter || decl.initializer !== void 0 || decl.questionToken !== void 0 || decl.dotDotDotToken !== void 0 || fn?.kind !== SyntaxKind5.MethodDeclaration || fn.name?.kind !== SyntaxKind5.Identifier) {
+    return false;
+  }
+  const index = fn.parameters.indexOf(decl);
+  const calls = go.goSameFileCallsOf(fn, fn.name.text);
+  if (calls.length === 0 || calls.some((call) => call.runner !== void 0 || !goBaseReaderCallOf(go.goUnwrapParenthesizedNode(call.arguments?.[index]), "safeDict", "networks", true))) {
+    return false;
+  }
+  const tree = go.goTsSrcTree(fn.getSourceFile());
+  if (tree === void 0) {
+    return false;
+  }
+  const strip = (f) => String(f ?? "").replace(/\\/g, "/").replace(/\.nooverloads\.\d+\.ts$/, ".ts");
+  const myFile = strip(path2.resolve(fn.getSourceFile().fileName));
+  return !(tree.callIndex.get(fn.name.text) ?? []).some((site) => !myFile.endsWith("/" + strip(site.file)));
+}
+goChainAround("goTypeofStringPlainValue", function(prev, node) {
+  return prev.call(this, node) || goPlainTableSlot(this, node);
+});
+var GO_JSON_SUBDOCUMENT_READERS = /^(?:safeValue|safeDict|safeDict2|omit)$/;
+function goAwaitsEndpointPromises(go, expression) {
+  const call = goUnwrapParens(expression);
+  const callee = call?.expression;
+  if (call?.kind !== SyntaxKind5.CallExpression || callee?.kind !== SyntaxKind5.PropertyAccessExpression || callee.expression?.kind !== SyntaxKind5.Identifier || callee.expression.text !== "Promise" || callee.name?.text !== "all" || call.arguments.length !== 1) {
+    return false;
+  }
+  const list = goUnwrapParens(call.arguments[0]);
+  const declaration = list?.kind === SyntaxKind5.Identifier ? go.goSymbolValueDecl(list) : void 0;
+  const init = goUnwrapParens(declaration?.initializer);
+  const scope = declaration === void 0 ? void 0 : go.goEnclosingFunction(list);
+  if (declaration?.kind !== SyntaxKind5.VariableDeclaration || init?.kind !== SyntaxKind5.ArrayLiteralExpression || init.elements.length !== 0 || scope === void 0) {
+    return false;
+  }
+  return go.goNameWriteSites(scope, list.text, declaration).every((site) => {
+    const push = site.parent;
+    const pushed = push?.parent;
+    return push?.kind === SyntaxKind5.PropertyAccessExpression && push.expression === site && push.name?.text === "push" && pushed?.kind === SyntaxKind5.CallExpression && pushed.expression === push && pushed.arguments.length === 1 && (go.goAwaitedCallIsImplicitEndpoint(pushed.arguments[0]) || go.goAwaitedCallIsRequestStub(pushed.arguments[0]));
+  });
+}
+function goJsonDocumentLocal(go, node, depth = 0) {
+  const container = goUnwrapTypeNonNull(node);
+  if (container?.kind !== SyntaxKind5.Identifier || depth > 4) {
+    return false;
+  }
+  const declaration = go.goSymbolValueDecl(container);
+  const scope = go.goEnclosingFunction(container);
+  if (declaration === void 0 || scope === void 0) {
+    return false;
+  }
+  const writes = go.goNameWriteSites(scope, container.text, declaration);
+  const init = goUnwrapTypeNonNull(declaration.initializer);
+  const endpoint = (e) => e?.kind === SyntaxKind5.AwaitExpression && (go.goAwaitedCallIsImplicitEndpoint(e.expression) || go.goAwaitedCallIsRequestStub(e.expression));
+  if (writes.length > 0 && declaration.kind === SyntaxKind5.VariableDeclaration && init?.kind === SyntaxKind5.Identifier && init.text === "undefined") {
+    return writes.every((site) => site.parent?.kind === SyntaxKind5.BinaryExpression && site.parent.left === site && site.parent.operatorToken.kind === SyntaxKind5.EqualsToken && endpoint(goUnwrapParens(site.parent.right)));
+  }
+  if (writes.length > 0) {
+    return false;
+  }
+  if (declaration.kind === SyntaxKind5.Parameter) {
+    if (declaration.dotDotDotToken !== void 0) {
+      return false;
+    }
+    const fn = declaration.parent;
+    if (fn?.kind === SyntaxKind5.MethodDeclaration && fn.name?.kind === SyntaxKind5.Identifier) {
+      const index = fn.parameters.indexOf(declaration);
+      const calls = go.goSameFileCallsOf(fn, fn.name.text);
+      if (calls.length > 0) {
+        return calls.every((c) => c.arguments?.[index] !== void 0 && goJsonDocumentLocal(go, c.arguments[index], depth + 1));
+      }
+    }
+    return true;
+  }
+  if (declaration.kind !== SyntaxKind5.VariableDeclaration || declaration.name?.kind !== SyntaxKind5.Identifier) {
+    return false;
+  }
+  if (init?.kind === SyntaxKind5.AwaitExpression) {
+    return endpoint(init) || goAwaitsEndpointPromises(go, init.expression);
+  }
+  return goIsThisCall(init) && GO_JSON_SUBDOCUMENT_READERS.test(`${init.expression.name?.text ?? ""}`) && init.arguments.length >= 2 && goJsonDocumentLocal(go, init.arguments[0], depth + 1);
+}
+function goJsonValueElement(go, node, depth) {
+  const value = goUnwrapTypeNonNull(node);
+  if (depth > 12) {
+    return false;
+  }
+  if (value?.kind === SyntaxKind5.ElementAccessExpression) {
+    return goJsonValueList(go, value.expression, depth + 1);
+  }
+  if (goIsThisCall(value)) {
+    return /^safeDict2?$/.test(`${value.expression.name?.text ?? ""}`) && value.arguments.every((x, k) => k < 2 || x.kind === SyntaxKind5.ObjectLiteralExpression);
+  }
+  if (value?.kind !== SyntaxKind5.Identifier) {
+    return false;
+  }
+  const declaration = go.goSymbolValueDecl(value);
+  const scope = go.goEnclosingFunction(value);
+  if (declaration?.kind !== SyntaxKind5.VariableDeclaration || declaration.initializer === void 0 || scope === void 0 || go.goNameWriteSites(scope, value.text, declaration).length > 0) {
+    return false;
+  }
+  const init = goUnwrapTypeNonNull(declaration.initializer);
+  if (init?.kind === SyntaxKind5.AwaitExpression) {
+    return go.goAwaitedCallIsImplicitEndpoint(init.expression) || go.goAwaitedCallIsRequestStub(init.expression);
+  }
+  return goJsonValueElement(go, init, depth + 1);
+}
+function goJsonValueListUsesStayPlain(go, scope, declaration, name, depth) {
+  if (depth > 12) {
+    return false;
+  }
+  return go.goScopeIdents(scope, name).every((n) => {
+    if (n === declaration.name || go.goSymbolValueDecl(n) !== declaration) {
+      return true;
+    }
+    let use = n;
+    while ((use.parent?.kind === SyntaxKind5.AsExpression || use.parent?.kind === SyntaxKind5.NonNullExpression || use.parent?.kind === SyntaxKind5.ParenthesizedExpression) && use.parent.expression === use) {
+      use = use.parent;
+    }
+    const parent = use.parent;
+    if (parent?.kind === SyntaxKind5.PropertyAccessExpression) {
+      return parent.expression === use && /^(length|push)$/.test(`${parent.name?.text ?? ""}`);
+    }
+    if (parent?.kind === SyntaxKind5.ElementAccessExpression) {
+      return parent.expression === use;
+    }
+    if (parent?.kind === SyntaxKind5.BinaryExpression) {
+      return parent.left === use && parent.operatorToken.kind === SyntaxKind5.EqualsToken;
+    }
+    if (parent?.kind === SyntaxKind5.ReturnStatement) {
+      return true;
+    }
+    if (!goIsThisCall(parent)) {
+      return false;
+    }
+    const callee = `${parent.expression.name?.text ?? ""}`;
+    const index = parent.arguments.indexOf(use);
+    if (callee === "arrayConcat") {
+      return true;
+    }
+    if (/^safe[A-Z]\w*$/.test(callee)) {
+      return index === 0;
+    }
+    let fn;
+    try {
+      fn = go.goResolvedCallDecl(parent);
+    } catch (e) {
+      return false;
+    }
+    const param = fn?.parameters?.[index];
+    return index >= 0 && fn?.kind === SyntaxKind5.MethodDeclaration && fn.body !== void 0 && fn.getSourceFile() === n.getSourceFile() && goJsonValueListParameterIsOnlyRead(go, param, depth + 1);
+  });
+}
+function goJsonValueListParameterIsOnlyRead(go, param, depth) {
+  const fn = param?.parent;
+  return param?.name?.kind === SyntaxKind5.Identifier && param.dotDotDotToken === void 0 && fn?.body !== void 0 && param.type?.kind === SyntaxKind5.ArrayType && param.type.elementType?.kind === SyntaxKind5.AnyKeyword && go.goNameWriteSites(fn.body, param.name.text, param).length === 0 && !goJsonValueListHasElementStore(go, fn.body, param.name.text) && goJsonValueListUsesStayPlain(go, fn.body, param, param.name.text, depth);
+}
+function goJsonValueListHasElementStore(go, scope, name) {
+  return go.goScopeIdents(scope, name).some((n) => {
+    let read = n;
+    while (read.parent?.kind === SyntaxKind5.ElementAccessExpression && read.parent.expression === read) {
+      read = read.parent;
+    }
+    return read !== n && go.isGoElementAccessAssignmentTarget(read);
+  });
+}
+function goJsonValueListParameter(go, param, depth) {
+  const fn = param.parent;
+  if (fn?.kind !== SyntaxKind5.MethodDeclaration || fn.name?.kind !== SyntaxKind5.Identifier || go.goMethodKeepsBaseSignature(fn) || !goJsonValueListParameterIsOnlyRead(go, param, depth)) {
+    return false;
+  }
+  const name = fn.name.text;
+  const index = fn.parameters.indexOf(param);
+  const file = fn.getSourceFile();
+  const tree = go.goTsSrcTree(file);
+  if (tree === void 0) {
+    return false;
+  }
+  const myFile = tree.relativeOf.get(path2.resolve(file.fileName));
+  const myClass = go.goEnclosingClassName(fn);
+  if ((tree.callIndex.get(name) ?? []).some((site) => site.file !== myFile && go.goTsSrcFileDerivesFrom(tree, site.file, myClass))) {
+    return false;
+  }
+  if (goTreeHasQuotedName(tree, name) || go.goSourceFilePropAccesses(file, name).some((pa) => pa.parent?.kind !== SyntaxKind5.CallExpression || pa.parent.expression !== pa)) {
+    return false;
+  }
+  const calls = go.goSameFileCallsOf(fn, name);
+  if (calls.length === 0 || calls.some((c) => c.expression?.expression?.kind !== SyntaxKind5.ThisKeyword)) {
+    return false;
+  }
+  return calls.every((call) => {
+    const arg = goUnwrapParens(call.arguments?.[index]);
+    if (arg?.kind === SyntaxKind5.ArrayLiteralExpression) {
+      return arg.elements.length > 0 && arg.elements.every((el) => goJsonValueElement(go, el, depth + 1));
+    }
+    return goJsonValueList(go, arg, depth + 1);
+  });
+}
+var goJsonListMethodsBusy = /* @__PURE__ */ new Set();
+function goJsonListMethodCall(go, expression, depth) {
+  const call = goUnwrapParens(expression);
+  if (!goIsThisCall(call) || depth > 12) {
+    return false;
+  }
+  let fn;
+  try {
+    fn = go.goResolvedCallDecl(call);
+  } catch (e) {
+    return false;
+  }
+  const file = call.getSourceFile();
+  if (fn?.kind !== SyntaxKind5.MethodDeclaration || fn.body === void 0 || fn.getSourceFile() !== file || go.goMethodKeepsBaseSignature(fn) || goJsonListMethodsBusy.has(fn)) {
+    return false;
+  }
+  const tree = go.goTsSrcTree(file);
+  if (tree === void 0) {
+    return false;
+  }
+  const myFile = tree.relativeOf.get(path2.resolve(file.fileName));
+  const myClass = go.goEnclosingClassName(fn);
+  for (const other of tree.fileText.keys()) {
+    if (other !== myFile && go.goTsSrcFileDerivesFrom(tree, other, myClass)) {
+      return false;
+    }
+  }
+  const returns = [];
+  const visit = (n) => {
+    if (isFunctionLike(n)) {
+      return;
+    }
+    if (n.kind === SyntaxKind5.ReturnStatement) {
+      returns.push(n);
+    }
+    n.forEachChild(visit);
+  };
+  fn.body.forEachChild(visit);
+  goJsonListMethodsBusy.add(fn);
+  try {
+    return returns.length > 0 && returns.every((r) => r.expression !== void 0 && goJsonValueList(go, r.expression, depth + 1));
+  } finally {
+    goJsonListMethodsBusy.delete(fn);
+  }
+}
+function goJsonValueList(go, node, depth = 0) {
+  const list = goUnwrapTypeNonNull(node);
+  if (list?.kind !== SyntaxKind5.Identifier || depth > 12) {
+    return false;
+  }
+  const declaration = go.goSymbolValueDecl(list);
+  if (declaration?.kind === SyntaxKind5.Parameter) {
+    return goJsonValueListParameter(go, declaration, depth);
+  }
+  const scope = go.goEnclosingFunction(list);
+  if (declaration?.kind !== SyntaxKind5.VariableDeclaration || declaration.name?.kind !== SyntaxKind5.Identifier || declaration.initializer === void 0 || scope === void 0 || goJsonValueListHasElementStore(go, scope, list.text) || !goJsonValueListUsesStayPlain(go, scope, declaration, list.text, depth)) {
+    return false;
+  }
+  const listValue = (e) => {
+    const v = goUnwrapTypeNonNull(e);
+    if (v?.kind === SyntaxKind5.ArrayLiteralExpression) {
+      return v.elements.every((el) => goJsonValueElement(go, el, depth + 1));
+    }
+    if (v?.kind === SyntaxKind5.Identifier) {
+      return go.goSymbolValueDecl(v) === declaration || goJsonValueList(go, v, depth + 1);
+    }
+    if (v?.kind === SyntaxKind5.AwaitExpression) {
+      return goJsonListMethodCall(go, v.expression, depth + 1);
+    }
+    if (!goIsThisCall(v)) {
+      return false;
+    }
+    const callee = `${v.expression.name?.text ?? ""}`;
+    if (/^safeList2?$/.test(callee)) {
+      return v.arguments.length >= 2 && goJsonDocumentLocal(go, v.arguments[0]);
+    }
+    return callee === "arrayConcat" && v.arguments.length === 2 && v.arguments.every(listValue);
+  };
+  if (!listValue(declaration.initializer)) {
+    return false;
+  }
+  return go.goNameWriteSites(scope, list.text, declaration).every((site) => {
+    const parent = site.parent;
+    if (parent?.kind === SyntaxKind5.BinaryExpression && parent.left === site && parent.operatorToken.kind === SyntaxKind5.EqualsToken) {
+      return listValue(parent.right);
+    }
+    const call = parent?.parent;
+    return parent?.kind === SyntaxKind5.PropertyAccessExpression && parent.expression === site && parent.name?.text === "push" && call?.kind === SyntaxKind5.CallExpression && call.expression === parent && call.arguments.length > 0 && call.arguments.every((a) => goJsonValueElement(go, a, depth + 1));
+  });
+}
+goChainRewrite("goNativeListElementRead", function(shipped, node, containerStr, keyNode, keyStr) {
+  const plain = `${containerStr}[${keyStr}]`;
+  return shipped === `DerefScalar(${plain})` && goJsonValueList(this, node?.expression) ? plain : shipped;
+});
+function goEnclosingThenBranchOf(go, node, test) {
+  let child = node;
+  let up = node?.parent;
+  while (up !== void 0 && !isFunctionLike(up)) {
+    if (up.kind === SyntaxKind5.IfStatement && up.thenStatement === child && test(go.goUnwrapParenthesizedNode(up.expression))) {
+      return true;
+    }
+    child = up;
+    up = up.parent;
+  }
+  return false;
+}
+function goIsBareToStringReceiver(go, ident) {
+  const access = go.goUnwrapParenthesizedNode(ident)?.parent;
+  return access?.kind === SyntaxKind5.PropertyAccessExpression && access.name?.text === "toString" && access.parent?.kind === SyntaxKind5.CallExpression && access.parent.expression === access && (access.parent.arguments?.length ?? 0) === 0;
+}
+function goSlotToStringUnderOrderedGuard(go, ident) {
+  if (ident?.kind !== SyntaxKind5.Identifier || !goIsBareToStringReceiver(go, ident)) {
+    return false;
+  }
+  return goEnclosingThenBranchOf(go, ident, (condition) => condition?.kind === SyntaxKind5.BinaryExpression && [SyntaxKind5.LessThanToken, SyntaxKind5.LessThanEqualsToken, SyntaxKind5.GreaterThanToken, SyntaxKind5.GreaterThanEqualsToken].includes(condition.operatorToken.kind) && [condition.left, condition.right].some((side) => go.goUnwrapParenthesizedNode(side)?.kind === SyntaxKind5.Identifier && go.goUnwrapParenthesizedNode(side).text === ident.text));
+}
+function goTypedCatchToStringReceiver(go, node) {
+  const receiver = go.goUnwrapParenthesizedNode(node?.expression?.expression);
+  const typed = node?.kind === SyntaxKind5.CallExpression && receiver?.kind === SyntaxKind5.Identifier && goIsBareToStringReceiver(go, receiver) && goEnclosingThenBranchOf(go, receiver, (condition) => condition?.kind === SyntaxKind5.BinaryExpression && condition.operatorToken?.kind === SyntaxKind5.InstanceOfKeyword && go.goUnwrapParenthesizedNode(condition.left)?.text === receiver.text && go.goCatchClauseOfInstanceOf(condition) !== void 0);
+  return typed ? receiver : void 0;
+}
+goChainAround("printToStringCall", function(prev, node, identation, name) {
+  const receiver = goTypedCatchToStringReceiver(this, node);
+  return receiver !== void 0 ? receiver.text + "Err.Error()" : prev.call(this, node, identation, name);
+});
+goChainAround("goStringCallStaticType", function(prev, node, printedText) {
+  const receiver = goTypedCatchToStringReceiver(this, this.goUnwrapParenthesizedNode(node));
+  if (receiver !== void 0 && (printedText ?? "").trim() === receiver.text + "Err.Error()") {
+    return "string";
+  }
+  return prev.call(this, node, printedText);
+});
+goChainFirst("goInHoistRead", function(inNode, statement) {
+  if (!this.goTypeofStringNativeFile() || statement === void 0) {
+    return void 0;
+  }
+  const key = this.goUnwrapParenthesizedNode(inNode?.left);
+  const dict = this.goUnwrapParenthesizedNode(inNode?.right);
+  const slot = dict?.kind === SyntaxKind5.ElementAccessExpression && dict.expression?.kind === SyntaxKind5.Identifier && dict.argumentExpression?.kind === SyntaxKind5.Identifier;
+  if (key === void 0 || dict?.kind !== SyntaxKind5.Identifier && !slot) {
+    return void 0;
+  }
+  const dictText = String(this.printNode(dict, 0)).trim();
+  const keyText = String(this.printNode(key, 0)).trim();
+  if (String(this.printNode(inNode, 0)).trim() !== `InOp(${dictText}, ${keyText})`) {
+    return void 0;
+  }
+  const fn = this.goEnclosingFunction(dict);
+  if (fn === void 0 || this.goNameIsUsed(fn, "string") || this.goNameIsUsed(fn, "any")) {
+    return void 0;
+  }
+  if (slot) {
+    if (!goInBoxPlainContainer(this, dict.expression) || !/^[A-Za-z_]\w*\[\*?[A-Za-z_]\w*\]$/.test(dictText)) {
+      return void 0;
+    }
+  } else if (!/^[A-Za-z_]\w*$/.test(dictText) || !goInBoxHoldsPlainData(this, dict, 0)) {
+    return void 0;
+  }
+  if (key.kind === SyntaxKind5.StringLiteral || key.kind === SyntaxKind5.NoSubstitutionTemplateLiteral) {
+    return /^"[^"\\\n]*"$/.test(keyText) ? { inNode, dictText, keyText, "boxText": dictText } : void 0;
+  }
+  if (key.kind !== SyntaxKind5.Identifier || !/^[A-Za-z_]\w*$/.test(keyText)) {
+    return void 0;
+  }
+  const keyType = this.goDeclaredTypeOfIdentifier(key) ?? this.goBoundIdentifierType(key);
+  if (keyType === "string") {
+    return { inNode, dictText, keyText, "boxText": dictText };
+  }
+  return keyType === "*string" ? { inNode, dictText, "keyText": "*" + keyText, "nilGuard": keyText, "boxText": dictText } : void 0;
+});
+function goInBoxPlainContainer(go, ident) {
+  const declaration = go.goValueDecl(ident);
+  return ident?.kind === SyntaxKind5.Identifier && declaration?.kind === SyntaxKind5.VariableDeclaration && go.goEnclosingFunction(declaration) === go.goEnclosingFunction(ident) && ["map[string]any", "[]any"].includes(go.goDeclaredTypeOfIdentifier(ident) ?? go.goPrintedArgType(ident));
+}
+var GO_IN_BOX_PARAMETER_SLOTS = { "handleErrors": 6, "sign": 3, "calculateRateLimiterCost": 3 };
+function goInBoxHoldsPlainData(go, ident, depth) {
+  const declaration = go.goValueDecl(ident);
+  const fn = go.goEnclosingFunction(ident);
+  if (depth > 4 || declaration?.name?.kind !== SyntaxKind5.Identifier || go.goEnclosingFunction(declaration) !== fn) {
+    return false;
+  }
+  const boxType = go.goPrintedArgType(ident);
+  if (boxType !== void 0 && boxType !== "any" && (depth === 0 || boxType !== "map[string]any")) {
+    return false;
+  }
+  if (go.goLocalIsRebound(fn, declaration.name) || go.goLocalIsReboundInClosure(fn, declaration.name)) {
+    return depth === 0 && go.goIsArrayDecodedBox(ident, 0, true);
+  }
+  if (declaration.kind === SyntaxKind5.Parameter) {
+    if (declaration.dotDotDotToken !== void 0 || fn.kind !== SyntaxKind5.MethodDeclaration || declaration.parent !== fn || fn.name?.kind !== SyntaxKind5.Identifier) {
+      return false;
+    }
+    const name = fn.name.text;
+    const index = fn.parameters.indexOf(declaration);
+    return GO_IN_BOX_PARAMETER_SLOTS[name] === index || index === 0 && /^parse[A-Z]/.test(name) || depth === 0 && go.goIsArrayDecodedBox(ident, 0, true);
+  }
+  if (declaration.kind !== SyntaxKind5.VariableDeclaration || declaration.parent?.parent?.kind !== SyntaxKind5.VariableStatement) {
+    return false;
+  }
+  if (depth === 0 && new RegExp("\\bvar " + ident.text + " (?!any\\b)").test(String(go.printNode(declaration.parent, 0)))) {
+    return false;
+  }
+  const value = goUnwrapTypeExpr(declaration.initializer);
+  if (value === void 0) {
+    return false;
+  }
+  if (value.kind === SyntaxKind5.Identifier) {
+    const source = go.goValueDecl(value);
+    const awaited = source?.kind === SyntaxKind5.VariableDeclaration ? goUnwrapTypeExpr(source.initializer) : void 0;
+    if (declaration.type?.getText?.() === "Dict" && awaited?.kind === SyntaxKind5.AwaitExpression && awaited.expression?.kind === SyntaxKind5.CallExpression && awaited.expression.expression?.kind === SyntaxKind5.PropertyAccessExpression && awaited.expression.expression.expression?.kind === SyntaxKind5.ThisKeyword && go.goEnclosingFunction(source) === fn && !go.goLocalIsRebound(fn, source.name)) {
+      return true;
+    }
+    return goInBoxHoldsPlainData(go, value, depth + 1);
+  }
+  if (value.kind === SyntaxKind5.ElementAccessExpression) {
+    return goInBoxPlainContainer(go, value.expression);
+  }
+  if (value.kind === SyntaxKind5.CallExpression && value.expression?.kind === SyntaxKind5.PropertyAccessExpression && value.expression.expression?.kind === SyntaxKind5.ThisKeyword && value.expression.name?.text === "omit" && value.arguments?.[0]?.kind === SyntaxKind5.Identifier) {
+    return goInBoxHoldsPlainData(go, value.arguments[0], depth + 1);
+  }
+  return depth === 0 && go.goIsArrayDecodedBox(ident, 0, true);
+}
+GoTranspiler.prototype.goInBoxSubstitution = void 0;
+goChainAround("goInOpSubstitutedText", function(prev, node) {
+  const shipped = prev.call(this, node);
+  if (shipped !== void 0 || this.goInBoxSubstitution === void 0) {
+    return shipped;
+  }
+  const inner = this.goUnwrapParenthesizedNode(node);
+  return inner === void 0 ? void 0 : this.goInBoxSubstitution.get(inner);
+});
+goChainAround("goInHoistPrint", function(prev, node, identation, hoisted, print) {
+  const attempt = (reads) => {
+    const views = /* @__PURE__ */ new Map();
+    for (const h of reads) {
+      if (h.boxText !== void 0) {
+        h.boxView = views.get(h.boxText) ?? h.name + "Map";
+        h.boxViewBinds = !views.has(h.boxText);
+        views.set(h.boxText, h.boxView);
+        if (h.boxViewBinds && this.goNameIsUsed(this.goEnclosingFunction(h.inNode), h.boxView)) {
+          return void 0;
+        }
+      }
+    }
+    const saved = this.goInBoxSubstitution;
+    this.goInBoxSubstitution = new Map(reads.filter((h) => h.boxText !== void 0).map((h) => [h.inNode, h.name]));
+    try {
+      return prev.call(this, node, identation, reads, print);
+    } finally {
+      this.goInBoxSubstitution = saved;
+    }
+  };
+  const boxes = hoisted.filter((h) => h.boxText !== void 0);
+  if (boxes.length === 0) {
+    return prev.call(this, node, identation, hoisted, print);
+  }
+  return attempt(hoisted) ?? (boxes.length < hoisted.length ? attempt(boxes) : void 0);
+});
+goChainAround("goInHoistBindLines", function(prev, h, iden) {
+  if (h.boxView === void 0) {
+    return prev.call(this, h, iden);
+  }
+  const view = h.boxViewBinds ? `${iden}${h.boxView}, _ := ${h.boxText}.(map[string]any)
+` : "";
+  return view + prev.call(this, { ...h, "dictText": h.boxView }, iden);
+});
+var goListSlotReadVerdicts = /* @__PURE__ */ new WeakMap();
+function goListSlotReadAlias(go, declaration) {
+  if (declaration === void 0 || declaration === null) {
+    return void 0;
+  }
+  return goMemoSeeded(goListSlotReadVerdicts, declaration, void 0, () => goListSlotReadAliasUncached(go, declaration));
+}
+function goListSlotReadAliasUncached(go, declaration) {
+  const access = goUnwrapTypeNonNull(declaration?.initializer);
+  if (declaration?.kind !== SyntaxKind5.VariableDeclaration || declaration.name?.kind !== SyntaxKind5.Identifier || (declaration.parent?.flags & NodeFlags3.Const) === 0 || declaration.parent?.parent?.kind !== SyntaxKind5.FirstStatement || access?.kind !== SyntaxKind5.ElementAccessExpression || access.expression?.kind !== SyntaxKind5.Identifier || access.argumentExpression?.kind !== SyntaxKind5.Identifier) {
+    return void 0;
+  }
+  const map = access.expression;
+  const mapDecl = go.goDeclarationOfIdentifier(map);
+  const scope = go.goEnclosingFunction(declaration);
+  const seed = goUnwrapTypeNonNull(mapDecl?.initializer);
+  const grouped = goIsThisCall(seed) && seed.expression.name?.text === "groupBy" && seed.arguments.length === 2;
+  const emptyLiteral = seed?.kind === SyntaxKind5.ObjectLiteralExpression && seed.properties.length === 0;
+  if (scope === void 0 || !emptyLiteral && !grouped || go.goEnclosingFunction(mapDecl) !== scope || go.goDeclaredTypeOfIdentifier(map) !== "map[string]any" || go.goLocalIsRebound(scope, mapDecl.name) || go.goTypeNameIsShadowed(scope, "[]any")) {
+    return void 0;
+  }
+  const keyDecl = go.goDeclarationOfIdentifier(access.argumentExpression);
+  const keyRead = goUnwrapTypeNonNull(keyDecl?.initializer);
+  const keysDecl = keyRead?.kind === SyntaxKind5.ElementAccessExpression && keyRead.expression?.kind === SyntaxKind5.Identifier ? go.goDeclarationOfIdentifier(keyRead.expression) : void 0;
+  const keysCall = goUnwrapTypeNonNull(keysDecl?.initializer);
+  const keyOfMap = grouped && (keyDecl?.parent?.flags & NodeFlags3.Const) !== 0 && (keysDecl?.parent?.flags & NodeFlags3.Const) !== 0 && keysCall?.kind === SyntaxKind5.CallExpression && keysCall.arguments.length === 1 && keysCall.expression?.kind === SyntaxKind5.PropertyAccessExpression && keysCall.expression.expression?.kind === SyntaxKind5.Identifier && keysCall.expression.expression.text === "Object" && keysCall.expression.name?.text === "keys" && keysCall.arguments[0].kind === SyntaxKind5.Identifier && go.goDeclarationOfIdentifier(keysCall.arguments[0]) === mapDecl;
+  const listValue = (value) => {
+    const v = goUnwrapTypeNonNull(value);
+    if (v?.kind === SyntaxKind5.ArrayLiteralExpression) {
+      return true;
+    }
+    const d = v?.kind === SyntaxKind5.Identifier ? go.goDeclarationOfIdentifier(v) : void 0;
+    if (d === void 0 || (d.parent?.flags & NodeFlags3.Const) === 0) {
+      return false;
+    }
+    const init = goUnwrapTypeNonNull(d.initializer);
+    const read = init?.kind === SyntaxKind5.ElementAccessExpression ? init.expression : h24n04EmptyDefaultSafeList(init) && init.expression.name.text === "safeList" ? init.arguments[0] : void 0;
+    return read?.kind === SyntaxKind5.Identifier && go.goDeclarationOfIdentifier(read) === mapDecl;
+  };
+  const mapUseKeepsLists = (n) => {
+    if (n === mapDecl.name) {
+      return true;
+    }
+    const parent = n.parent;
+    if (parent?.kind === SyntaxKind5.PropertyAccessExpression && parent.name === n) {
+      return true;
+    }
+    if (go.goDeclarationOfIdentifier(n) !== mapDecl || go.goEnclosingFunction(n) !== scope) {
+      return false;
+    }
+    if (parent?.kind === SyntaxKind5.ElementAccessExpression && parent.expression === n) {
+      const above = parent.parent;
+      if (above?.kind === SyntaxKind5.BinaryExpression && above.left === parent) {
+        return above.operatorToken?.kind === SyntaxKind5.EqualsToken && listValue(above.right);
+      }
+      return above?.kind !== SyntaxKind5.DeleteExpression && above?.kind !== SyntaxKind5.PostfixUnaryExpression && above?.kind !== SyntaxKind5.PrefixUnaryExpression;
+    }
+    if (parent?.kind === SyntaxKind5.BinaryExpression && parent.right === n && parent.operatorToken?.kind === SyntaxKind5.InKeyword) {
+      return true;
+    }
+    if (parent?.kind === SyntaxKind5.CallExpression && parent.arguments[0] === n && parent.expression?.kind === SyntaxKind5.PropertyAccessExpression) {
+      const callee = parent.expression;
+      return callee.expression?.kind === SyntaxKind5.ThisKeyword && /^safe(List|Value|String|Integer)$/.test(callee.name?.text ?? "") || callee.expression?.kind === SyntaxKind5.Identifier && callee.expression.text === "Object" && callee.name?.text === "keys";
+    }
+    return parent?.kind === SyntaxKind5.ReturnStatement;
+  };
+  if (!go.goScopeIdents(scope, map.text).every(mapUseKeepsLists)) {
+    return void 0;
+  }
+  let lengths = 0;
+  const typed = go.goScopeIdents(scope, declaration.name.text).every((n) => {
+    if (n === declaration.name || !go.goIdentifierRefersToDeclaration(n, declaration)) {
+      return true;
+    }
+    let outer = n;
+    while (outer.parent?.kind === SyntaxKind5.AsExpression || outer.parent?.kind === SyntaxKind5.ParenthesizedExpression) {
+      outer = outer.parent;
+    }
+    const parent = outer.parent;
+    if (parent?.kind === SyntaxKind5.PropertyAccessExpression && parent.expression === outer && parent.name?.text === "length") {
+      lengths++;
+      return true;
+    }
+    if (parent?.kind === SyntaxKind5.ElementAccessExpression && parent.expression === outer) {
+      return !go.isGoElementAccessAssignmentTarget(parent);
+    }
+    return keyOfMap && goIsThisCall(parent) && parent.arguments[0] === outer && /^sortBy2?$/.test(parent.expression.name?.text ?? "");
+  });
+  const slot = go.printNode(access, 0).trim();
+  if (!typed || lengths === 0 || !new RegExp("^" + map.text + "\\[\\*?\\w+\\]$").test(slot)) {
+    return void 0;
+  }
+  return slot;
+}
+goChainPre("getGoLocalType", function(declaration, parsedValue) {
+  return goListSlotReadAlias(this, declaration) !== void 0 ? "[]any" : void 0;
+});
+goChainPre("printVariableDeclarationList", function(node, identation) {
+  const declaration = node?.declarations?.length === 1 ? node.declarations[0] : void 0;
+  const slot = node?.parent?.kind === SyntaxKind5.FirstStatement ? goListSlotReadAlias(this, declaration) : void 0;
+  if (slot !== void 0) {
+    return `${this.getIden(identation)}var ${this.printNode(declaration.name, 0)}, _ = ${slot}.([]any)`;
+  }
+  return void 0;
+});
+goChainRewrite("goNativeListElementRead", function(shipped, node, containerStr, keyNode, keyStr) {
+  const base = goUnwrapTypeNonNull(node?.expression);
+  if (typeof shipped !== "string" || base?.kind !== SyntaxKind5.Identifier) {
+    return shipped;
+  }
+  return goListSlotReadAlias(this, this.goDeclarationOfIdentifier(base)) !== void 0 ? void 0 : shipped;
+});
+var goNilExactMethodVerdicts = /* @__PURE__ */ new WeakMap();
+var GO_NIL_EXACT_BASE_FILE = /(^|\/)ts\/src\/base\/Exchange(\.[\w.-]+)?\.ts$/;
+function goIsConstLocal(decl) {
+  return decl?.kind === SyntaxKind5.VariableDeclaration && decl.name?.kind === SyntaxKind5.Identifier && ((decl.parent?.flags ?? 0) & NodeFlags3.Const) !== 0;
+}
+function goIsMethodReference(go, node) {
+  const access = go.goUnwrapParenthesizedNode(node);
+  return access?.kind === SyntaxKind5.PropertyAccessExpression && access.expression?.kind === SyntaxKind5.ThisKeyword && go.goSymbolValueDecl(access.name)?.kind === SyntaxKind5.MethodDeclaration;
+}
+function goInsideNilGuardOf(go, node, name) {
+  let statement = node;
+  while (statement !== void 0 && statement.parent?.kind !== SyntaxKind5.Block) {
+    statement = statement.parent;
+  }
+  const guard = statement?.parent?.parent;
+  if (guard?.kind !== SyntaxKind5.IfStatement || guard.thenStatement !== statement.parent) {
+    return false;
+  }
+  const test = go.goUnwrapParenthesizedNode(guard.expression);
+  const tested = go.goUnwrapParenthesizedNode(test?.left);
+  return test?.kind === SyntaxKind5.BinaryExpression && goIsNilNode(go.goUnwrapParenthesizedNode(test.right)) && tested?.kind === SyntaxKind5.Identifier && tested.text === name && (test.operatorToken?.kind === SyntaxKind5.ExclamationEqualsEqualsToken || test.operatorToken?.kind === SyntaxKind5.ExclamationEqualsToken);
+}
+function goNilExactConstTableRead(go, node) {
+  const table = go.goUnwrapParenthesizedNode(node?.expression);
+  const decl = table?.kind === SyntaxKind5.Identifier ? go.goSymbolValueDecl(table) : void 0;
+  const init = go.goUnwrapParenthesizedNode(decl?.initializer);
+  if (!goIsConstLocal(decl) || init?.kind !== SyntaxKind5.ObjectLiteralExpression || !init.properties.every((p) => p.kind === SyntaxKind5.PropertyAssignment && goIsMethodReference(go, p.initializer))) {
+    return false;
+  }
+  const scope = go.goEnclosingFunction(decl);
+  return scope !== void 0 && go.goScopeIdents(scope, table.text).every((n) => {
+    if (n === decl.name) {
+      return true;
+    }
+    const parent = n.parent;
+    if (goIsThisCall(parent, "safeValue")) {
+      return parent.arguments[0] === n;
+    }
+    if (parent?.kind !== SyntaxKind5.ElementAccessExpression || parent.expression !== n) {
+      return false;
+    }
+    const user = parent.parent;
+    return user?.kind !== SyntaxKind5.DeleteExpression && !(user?.kind === SyntaxKind5.BinaryExpression && user.left === parent && user.operatorToken?.kind >= SyntaxKind5.FirstAssignment && user.operatorToken?.kind <= SyntaxKind5.LastAssignment);
+  });
+}
+function goNilExactReturn(go, statement, caller) {
+  const expr = go.goUnwrapParenthesizedNode(statement.expression);
+  if (go.h26g31NonPointerReturn(expr)) {
+    return true;
+  }
+  if (expr.kind === SyntaxKind5.CallExpression) {
+    return go.h30g15BaseSafeReadInit(expr) && expr.getSourceFile() === caller.getSourceFile() && goNilExactOperand(go, expr, go.printNode(expr, 0).trim());
+  }
+  const decl = expr.kind === SyntaxKind5.Identifier ? go.goSymbolValueDecl(expr) : void 0;
+  const init = go.goUnwrapParenthesizedNode(decl?.initializer);
+  if (!goIsConstLocal(decl)) {
+    return false;
+  }
+  const base = (call) => {
+    const declarations = go.checkerOrUndefined()?.getSymbolAtLocation(call.expression.name)?.declarations?.map((d) => d.resolve());
+    return declarations?.length > 0 && declarations.every((d) => GO_NIL_EXACT_BASE_FILE.test(String(d.getSourceFile()?.fileName ?? "").replace(/\\/g, "/")));
+  };
+  if (goIsThisCall(init, "extend") && base(init)) {
+    return true;
+  }
+  if (!go.h30g15BaseSafeReadInit(init)) {
+    return false;
+  }
+  const fallback = go.goUnwrapParenthesizedNode(init.arguments[2]);
+  if (fallback?.kind === SyntaxKind5.ObjectLiteralExpression || fallback?.kind === SyntaxKind5.ArrayLiteralExpression) {
+    return true;
+  }
+  return goInsideNilGuardOf(go, statement, expr.text);
+}
+function goNilExactMethodCall(go, call) {
+  if (!goIsThisCall(call) || call.expression.name?.kind !== SyntaxKind5.Identifier) {
+    return false;
+  }
+  const declarations = go.checkerOrUndefined()?.getSymbolAtLocation(call.expression.name)?.declarations?.map((d) => d.resolve()) ?? [];
+  const method = declarations[0];
+  if (declarations.length !== 1 || method?.kind !== SyntaxKind5.MethodDeclaration || method.body === void 0 || go.isAsyncFunction(method)) {
+    return false;
+  }
+  if (goNilExactMethodVerdicts.has(method)) {
+    return goNilExactMethodVerdicts.get(method);
+  }
+  goNilExactMethodVerdicts.set(method, false);
+  const name = go.transformMethodNameIfNeeded(String(method.name?.text ?? ""));
+  const retyped = (go.provenReturnFamilies ?? []).some((f) => f.names.includes(name)) || (go.goMarketProducerReturnType(method) ?? go.goNonceReturnType(method) ?? go.goCacheIndexReturnType(method) ?? go.goWsCacheReturnType(method) ?? go.goBasePairReturnType(method) ?? go.goStrPtrFamilyReturnType(method)) !== void 0;
+  const returns = go.goFunctionLevelReturns(method.body);
+  const ok = !retyped && returns.length > 0 && go.printFunctionType(method).trim() === "any" && returns.every((r) => goNilExactReturn(go, r, call));
+  goNilExactMethodVerdicts.set(method, ok);
+  return ok;
+}
+function goNilExactSource(go, node) {
+  const expr = go.goUnwrapParenthesizedNode(node);
+  if (expr === void 0 || go.goIsNonPointerValueSource(expr) || goIsMethodReference(go, expr)) {
+    return true;
+  }
+  if (expr.kind === SyntaxKind5.ConditionalExpression) {
+    return goNilExactSource(go, expr.whenTrue) && goNilExactSource(go, expr.whenFalse);
+  }
+  if (expr.kind === SyntaxKind5.ElementAccessExpression) {
+    return goNilExactConstTableRead(go, expr);
+  }
+  if (expr.kind === SyntaxKind5.CallExpression) {
+    return goNilExactMethodCall(go, expr);
+  }
+  if (expr.kind === SyntaxKind5.BinaryExpression && expr.operatorToken?.kind === SyntaxKind5.PlusToken) {
+    return go.goCheckerTypeHasFlags(expr, TypeFlags4.String);
+  }
+  if (expr.kind !== SyntaxKind5.Identifier) {
+    return false;
+  }
+  const decl = go.goSymbolValueDecl(expr);
+  const fixed = goIsConstLocal(decl) || decl?.kind === SyntaxKind5.Parameter && decl.name?.kind === SyntaxKind5.Identifier && go.goNameWriteSites(go.goEnclosingFunction(decl), expr.text, decl).length === 0;
+  if (fixed && goInsideNilGuardOf(go, expr, expr.text)) {
+    return true;
+  }
+  if (!goIsConstLocal(decl)) {
+    return false;
+  }
+  const init = go.goUnwrapParenthesizedNode(decl.initializer);
+  return (init?.kind === SyntaxKind5.ArrayLiteralExpression || init?.kind === SyntaxKind5.ObjectLiteralExpression) && [void 0, "[]any", "map[string]any"].includes(go.goDeclaredTypeOfIdentifier(expr));
+}
+function goNilExactAnyLocal(go, decl) {
+  if (decl?.kind !== SyntaxKind5.VariableDeclaration || decl.name?.kind !== SyntaxKind5.Identifier || decl.parent?.parent?.kind !== SyntaxKind5.FirstStatement) {
+    return false;
+  }
+  const scope = go.goEnclosingFunction(decl);
+  if (scope === void 0 || !goNilExactSource(go, decl.initializer)) {
+    return false;
+  }
+  return !go.hasNodeWhere(scope, (n) => n.kind === SyntaxKind5.BinaryExpression && n.operatorToken?.kind === SyntaxKind5.EqualsToken && go.goAssignmentWritesName(n.left, decl.name.text) && (n.left.kind !== SyntaxKind5.Identifier || !goNilExactSource(go, n.right)));
+}
+function goNilExactDefaultedParameter(go, node, decl) {
+  const scope = go.goEnclosingFunction(decl);
+  const literal2 = go.goUnwrapParenthesizedNode(decl.initializer);
+  const kinds = [SyntaxKind5.NumericLiteral, SyntaxKind5.StringLiteral, SyntaxKind5.TrueKeyword, SyntaxKind5.FalseKeyword, SyntaxKind5.NullKeyword];
+  return scope !== void 0 && decl.name?.kind === SyntaxKind5.Identifier && (kinds.includes(literal2?.kind) || goIsNilNode(literal2)) && go.goGetArgBoundParameter(node) && go.goNameWriteSites(scope, decl.name.text, decl).length === 0;
+}
+goChainAround("printInlineEquality", function(prev, left, right, leftText, rightText, isEq) {
+  const shipped = prev.call(this, left, right, leftText, rightText, isEq);
+  const l = this.goUnwrapParenthesizedNode(left);
+  if (shipped !== void 0 || leftText.includes("\n") || !goIsNilNode(this.goUnwrapParenthesizedNode(right))) {
+    return shipped;
+  }
+  const nilTest = isEq ? `(${leftText} == nil)` : `(${leftText} != nil)`;
+  if (this.goPrintedCallee(leftText) === "DerefScalar") {
+    return nilTest;
+  }
+  if (l?.kind !== SyntaxKind5.Identifier || !/^\w+$/.test(leftText.trim()) || this.goDeclaredTypeOfIdentifier(l) !== void 0) {
+    return shipped;
+  }
+  const decl = this.goAnyBoxLocalDeclaration(l);
+  const exact = decl?.kind === SyntaxKind5.Parameter ? goNilExactDefaultedParameter(this, l, decl) : goNilExactAnyLocal(this, decl);
+  return exact ? nilTest : shipped;
 });
 
 // src/javaTranspiler.ts
@@ -71923,6 +73085,13 @@ var JavaTranspiler = class extends BaseTranspiler {
         return `${acc}.set(${index}, ${rhs})`;
       }
     }
+    const rowPut = this.javaRowContainerPut(left, baseExpr, keys, right, lastKey, rhs);
+    if (rowPut !== void 0) {
+      return rowPut;
+    }
+    if (keys.length === 1 && this.javaLoopBoundedListWrite(node, baseExpr, keys[0])) {
+      return `${acc}.set(${lastKey}, ${rhs})`;
+    }
     return `Helpers.addElementToObject(${acc}, ${lastKey}, ${rhs})`;
   }
   // a local the Java print declares with the class of a TS interface from ts/src/base/types.ts: every such class is a TypedMap view (a Map<String, Object>), so get/put bind on the d...
@@ -76072,6 +77241,54 @@ ${this.getIden(identation)}}}`;
     return `${future}.allOf(${list}.toArray(new ${future}<?>[0])).thenApply((promiseAllDone) -> new java.util.ArrayList<Object>(${list}.stream().<Object>map(${future}::join).toList()))`;
   }
   // ===== end h30-J06
+  // `c[k1][k2] = m` on a const row container (every row a fresh HashMap declared Map<String, Object>), k2 a String-declared name and m a fresh map local: the put on the typed row is the helper's Map branch
+  javaRowContainerPut(left, baseExpr, keys, right, lastKey, rhs) {
+    if (keys.length !== 2 || !isIdentifier3(baseExpr) || !isIdentifier3(keys[1]) || !this.javaDeclaredStringType(keys[1]) || !this.javaFreshMapLocalValue(right)) {
+      return void 0;
+    }
+    const row = this.h53J40RowText(left.expression);
+    return row === void 0 ? void 0 : `${row}.put(${lastKey}, ${rhs})`;
+  }
+  // `x[i] = v` in the own body of `for (let i = n; i < x.length; i++)` over a List<Object> / ArrayCache local that is only element-read or length-read before the write: i is in range, where the helper's List branch is List.set
+  javaLoopBoundedListWrite(node, baseExpr, key) {
+    if (node?.parent?.kind !== SyntaxKind6.ExpressionStatement || !isIdentifier3(baseExpr) || !isIdentifier3(key) || !this.javaPrimitiveCounterIndex(key)) {
+      return false;
+    }
+    const declared = (this.javaDeclaredTypeOf(baseExpr) ?? "").replace(/\s+/g, "");
+    if (!/^(java\.util\.)?(List|ArrayList)<Object>$/.test(declared) && declared !== JAVA_DECLARED_ARRAY_CACHE_TYPE) {
+      return false;
+    }
+    const checker = this.getChecker();
+    const counter = checker.getSymbolAtLocation(key);
+    const list = checker.getSymbolAtLocation(baseExpr);
+    const loop = this.javaForCounterStatement(counter?.valueDeclaration?.resolve() ?? counter?.declarations?.[0]?.resolve());
+    const test = loop?.condition;
+    if (counter === void 0 || list === void 0 || loop === void 0 || loop.incrementor?.operator !== SyntaxKind6.PlusPlusToken || !this.javaCounterHasNoBoxWrite(key, counter)) {
+      return false;
+    }
+    if (!test || !isBinaryExpression4(test) || test.operatorToken.kind !== SyntaxKind6.LessThanToken || !isIdentifier3(test.left) || checker.getSymbolAtLocation(test.left) !== counter) {
+      return false;
+    }
+    const bound = test.right;
+    if (!isPropertyAccessExpression3(bound) || bound.name?.text !== "length" || !isIdentifier3(bound.expression) || checker.getSymbolAtLocation(bound.expression) !== list) {
+      return false;
+    }
+    const loops = [SyntaxKind6.ForStatement, SyntaxKind6.ForInStatement, SyntaxKind6.ForOfStatement, SyntaxKind6.WhileStatement, SyntaxKind6.DoStatement];
+    for (let current = node.parent.parent; current !== loop; current = current.parent) {
+      if (current === void 0 || isFunctionLike(current) || loops.includes(current.kind)) {
+        return false;
+      }
+    }
+    const end = node.end;
+    return !this.javaTreeSome(loop.statement, (current) => {
+      if (!isIdentifier3(current) || current === baseExpr || current.pos >= end || checker.getSymbolAtLocation(current) !== list) {
+        return void 0;
+      }
+      const parent = current.parent;
+      const read = parent !== void 0 && parent.expression === current && (isElementAccessExpression4(parent) || isPropertyAccessExpression3(parent) && parent.name?.text === "length" && !this.isLeftSideOfAssignment(parent));
+      return read ? void 0 : true;
+    });
+  }
 };
 function javaFeeTierLiteral(node) {
   const arg = node?.arguments?.[0];
@@ -78668,7 +79885,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
     if (marketWrite !== void 0)
       return marketWrite;
     if (isAssign && this.rustTypedListField(left))
-      return `${this.printNode(left, 0)} = ${this.printNode(right, 0).trim()}.into_list()`;
+      return `${this.printNode(left, 0)} = ${isArrayLiteralExpression4(this.rustSkipWrappers(right)) && this.rustSkipWrappers(right).elements.length === 0 ? "std::sync::Arc::new(Vec::new())" : `${this.printNode(right, 0).trim()}.into_list()`}`;
     const optContainerWrite = isAssign && isIdentifier4(left) ? this.printOptContainerWrite(left, right, identation) ?? this.printOptListWrite(left, right) ?? this.printExtendReuseWrite(left, right) ?? this.printSbAliasWrite(node, left, right) ?? this.printGuardedOptDictWrite(node, left, right) : void 0;
     if (optContainerWrite !== void 0)
       return optContainerWrite;
@@ -78821,7 +80038,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
   printBinaryExpression(node, identation) {
     this.rustFormatPrints.delete(node);
     const text = this.printCustomBinaryExpressionIfAny(node, identation) || super.printBinaryExpression(node, identation);
-    return node.operatorToken?.kind === SyntaxKind7.EqualsToken ? this.rustOwnContainerUnwrap(node.right, text) : text;
+    return node.operatorToken?.kind === SyntaxKind7.EqualsToken ? this.rustNativeListTake(node.right, this.rustOwnContainerUnwrap(node.right, text)) : text;
   }
   /** The boxed own-container call converted straight back (`Value::Dict(c).into_dict()`) is the call `c` itself. */
   rustOwnContainerUnwrap(init, text) {
@@ -78872,7 +80089,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
       if (t !== null)
         this.rustPrintedListKind.set(only, t[1].startsWith("Option") ? "opt" : "list");
     }
-    return only?.initializer === void 0 ? text : this.rustOwnContainerUnwrap(only.initializer, text);
+    return only?.initializer === void 0 ? text : this.rustNativeListTake(only.initializer, this.rustOwnContainerUnwrap(only.initializer, text));
   }
   printVariableDeclarationListInner(node, identation) {
     const handleDecl = this.printClientHandleDeclaration(node, identation);
@@ -97366,6 +98583,9 @@ ${ind}let ${view}: &${map} = &${arc};
     const mapRead = this.printWsCacheMapRead(node);
     if (mapRead !== void 0)
       return mapRead;
+    const cacheRow = this.printWsCacheRowRead(node);
+    if (cacheRow !== void 0)
+      return cacheRow;
     const fieldRead = this.printFieldKeyRead(node);
     if (fieldRead !== void 0)
       return fieldRead;
@@ -111463,7 +112683,7 @@ ${iden}} }`;
     if (this.rustOptListNilInit(declaration))
       return `${indent}let mut ${varName}: Option<crate::value::List> = None`;
     if (this.rust80dSplitLocals.has(declaration)) {
-      return `${indent}let (mut ${varName}, ${varName}__map): (Option<crate::value::List>, Option<crate::value::Dict>) = (match ${this.printNode(declaration.initializer, 0).trim()} { Value::Arr(__l) => (Some(__l), None), __v => (None, __v.into_opt_dict()) })`;
+      return `${indent}let (mut ${varName}, ${varName}__map): (Option<crate::value::List>, Option<crate::value::Dict>) = (match ${this.printNode(declaration.initializer, 0).trim()} { Value::Arr(__l) => (Some(__l), None), Value::Dict(__d) => (None, Some(__d)), _ => (None, None) })`;
     }
     const viewList = this.rustProHandlerOptListRead(declaration.initializer) ?? this.rustOlistCallText(declaration.initializer);
     if (viewList !== void 0)
@@ -113714,6 +114934,9 @@ ${iden}} }`;
     if (this.rustPromiseAllListSlotKind(element) !== "list")
       return void 0;
     this.rustPrintedBorrowed.add(element);
+    const slot = /^(\w+\.get\(\d+\))\.cloned\(\)\.unwrap_or\(Value::Null\)$/.exec(read);
+    if (slot !== null)
+      return `${indent}let mut ${printedName}: crate::value::List = (if let Some(Value::Arr(__l)) = ${slot[1]} { std::sync::Arc::clone(__l) } else { Default::default() })`;
     return `${indent}let mut ${printedName}: crate::value::List = ${read}.into_list()`;
   }
   rustDeclaredDictSlot(element) {
@@ -121354,8 +122577,84 @@ ${indent}    ${body("__r06v")}${head[1]}`;
     const read = (l) => `if let Some(Value::Dict(__m)) = ${l}.get(${String(key.text)} as usize) { std::sync::Arc::clone(__m) } else { Default::default() }`;
     return kind === "opt" ? `(if let Some(__l) = &${r} { ${read("__l")} } else { Default::default() })` : `(${read(r)})`;
   }
+  // A list local filled from a statically typed source takes the list itself instead of boxing it and unboxing with `.into_list()`:
+  // a counter-indexed element of a list / entry of a map (a non-list element reads as the empty list), a copy of a list local, an optional list or the empty list.
+  rustNativeListTake(init, text) {
+    if (typeof text !== "string" || !(text.endsWith(".into_list()") || text.endsWith(".into_opt_dict()")))
+      return text;
+    const defaulted = /^(\s*let (?:mut )?\w+: Option<crate::value::Dict> = )\(match (\w+\.get\("[^"\\]+"\)) \{ Some\(__v\) if matches!\(__v, Value::Dict\(_\)\) => __v\.clone\(\), _ => Value::Map\(\{\s*let (?:mut )?m = [\w:]+::new\(\);\s*m\s*\}\) \}\)\.into_opt_dict\(\)$/.exec(text);
+    if (defaulted !== null)
+      return `${defaulted[1]}Some(if let Some(Value::Dict(__m)) = ${defaulted[2]} { std::sync::Arc::clone(__m) } else { Default::default() })`;
+    const head = /^(\s*(?:let (?:mut )?\w+: crate::value::List|\w+) = )([\s\S]*)\.into_list\(\)$/.exec(text);
+    if (head === null || head[2].includes("\n"))
+      return text;
+    const rhs = head[2];
+    const element = /^(\w+(?:\.as_deref\(\)\.map\(Vec::as_slice\)\.unwrap_or_default\(\))?\.get\((?:\w+ as usize|\w+\.as_deref\(\)\.unwrap_or\(""\))\))\.cloned\(\)\.unwrap_or\(Value::Null\)$/.exec(rhs);
+    if (element !== null)
+      return `${head[1]}(if let Some(Value::Arr(__l)) = ${element[1]} { std::sync::Arc::clone(__l) } else { Default::default() })`;
+    const picked = /^\(if (.+) \{ (\w+(?:\.clone\(\))?)\.map_or\(Value::Null, Value::Arr\) \} else \{ Value::from\(vec!\[\]\) \}\)$/.exec(rhs);
+    if (picked !== null && !picked[1].includes(" } else { "))
+      return `${head[1]}(if ${picked[1]} { ${picked[2]}.unwrap_or_default() } else { Default::default() })`;
+    const copy = /^Value::from\(&(\w+)\)$/.exec(rhs);
+    const source = this.rustSkipWrappers(init);
+    const d = copy !== null && source !== void 0 && isIdentifier4(source) ? this.rustDeclarationOfIdentifier(source) : void 0;
+    if (d !== void 0 && d.kind === SyntaxKind7.VariableDeclaration && d.name !== source && this.rustPrintedListKind.get(d) === "list")
+      return `${head[1]}std::sync::Arc::clone(&${copy[1]})`;
+    return text;
+  }
   rustP28OrderRowsParamUncached(param) {
     return this.rustP28OrderRowsParamCore(param) || this.rustR24OrderRowsWithHandOn(param);
+  }
+  // `c[i]` on a typed cache (a cache field, or a cache local whose uses are all proven) with an `i64` index: the row of
+  // the rolling buffer, read off the handle. An absent cache, a negative or an out-of-range index reads `Null`.
+  printWsCacheRowRead(node) {
+    const recv = this.unwrapParens(node.expression);
+    const p = node.parent;
+    if (recv === void 0 || p === void 0 || this.isTestSource(node) || this.isNativeWriteTargetBase(node) || isDeleteExpression2(p))
+      return void 0;
+    if ((isPropertyAccessExpression4(p) || isCallExpression7(p) || isElementAccessExpression5(p)) && p.expression === node)
+      return void 0;
+    if (isBinaryExpression5(p) && p.left === node && rustIsAssignmentOperator(p.operatorToken.kind))
+      return void 0;
+    let place;
+    let optional = true;
+    if (this.rustWsCacheField(recv))
+      place = `self.${String(recv.name.text)}`;
+    else if (isIdentifier4(recv) && this.rustWsCacheUses.get(recv) === "box") {
+      const kind = this.rustWsCacheLocal(this.rustDeclarationOfIdentifier(recv));
+      if (kind === void 0)
+        return void 0;
+      optional = kind === "opt";
+      place = super.printIdentifier(recv);
+    }
+    if (place === void 0 || this.isWriteBackBindRead(node))
+      return void 0;
+    const index = this.rustWsCacheRowIndex(node.argumentExpression);
+    if (index === void 0)
+      return void 0;
+    return optional ? `CacheSlot::row(&${place}, ${index})` : `${place}.row(${index})`;
+  }
+  /** The `i64` text of a cache row index: a literal, a registered `i64` counter, or an expression printed as `Value::Int(..)`. */
+  rustWsCacheRowIndex(keyNode) {
+    const key = this.rustSkipWrappers(keyNode);
+    if (key === void 0)
+      return void 0;
+    if (isNumericLiteral5(key))
+      return /^\d+$/.test(key.text) ? String(key.text) : void 0;
+    if (isIdentifier4(key) && this.rustI64CounterOf(key) !== void 0)
+      return this.rustI64CounterUse(key) ? String(key.text) : void 0;
+    const text = this.printNode(keyNode, 0).trim();
+    if (!text.startsWith("Value::Int(") || !text.endsWith(")"))
+      return void 0;
+    const inner = text.slice("Value::Int(".length, -1);
+    let depth = 0;
+    for (const ch of inner) {
+      if (ch === "(")
+        depth++;
+      else if (ch === ")" && --depth < 0)
+        return void 0;
+    }
+    return depth === 0 && !inner.includes('"') ? inner : void 0;
   }
 };
 // node kinds the printer types that the core per-file prefetch leaves to single round trips

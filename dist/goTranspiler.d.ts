@@ -1752,6 +1752,10 @@ export declare class GoTranspiler extends BaseTranspiler {
     goIsArrayDecodedOperand(call: any): string | undefined;
     goIsArrayIfInitClause(node: any): string | undefined;
     goIsArrayFlagDeclaration(node: any, declaration: any, identation: any): string | undefined;
+    goIsArraySlotOperand(node: any): boolean;
+    goIsArrayWsFrame(param: any): boolean;
+    goIsArrayEndpointTasks(checker: any, node: any): boolean;
+    goIsArrayEndpointResults(ident: any): boolean;
     printObjectKeysCall(node: any, identation: any, parsedArg?: any): string;
     printObjectValuesCall(node: any, identation: any, parsedArg?: any): string;
     goIsJsonParseMapDecl(declaration: any): boolean;
@@ -2541,6 +2545,7 @@ export interface GoTranspiler {
     h37p10Skip: Map<any, Set<any>>;
     h38p04Cache: Map<any, boolean>;
     h38p04Active: Set<any>;
+    goInBoxSubstitution: Map<any, string> | undefined;
 }
 export declare function installH25g05UrlsViews(goTranspiler: any): void;
 export declare function goIsOwnTsSourceName(name: string): boolean;
