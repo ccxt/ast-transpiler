@@ -16768,6 +16768,7 @@ export class RustTranspiler extends BaseTranspiler {
         const bookRead = this.printWsBookMapRead(node) ?? this.printWsBookFieldRead(node); if (bookRead !== undefined) return bookRead;
         const typedElem = this.printTypedResultElemRead(node); if (typedElem !== undefined) return typedElem;
         const mapRead = this.printWsCacheMapRead(node); if (mapRead !== undefined) return mapRead;
+        const cacheRow = this.printWsCacheRowRead(node); if (cacheRow !== undefined) return cacheRow;
         const fieldRead = this.printFieldKeyRead(node); if (fieldRead !== undefined) return fieldRead;
         const dictKeyRead = this.printDictKeyRead(node); if (dictKeyRead !== undefined) return dictKeyRead;
         const okeyRead = this.printOkeyRead(node) ?? this.print64kBookKeyRead(node); if (okeyRead !== undefined) return okeyRead;
@@ -35734,5 +35735,44 @@ export class RustTranspiler extends BaseTranspiler {
     }
     rustPrintedListKind = new WeakMap<any, 'list' | 'opt'>();
     rustP28OrderRowsParamUncached(param: any): boolean { return this.rustP28OrderRowsParamCore(param) || this.rustR24OrderRowsWithHandOn(param); }
+    // `c[i]` on a typed cache (a cache field, or a cache local whose uses are all proven) with an `i64` index: the row of
+    // the rolling buffer, read off the handle. An absent cache, a negative or an out-of-range index reads `Null`.
+    printWsCacheRowRead(node: any): string | undefined {
+        const recv: any = this.unwrapParens(node.expression);
+        const p: any = node.parent;
+        if (recv === undefined || p === undefined || this.isTestSource(node) || this.isNativeWriteTargetBase(node) || isDeleteExpression(p)) return undefined;
+        if ((isPropertyAccessExpression(p) || isCallExpression(p) || isElementAccessExpression(p)) && p.expression === node) return undefined;
+        if (isBinaryExpression(p) && p.left === node && rustIsAssignmentOperator(p.operatorToken.kind)) return undefined;
+        let place: string | undefined;
+        let optional = true;
+        if (this.rustWsCacheField(recv)) place = `self.${String(recv.name.text)}`;
+        else if (isIdentifier(recv) && this.rustWsCacheUses.get(recv) === 'box') {
+            const kind = this.rustWsCacheLocal(this.rustDeclarationOfIdentifier(recv));
+            if (kind === undefined) return undefined;
+            optional = kind === 'opt';
+            place = super.printIdentifier(recv);
+        }
+        // the ccxt write-back pass binds a mutated row by its `get_value` text
+        if (place === undefined || this.isWriteBackBindRead(node)) return undefined;
+        const index = this.rustWsCacheRowIndex(node.argumentExpression);
+        if (index === undefined) return undefined;
+        return optional ? `CacheSlot::row(&${place}, ${index})` : `${place}.row(${index})`;
+    }
+    /** The `i64` text of a cache row index: a literal, a registered `i64` counter, or an expression printed as `Value::Int(..)`. */
+    rustWsCacheRowIndex(keyNode: any): string | undefined {
+        const key: any = this.rustSkipWrappers(keyNode);
+        if (key === undefined) return undefined;
+        if (isNumericLiteral(key)) return /^\d+$/.test(key.text) ? String(key.text) : undefined;
+        if (isIdentifier(key) && this.rustI64CounterOf(key) !== undefined) return this.rustI64CounterUse(key) ? String(key.text) : undefined;
+        const text = this.printNode(keyNode, 0).trim();
+        if (!text.startsWith('Value::Int(') || !text.endsWith(')')) return undefined;
+        const inner = text.slice('Value::Int('.length, -1);
+        let depth = 0;
+        for (const ch of inner) {
+            if (ch === '(') depth++;
+            else if (ch === ')' && --depth < 0) return undefined;
+        }
+        return depth === 0 && !inner.includes('"') ? inner : undefined;
+    }
 }
 (RustTranspiler as any).RUST_BY_REF_GENERATED_READERS = new RegExp((RustTranspiler as any).RUST_BY_REF_GENERATED_READERS.source + '|^safeStringList$');
