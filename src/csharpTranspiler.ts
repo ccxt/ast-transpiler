@@ -2792,7 +2792,8 @@ export class CSharpTranspiler extends BaseTranspiler {
         const second = this.printNode(argumentExpression, 0);
         if (!literalKey) {
             // an identifier key: the helper's null-key test, and its `(string)` cast for an object key
-            const kind = this.csharpMemberKeyKind(argumentExpression);
+            const slot = this.csharpDestructuredStringSlotType(argumentExpression);
+            const kind = this.csharpMemberKeyKind(argumentExpression) ?? ((slot === 'string' || slot === 'string?') ? slot : undefined);
             if (kind !== 'string' && kind !== 'string?' && kind !== 'object' && kind !== 'param') { return undefined; }
             const key = (kind === 'object' || kind === 'param') ? `(string)${second}` : second;
             return `(${sections}.ContainsKey(${first}) && ${second} != null && ${sections}[${first}].ContainsKey(${key}) ? ${sections}[${first}][${key}] : null)`;
@@ -3822,7 +3823,7 @@ export class CSharpTranspiler extends BaseTranspiler {
             this.csharpFlagGuardPrinting = true;
             let plain: string;
             try { plain = this.printCondition(node, 0).trim(); } finally { this.csharpFlagGuardPrinting = false; }
-            if (plain === flagGuard.flag) { return `${this.getIden(identation)}(${flagGuard.flag} && ${this.printNode(flagGuard.arg, 0).trim()} is System.Collections.IList ${flagGuardName})`; }
+            if (plain === flagGuard.flag) { this.csharpFlagGuardBound.add(node.parent); return `${this.getIden(identation)}(${flagGuard.flag} && ${this.printNode(flagGuard.arg, 0).trim()} is System.Collections.IList ${flagGuardName})`; }
         }
         const nullableBool = this.csharpNullableBoolCondition(node);
         if (nullableBool !== undefined) { return `${this.getIden(identation)}${nullableBool}`; }
@@ -6271,6 +6272,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         }
         const sectionRead = this.csharpMemberSectionRead(expression, argumentExpression);
         if (sectionRead !== undefined) { return sectionRead; }
+        const inBound = this.csharpInOpBoundRead(node); if (inBound !== undefined) { return inBound; }
         const int64Read = this.csharpInt64ListLiteralRead(expression, argumentExpression);
         if (int64Read !== undefined) { return int64Read; }
         const h30c05 = this.h30c05BoundListLoopRead(expression, argumentExpression); if (h30c05 !== undefined) { return h30c05; }
@@ -6825,6 +6827,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         const next = (this.csharpInOpDictCounters.get(file) ?? 0);
         this.csharpInOpDictCounters.set(file, next + 1);
         const head = `(${this.printNode(obj, 0)} is IDictionary<string, object> inOpDict${next} && `;
+        if (printedKey !== undefined && isIdentifier(key)) { this.csharpInOpDictBindings.set(key.parent, `inOpDict${next}[${printedKey}]`); }
         if (printedKey === undefined) {
             const bound = this.csharpMemberKeyVariable(key);
             return `${head}${this.printNode(key, 0)} is string ${bound} && inOpDict${next}.ContainsKey(${bound}))`;
@@ -7851,7 +7854,7 @@ export class CSharpTranspiler extends BaseTranspiler {
     csharpIsArrayGuardRead(node): string | undefined {
         const { expression, argumentExpression } = node;
         if (!this.csharpIsArrayGuardIndex(argumentExpression) || this.csharpExpressionTypeOf(argumentExpression) !== 'int') { return undefined; }
-        const name = this.csharpIsArrayGuardName(expression);
+        const name = this.csharpIsArrayGuardName(expression) ?? this.csharpFlagGuardElementName(node);
         if (name === undefined) { return undefined; }
         const index = this.printNode(argumentExpression, 0);
         const loop = isIdentifier(argumentExpression) ? this.csharpCounterRangeLoop(argumentExpression, expression) : undefined;
@@ -7932,6 +7935,9 @@ export class CSharpTranspiler extends BaseTranspiler {
                 if (this.csharpIsArrayGuardedLengthRead(identifier, ifStatement, shape.negated)) {
                     lastRead = Math.max(lastRead, identifier.pos);
                     if (this.csharpTypedLengthExpression(identifier) === undefined) { reads++; }
+                } else if (shape.flag !== undefined && this.csharpFlagGuardedElementRead(identifier, ifStatement)) {
+                    lastRead = Math.max(lastRead, identifier.pos);
+                    reads++;
                 }
             });
         }
@@ -7975,4 +7981,81 @@ export class CSharpTranspiler extends BaseTranspiler {
         }
         return undefined;
     }
+    // the if statements whose flag test printed its list binding
+    csharpFlagGuardBound = new WeakSet<any>();
+    // `x[i]` with an int index, read (never written) straight in the then-branch of a flag test, on a receiver no declaration types
+    csharpFlagGuardedElementRead(identifier, ifStatement): boolean {
+        const access: any = identifier.parent;
+        if (access === undefined || !isElementAccessExpression(access) || access.expression !== identifier || this.csharpIsWriteTarget(access)) { return false; }
+        if (!this.csharpIsArrayGuardIndex(access.argumentExpression) || this.csharpExpressionTypeOf(access.argumentExpression) !== 'int') { return false; }
+        const known = this.csharpPrintedParamType(identifier) ?? this.csharpDeclaredLocalType(identifier) ?? this.csharpDeclaredLocalResolverType(identifier);
+        if (known !== undefined && known !== 'object') { return false; }
+        return findAncestor(access, (n) => n === ifStatement.thenStatement || isFunctionLike(n)) === ifStatement.thenStatement;
+    }
+    // the list binding of the enclosing flag test whose condition already printed it
+    csharpFlagGuardElementName(access): string | undefined {
+        const receiver: any = access.expression;
+        if (!isIdentifier(receiver)) { return undefined; }
+        let node: any = access;
+        while (node.parent !== undefined && !isFunctionLike(node.parent)) {
+            const parent: any = node.parent;
+            if (isIfStatement(parent) && parent.thenStatement === node && this.csharpFlagGuardBound.has(parent)) {
+                const shape = this.csharpIsArrayGuardShape(parent);
+                const tested: any = (shape?.flag === undefined) ? undefined : this.csharpReceiverBinding(shape.arg);
+                if (tested !== undefined && this.csharpIsSameDeclaration(receiver, tested) && this.csharpFlagGuardedElementRead(receiver, parent)) { return this.csharpIsArrayLengthGuard(parent); }
+            }
+            node = parent;
+        }
+        return undefined;
+    }
+    // `key in R` test -> the read `<binding>[<key>]` its printed type test proved
+    csharpInOpDictBindings = new WeakMap<any, string>();
+    // `R[key]` in the then-branch of `if (key in R)`: the dictionary the test bound, at the key it found there
+    csharpInOpBoundRead(node): string | undefined {
+        const { expression, argumentExpression } = node;
+        if (!isIdentifier(argumentExpression)) { return undefined; }
+        const keyBinding: any = this.csharpReceiverBinding(argumentExpression);
+        if (keyBinding === undefined) { return undefined; }
+        let child: any = node;
+        while (child.parent !== undefined && !isFunctionLike(child.parent)) {
+            const parent: any = child.parent;
+            if (isIfStatement(parent) && parent.thenStatement === child) {
+                const test: any = this.csharpUnparenthesized(parent.expression);
+                const bound = (test !== undefined && isBinaryExpression(test)) ? this.csharpInOpDictBindings.get(test) : undefined;
+                if (bound !== undefined && isIdentifier(test.left) && this.csharpIsSameDeclaration(test.left, keyBinding)
+                    && this.csharpUnparenthesized(test.right).getText() === expression.getText() && this.csharpInOpBoundStable(parent.thenStatement, test)) {
+                    return bound;
+                }
+            }
+            child = parent;
+        }
+        return undefined;
+    }
+    // nothing in the branch writes a name of the test, and the tested receiver is only ever read at the tested key
+    csharpInOpBoundStable(branch, test): boolean {
+        const right: any = this.csharpUnparenthesized(test.right);
+        let root: any = right;
+        while (root !== undefined && isElementAccessExpression(root)) { root = root.expression; }
+        if (root === undefined || !isIdentifier(root)) { return false; }
+        const rootBinding: any = this.csharpReceiverBinding(root);
+        const keyBinding: any = this.csharpReceiverBinding(test.left);
+        if (rootBinding === undefined || keyBinding === undefined) { return false; }
+        const names: any[] = [];
+        this.csharpWalkIdentifiers(test, (identifier: any) => { const binding = this.csharpReceiverBinding(identifier); if (binding !== undefined) { names.push(binding); } });
+        const text = right.getText();
+        let stable = true;
+        this.csharpWalkIdentifiers(branch, (identifier: any) => {
+            if (!stable) { return; }
+            if (this.csharpIsWriteTarget(identifier) && names.some((binding) => this.csharpIsSameDeclaration(identifier, binding))) { stable = false; return; }
+            if (!this.csharpIsSameDeclaration(identifier, rootBinding)) { return; }
+            let current: any = identifier;
+            while (current.getText() !== text && current.parent !== undefined && isElementAccessExpression(current.parent) && current.parent.expression === current) { current = current.parent; }
+            const read: any = current.parent;
+            stable = current.getText() === text && read !== undefined && isElementAccessExpression(read) && read.expression === current && isIdentifier(read.argumentExpression)
+                && this.csharpIsSameDeclaration(read.argumentExpression, keyBinding) && !this.csharpIsWriteTarget(read);
+        });
+        return stable;
+    }
+    // the string type the build layer prints for a destructured slot (`const [ type, rest ] = this.handleMarketTypeAndParams (..)`), when it names one
+    csharpDestructuredStringSlotType(node): string | undefined { return undefined; }
 }
