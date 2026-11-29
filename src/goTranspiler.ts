@@ -20665,7 +20665,11 @@ ${this.getIden(identation)}PanicOnError(${varName})`;
     // a key text for a read inside an expression, which has no place for a nil test: a key goWsKey proves non-nil, or a `*string`
     goOhlcvsReadKey(keyNode): { index: string } | undefined {
         const key = this.goWsKey(keyNode);
-        if (key === undefined) { return undefined; }
+        if (key === undefined) {
+            // a defaulted `string` parameter is bound by GetArgString: a plain Go string in every read below it
+            const bound: any = this.goUnwrapPrintedAssertions(keyNode);
+            return ((bound?.kind === SyntaxKind.Identifier) && (this.goBoundIdentifierType(bound) === 'string')) ? { 'index': this.printNode(bound, 0) } : undefined;
+        }
         return ((key.pointer === undefined) || this.goDerefableStringOperand(keyNode) || this.goDerefableStringOperand(this.goUnwrapParenthesizedNode(keyNode))) ? { 'index': key.index } : undefined;
     }
 
