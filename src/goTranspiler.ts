@@ -45145,3 +45145,130 @@ goChainRewrite('goNativeListElementRead', function (shipped: any, node, containe
     if ((typeof shipped !== 'string') || (base?.kind !== SyntaxKind.Identifier)) { return shipped; }
     return (goListSlotReadAlias (this, this.goDeclarationOfIdentifier (base)) !== undefined) ? undefined : shipped;
 });
+// `x === undefined` on an `any` local, a defaulted parameter or a DerefScalar read whose every value is a plain interface
+// value (never a typed-nil pointer, map or slice box): the native nil test answers what the IsEqual helper did
+const goNilExactMethodVerdicts = new WeakMap<object, boolean> ();
+const GO_NIL_EXACT_BASE_FILE = /(^|\/)ts\/src\/base\/Exchange(\.[\w.-]+)?\.ts$/;
+function goIsConstLocal (decl: any): boolean {
+    return (decl?.kind === SyntaxKind.VariableDeclaration) && (decl.name?.kind === SyntaxKind.Identifier) && (((decl.parent?.flags ?? 0) & NodeFlags.Const) !== 0);
+}
+// `this.handleX`: a Go method value, never nil
+function goIsMethodReference (go: any, node: any): boolean {
+    const access: any = go.goUnwrapParenthesizedNode (node);
+    return (access?.kind === SyntaxKind.PropertyAccessExpression) && (access.expression?.kind === SyntaxKind.ThisKeyword)
+        && (go.goSymbolValueDecl (access.name)?.kind === SyntaxKind.MethodDeclaration);
+}
+// the statement holding `node` sits directly in the then-block of `if (name !== undefined)`
+function goInsideNilGuardOf (go: any, node: any, name: string): boolean {
+    let statement: any = node;
+    while ((statement !== undefined) && (statement.parent?.kind !== SyntaxKind.Block)) { statement = statement.parent; }
+    const guard: any = statement?.parent?.parent;
+    if ((guard?.kind !== SyntaxKind.IfStatement) || (guard.thenStatement !== statement.parent)) { return false; }
+    const test: any = go.goUnwrapParenthesizedNode (guard.expression);
+    const tested: any = go.goUnwrapParenthesizedNode (test?.left);
+    return (test?.kind === SyntaxKind.BinaryExpression) && goIsNilNode (go.goUnwrapParenthesizedNode (test.right)) && (tested?.kind === SyntaxKind.Identifier) && (tested.text === name)
+        && ((test.operatorToken?.kind === SyntaxKind.ExclamationEqualsEqualsToken) || (test.operatorToken?.kind === SyntaxKind.ExclamationEqualsToken));
+}
+// `table[k]` off a const object literal of method references that the method only reads
+function goNilExactConstTableRead (go: any, node: any): boolean {
+    const table: any = go.goUnwrapParenthesizedNode (node?.expression);
+    const decl: any = (table?.kind === SyntaxKind.Identifier) ? go.goSymbolValueDecl (table) : undefined;
+    const init: any = go.goUnwrapParenthesizedNode (decl?.initializer);
+    if (!goIsConstLocal (decl) || (init?.kind !== SyntaxKind.ObjectLiteralExpression)
+        || !init.properties.every ((p: any) => (p.kind === SyntaxKind.PropertyAssignment) && goIsMethodReference (go, p.initializer))) { return false; }
+    const scope = go.goEnclosingFunction (decl);
+    return (scope !== undefined) && go.goScopeIdents (scope, table.text).every ((n: any) => {
+        if (n === decl.name) { return true; }
+        const parent: any = n.parent;
+        if (goIsThisCall (parent, 'safeValue')) { return parent.arguments[0] === n; }
+        if ((parent?.kind !== SyntaxKind.ElementAccessExpression) || (parent.expression !== n)) { return false; }
+        const user: any = parent.parent;
+        return (user?.kind !== SyntaxKind.DeleteExpression) && !((user?.kind === SyntaxKind.BinaryExpression) && (user.left === parent)
+            && (user.operatorToken?.kind >= SyntaxKind.FirstAssignment) && (user.operatorToken?.kind <= SyntaxKind.LastAssignment));
+    });
+}
+function goNilExactReturn (go: any, statement: any, caller: any): boolean {
+    const expr: any = go.goUnwrapParenthesizedNode (statement.expression);
+    if (go.h26g31NonPointerReturn (expr)) { return true; }
+    if (expr.kind === SyntaxKind.CallExpression) {
+        // a base safe read handed back as printed; only a callee of the file being printed is printed here
+        return go.h30g15BaseSafeReadInit (expr) && (expr.getSourceFile () === caller.getSourceFile ()) && goNilExactOperand (go, expr, go.printNode (expr, 0).trim ());
+    }
+    const decl: any = (expr.kind === SyntaxKind.Identifier) ? go.goSymbolValueDecl (expr) : undefined;
+    const init: any = go.goUnwrapParenthesizedNode (decl?.initializer);
+    if (!goIsConstLocal (decl)) { return false; }
+    const base = (call: any): boolean => {
+        const declarations = go.checkerOrUndefined ()?.getSymbolAtLocation (call.expression.name)?.declarations?.map ((d: any) => d.resolve ());
+        return (declarations?.length > 0) && declarations.every ((d: any) => GO_NIL_EXACT_BASE_FILE.test (String (d.getSourceFile ()?.fileName ?? '').replace (/\\/g, '/')));
+    };
+    // the base extend always answers a fresh map
+    if (goIsThisCall (init, 'extend') && base (init)) { return true; }
+    if (!go.h30g15BaseSafeReadInit (init)) { return false; }
+    const fallback: any = go.goUnwrapParenthesizedNode (init.arguments[2]);
+    if ((fallback?.kind === SyntaxKind.ObjectLiteralExpression) || (fallback?.kind === SyntaxKind.ArrayLiteralExpression)) { return true; }
+    return goInsideNilGuardOf (go, statement, expr.text);
+}
+// a sync own method printed with an `any` return whose every return is a plain value
+function goNilExactMethodCall (go: any, call: any): boolean {
+    if (!goIsThisCall (call) || (call.expression.name?.kind !== SyntaxKind.Identifier)) { return false; }
+    const declarations: any[] = go.checkerOrUndefined ()?.getSymbolAtLocation (call.expression.name)?.declarations?.map ((d: any) => d.resolve ()) ?? [];
+    const method: any = declarations[0];
+    if ((declarations.length !== 1) || (method?.kind !== SyntaxKind.MethodDeclaration) || (method.body === undefined) || go.isAsyncFunction (method)) { return false; }
+    if (goNilExactMethodVerdicts.has (method)) { return goNilExactMethodVerdicts.get (method); }
+    goNilExactMethodVerdicts.set (method, false);
+    const name = go.transformMethodNameIfNeeded (String (method.name?.text ?? ''));
+    const retyped = (go.provenReturnFamilies ?? []).some ((f: any) => f.names.includes (name))
+        || (go.goMarketProducerReturnType (method) ?? go.goNonceReturnType (method) ?? go.goCacheIndexReturnType (method) ?? go.goWsCacheReturnType (method)
+            ?? go.goBasePairReturnType (method) ?? go.goStrPtrFamilyReturnType (method)) !== undefined;
+    const returns = go.goFunctionLevelReturns (method.body);
+    const ok = !retyped && (returns.length > 0) && (go.printFunctionType (method).trim () === 'any') && returns.every ((r: any) => goNilExactReturn (go, r, call));
+    goNilExactMethodVerdicts.set (method, ok);
+    return ok;
+}
+function goNilExactSource (go: any, node: any): boolean {
+    const expr: any = go.goUnwrapParenthesizedNode (node);
+    if ((expr === undefined) || go.goIsNonPointerValueSource (expr) || goIsMethodReference (go, expr)) { return true; }
+    if (expr.kind === SyntaxKind.ConditionalExpression) { return goNilExactSource (go, expr.whenTrue) && goNilExactSource (go, expr.whenFalse); }
+    if (expr.kind === SyntaxKind.ElementAccessExpression) { return goNilExactConstTableRead (go, expr); }
+    if (expr.kind === SyntaxKind.CallExpression) { return goNilExactMethodCall (go, expr); }
+    // a string concatenation prints a Go string or the Add helper, which answers a string or untyped nil
+    if ((expr.kind === SyntaxKind.BinaryExpression) && (expr.operatorToken?.kind === SyntaxKind.PlusToken)) { return go.goCheckerTypeHasFlags (expr, TypeFlags.String); }
+    if (expr.kind !== SyntaxKind.Identifier) { return false; }
+    const decl: any = go.goSymbolValueDecl (expr);
+    // a copy of a never-written binding taken under that binding's own nil guard
+    const fixed = goIsConstLocal (decl) || ((decl?.kind === SyntaxKind.Parameter) && (decl.name?.kind === SyntaxKind.Identifier)
+        && (go.goNameWriteSites (go.goEnclosingFunction (decl), expr.text, decl).length === 0));
+    if (fixed && goInsideNilGuardOf (go, expr, expr.text)) { return true; }
+    if (!goIsConstLocal (decl)) { return false; }
+    // a const list / map literal the printer keeps as that container
+    const init: any = go.goUnwrapParenthesizedNode (decl.initializer);
+    return ((init?.kind === SyntaxKind.ArrayLiteralExpression) || (init?.kind === SyntaxKind.ObjectLiteralExpression))
+        && [ undefined, '[]any', 'map[string]any' ].includes (go.goDeclaredTypeOfIdentifier (expr));
+}
+function goNilExactAnyLocal (go: any, decl: any): boolean {
+    if ((decl?.kind !== SyntaxKind.VariableDeclaration) || (decl.name?.kind !== SyntaxKind.Identifier) || (decl.parent?.parent?.kind !== SyntaxKind.FirstStatement)) { return false; }
+    const scope = go.goEnclosingFunction (decl);
+    if ((scope === undefined) || !goNilExactSource (go, decl.initializer)) { return false; }
+    return !go.hasNodeWhere (scope, (n: any) => (n.kind === SyntaxKind.BinaryExpression) && (n.operatorToken?.kind === SyntaxKind.EqualsToken)
+        && go.goAssignmentWritesName (n.left, decl.name.text) && ((n.left.kind !== SyntaxKind.Identifier) || !goNilExactSource (go, n.right)));
+}
+// GetArg answers the literal default or the caller's value after derefScalar and its nil-container checks
+function goNilExactDefaultedParameter (go: any, node: any, decl: any): boolean {
+    const scope = go.goEnclosingFunction (decl);
+    const literal: any = go.goUnwrapParenthesizedNode (decl.initializer);
+    const kinds = [ SyntaxKind.NumericLiteral, SyntaxKind.StringLiteral, SyntaxKind.TrueKeyword, SyntaxKind.FalseKeyword, SyntaxKind.NullKeyword ];
+    return (scope !== undefined) && (decl.name?.kind === SyntaxKind.Identifier) && (kinds.includes (literal?.kind) || goIsNilNode (literal))
+        && go.goGetArgBoundParameter (node) && (go.goNameWriteSites (scope, decl.name.text, decl).length === 0);
+}
+goChainAround('printInlineEquality', function (prev, left, right, leftText: string, rightText: string, isEq: boolean) {
+    const shipped = prev.call(this, left, right, leftText, rightText, isEq);
+    const l: any = this.goUnwrapParenthesizedNode(left);
+    if ((shipped !== undefined) || leftText.includes('\n') || !goIsNilNode(this.goUnwrapParenthesizedNode(right))) { return shipped; }
+    const nilTest = isEq ? `(${leftText} == nil)` : `(${leftText} != nil)`;
+    // derefScalar is idempotent and IsEqual(x, nil) is `derefScalar(x) == nil`
+    if (this.goPrintedCallee(leftText) === 'DerefScalar') { return nilTest; }
+    if ((l?.kind !== SyntaxKind.Identifier) || !/^\w+$/.test(leftText.trim()) || (this.goDeclaredTypeOfIdentifier(l) !== undefined)) { return shipped; }
+    const decl: any = this.goAnyBoxLocalDeclaration(l);
+    const exact = (decl?.kind === SyntaxKind.Parameter) ? goNilExactDefaultedParameter(this, l, decl) : goNilExactAnyLocal(this, decl);
+    return exact ? nilTest : shipped;
+});
