@@ -24637,7 +24637,7 @@ export class RustTranspiler extends BaseTranspiler {
     rustWsTupleCacheSlot(element: any): boolean { return this.rustWsTupleSlotProof(element, 'cache'); }
     // ral-84a: a slot of a proven watch tuple whose element at the slot's index is checker-typed `string` in every matching resolve (the ohlcv `[ symbol, timeframe, stored ]` tuples):...
     rustWsTupleStrSlot(element: BindingElement): boolean { return this.rustWsTupleSlotProof(element, 'str'); }
-    /** A watch tuple destructure where every matching resolve is an array literal with no spread. */
+    /** A watch tuple destructure where every matching resolve settles a list (or nothing indexable: Null, a bool, a plain map). */
     rustWsTupleListProof(declaration: VariableDeclaration): boolean {
         const first: any = (declaration.name as any).elements.find((e: any) => e.kind === SyntaxKind.BindingElement);
         return first !== undefined && this.rustWsTupleSlotProof(first, 'tuple');
@@ -24673,7 +24673,9 @@ export class RustTranspiler extends BaseTranspiler {
             // ral-80a: the refined resolve-side patterns (found-hash containment, request-id echo, caller arguments) are sound for the resolve's own hash text, so the slot proof reads them as...
             if (!(r.rpats ?? r.pats).some((rp) => hashes!.some((wp) => RustTranspiler.rustWsPatternsMeet(rp, wp)))) continue;
             // ral-55w: a Null settle or a plain map (a balance, never a cache / book marker) has no element at the slot: the slot read is Null either way, which the Option conversion maps to ...
-            if (r.kind === 'none' || r.scalar === true || (want !== 'tuple' && r.kind === 'dict' && r.plainMap === true)) continue;
+            if (r.kind === 'none' || r.scalar === true || (r.kind === 'dict' && r.plainMap === true)) continue;
+            // the list read needs no literal: any settled list answers an index as its element or Null, exactly as the boxed read
+            if (want === 'tuple' && r.kind === 'list') { matched++; continue; }
             const t = r.kind === 'list' && r.value !== undefined ? tuple(r.value) : undefined;
             const e: any = t?.elements[index];
             if (e === undefined || e.kind === SyntaxKind.SpreadElement || t.elements.some((x: any) => x.kind === SyntaxKind.SpreadElement)) return false;

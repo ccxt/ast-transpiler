@@ -24499,7 +24499,8 @@ describe('ral-84a: a watched tuple string slot stays boxed when a resolve puts a
         fs.rmSync (root, { recursive: true, force: true });
     });
     test('an any-typed tuple element at the slot keeps s a Value', () => {
-        expect(out).toMatch(/let mut s: Value = get_value\(/);
+        expect(out).toMatch(/let mut s: Value = stfcandlesVariable\.get\(0\)/);
+        expect(out).not.toMatch(/let mut s: Option<String>/);
     });
 });
 
