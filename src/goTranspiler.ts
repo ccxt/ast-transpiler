@@ -5840,6 +5840,9 @@ export function installCcxtGoLocalTypes (goTranspiler, unifiedInt64Params = unde
     {
         // every consumer (inline equality, truthiness) must see the pointer
         goInstFirst (goTranspiler, '', 'goDeclaredTypeOfIdentifier', function (this: any, node) { return (ccxtGoTupleStringDeclarationOf (this, node) !== undefined) ? '*string' : undefined; });
+        goInstFirst (goTranspiler, '', 'goDeclaredTypeOfIdentifier', function (this: any, node) {
+            return ((node?.kind === SyntaxKind.Identifier) && (ccxtGoVenueTripleStringLocal (this, ccxtGoParamDeclarationOf (this, node)) || ccxtGoVenueTripleStringWritten (this, node))) ? 'string' : undefined;
+        });
         goInstAround (goTranspiler, 'printVariableDeclarationList', function (shippedDeclaration, node, identation) {
             const printed = shippedDeclaration.call (this, node, identation);
             const declaration = node?.declarations?.[0];
@@ -6783,7 +6786,7 @@ function ccxtGoTupleStringJoinType (goTranspiler, declaration) {
         && (declaration.parent?.parent?.parent?.parent?.kind === SyntaxKind.VariableStatement)
         && ccxtGoTupleStringBindingIsProducer (goTranspiler, declaration);
     const copied = ccxtGoTupleStringIsCopyDeclaration (declaration) && (ccxtGoTupleStringDeclarationOf (goTranspiler, declaration.initializer) !== undefined);
-    if (!nilDeclared && !bound && !copied) { return undefined; }
+    if ((!nilDeclared && !bound && !copied) || (bound && ccxtGoVenueTripleStringLocal (goTranspiler, declaration))) { return undefined; }
     if (CCXT_GO_TUPLE_STRING_CACHE.has (declaration)) { return CCXT_GO_TUPLE_STRING_CACHE.get (declaration); }
     if (CCXT_GO_TUPLE_STRING_IN_PROGRESS.has (declaration)) { CCXT_GO_TUPLE_STRING_CYCLE.hits += 1; return undefined; }
     CCXT_GO_TUPLE_STRING_IN_PROGRESS.add (declaration);
@@ -7662,6 +7665,8 @@ class GoNilDeclaredAssignmentScan {
             return assigned;
         }
         if (isDestructuringTarget (node)) {
+            // slot 0 of `[ x, .. ] = this.m (..)` over a venue triple that returns a string local writes that string
+            if (ccxtGoVenueTripleStringTarget (this.goTranspiler, node)) { this.sawWrite = true; return true; }
             this.rejected = true; // x = GetValue(...)
             return assigned;
         }
@@ -8710,15 +8715,21 @@ function ccxtGoVenueTripleBind (goTranspiler, target, call, identation, declare,
     const iden = goTranspiler.getIden (identation);
     // a string slot the holder print read as a typed pointer stays one; any other read held the value-or-nil box
     const typed = names.map ((n, i) => (i === 2) || new RegExp ('^\\s*var ' + n + ' \\*string = (?:ccxt\\.)?SafeStringPtr\\(', 'm').test (String (printed)));
+    const string0 = declare && ccxtGoVenueTripleStringLocal (goTranspiler, elements[0]);
+    if (string0) { typed[0] = false; }
     const temps = names.map ((n, i) => (typed[i] && declare) ? n : ccxtGoFreeLocalName (goTranspiler, call, n + ((i < 2) ? 'Ptr' : 'Map')));
     if (temps.includes (undefined)) { return undefined; }
     // an expression statement gets its first line's indentation from the statement printer
     const out = [ (declare ? iden : '') + temps.join (', ') + ' := ' + bound ];
     for (let i = 0; i < 2; i++) {
         if (declare && typed[i]) { continue; }
+        if ((i === 0) && string0) { out.push (iden + 'var ' + names[0] + ' string = *' + temps[0]); continue; }
         out.push (iden + (declare ? 'var ' + names[i] + ' any = nil' : names[i] + ' = nil'), iden + 'if ' + temps[i] + ' != nil {', iden + '\t' + names[i] + ' = *' + temps[i], iden + '}');
     }
     if (!declare) { out.push (iden + names[2] + ' = ' + temps[2]); }
+    if (!declare && ccxtGoVenueTripleStringWritten (goTranspiler, elements[0])) {
+        out.splice (1, 4, iden + names[0] + ' = *' + temps[0]);
+    }
     return out.join ('\n');
 }
 
@@ -45598,4 +45609,71 @@ function goIsBaseForceStringCall (go: any, call: any): boolean {
         const declaration: any = go.getChecker ()?.getResolvedSignature (call)?.declaration?.resolve ();
         return /[\\/]base[\\/]Exchange(\.nooverloads\.\d+)?\.ts$/.test (String (declaration?.getSourceFile?.()?.fileName ?? ''));
     } catch (e) { return false; }
+}
+
+// `const [ a, .. ] = this.m (..)` of a venue triple whose slot 0 the method annotates `string` and returns, in every
+// return, from a local Go declares `string`: the result is the address of that local, never nil, so `a` is its string
+function ccxtGoVenueTripleStringLocal (goTranspiler, element) {
+    const pattern = element?.parent;
+    const holder = pattern?.parent;
+    if ((element?.kind !== SyntaxKind.BindingElement) || (pattern?.kind !== SyntaxKind.ArrayBindingPattern) || (pattern.elements[0] !== element)
+        || (pattern.elements.length !== 3) || !ts.isIdentifier (element.name) || (holder?.kind !== SyntaxKind.VariableDeclaration)
+        || ((holder.parent?.flags & ts.NodeFlags.Const) === 0) || (holder.parent?.parent?.kind !== SyntaxKind.VariableStatement)) { return false; }
+    return ccxtGoVenueTripleStringCall (goTranspiler, holder.initializer);
+}
+
+// a venue triple call whose slot 0 is always the address of a `string` local of the method
+function ccxtGoVenueTripleStringCall (goTranspiler, call) {
+    if (ccxtGoVenuePairOfCall (call)?.slots !== 3) { return false; }
+    try {
+        const method = CCXT_GO_VENUE_PAIR_STATE.go.getChecker ()?.getResolvedSignature (call)?.declaration?.resolve ();
+        if ((method?.type?.elements?.[0]?.kind !== SyntaxKind.StringKeyword) || (method.body === undefined)) { return false; }
+        let returns = 0;
+        let ok = true;
+        const visit = (n) => {
+            if (!ok || ((n !== method) && (FUNCTION_LIKE_KINDS.indexOf (n.kind) >= 0))) { return; }
+            if (n.kind === SyntaxKind.ReturnStatement) {
+                const first = (n.expression?.kind === SyntaxKind.ArrayLiteralExpression) ? n.expression.elements[0] : undefined;
+                const local = (first?.kind === SyntaxKind.Identifier) ? ccxtGoPairHolderDeclaration (goTranspiler, first) : undefined;
+                returns += 1;
+                ok = (local?.kind === SyntaxKind.VariableDeclaration) && (local.type?.kind === SyntaxKind.StringKeyword)
+                    && (local.initializer !== undefined) && !isNilDeclaredInitializer (local.initializer)
+                    && (goTranspiler.goDeclaredTypeOfIdentifier (first) === 'string');
+                return;
+            }
+            n.forEachChild (visit);
+        };
+        method.body.forEachChild (visit);
+        return ok && (returns > 0);
+    } catch (e) { return false; }
+}
+goChainAround('goLocalStaticType', function (prev, node) {
+    return ((node?.kind === SyntaxKind.Identifier) && (ccxtGoVenueTripleStringLocal (this, ccxtGoParamDeclarationOf (this, node)) || ccxtGoVenueTripleStringWritten (this, node))) ? 'string' : prev.call(this, node);
+});
+
+// `x` of `[ x, .., .. ] = this.m (..)`, an assignment statement over a string-local venue triple
+function ccxtGoVenueTripleStringTarget (goTranspiler, node) {
+    const list = node?.parent;
+    const assign = list?.parent;
+    return (node?.kind === SyntaxKind.Identifier) && (list?.kind === SyntaxKind.ArrayLiteralExpression) && (list.elements.length === 3) && (list.elements[0] === node)
+        && (assign?.kind === SyntaxKind.BinaryExpression) && (assign.left === list) && (assign.operatorToken.kind === SyntaxKind.EqualsToken)
+        && (assign.parent?.kind === SyntaxKind.ExpressionStatement) && ccxtGoVenueTripleStringCall (goTranspiler, assign.right);
+}
+
+// a nil-declared local the definitely-assigned `string` join types, one of whose writes is slot 0 of a string-local venue triple
+function ccxtGoVenueTripleStringWritten (goTranspiler, node) {
+    if (node?.kind !== SyntaxKind.Identifier) { return false; }
+    const declaration = ccxtGoParamDeclarationOf (goTranspiler, node);
+    const scope = goTranspiler.goEnclosingFunction?.(declaration);
+    if ((declaration?.kind !== SyntaxKind.VariableDeclaration) || !ts.isIdentifier (declaration.name) || !isNilDeclaredInitializer (declaration.initializer)
+        || (declaration.parent?.parent?.kind !== SyntaxKind.VariableStatement) || (declaration.parent.declarations.length !== 1) || (scope === undefined)
+        || (NIL_DECLARED_GUARD_NAMES.indexOf (declaration.name.text) >= 0)) { return false; }
+    const cache = (goTranspiler.ccxtGoVenueTripleStringWrites ??= new WeakMap ());
+    if (!cache.has (declaration)) {
+        cache.set (declaration, false);
+        const name = declaration.name.text;
+        cache.set (declaration, goTranspiler.hasNodeWhere (scope, (n) => isIdentifierNamed (n, name) && ccxtGoVenueTripleStringTarget (goTranspiler, n))
+            && new GoNilDeclaredAssignmentScan (goTranspiler, declaration, name).run ());
+    }
+    return cache.get (declaration);
 }
