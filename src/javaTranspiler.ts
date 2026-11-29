@@ -168,6 +168,7 @@ const JAVA_DECLARED_LIST_TYPES = /^(java\.util\.)?(List|ArrayList)\s*<[^;\n=]+>$
 const JAVA_DECLARED_ARRAY_CACHE_TYPE = 'io.github.ccxt.ws.ArrayCache';
 // an order-book side parameter (ws/OrderBookSide.java extends ArrayList<Object>, every subclass prints this type)
 const JAVA_DECLARED_BOOK_SIDE_TYPE = 'io.github.ccxt.ws.OrderBookSide';
+const JAVA_ANNOTATED_LIST_LOCAL_TYPE = 'java.util.List<Object>';
 // the Java primitive spellings a declaration can publish: an operand that prints as one cannot take the `instanceof` test a native map read guards with
 const JAVA_PRIMITIVE_DECLARED_TYPES = new Set(['boolean', 'byte', 'char', 'short', 'int', 'long', 'float', 'double']);
 // the numeric declaration types the ccxt-side pass publishes; the boxed ones can hold null, so a native compare guards them first
@@ -522,6 +523,8 @@ export class JavaTranspiler extends BaseTranspiler {
     javaHandlerReads: Set<string> = new Set();
     javaHandlerScannedFiles: WeakSet<object> = new WeakSet();
     javaCheckedBoxLocalTypeCache: WeakMap<Node, string | typeof JAVA_MEMO_UNDEFINED> = new WeakMap();
+    javaAnnotatedListLocalCache: WeakMap<Node, boolean | typeof JAVA_MEMO_UNDEFINED> = new WeakMap();
+    javaAwaitedDictCallKeyLocalCache: WeakMap<Node, boolean | typeof JAVA_MEMO_UNDEFINED> = new WeakMap();
     javaLongLimitLiteralLocalCache: WeakMap<Node, boolean> = new WeakMap();
     javaHandBackVisiting = new Set<any>();
     javaVenueCalleeInProgress: Set<Node> = new Set();
@@ -2843,6 +2846,8 @@ export class JavaTranspiler extends BaseTranspiler {
     }
     // the declared Java type of a declaration: the embedding build layer names the declarations it retypes itself, and a parameter the printer retypes (javaNativeParameterType) answer...
     javaDeclaredTypeOfDeclaration(declaration): string | undefined {
+        if (this.javaAnnotatedListLocal(declaration)) { return JAVA_ANNOTATED_LIST_LOCAL_TYPE; }
+        if (this.javaAwaitedDictCallKeyLocal(declaration)) { return JAVA_ELEMENT_WRITE_MAP_TYPE; }
         const h29j04 = this.h29J04RowLocal(declaration) || this.h29J04RowContainer(declaration) ? JAVA_ELEMENT_WRITE_MAP_TYPE : undefined; if (h29j04 !== undefined) return h29j04;
         if (this.javaLongLimitLiteralLocalCached(declaration)) { return 'Long'; }
         if (this.javaDeclaredLocalTypeResolver !== undefined) { const type = this.javaTry(() => this.javaDeclaredLocalType(declaration)); if (typeof type === 'string' && type.trim().length > 0) { return type.trim(); } }
@@ -3086,6 +3091,8 @@ export class JavaTranspiler extends BaseTranspiler {
         // `const x = await this.m(..)` whose awaited TS type is a json box that is only element-accessed: the erased `.join()` is cast to the box, so the reads and writes on x print natively
         const awaitedBox = !isNew && declaration.initializer.kind === SyntaxKind.AwaitExpression ? this.javaCheckedBoxLocalTypeCached(declaration) : undefined;
         if (awaitedBox !== undefined) { return indent + awaitedBox + " " + this.printNode(declaration.name) + " = (" + awaitedBox + ") " + parsedValue; }
+        if (!isNew && this.javaAwaitedDictCallKeyLocal(declaration)) { return indent + JAVA_ELEMENT_WRITE_MAP_TYPE + " " + this.printNode(declaration.name) + " = (" + JAVA_ELEMENT_WRITE_MAP_TYPE + ") " + parsedValue; }
+        if (!isNew && this.javaAnnotatedListLocal(declaration)) { return indent + JAVA_ANNOTATED_LIST_LOCAL_TYPE + " " + this.printNode(declaration.name) + " = (" + JAVA_ANNOTATED_LIST_LOCAL_TYPE + ") " + (declaration.initializer.kind === SyntaxKind.AwaitExpression ? parsedValue : "(" + parsedValue + ")"); }
         return indent + varToken + this.printNode(declaration.name) + " = " + parsedValue;
     }
     transformPropertyAcessExpressionIfNeeded(node) {
@@ -3569,6 +3576,8 @@ export class JavaTranspiler extends BaseTranspiler {
         const isNumberKey = isNumericLiteral(key);
         const isCounterKey = !isStringKey && !isNumberKey && this.javaPrimitiveCounterIndex(key);
         if (!isStringKey && !isNumberKey && !isCounterKey) {
+            const callKeyRead = this.javaAwaitedDictCallKeyRead(node);
+            if (callKeyRead !== undefined) { return callKeyRead; }
             // a `this.<field>` map read carries its own Java proof (JAVA_FIELD_TYPES): the field declaration the printer cannot see is what makes `k` bind natively
             const field = this.javaFieldMapReadIfAllowed(node);
             if (field !== undefined) { return field; }
@@ -3615,6 +3624,7 @@ export class JavaTranspiler extends BaseTranspiler {
             // the checker leaves the receiver boxed: a declared List still reads natively
             return this.javaDeclaredListElementRead(node, false);
         }
+        if (isIdentifier(node.expression) && this.javaAnnotatedListLocal(this.javaDeclarationOfIdentifier(node.expression))) { return this.javaDeclaredListElementRead(node, false); }
         if (!this.javaSideEffectFreeReference(node.expression) || this.javaStringElementsReceiver(node.expression)) { return undefined; }
         // `Helpers.GetValue` returns null for a null receiver and off range; List.get throws on both, so the native read carries both guards. `||` short-circuits and the receiver is side-...
         const target = this.printNode(node.expression, 0);
@@ -7348,6 +7358,75 @@ export class JavaTranspiler extends BaseTranspiler {
             const read = parent !== undefined && parent.expression === current && (isElementAccessExpression(parent) || (isPropertyAccessExpression(parent) && parent.name?.text === 'length' && !this.isLeftSideOfAssignment(parent)));
             return read ? undefined : true;
         });
+    }
+    // `const x: List = <element read | await>` whose every other mention is a read `x[<int literal>]`: the local is declared the list its annotation names (one checkcast on the
+    // declaration, where a wrong box fails), so each read binds on the declaration with the helper's null and range answers.
+    javaAnnotatedListLocal(declaration): boolean {
+        if (declaration === undefined || declaration === null || !isVariableDeclaration(declaration) || !isIdentifier(declaration.name) || declaration.initializer === undefined) { return false; }
+        return this.javaMemo(this.javaAnnotatedListLocalCache, declaration, () => this.javaTry(() => {
+            const annotation: any = declaration.type;
+            if (annotation === undefined || !isTypeReferenceNode(annotation) || !isIdentifier(annotation.typeName) || annotation.typeName.text !== 'List' || annotation.typeArguments !== undefined) { return false; }
+            if ((getCombinedNodeFlags(declaration) & NodeFlags.Const) !== NodeFlags.Const) { return false; }
+            const initializer: any = this.unwrapParenthesized(declaration.initializer);
+            if (initializer.kind !== SyntaxKind.AwaitExpression && !isElementAccessExpression(initializer)) { return false; }
+            const checker: any = this.getChecker();
+            const type = checker.getTypeAtLocation(declaration.name);
+            if (!checker.isArrayType(type) || checker.isTupleType(type)) { return false; }
+            const symbol = checker.getSymbolAtLocation(declaration.name);
+            const scope = this.enclosingFunctionLike(declaration);
+            if (symbol === undefined || scope === undefined) { return false; }
+            const nameNode: any = declaration.name;
+            let reads = 0;
+            const other = this.javaTreeSome(scope, (current: any) => {
+                if (current === nameNode || !isIdentifier(current) || current.text !== nameNode.text || checker.getSymbolAtLocation(current) !== symbol) { return undefined; }
+                const parent: any = current.parent;
+                const read = parent !== undefined && isElementAccessExpression(parent) && parent.expression === current && isNumericLiteral(parent.argumentExpression)
+                    && /^\d+$/.test(parent.argumentExpression.text) && !this.javaElementReadClaimed(parent) && parent.parent?.kind !== SyntaxKind.DeleteExpression;
+                reads += read ? 1 : 0;
+                return read ? undefined : true;
+            });
+            return !other && reads > 0;
+        }, false));
+    }
+    // `x[this.m(..)]`: the key is a base/venue method call the checker types plain `string` (never null), handed names and literals only
+    javaStringCallKey(key): boolean {
+        if (key === undefined || !isCallExpression(key) || !isPropertyAccessExpression(key.expression) || key.expression.expression.kind !== SyntaxKind.ThisKeyword) { return false; }
+        if (!key.arguments.every((argument) => isIdentifier(argument) || isStringLiteralLikeNode(argument))) { return false; }
+        const type: any = this.javaTry(() => this.getChecker().getTypeAtLocation(key));
+        return type !== undefined && type.getAliasSymbol?.() === undefined && type.flags === TypeFlags.String;
+    }
+    // `const x = await this.m(..)` whose awaited type is a string-indexed object (no numeric index) and whose every other mention is a read `x[this.k(..)]`: the erased `.join()`
+    // is cast to the map once on the declaration and each read is the map's own get.
+    javaAwaitedDictCallKeyLocal(declaration): boolean {
+        if (declaration === undefined || declaration === null || !isVariableDeclaration(declaration) || !isIdentifier(declaration.name) || declaration.initializer?.kind !== SyntaxKind.AwaitExpression) { return false; }
+        return this.javaMemo(this.javaAwaitedDictCallKeyLocalCache, declaration, () => this.javaTry(() => {
+            if (declaration.type !== undefined || (getCombinedNodeFlags(declaration) & NodeFlags.Const) !== NodeFlags.Const) { return false; }
+            const call: any = this.unwrapParenthesized((declaration.initializer as any).expression);
+            if (!isCallExpression(call) || !isPropertyAccessExpression(call.expression) || call.expression.expression.kind !== SyntaxKind.ThisKeyword) { return false; }
+            const checker: any = this.getChecker();
+            const type = checker.getTypeAtLocation(declaration.name);
+            if (type === undefined || !((type.flags as number) & TypeFlags.Object) || checker.isArrayType(type) || checker.isTupleType(type)) { return false; }
+            if (checker.getIndexTypeOfType(type, IndexKind.String) === undefined || checker.getIndexTypeOfType(type, IndexKind.Number) !== undefined) { return false; }
+            const symbol = checker.getSymbolAtLocation(declaration.name);
+            const scope = this.enclosingFunctionLike(declaration);
+            if (symbol === undefined || scope === undefined) { return false; }
+            const nameNode: any = declaration.name;
+            let reads = 0;
+            const other = this.javaTreeSome(scope, (current: any) => {
+                if (current === nameNode || !isIdentifier(current) || current.text !== nameNode.text || checker.getSymbolAtLocation(current) !== symbol) { return undefined; }
+                const parent: any = current.parent;
+                const read = parent !== undefined && isElementAccessExpression(parent) && parent.expression === current && this.javaStringCallKey(parent.argumentExpression)
+                    && !this.javaElementReadClaimed(parent) && parent.parent?.kind !== SyntaxKind.DeleteExpression && !(isCallExpression(parent.parent) && parent.parent.expression === parent);
+                reads += read ? 1 : 0;
+                return read ? undefined : true;
+            });
+            return !other && reads > 0;
+        }, false));
+    }
+    javaAwaitedDictCallKeyRead(node): string | undefined {
+        if (!isIdentifier(node.expression) || !this.javaAwaitedDictCallKeyLocal(this.javaDeclarationOfIdentifier(node.expression)) || !this.javaStringCallKey(node.argumentExpression)) { return undefined; }
+        const target = this.printNode(node.expression, 0);
+        return `(${target} == null ? null : ${target}.get(${this.printNode(node.argumentExpression, 0)}))`;
     }
 }
 // `this.parseNumber ('0.0025')` inside a `tiers` row is a constant: BaseExchange.parseNumber returns the Double of Double.parseDouble(text), which is the correctly rounded value t...
