@@ -9761,13 +9761,14 @@ function goStringPtrParamProven (go, param) {
     const name = fn.name.text;
     const index = fn.parameters.indexOf (param);
     const tree = go.goTsSrcTree (fn.getSourceFile ());
-    if ((tree === undefined) || go.goMethodKeepsBaseSignature (fn) || go.goIsProHandlerMethod (fn) || !go.goHasTreeCallSite (fn)
+    if ((tree === undefined) || go.goMethodKeepsBaseSignature (fn) || !go.goHasTreeCallSite (fn)
         || !goStringPtrParamOnlyDirectCalls (go, tree, name, go.goEnclosingClassName (fn))) { return false; }
+    if (go.goIsProHandlerMethod (fn) && !goProHandlerOnlySafeStringCallers (go, fn, name, index)) { return false; }
     const isUndefined = (a) => (a?.kind === SyntaxKind.Identifier) && (a.text === 'undefined');
     for (const call of go.goSameFileCallsOf (fn, name)) {
         const arg = call.arguments?.[index];
         if ((call.runner !== undefined) || (arg === undefined) || (arg.kind === SyntaxKind.SpreadElement)) { return false; }
-        if (isUndefined (arg) || goStringPtrAssumedArg (go, arg) || (arg.kind === SyntaxKind.StringLiteral)) { continue; } // a literal is boxed SafeStringPtr("..") at the call (installStringPtrParams), never nil
+        if (isUndefined (arg) || goStringPtrAssumedArg (go, arg) || (arg.kind === SyntaxKind.StringLiteral) || goStringPairSlotArg (go, arg)) { continue; } // a literal is boxed SafeStringPtr("..") at the call (installStringPtrParams), never nil
         const t = go.goPrintedArgType (goStringPtrCastOperand (arg));
         if ((t !== '*string') && !((t === 'string') && (goStringAddressArg (go, arg, arg.text ?? '') !== undefined))) { return false; }
     }
@@ -45421,3 +45422,24 @@ goChainAround('h25g12CacheLength', function (prev, expression, printedText: stri
     if ((tree?.callIndex.get(fn.name.text) ?? []).some((site) => (site.file !== myFile) && this.goTsSrcFileDerivesFrom(tree, site.file, myClass))) { return shipped; }
     return `${sideType}.Len(${printedText})`;
 });
+
+// slot 0 of `const [ x, p ] = this.<base string pair> (..)`: the Go pair binds it `*string`
+function goStringPairSlotArg (go, arg): boolean {
+    if ((arg?.kind !== SyntaxKind.Identifier)) { return false; }
+    const decl = go.goSymbolValueDecl (arg);
+    const pattern = decl?.parent;
+    if ((decl?.kind !== SyntaxKind.BindingElement) || (pattern?.kind !== SyntaxKind.ArrayBindingPattern) || (pattern.elements[0] !== decl)) { return false; }
+    const holder = pattern.parent;
+    const call = holder?.initializer;
+    return (((holder?.parent?.flags ?? 0) & NodeFlags.Const) !== 0) && (call?.kind === SyntaxKind.CallExpression)
+        && (call.expression?.expression?.kind === SyntaxKind.ThisKeyword) && (CCXT_GO_PAIR_SLOT_0[call.expression?.name?.text] === '*string');
+}
+
+// a pro `handle*` helper that is not a frame handler: it has same-file callers and each hands this slot a `*string`
+function goProHandlerOnlySafeStringCallers (go, fn, name: string, index: number): boolean {
+    const calls = go.goSameFileCallsOf (fn, name);
+    return (calls.length > 0) && calls.every ((call) => {
+        const arg = call.arguments?.[index];
+        return (arg?.kind === SyntaxKind.Identifier) && (go.goPrintedArgType (arg) === '*string');
+    });
+}
