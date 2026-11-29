@@ -9771,7 +9771,7 @@ function goStringPtrParamProven (go, param) {
     for (const call of go.goSameFileCallsOf (fn, name)) {
         const arg = call.arguments?.[index];
         if ((call.runner !== undefined) || (arg === undefined) || (arg.kind === SyntaxKind.SpreadElement)) { return false; }
-        if (isUndefined (arg) || goStringPtrAssumedArg (go, arg) || (arg.kind === SyntaxKind.StringLiteral) || goStringPairSlotArg (go, arg)) { continue; } // a literal is boxed SafeStringPtr("..") at the call (installStringPtrParams), never nil
+        if (isUndefined (arg) || goStringPtrAssumedArg (go, arg) || (arg.kind === SyntaxKind.StringLiteral) || ((param.type?.kind !== SyntaxKind.StringKeyword) && goStringPairSlotArg (go, arg))) { continue; } // a literal is boxed SafeStringPtr("..") at the call (installStringPtrParams), never nil
         const t = go.goPrintedArgType (goStringPtrCastOperand (arg));
         if ((t !== '*string') && !((t === 'string') && (goStringAddressArg (go, arg, arg.text ?? '') !== undefined))) { return false; }
     }
@@ -44805,10 +44805,33 @@ function goAwaitsEndpointPromises (go: any, expression: any): boolean {
             && (pushed.expression === push) && (pushed.arguments.length === 1) && (go.goAwaitedCallIsImplicitEndpoint (pushed.arguments[0]) || go.goAwaitedCallIsRequestStub (pushed.arguments[0]));
     });
 }
-// a never-rebound JSON document: a parameter, an awaited endpoint response, or a keyed read / omit of one
+// a never-rebound JSON document: a parameter, an awaited endpoint response, a keyed read / omit, or this.extend of them with plain scalars
+function goPlainScalarExpr (go: any, node: any): boolean {
+    const v: any = goUnwrapTypeNonNull (node);
+    if (v === undefined) { return false; }
+    if ([ SyntaxKind.StringLiteral, SyntaxKind.NoSubstitutionTemplateLiteral, SyntaxKind.NumericLiteral, SyntaxKind.TrueKeyword, SyntaxKind.FalseKeyword ].includes (v.kind)) { return true; }
+    if (v.kind === SyntaxKind.Identifier) {
+        const t = go.goDeclaredTypeOfIdentifier (v) ?? go.goPrintedArgType (v);
+        if ((t === 'string') || (t === 'int64') || (t === 'float64') || (t === 'bool')) { return true; }
+        const decl: any = go.goSymbolValueDecl (v);
+        return (decl?.kind === SyntaxKind.Parameter) && (decl.dotDotDotToken === undefined) && (decl.questionToken === undefined) && (decl.initializer === undefined)
+            && [ SyntaxKind.StringKeyword, SyntaxKind.NumberKeyword, SyntaxKind.BooleanKeyword ].includes (decl.type?.kind);
+    }
+    return false;
+}
 function goJsonDocumentLocal (go: any, node: any, depth = 0): boolean {
     const container: any = goUnwrapTypeNonNull (node);
-    if ((container?.kind !== SyntaxKind.Identifier) || (depth > 4)) { return false; }
+    if ((container === undefined) || (depth > 8)) { return false; }
+    if (container.kind === SyntaxKind.ObjectLiteralExpression) {
+        return container.properties.every ((p: any) => (p.kind === SyntaxKind.PropertyAssignment) && goPlainScalarExpr (go, p.initializer));
+    }
+    if (goIsThisCall (container, 'extend') && (container.arguments.length >= 1)) {
+        return container.arguments.every ((a: any) => goJsonDocumentLocal (go, a, depth + 1));
+    }
+    if (container.kind === SyntaxKind.ElementAccessExpression) {
+        return goJsonDocumentLocal (go, container.expression, depth + 1);
+    }
+    if (container.kind !== SyntaxKind.Identifier) { return false; }
     const declaration: any = go.goSymbolValueDecl (container);
     const scope: any = go.goEnclosingFunction (container);
     if ((declaration === undefined) || (scope === undefined)) { return false; }
@@ -44837,6 +44860,9 @@ function goJsonDocumentLocal (go: any, node: any, depth = 0): boolean {
     if (init?.kind === SyntaxKind.AwaitExpression) { return endpoint (init) || goAwaitsEndpointPromises (go, init.expression); }
     // the Go decodeProtoMsg unmarshals the frame through encoding/json: a decoded JSON document
     if (goIsThisCall (init, 'decodeProtoMsg')) { return true; }
+    if ((init?.kind === SyntaxKind.ElementAccessExpression) || goIsThisCall (init, 'extend')) {
+        return goJsonDocumentLocal (go, init, depth + 1);
+    }
     return goIsThisCall (init) && GO_JSON_SUBDOCUMENT_READERS.test (`${init.expression.name?.text ?? ''}`) && (init.arguments.length >= 2)
         && goJsonDocumentLocal (go, init.arguments[0], depth + 1);
 }
