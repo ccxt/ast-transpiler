@@ -18279,7 +18279,8 @@ export class RustTranspiler extends BaseTranspiler {
             if (isVariableDeclaration(n) && n.type === undefined && n.initializer !== undefined) {
                 let init: any = this.unwrapParens(n.initializer);
                 if (init?.kind === SyntaxKind.AwaitExpression) init = this.unwrapParens(init.expression);
-                if (isCallExpression(init) && isPropertyAccessExpression(init.expression) && init.expression.expression.kind === SyntaxKind.ThisKeyword && String(init.expression.name.text) === name) found = true;
+                // a local that already prints as a list (it only unboxes the result) does not keep the box
+                if (isCallExpression(init) && isPropertyAccessExpression(init.expression) && init.expression.expression.kind === SyntaxKind.ThisKeyword && String(init.expression.name.text) === name && !this.rustListBearerCallerLocal(n)) found = true;
             }
             n.forEachChild(visit);
         };
@@ -35846,6 +35847,13 @@ export class RustTranspiler extends BaseTranspiler {
         };
         fn.forEachChild(visit);
         return written ? undefined : `Value::Int(CacheSlot::size(&self.${field}))`;
+    }
+    private rustListBearerCallerProbing = false;
+    /** An unannotated `const x = this.m (..)` that prints as a list local on its own uses (never while that proof is itself running). */
+    rustListBearerCallerLocal(declaration: any): boolean {
+        if (this.rustListBearerCallerProbing || !isIdentifier(declaration?.name)) return false;
+        this.rustListBearerCallerProbing = true;
+        try { return this.rustLentListLocal(declaration) || (this.rustBorrowedDictLocal(declaration) && this.rustBorrowedLocalKind(declaration) === 'list'); } catch (e) { return false; } finally { this.rustListBearerCallerProbing = false; }
     }
 }
 (RustTranspiler as any).RUST_BY_REF_GENERATED_READERS = new RegExp((RustTranspiler as any).RUST_BY_REF_GENERATED_READERS.source + '|^safeStringList$');
