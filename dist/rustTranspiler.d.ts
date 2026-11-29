@@ -2104,6 +2104,8 @@ export declare class RustTranspiler extends BaseTranspiler {
     printShadowContainerRead(shadow: RustParamShadow, keyNode: Node): string | undefined;
     /** `'k' in x` on a shadowed dict parameter. */
     printShadowInOperator(shadow: RustParamShadow, keyNode: Node): string | undefined;
+    /** `k in params` on a borrowed dict parameter keyed by a typed string local: the map's own lookup (a `None` key is a miss). */
+    printShadowTypedKeyIn(shadow: RustParamShadow, keyNode: Node): string | undefined;
     /** A shadow dict key: an inlinable literal, or a proven-string plain place. */
     private rustShadowMapKey;
     /** `x.length` on a shadowed list parameter — `get_array_length` natively. */
@@ -4496,5 +4498,7 @@ export declare class RustTranspiler extends BaseTranspiler {
     printWsCacheRowRead(node: any): string | undefined;
     /** The `i64` text of a cache row index: a literal, a registered `i64` counter, or an expression printed as `Value::Int(..)`. */
     rustWsCacheRowIndex(keyNode: any): string | undefined;
+    /** `this.safe<Type>(xs, i[, default])` reading a list parameter by a literal index or a loop counter: the base reader borrows the slice. */
+    rustShadowListSafeReadUse(call: any, id: any): boolean;
 }
 export {};

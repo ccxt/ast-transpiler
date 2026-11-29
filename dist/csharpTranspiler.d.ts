@@ -735,4 +735,11 @@ export declare class CSharpTranspiler extends BaseTranspiler {
     csharpIsArrayLengthGuard(ifStatement: any): string | undefined;
     csharpIsArrayGuardedLengthRead(identifier: any, ifStatement: any, negated: boolean): boolean;
     csharpIsArrayGuardedLength(expression: any): string | undefined;
+    csharpFlagGuardBound: WeakSet<any>;
+    csharpFlagGuardedElementRead(identifier: any, ifStatement: any): boolean;
+    csharpFlagGuardElementName(access: any): string | undefined;
+    csharpInOpDictBindings: WeakMap<any, string>;
+    csharpInOpBoundRead(node: any): string | undefined;
+    csharpInOpBoundStable(branch: any, test: any): boolean;
+    csharpDestructuredStringSlotType(node: any): string | undefined;
 }

@@ -1749,6 +1749,8 @@ export declare class GoTranspiler extends BaseTranspiler {
     goIsArrayDecodedBoxActive: Set<any>;
     goIsArrayDecodedBox(ident: any, depth?: number, operand?: boolean): boolean;
     goIsArrayDecodedParameter(fn: any, param: any, depth: any): boolean;
+    goIsArrayHandlerTableRefs(fn: any, name: string, index: number, depth: number, tree: any, myFile: string, myClass: any): number;
+    goIsArraySafeDictSiteArg(tree: any, site: any, index: any): boolean;
     goIsArrayDecodedOperand(call: any): string | undefined;
     goIsArrayIfInitClause(node: any): string | undefined;
     goIsArrayFlagDeclaration(node: any, declaration: any, identation: any): string | undefined;
