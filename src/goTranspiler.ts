@@ -44634,3 +44634,38 @@ goChainAround('printInlineEquality', function (prev, left, right, leftText: stri
     }
     return shipped;
 });
+// `this.<reader> (<owner>, '<key>', ..)` of a base reader, with `owner` either `this.options` or any expression
+function goBaseReaderCallOf (node: any, reader: string, key: string, optionsOwner: boolean): boolean {
+    const callee: any = node?.expression;
+    if ((node?.kind !== SyntaxKind.CallExpression) || (callee?.kind !== SyntaxKind.PropertyAccessExpression) || (callee.expression?.kind !== SyntaxKind.ThisKeyword)
+        || (callee.name?.text !== reader) || (node.arguments?.[1]?.kind !== SyntaxKind.StringLiteral) || (node.arguments[1].text !== key)) { return false; }
+    const owner: any = node.arguments[0];
+    return !optionsOwner || ((owner?.kind === SyntaxKind.PropertyAccessExpression) && (owner.expression?.kind === SyntaxKind.ThisKeyword) && (owner.name?.text === 'options'));
+}
+// a slot of a table whose rows are plain values by construction: `options['networks']` holds literal code -> id strings,
+// and a unified event's `tags` list holds decoded JSON rows or dereferenced labels
+function goPlainTableSlot (go: any, node: any): boolean {
+    const slot: any = go.goUnwrapPrintedAssertions (go.goUnwrapParenthesizedNode (node));
+    const fileName = String (go.getSrc ()?.fileName ?? '').replace (/\\/g, '/');
+    if ((slot?.kind !== SyntaxKind.ElementAccessExpression) || (slot.expression?.kind !== SyntaxKind.Identifier) || !/(^|\/)ts\/src\/base\//.test (fileName)) { return false; }
+    const decl: any = go.goValueDecl (slot.expression);
+    if (decl?.kind === SyntaxKind.VariableDeclaration) {
+        const isConst = ((decl.parent?.flags ?? 0) & ts.NodeFlags.Const) !== 0;
+        return isConst && goBaseReaderCallOf (go.goUnwrapParenthesizedNode (decl.initializer), 'safeList', 'tags', false);
+    }
+    const fn: any = decl?.parent;
+    if ((decl?.kind !== SyntaxKind.Parameter) || (decl.initializer !== undefined) || (decl.questionToken !== undefined) || (decl.dotDotDotToken !== undefined)
+        || (fn?.kind !== SyntaxKind.MethodDeclaration) || (fn.name?.kind !== SyntaxKind.Identifier)) { return false; }
+    const index = fn.parameters.indexOf (decl);
+    const calls = go.goSameFileCallsOf (fn, fn.name.text);
+    if ((calls.length === 0) || calls.some ((call: any) => (call.runner !== undefined) || !goBaseReaderCallOf (go.goUnwrapParenthesizedNode (call.arguments?.[index]), 'safeDict', 'networks', true))) { return false; }
+    const tree = go.goTsSrcTree (fn.getSourceFile ());
+    if (tree === undefined) { return false; }
+    // the base printer reads a `<name>.nooverloads.<pid>.ts` copy, whose sites are this file's own
+    const strip = (f: any) => String (f ?? '').replace (/\\/g, '/').replace (/\.nooverloads\.\d+\.ts$/, '.ts');
+    const myFile = strip (path.resolve (fn.getSourceFile ().fileName));
+    return !(tree.callIndex.get (fn.name.text) ?? []).some ((site: any) => !myFile.endsWith ('/' + strip (site.file)));
+}
+goChainAround('goTypeofStringPlainValue', function (prev: any, node) {
+    return prev.call(this, node) || goPlainTableSlot(this, node);
+});
