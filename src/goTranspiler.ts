@@ -18021,6 +18021,21 @@ ${this.getIden(identation)}PanicOnError(${varName})`;
         return undefined;
     }
 
+    // `x[k] = v` inside `if (x !== undefined) { .. }` with a Go string key: the nil map the helper skipped never reaches the store
+    goGetArgNilMapGuardedStore(n): boolean {
+        const access: any = n.parent;
+        const store: any = access?.parent;
+        if ((access?.kind !== SyntaxKind.ElementAccessExpression) || (access.expression !== n) || (store?.kind !== SyntaxKind.BinaryExpression)
+            || (store.left !== access) || (store.operatorToken?.kind !== SyntaxKind.EqualsToken) || (store.parent?.kind !== SyntaxKind.ExpressionStatement)) { return false; }
+        const key: any = this.goUnwrapParenthesizedNode(access.argumentExpression);
+        const value: any = this.goUnwrapParenthesizedNode(store.right);
+        const plain = (e: any): boolean => (e?.kind === SyntaxKind.StringLiteral)
+            || ((e?.kind === SyntaxKind.Identifier) && (this.goDeclaredTypeOfIdentifier(e) === 'string'));
+        const decl: any = this.goValueDecl(n);
+        return plain(key) && plain(value) && (decl?.kind === SyntaxKind.Parameter) && !this.goLocalIsRebound(this.goEnclosingFunction(decl), decl.name)
+            && this.goHasEnclosingNilGuard(n);
+    }
+
     // `k in d`
     goInOperator(node, identation): string | undefined {
         const left = node.left;
@@ -23222,7 +23237,7 @@ ${this.getIden(identation)}PanicOnError(${varName})`;
             if (nilable && (goType === 'map[string]any')) {
                 // goLocalIsSafeToType already matched the type of an assigned value
                 const assigned = (parent?.kind === SyntaxKind.BinaryExpression) && (parent.left === n) && (parent.operatorToken?.kind === SyntaxKind.EqualsToken);
-                if (assigned || this.goGetArgNilMapUseOnlyReads(n)) { return true; }
+                if (assigned || this.goGetArgNilMapUseOnlyReads(n) || this.goGetArgNilMapGuardedStore(n)) { return true; }
             }
             if (nilable && (goType === '[]string') && this.goGetArgNilStringSliceUseOnlyReads(n)) { return true; }
             // the key of a read `d[x]`: GetValue derefs it, a typed map read derefs it under the printer's nil proof
