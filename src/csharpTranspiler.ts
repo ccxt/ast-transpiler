@@ -8023,7 +8023,7 @@ export class CSharpTranspiler extends BaseTranspiler {
                 const test: any = this.csharpUnparenthesized(parent.expression);
                 const bound = (test !== undefined && isBinaryExpression(test)) ? this.csharpInOpDictBindings.get(test) : undefined;
                 if (bound !== undefined && isIdentifier(test.left) && this.csharpIsSameDeclaration(test.left, keyBinding)
-                    && this.csharpUnparenthesized(test.right).getText() === expression.getText() && this.csharpInOpBoundStable(parent.thenStatement, test)) {
+                    && this.csharpUnparenthesized(test.right).getText() === expression.getText() && this.csharpInOpBoundStable(parent.thenStatement, test, node)) {
                     return bound;
                 }
             }
@@ -8032,7 +8032,8 @@ export class CSharpTranspiler extends BaseTranspiler {
         return undefined;
     }
     // nothing in the branch writes a name of the test, and the tested receiver is only ever read at the tested key
-    csharpInOpBoundStable(branch, test): boolean {
+    // (for the read `node`, a plain store into the tested slot that starts after it, outside any loop of the branch, is allowed)
+    csharpInOpBoundStable(branch, test, node: any = undefined): boolean {
         const right: any = this.csharpUnparenthesized(test.right);
         let root: any = right;
         while (root !== undefined && isElementAccessExpression(root)) { root = root.expression; }
@@ -8052,9 +8053,21 @@ export class CSharpTranspiler extends BaseTranspiler {
             while (current.getText() !== text && current.parent !== undefined && isElementAccessExpression(current.parent) && current.parent.expression === current) { current = current.parent; }
             const read: any = current.parent;
             stable = current.getText() === text && read !== undefined && isElementAccessExpression(read) && read.expression === current && isIdentifier(read.argumentExpression)
-                && this.csharpIsSameDeclaration(read.argumentExpression, keyBinding) && !this.csharpIsWriteTarget(read);
+                && this.csharpIsSameDeclaration(read.argumentExpression, keyBinding) && (!this.csharpIsWriteTarget(read) || this.csharpInOpLaterSlotStore(branch, read, node));
         });
         return stable;
+    }
+    // `R[key] = v;` as its own statement, starting after the read `node` ends and under no loop of the branch: the read cannot run after it
+    csharpInOpLaterSlotStore(branch, slot, node): boolean {
+        const store: any = slot.parent;
+        if (node === undefined || store === undefined || !isBinaryExpression(store) || store.left !== slot || store.operatorToken.kind !== SyntaxKind.EqualsToken) { return false; }
+        if (store.parent === undefined || !isExpressionStatement(store.parent) || node.end > slot.pos) { return false; }
+        let current: any = store.parent;
+        while (current !== undefined && current !== branch) {
+            if (isFunctionLike(current) || [ SyntaxKind.ForStatement, SyntaxKind.ForInStatement, SyntaxKind.ForOfStatement, SyntaxKind.WhileStatement, SyntaxKind.DoStatement ].indexOf(current.kind) >= 0) { return false; }
+            current = current.parent;
+        }
+        return current === branch;
     }
     // the string type the build layer prints for a destructured slot (`const [ type, rest ] = this.handleMarketTypeAndParams (..)`), when it names one
     csharpDestructuredStringSlotType(node): string | undefined { return undefined; }
