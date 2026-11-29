@@ -45396,3 +45396,28 @@ goChainAround('printInlineArrayLength', function (prev, expression, printedText:
     }
     return prev.call(this, expression, printedText, lengthNode);
 });
+// `.length` on a book-side parameter the slice table types: every caller is in this file and hands a side
+// local bound from a typed book's accessor, so the interface is never nil and its Len method is the length
+goChainAround('h25g12CacheLength', function (prev, expression, printedText: string, lengthNode) {
+    const shipped = prev.call(this, expression, printedText, lengthNode);
+    const sideType = this.goOrderBook?.sideType;
+    if ((shipped !== undefined) || (sideType === undefined) || (expression?.kind !== SyntaxKind.Identifier) || (printedText !== expression.text)
+        || this.goLengthFeedsArithmeticClassifier(lengthNode)) { return shipped; }
+    const param: any = this.goSymbolValueDecl(expression);
+    const fn: any = param?.parent;
+    if ((param?.kind !== SyntaxKind.Parameter) || (fn?.name?.kind !== SyntaxKind.Identifier) || this.goMethodKeepsBaseSignature(fn)
+        || (this.goNativeParameterType(param) !== sideType)) { return shipped; }
+    const index = fn.parameters.indexOf(param);
+    const calls = this.goSameFileCallsOf(fn, fn.name.text);
+    const proven = (calls.length > 0) && calls.every((call: any) => {
+        const arg: any = call.arguments?.[index];
+        const decl: any = ((arg?.kind === SyntaxKind.Identifier) && (call.runner === undefined)) ? this.goSymbolValueDecl(arg) : undefined;
+        return (decl?.kind === SyntaxKind.VariableDeclaration) && (this.goOrderBookSideLocalType(decl) === sideType);
+    });
+    if (!proven) { return shipped; }
+    const tree = this.goTsSrcTree(fn.getSourceFile());
+    const myFile = tree?.relativeOf.get(path.resolve(fn.getSourceFile().fileName));
+    const myClass = this.goEnclosingClassName(fn);
+    if ((tree?.callIndex.get(fn.name.text) ?? []).some((site) => (site.file !== myFile) && this.goTsSrcFileDerivesFrom(tree, site.file, myClass))) { return shipped; }
+    return `${sideType}.Len(${printedText})`;
+});
