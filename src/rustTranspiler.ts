@@ -1716,6 +1716,7 @@ export class RustTranspiler extends BaseTranspiler {
                 ?? this.printProHandlerViewInOp(left, right)
                 ?? this.print65bWsInKey(left, right) ?? this.bearerInOp(left, right) ?? this.printNativeInOperator(left, right)
                 ?? this.literalInOp(left, right) ?? this.provenDictFieldInOp(left, right) ?? this.rustDictInOp(left, right)
+                ?? (shadow !== undefined ? this.printShadowTypedKeyIn(shadow, left) : undefined)
                 ?? `Value::Bool(in_op(&${this.printNode(right, 0)}, &${this.printNode(left, 0)}))`;
         }
         // `+=` / `-=` on regular variables
@@ -15840,6 +15841,13 @@ export class RustTranspiler extends BaseTranspiler {
         const k = this.rustShadowMapKey(keyNode);
         if (k === undefined) return undefined;
         return k.literal !== undefined ? `Value::Bool(${shadow.name}.contains_key("${k.literal}"))` : `Value::Bool(${this.rustShadowKeyHas(shadow.name, k.place, keyNode)})`;
+    }
+    /** `k in params` on a borrowed dict parameter keyed by a typed string local: the map's own lookup (a `None` key is a miss). */
+    printShadowTypedKeyIn(shadow: RustParamShadow, keyNode: Node): string | undefined {
+        if (shadow.kind !== RUST_PARAM_SHADOWS.MAP || this.isTestSource(keyNode)) return undefined;
+        const typedKey = this.rustInKeyTypedText(keyNode);
+        if (typedKey === undefined) return undefined;
+        return `Value::Bool(${typedKey.startsWith('Some(') ? `${shadow.name}.contains_key(${typedKey.slice(5, -1)})` : `matches!(${typedKey}, Some(__k) if ${shadow.name}.contains_key(__k))`})`;
     }
     /** A shadow dict key: an inlinable literal, or a proven-string plain place. */
     private rustShadowMapKey(key: any): { literal?: string, place?: string } | undefined {
