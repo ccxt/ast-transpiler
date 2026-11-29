@@ -21623,7 +21623,7 @@ describe('ral-62e: a guarded borrow-rate bucket bind (`if (!(k in m)) m[k] = [];
     const rates = (rewrite: string, guard = '!(code in result)') => "    parse (response: any[], codes: any, since: any) {\n        const result: Dict = {};\n        for (let i = 0; i < response.length; i++) {\n            const item = this.safeDict (response, i);\n            const code = this.safeCurrencyCode (this.safeString (item, 'currency'));\n            if ((code !== undefined) && (codes === undefined || this.hold (code, codes))) {\n                if (" + guard + ") {\n                    result[code] = [];\n                }\n                const rate = this.safeDict (item, 'x');\n                const bucket = result[code];\n                bucket.push (rate);\n            }\n        }\n        const keys = Object.keys (result);\n        for (let i = 0; i < keys.length; i++) {\n            const code = keys[i];\n            result[code] = " + rewrite + ";\n        }\n        return result;\n    }\n";
     test('every write of the map stores a list: the bind is a List, pushed natively and boxed back as an Arr', () => {
         const out = write ('62e-br', rates ('this.filterRows (result[code], code, since)'));
-        expect(out).toContain('let mut bucket: crate::value::List = result.get(code.as_deref().unwrap_or(""))');
+        expect(out).toContain('let mut bucket: crate::value::List = (if let Some(Value::Arr(__l)) = result.get(code.as_deref().unwrap_or("")) { std::sync::Arc::clone(__l) }');
         expect(out).toContain('std::sync::Arc::make_mut(&mut bucket).push(rate.map_or(Value::Null, Value::Dict)); if let Some(__k) = code.as_deref() { result.insert(__k.to_string(), Value::Arr(bucket)); }');
         expect(out).not.toMatch(/let mut bucket: Value/);
     });
@@ -24324,7 +24324,7 @@ describe('ral-80d: a safeValue result tested with Array.isArray splits into its 
     test('phemex fetchOpenOrders: the list arm hands the list on, the other arm reads the map at a string key', () => {
         const out = write ('ral-80d-a', "    m (response: any) {\n        const data = this.safeValue (response, 'data', {});\n        if (Array.isArray (data)) {\n            return this.keep (data);\n        } else {\n            const rows = this.safeList (data, 'rows', []);\n            return this.keep (rows);\n        }\n    }\n");
         expect(out).toContain('let (mut data, data__map): (Option<crate::value::List>, Option<crate::value::Dict>) = (match ');
-        expect(out).toContain('{ Value::Arr(__l) => (Some(__l), None), __v => (None, __v.into_opt_dict()) });');
+        expect(out).toContain('{ Value::Arr(__l) => (Some(__l), None), Value::Dict(__d) => (None, Some(__d)), _ => (None, None) });');
         expect(out).toContain('&data__map');
         expect(out).not.toMatch(/let (?:mut )?data: Value = /);
     });

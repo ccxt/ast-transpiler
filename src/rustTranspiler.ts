@@ -1619,7 +1619,7 @@ export class RustTranspiler extends BaseTranspiler {
         const currencyWrite = isAssign ? this.printCurrencyLocalWrite(left, right) : undefined; if (currencyWrite !== undefined) return currencyWrite;
         const marketWrite = isAssign ? this.printTypedMarketWrite(left, right) : undefined;
         if (marketWrite !== undefined) return marketWrite;
-        if (isAssign && this.rustTypedListField(left)) return `${this.printNode(left, 0)} = ${this.printNode(right, 0).trim()}.into_list()`;
+        if (isAssign && this.rustTypedListField(left)) return `${this.printNode(left, 0)} = ${isArrayLiteralExpression(this.rustSkipWrappers(right)) && this.rustSkipWrappers(right).elements.length === 0 ? 'std::sync::Arc::new(Vec::new())' : `${this.printNode(right, 0).trim()}.into_list()`}`;
         const optContainerWrite = isAssign && isIdentifier(left) ? this.printOptContainerWrite(left, right, identation) ?? this.printOptListWrite(left, right) ?? this.printExtendReuseWrite(left, right) ?? this.printSbAliasWrite(node, left, right) ?? this.printGuardedOptDictWrite(node, left, right) : undefined;
         if (optContainerWrite !== undefined) return optContainerWrite;
         const nilMapWrite = isAssign && isIdentifier(left) ? this.printNilMapWrite(left, right, identation) : undefined; if (nilMapWrite !== undefined) return nilMapWrite;
@@ -1754,7 +1754,7 @@ export class RustTranspiler extends BaseTranspiler {
     printBinaryExpression(node, identation) {
         this.rustFormatPrints.delete(node);
         const text = this.printCustomBinaryExpressionIfAny(node, identation) || super.printBinaryExpression(node, identation);
-        return node.operatorToken?.kind === SyntaxKind.EqualsToken ? this.rustOwnContainerUnwrap(node.right, text) : text;
+        return node.operatorToken?.kind === SyntaxKind.EqualsToken ? this.rustNativeListTake(node.right, this.rustOwnContainerUnwrap(node.right, text)) : text;
     }
     /** The boxed own-container call converted straight back (`Value::Dict(c).into_dict()`) is the call `c` itself. */
     rustOwnContainerUnwrap(init: any, text: string): string {
@@ -1787,7 +1787,7 @@ export class RustTranspiler extends BaseTranspiler {
         const head = row === undefined ? undefined : /^(\s*let (?:mut )?\w+: crate::value::Dict = )self\.safeDict\((?:&\w+|Value::Arr\(\w+(?:\.clone\(\))?\)), Value::Int\(\w+\), &\[/.exec(text);
         if (head !== null && head !== undefined) return head[1] + row;
         if (only !== undefined && isIdentifier(only.name)) { const t = /^\s*let (?:mut )?\w+: (crate::value::List|Option<crate::value::List>) = /.exec(text); if (t !== null) (this as any).rustPrintedListKind.set(only, t[1].startsWith('Option') ? 'opt' : 'list'); }
-        return only?.initializer === undefined ? text : this.rustOwnContainerUnwrap(only.initializer, text);
+        return only?.initializer === undefined ? text : this.rustNativeListTake(only.initializer, this.rustOwnContainerUnwrap(only.initializer, text));
     }
     printVariableDeclarationListInner(node, identation) {
         const handleDecl = this.printClientHandleDeclaration(node, identation); if (handleDecl !== undefined) return handleDecl;
@@ -27880,7 +27880,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (!this.rustOptListLocal(declaration)) return undefined;
         if (this.rustOptListNilInit(declaration)) return `${indent}let mut ${varName}: Option<crate::value::List> = None`;
         if (this.rust80dSplitLocals.has(declaration)) {
-            return `${indent}let (mut ${varName}, ${varName}__map): (Option<crate::value::List>, Option<crate::value::Dict>) = (match ${this.printNode(declaration.initializer, 0).trim()} { Value::Arr(__l) => (Some(__l), None), __v => (None, __v.into_opt_dict()) })`;
+            return `${indent}let (mut ${varName}, ${varName}__map): (Option<crate::value::List>, Option<crate::value::Dict>) = (match ${this.printNode(declaration.initializer, 0).trim()} { Value::Arr(__l) => (Some(__l), None), Value::Dict(__d) => (None, Some(__d)), _ => (None, None) })`;
         }
         // a no-default list read of the ws-handler view lands in the Option straight (same Some/None as into_opt_list)
         const viewList = this.rustProHandlerOptListRead(declaration.initializer) ?? this.rustOlistCallText(declaration.initializer);
@@ -29723,6 +29723,9 @@ export class RustTranspiler extends BaseTranspiler {
     printPromiseAllListSlot(element: any, printedName: string, read: string, indent: string): string | undefined {
         if (this.rustPromiseAllListSlotKind(element) !== 'list') return undefined;
         this.rustPrintedBorrowed.add(element);
+        // a fixed slot of the typed result list is matched in place (a non-list slot reads as the empty list)
+        const slot = /^(\w+\.get\(\d+\))\.cloned\(\)\.unwrap_or\(Value::Null\)$/.exec(read);
+        if (slot !== null) return `${indent}let mut ${printedName}: crate::value::List = (if let Some(Value::Arr(__l)) = ${slot[1]} { std::sync::Arc::clone(__l) } else { Default::default() })`;
         return `${indent}let mut ${printedName}: crate::value::List = ${read}.into_list()`;
     }
     rustDeclaredDictSlot(element: any): boolean {
@@ -35734,6 +35737,25 @@ export class RustTranspiler extends BaseTranspiler {
         return kind === 'opt' ? `(if let Some(__l) = &${r} { ${read('__l')} } else { Default::default() })` : `(${read(r)})`;
     }
     rustPrintedListKind = new WeakMap<any, 'list' | 'opt'>();
+    // A list local filled from a statically typed source takes the list itself instead of boxing it and unboxing with `.into_list()`:
+    // a counter-indexed element of a list / entry of a map (a non-list element reads as the empty list), a copy of a list local, an optional list or the empty list.
+    rustNativeListTake(init: any, text: string): string {
+        if (typeof text !== 'string' || !(text.endsWith('.into_list()') || text.endsWith('.into_opt_dict()'))) return text;
+        const defaulted = /^(\s*let (?:mut )?\w+: Option<crate::value::Dict> = )\(match (\w+\.get\("[^"\\]+"\)) \{ Some\(__v\) if matches!\(__v, Value::Dict\(_\)\) => __v\.clone\(\), _ => Value::Map\(\{\s*let (?:mut )?m = [\w:]+::new\(\);\s*m\s*\}\) \}\)\.into_opt_dict\(\)$/.exec(text);
+        if (defaulted !== null) return `${defaulted[1]}Some(if let Some(Value::Dict(__m)) = ${defaulted[2]} { std::sync::Arc::clone(__m) } else { Default::default() })`;
+        const head = /^(\s*(?:let (?:mut )?\w+: crate::value::List|\w+) = )([\s\S]*)\.into_list\(\)$/.exec(text);
+        if (head === null || head[2].includes('\n')) return text;
+        const rhs = head[2];
+        const element = /^(\w+(?:\.as_deref\(\)\.map\(Vec::as_slice\)\.unwrap_or_default\(\))?\.get\((?:\w+ as usize|\w+\.as_deref\(\)\.unwrap_or\(""\))\))\.cloned\(\)\.unwrap_or\(Value::Null\)$/.exec(rhs);
+        if (element !== null) return `${head[1]}(if let Some(Value::Arr(__l)) = ${element[1]} { std::sync::Arc::clone(__l) } else { Default::default() })`;
+        const picked = /^\(if (.+) \{ (\w+(?:\.clone\(\))?)\.map_or\(Value::Null, Value::Arr\) \} else \{ Value::from\(vec!\[\]\) \}\)$/.exec(rhs);
+        if (picked !== null && !picked[1].includes(' } else { ')) return `${head[1]}(if ${picked[1]} { ${picked[2]}.unwrap_or_default() } else { Default::default() })`;
+        const copy = /^Value::from\(&(\w+)\)$/.exec(rhs);
+        const source: any = this.rustSkipWrappers(init);
+        const d: any = copy !== null && source !== undefined && isIdentifier(source) ? this.rustDeclarationOfIdentifier(source) : undefined;
+        if (d !== undefined && d.kind === SyntaxKind.VariableDeclaration && d.name !== source && this.rustPrintedListKind.get(d) === 'list') return `${head[1]}std::sync::Arc::clone(&${copy[1]})`;
+        return text;
+    }
     rustP28OrderRowsParamUncached(param: any): boolean { return this.rustP28OrderRowsParamCore(param) || this.rustR24OrderRowsWithHandOn(param); }
     // `c[i]` on a typed cache (a cache field, or a cache local whose uses are all proven) with an `i64` index: the row of
     // the rolling buffer, read off the handle. An absent cache, a negative or an out-of-range index reads `Null`.
