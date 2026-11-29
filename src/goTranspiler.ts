@@ -22365,6 +22365,12 @@ ${this.getIden(identation)}PanicOnError(${varName})`;
         if (initClause !== undefined) { return `${this.getIden(identation)}${initClause}`; }
         const typeofInit = this.goTypeofStringIfInitClause(node);
         if (typeofInit !== undefined) { return `${this.getIden(identation)}${typeofInit}`; }
+        // a typed catch-variable `instanceof` is a Go bool of its own
+        const caughtTest: any = this.goUnwrapParenthesizedNode(node);
+        if ((caughtTest?.kind === SyntaxKind.BinaryExpression) && (caughtTest.operatorToken.kind === SyntaxKind.InstanceOfKeyword) && (this.goCatchClauseOfInstanceOf(caughtTest) !== undefined)) {
+            const text = this.printInstanceOfExpression(caughtTest, 0);
+            return `${this.getIden(identation)}${this.goControlClauseParens(node, (caughtTest === node) ? text : `(${text})`)}`;
+        }
         // `(this.f !== undefined && this.f !== null)` collapses to one nil test of the cache field, which needs no parentheses as an operand of `&&` / `||`
         const cacheDup = ((node?.kind === SyntaxKind.ParenthesizedExpression) && (node.expression?.kind === SyntaxKind.BinaryExpression)
             && (node.parent?.kind === SyntaxKind.BinaryExpression)
@@ -23901,7 +23907,40 @@ ${this.getIden(identation)}PanicOnError(${varName})`;
         return `(<-${expression})`;
     }
 
+    // `e instanceof X` on the variable of an enclosing catch tests the clause's typed `*Error` local
+    // against the generated `XFamily` set (X and its subclasses); test sources keep the bridge
+    goNativeCatchInstanceOf: boolean = true;
+
+    goCatchClauseOfInstanceOf (node): any {
+        const left: any = this.goUnwrapParenthesizedNode (node.left);
+        if (!this.goNativeCatchInstanceOf || (left?.kind !== SyntaxKind.Identifier) || (node.right?.kind !== SyntaxKind.Identifier)) { return undefined; }
+        const file = String (node.getSourceFile?. ()?.fileName ?? '');
+        if (!/(?:^|[\\/])ts[\\/]src[\\/]/.test (file) || /(?:^|[\\/])ts[\\/]src[\\/](?:pro[\\/])?test[\\/]/.test (file)) { return undefined; }
+        for (let up = node.parent; up !== undefined; up = up.parent) {
+            if (isFunctionLike (up)) { return undefined; }
+            if ((up.kind === SyntaxKind.CatchClause) && (up.variableDeclaration?.name?.text === left.text)) { return up; }
+        }
+        return undefined;
+    }
+
+    goCatchClauseTestsErrorType (clause): boolean {
+        let found = false;
+        const visit = (n) => {
+            if (found) { return; }
+            if ((n.kind === SyntaxKind.BinaryExpression) && (n.operatorToken?.kind === SyntaxKind.InstanceOfKeyword) && (this.goCatchClauseOfInstanceOf (n) === clause)) { found = true; return; }
+            n.forEachChild (visit);
+        };
+        clause.block.forEachChild (visit);
+        return found;
+    }
+
     printInstanceOfExpression(node: BinaryExpression, identation: number): string {
+        if (this.goCatchClauseOfInstanceOf (node) !== undefined) {
+            const caught: any = this.goUnwrapParenthesizedNode (node.left);
+            const test = `${caught.text}Err != nil && ${(node.right as any).text}Family[${caught.text}Err.Type]`;
+            const bare = (node.parent?.kind === SyntaxKind.ParenthesizedExpression) || ((node.parent?.kind === SyntaxKind.IfStatement) && (node.parent.expression === node));
+            return this.getIden(identation) + (bare ? test : `(${test})`);
+        }
         const left = this.printNode (node.left);
         const right = this.printNode (node.right);
         return this.getIden(identation) + `IsInstance(${left}, ${right})`;
@@ -25045,7 +25084,11 @@ ${this.getIden(identation)}PanicOnError(${leftParsed})`;
         let tryBody = node.tryBlock.statements.map((s) => { return this.printNode(s, identation + 1); }).join("\n");
         tryBody = tryBody.replaceAll(/(\s*)break\s*$/gm, "$1panic(\"break\")"); // to do do thing regex-based
 
-        const catchBody = node.catchClause.block.statements.map((s) => this.printNode(s, identation + 1)).join("\n");
+        let catchBody = node.catchClause.block.statements.map((s) => this.printNode(s, identation + 1)).join("\n");
+        if (this.goCatchClauseTestsErrorType (node.catchClause)) {
+            const caught = node.catchClause.variableDeclaration.name.text;
+            catchBody = this.getIden (identation + 1) + `${caught}Err, _ := ${caught}.(*Error)\n` + catchBody;
+        }
 
         const bodyEndsWithReturn = (body: string, statements) => {
             const lines = body.split("\n").map(l => l.trim()).filter(Boolean);
