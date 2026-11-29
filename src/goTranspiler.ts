@@ -45285,3 +45285,18 @@ goChainAround('printInlineEquality', function (prev, left, right, leftText: stri
     const exact = (decl?.kind === SyntaxKind.Parameter) ? goNilExactDefaultedParameter(this, l, decl) : goNilExactAnyLocal(this, decl);
     return exact ? nilTest : shipped;
 });
+// `slot.toString ()` on a const `*int64` local under its own ordered guard: the compare is false for nil, so the pointee's digits print
+goChainAround('printToStringCall', function (prev, node, identation, name) {
+    const shipped = prev.call(this, node, identation, name);
+    const receiver: any = this.goUnwrapParenthesizedNode(node?.expression?.expression);
+    if ((name === undefined) || (shipped !== `ToString(${name})`) || (receiver?.kind !== SyntaxKind.Identifier) || !/^\w+$/.test(name.trim())) { return shipped; }
+    if (!this.goStdlibImportIsPlaceable() || (this.goDeclaredTypeOfIdentifier(receiver) !== '*int64') || !goSlotToStringUnderOrderedGuard(this, receiver)) { return shipped; }
+    const scope = this.goEnclosingFunction(receiver);
+    // the one binding of the name and its member reads are the only sites allowed: any rebinding keeps the helper
+    const sites: any[] = (scope === undefined) ? [] : this.goNameWriteSites(scope, receiver.text);
+    const bindings = sites.filter((n: any) => [ SyntaxKind.VariableDeclaration, SyntaxKind.Parameter, SyntaxKind.BindingElement ].includes(n.parent?.kind) && (n.parent.name === n));
+    const reads = sites.filter((n: any) => (n.parent?.kind === SyntaxKind.PropertyAccessExpression) && (n.parent.expression === n) && goIsBareToStringReceiver(this, n));
+    if ((bindings.length !== 1) || ((bindings.length + reads.length) !== sites.length)) { return shipped; }
+    this.goFileStdlibImports.add('strconv');
+    return `strconv.FormatInt(*${name.trim()}, 10)`;
+});
