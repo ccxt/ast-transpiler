@@ -884,6 +884,8 @@ export const CCXT_GO_HELPER_RETURN_TYPES = {
     // hand-written (exchange.go): a slice on every path, a nil []any when the argument is not one
     'this.ArraySlice': '[]any',
     'this.Sort': '[]any',
+    // exchange.go: Unique answers a non-nil []any on every path (an empty one for a non-list argument)
+    'this.Unique': '[]any',
     'this.ExtractParams': '[]any',
     // arrayConcat is `(a: any[], b: any[]) => a.concat (b)` upstream: an array on every path,
     'this.ArrayConcat': '[]any',
@@ -27848,7 +27850,18 @@ ${tryBodyBlock}
     }
     // GetArrayLength answers IOrderBookSide.Len() and len(IArrayCache.ToArray()) for these; an untyped nil
     // interface answers 0 there, so each form needs a proof that the local is never nil.
+    // `this.f.length` on a BaseExchange cache field, in the block whose create-if-absent guard constructed it (no write, no await between)
+    goGuardedCacheFieldLength(expression, printedText, lengthNode) {
+        if ((expression?.kind !== SyntaxKind.PropertyAccessExpression) || (expression.expression?.kind !== SyntaxKind.ThisKeyword) || !/^this\.[A-Z]\w*$/.test(printedText)
+            || !this.goWsCacheField(expression) || this.goLengthFeedsArithmeticClassifier(lengthNode)) { return undefined; }
+        let statement: any = lengthNode;
+        while ((statement !== undefined) && (statement.parent?.kind !== SyntaxKind.Block)) { statement = statement.parent; }
+        if ((statement === undefined) || this.hasNodeWhere(statement, (n) => n.kind === SyntaxKind.AwaitExpression)) { return undefined; }
+        return this.h25g12GuardedCacheLocal({ 'initializer': expression, 'parent': { 'parent': statement } }) ? `len(${printedText}.ToArray())` : undefined;
+    }
     h25g12CacheLength(expression, printedText, lengthNode) {
+        const guardedField = this.goGuardedCacheFieldLength(expression, printedText, lengthNode);
+        if (guardedField !== undefined) { return guardedField; }
         if ((expression?.kind !== SyntaxKind.Identifier) || (printedText !== expression.text) || this.goLengthFeedsArithmeticClassifier(lengthNode)) { return undefined; }
         const declaration = this.goDeclarationOfIdentifier(expression);
         if ((declaration === undefined) || (declaration.parent?.parent?.kind !== SyntaxKind.FirstStatement) || ((declaration.parent.flags & ts.NodeFlags.Const) === 0)) { return undefined; }
