@@ -44285,3 +44285,65 @@ goChainNext ('printVariableDeclarationList', function (node, identation) {
     const [ list, from, to ] = declaration.initializer.arguments.map ((a) => this.printNode (a, 0).trim ());
     return `${this.getIden (identation)}var ${this.printNode (declaration.name, 0)} ${GO_STRING_LIST_LOCAL_TYPE} = append(${GO_STRING_LIST_LOCAL_TYPE}{}, ${list}[${from}:${to}]...)`;
 });
+// A read handed to the ws client as a message hash: Client.Reject / Resolve and the subscription table's
+// SubscriptionHas / SubscriptionDel derefScalar the key first, so a scalar pointer and its value read alike there
+function goReadIsClientHashKey (go: GoTranspiler, n: any): boolean {
+    let child: any = n;
+    let parent: any = n?.parent;
+    while ((parent?.kind === SyntaxKind.ParenthesizedExpression) || (parent?.kind === SyntaxKind.AsExpression)) {
+        child = parent;
+        parent = parent.parent;
+    }
+    if ((parent?.kind === SyntaxKind.BinaryExpression) && (parent.left === child)) {
+        if (go.goIsNilComparisonOperand (child, parent)) { return true; }
+        return (parent.operatorToken.kind === SyntaxKind.InKeyword) && (clientSubscriptions (go, goUnwrapParens (parent.right)) !== undefined);
+    }
+    if ((parent?.kind === SyntaxKind.ElementAccessExpression) && (parent.argumentExpression === child)) {
+        return (parent.parent?.kind === SyntaxKind.DeleteExpression) && (clientSubscriptions (go, goUnwrapParens (parent.expression)) !== undefined);
+    }
+    const callee: any = parent?.expression;
+    if ((parent?.kind !== SyntaxKind.CallExpression) || (parent.arguments.length !== 2) || (parent.arguments[1] !== child)
+        || (callee?.kind !== SyntaxKind.PropertyAccessExpression) || (callee.expression?.kind !== SyntaxKind.Identifier)
+        || ![ 'reject', 'resolve' ].includes (`${callee.name?.text ?? ''}`)) { return false; }
+    const method: any = go.goSymbolValueDecl (callee.name);
+    if (method !== undefined) { return (method.kind === SyntaxKind.MethodDeclaration) && (method.parent?.name?.text === SUBSCRIPTIONS_CLASS); }
+    // base methods take `client: any`: the ws client itself
+    const flags = go.checkerOrUndefined ()?.getTypeAtLocation (callee.expression)?.flags ?? 0;
+    return (callee.expression.text === 'client') && ((flags & TypeFlags.Any) !== 0);
+}
+// every read of the never-written binding is such a hash key (or a nil test, which IsEqual answers after a deref)
+function goClientHashOnlyBinding (go: GoTranspiler, scope: any, declaration: any): boolean {
+    const name = declaration?.name?.text;
+    if ((scope === undefined) || (typeof name !== 'string') || (go.goNameWriteSites (scope, name, declaration).length > 0)) { return false; }
+    return go.goScopeIdents (scope, name).every ((n: any) => {
+        if (n === declaration.name) { return true; }
+        const found: any = go.goSymbolValueDecl (n);
+        if ((found === undefined) || (n.parent?.kind === SyntaxKind.ShorthandPropertyAssignment)) { return false; }
+        if ((found !== declaration) && ((found.pos !== declaration.pos) || (found.end !== declaration.end))) { return true; }
+        return goReadIsClientHashKey (go, n);
+    });
+}
+// base methods printed from ts/src/base/Exchange.ts (no hand-written Go body) whose hash parameter is read only that way
+const GO_CLIENT_HASH_BASE_METHODS = new Set ([ 'cleanUnsubscription' ]);
+function goElementReadIsClientHashOnly (go: GoTranspiler, node: any): boolean {
+    const list: any = node?.expression;
+    const listDeclaration: any = (list?.kind === SyntaxKind.Identifier) ? go.goSymbolValueDecl (list) : undefined;
+    if ((listDeclaration === undefined) || (go.goNameWriteSites (go.goEnclosingFunction (node), list.text, listDeclaration).length > 0)) { return false; }
+    const parent: any = node.parent;
+    if (goIsThisCall (parent)) {
+        const index: number = parent.arguments.indexOf (node);
+        const param: any = (index >= 0) ? go.goResolvedCallParameter (parent, index) : undefined;
+        const fn: any = param?.parent;
+        return (param?.kind === SyntaxKind.Parameter) && (param.name?.kind === SyntaxKind.Identifier) && (param.dotDotDotToken === undefined)
+            && (fn?.kind === SyntaxKind.MethodDeclaration) && (fn.body !== undefined) && GO_CLIENT_HASH_BASE_METHODS.has (`${fn.name?.text ?? ''}`)
+            && /(^|[\\/])ts[\\/]src[\\/]base[\\/]Exchange\.ts$/.test (String (fn.getSourceFile ().fileName))
+            && goClientHashOnlyBinding (go, fn.body, param);
+    }
+    return (parent?.kind === SyntaxKind.VariableDeclaration) && (parent.initializer === node) && (parent.type === undefined)
+        && (parent.name?.kind === SyntaxKind.Identifier) && (((parent.parent?.flags ?? 0) & NodeFlags.Const) !== 0)
+        && goClientHashOnlyBinding (go, go.goEnclosingFunction (parent), parent);
+}
+goChainRewrite('goNativeListElementRead', function (shipped: any, node, containerStr: string, keyNode, keyStr: string) {
+    const plain = `${containerStr}[${keyStr}]`;
+    return ((shipped === `DerefScalar(${plain})`) && goElementReadIsClientHashOnly (this, node)) ? plain : shipped;
+});
