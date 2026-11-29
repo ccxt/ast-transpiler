@@ -23919,7 +23919,7 @@ ${this.getIden(identation)}PanicOnError(${varName})`;
 
     // `e instanceof X` on the variable of an enclosing catch tests the clause's typed `*Error` local
     // against the generated `XFamily` set (X and its subclasses); test sources keep the bridge
-    goNativeCatchInstanceOf: boolean = true;
+    goNativeCatchInstanceOf = true;
 
     goCatchClauseOfInstanceOf (node): any {
         const left: any = this.goUnwrapParenthesizedNode (node.left);
