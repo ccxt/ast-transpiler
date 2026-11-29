@@ -44086,3 +44086,137 @@ goChainAround('goTypeOfInitializer', function (prev, initializer, printedValue: 
     const printed = (printedValue ?? '').trim();
     return /^\w+\[[^[\]\n]+\]$/.test(printed) ? 'string' : undefined;
 });
+// `const xs = e['k']` on a const local `e` born from a native map slot read or an object-defaulted safeDict, where xs is only
+// pushed to (statement shape) and stored back into `e['k']`: `e` is that map and `xs` the []any its slot holds
+// the verdict every earlier rule gives the declaration
+const goSlotListAliasShipped: any = GoTranspiler.prototype.getGoLocalType;
+// the syntactic shape alone: a const `xs = e['k']` whose name is the receiver of a push
+function goSlotListAliasSyntax (go: any, declaration: any): boolean {
+    const access: any = declaration?.initializer;
+    if ((declaration?.kind !== SyntaxKind.VariableDeclaration) || (declaration.name?.kind !== SyntaxKind.Identifier) || (((declaration.parent?.flags ?? 0) & NodeFlags.Const) === 0)
+        || (access?.kind !== SyntaxKind.ElementAccessExpression) || (access.expression?.kind !== SyntaxKind.Identifier) || (access.argumentExpression?.kind !== SyntaxKind.StringLiteral)) { return false; }
+    return go.goScopeIdents(go.goEnclosingFunction(declaration), declaration.name.text).some((n: any) => (n.parent?.kind === SyntaxKind.PropertyAccessExpression)
+        && (n.parent.expression === n) && (n.parent.name?.text === 'push'));
+}
+const goSlotListAliasBusy = new Set<any> ();
+function goSlotListAliasOf (go: any, declaration: any): any {
+    const access: any = declaration?.initializer;
+    const owner: any = access?.expression;
+    const key: any = access?.argumentExpression;
+    if ((declaration?.kind !== SyntaxKind.VariableDeclaration) || (declaration.name?.kind !== SyntaxKind.Identifier) || (((declaration.parent?.flags ?? 0) & NodeFlags.Const) === 0)
+        || (access?.kind !== SyntaxKind.ElementAccessExpression) || (owner?.kind !== SyntaxKind.Identifier) || (key?.kind !== SyntaxKind.StringLiteral) || !/^\w+$/.test(key.text)) { return undefined; }
+    const block: any = declaration.parent?.parent?.parent;
+    const scope = go.goEnclosingFunction(declaration);
+    if (!goSlotListAliasSyntax(go, declaration) || (go.goScopeIdents(scope, declaration.name.text + 'IsList').length > 0)) { return undefined; }
+    const ownerDecl: any = go.goDeclarationOfIdentifier(owner);
+    if ((scope === undefined) || (block?.kind !== SyntaxKind.Block) || (ownerDecl?.name?.kind !== SyntaxKind.Identifier) || (((ownerDecl.parent?.flags ?? 0) & NodeFlags.Const) === 0)
+        || (go.goEnclosingFunction(ownerDecl) !== scope)) { return undefined; }
+    let pushes = 0;
+    let stores = 0;
+    let lastPush = -1;
+    let lastStore = -1;
+    const other = go.goScopeIdents(scope, declaration.name.text).some((n: any) => {
+        if (n === declaration.name) { return false; }
+        const found = go.goDeclarationOfIdentifier(n);
+        if (found !== declaration) { return found === undefined; }
+        const parent: any = n.parent;
+        const call: any = parent?.parent;
+        if ((parent?.kind === SyntaxKind.PropertyAccessExpression) && (parent.expression === n) && (parent.name?.text === 'push') && go.goIsNativeAppendShape(n, call)
+            && (call.parent.parent === block)) {
+            pushes++;
+            lastPush = Math.max(lastPush, n.pos);
+            return false;
+        }
+        const target: any = go.h26g51StoreBackOf(n) ? parent.left : undefined;
+        if ((target?.expression?.kind === SyntaxKind.Identifier) && (go.goDeclarationOfIdentifier(target.expression) === ownerDecl)
+            && (target.argumentExpression?.kind === SyntaxKind.StringLiteral) && (target.argumentExpression.text === key.text) && (parent.parent.parent === block)) {
+            stores++;
+            lastStore = Math.max(lastStore, n.pos);
+            return false;
+        }
+        return true;
+    });
+    if (other || (pushes === 0) || ((stores > 0) && (lastStore < lastPush))) { return undefined; }
+    const init: any = go.goUnwrapParenthesizedNode(ownerDecl.initializer);
+    let born: any;
+    if ((init?.kind === SyntaxKind.ElementAccessExpression) && (init.expression?.kind === SyntaxKind.Identifier) && (go.goDeclaredTypeOfIdentifier(init.expression) === 'map[string]any')) {
+        const slot = go.printNode(init, 0).trim();
+        if (new RegExp('^' + init.expression.text + '\\[\\*?\\w+\\]$').test(slot)) { born = { 'read': slot + '.(map[string]any)' }; }
+    } else {
+        const found = go.goSafeDictCallArgs(init);
+        const defaulted = (found?.family === 'SafeDict') && (found.fallback?.kind === SyntaxKind.ObjectLiteralExpression);
+        const from: any = defaulted ? go.goUnwrapParenthesizedNode(found.call.arguments[0]) : undefined;
+        const at: any = defaulted ? go.goUnwrapParenthesizedNode(found.call.arguments[1]) : undefined;
+        // a map[string]any local read with a Go string local: a nil map and a missing key answer the default as the reader does
+        const plain = (from?.kind === SyntaxKind.Identifier) && (at?.kind === SyntaxKind.Identifier) && (go.goDeclaredTypeOfIdentifier(from) === 'map[string]any')
+            && (go.goDeclaredTypeOfIdentifier(at) === 'string');
+        const read = !defaulted ? undefined : (go.goCommaOkMapRead(found.call.arguments[0], found.call.arguments[1], true) ?? (plain ? `${go.printNode(from, 0)}[${go.printNode(at, 0)}].(map[string]any)` : undefined));
+        if (read !== undefined) { born = { read, 'fallback': found.fallback }; }
+    }
+    if ((born === undefined) || (goSlotListAliasShipped.call(go, ownerDecl, go.printNode(ownerDecl.initializer, 0)) !== 'any')
+        || go.goTypeNameIsShadowed(scope, 'map[string]any') || !go.goLocalIsSafeToType(scope, ownerDecl, ownerDecl.name.text, 'map[string]any')) { return undefined; }
+    return { ownerDecl, 'key': key.text, stores, born };
+}
+// the role of a boxed const local in that shape: the list alias itself, or the map the alias reads
+function goSlotListAliasRole (go: any, declaration: any, shipped?: string): any {
+    if ((declaration?.kind !== SyntaxKind.VariableDeclaration) || (declaration.name?.kind !== SyntaxKind.Identifier) || (((declaration.parent?.flags ?? 0) & NodeFlags.Const) === 0)) { return undefined; }
+    const init: any = go.goUnwrapParenthesizedNode(declaration.initializer);
+    if ((init?.kind !== SyntaxKind.ElementAccessExpression) && (go.goSafeDictCallArgs(init) === undefined)) { return undefined; }
+    const aliases: any[] = go.goScopeIdents(go.goEnclosingFunction(declaration), declaration.name.text).map((n: any) => n.parent?.parent)
+        .filter((alias: any) => (alias?.kind === SyntaxKind.VariableDeclaration) && (alias.initializer?.expression?.text === declaration.name.text) && goSlotListAliasSyntax(go, alias));
+    if (((aliases.length === 0) && !goSlotListAliasSyntax(go, declaration)) || goSlotListAliasBusy.has(declaration)) { return undefined; }
+    goSlotListAliasBusy.add(declaration);
+    try {
+        if ((shipped ?? goSlotListAliasShipped.call(go, declaration, go.printNode(declaration.initializer, 0))) !== 'any') { return undefined; }
+        const list = goSlotListAliasOf(go, declaration);
+        if (list !== undefined) { return { list }; }
+        for (const alias of aliases) {
+            const found = goSlotListAliasOf(go, alias);
+            if (found?.ownerDecl === declaration) { return { 'born': found.born }; }
+        }
+        return undefined;
+    } finally {
+        goSlotListAliasBusy.delete(declaration);
+    }
+}
+goChainAround('getGoLocalType', function (prev, declaration, parsedValue: string) {
+    const shipped = prev.call(this, declaration, parsedValue);
+    const role = (shipped === 'any') ? goSlotListAliasRole(this, declaration, shipped) : undefined;
+    if (role === undefined) { return shipped; }
+    return (role.list !== undefined) ? '[]any' : 'map[string]any';
+});
+goChainPre('printVariableDeclarationList', function (node, identation) {
+    const declaration: any = (node?.declarations?.length === 1) ? node.declarations[0] : undefined;
+    const role = ((declaration?.initializer !== undefined)) ? goSlotListAliasRole(this, declaration) : undefined;
+    if (role === undefined) { return undefined; }
+    const iden = this.getIden(identation);
+    const name = this.printNode(declaration.name, 0);
+    if (role.list !== undefined) { return `${iden}var ${name}, ${name}IsList = ${this.printNode(declaration.initializer.expression, 0)}["${role.list.key}"].([]any)`; }
+    if (role.born.fallback === undefined) { return `${iden}var ${name}, _ = ${role.born.read}`; }
+    return `${iden}var ${name}, _ = ${role.born.read}\n${iden}if ${name} == nil {\n${iden}\t${name} = ${this.printNode(role.born.fallback, identation).trim().split('\n').join('\n\t')}\n${iden}}`;
+});
+// the push appends to the typed slot copy; a source without its own store back gets the grown slice written to the slot
+goChainAround('printArrayPushCall', function (prev, node: CallExpression, identation: number, name: string | undefined = undefined, parsedArg: string | undefined = undefined) {
+    const receiver: any = (node as any)?.expression?.expression;
+    const decl: any = ((receiver?.kind === SyntaxKind.Identifier) && ((node as any).parent?.kind === SyntaxKind.ExpressionStatement)) ? this.goDeclarationOfIdentifier(receiver) : undefined;
+    const list = (decl !== undefined) ? goSlotListAliasRole(this, decl)?.list : undefined;
+    if (list === undefined) { return prev.call(this, node, identation, name, parsedArg); }
+    const local = this.printNode(receiver, 0);
+    const ind = this.getIden(identation);
+    const store = (list.stores === 0) ? `\n${ind}\t${this.printNode(decl.initializer.expression, 0)}["${list.key}"] = ${local}` : '';
+    return `if ${local}IsList {\n${ind}\t${local} = append(${local}, ${this.goPrintCallArgument((node as any).arguments[0], parsedArg)})${store}\n${ind}}`;
+});
+// the source's own store back `e['k'] = xs` writes the slot only when it held a list (any other value stays as the helper left it)
+goChainAround('printExpressionStatement', function (prev, node, identation) {
+    const printed = prev.call(this, node, identation);
+    const store: any = node?.expression;
+    const value: any = store?.right;
+    if ((typeof printed !== 'string') || (store?.kind !== SyntaxKind.BinaryExpression) || (value?.kind !== SyntaxKind.Identifier) || !this.h26g51StoreBackOf(value)) { return printed; }
+    const decl: any = this.goDeclarationOfIdentifier(value);
+    const list = (decl !== undefined) ? goSlotListAliasRole(this, decl)?.list : undefined;
+    if (list === undefined) { return printed; }
+    const local = this.printNode(value, 0);
+    const m = new RegExp('^([\\s\\S]*?)([ \\t]*)(\\w+\\["' + list.key + '"\\] = ' + local + ')\\s*$').exec(printed);
+    if (m === null) { throw new Error('go slot list alias: unexpected store back ' + printed.trim()); }
+    return `${m[1]}${m[2]}if ${local}IsList {\n${m[2]}\t${m[3]}\n${m[2]}}`;
+});
