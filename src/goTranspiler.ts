@@ -45055,3 +45055,93 @@ goChainAround('goInHoistBindLines', function (prev, h, iden: string) {
     const view = h.boxViewBinds ? `${iden}${h.boxView}, _ := ${h.boxText}.(map[string]any)\n` : '';
     return view + prev.call(this, { ...h, 'dictText': h.boxView }, iden);
 });
+// `const xs = m[k]` read back out of a never-rebound `{}` map local whose slots only ever take list values (an array
+// literal, or a const local itself read from a slot of m): the comma-ok `[]any` read, nil for an absent key as the box was
+const goListSlotReadVerdicts = new WeakMap<object, string | undefined>();
+function goListSlotReadAlias (go: any, declaration: any): string | undefined {
+    if ((declaration === undefined) || (declaration === null)) { return undefined; }
+    return goMemoSeeded (goListSlotReadVerdicts, declaration, undefined, () => goListSlotReadAliasUncached (go, declaration)); // re-entry answers the box
+}
+function goListSlotReadAliasUncached (go: any, declaration: any): string | undefined {
+    const access: any = goUnwrapTypeNonNull (declaration?.initializer);
+    if ((declaration?.kind !== SyntaxKind.VariableDeclaration) || (declaration.name?.kind !== SyntaxKind.Identifier) || ((declaration.parent?.flags & NodeFlags.Const) === 0)
+        || (declaration.parent?.parent?.kind !== SyntaxKind.FirstStatement) || (access?.kind !== SyntaxKind.ElementAccessExpression)
+        || (access.expression?.kind !== SyntaxKind.Identifier) || (access.argumentExpression?.kind !== SyntaxKind.Identifier)) { return undefined; }
+    const map: any = access.expression;
+    const mapDecl: any = go.goDeclarationOfIdentifier (map);
+    const scope: any = go.goEnclosingFunction (declaration);
+    // BaseExchange.GroupBy answers a fresh map whose every value is a []any
+    const seed: any = goUnwrapTypeNonNull (mapDecl?.initializer);
+    const grouped = goIsThisCall (seed) && (seed.expression.name?.text === 'groupBy') && (seed.arguments.length === 2);
+    const emptyLiteral = (seed?.kind === SyntaxKind.ObjectLiteralExpression) && (seed.properties.length === 0);
+    if ((scope === undefined) || (!emptyLiteral && !grouped)
+        || (go.goEnclosingFunction (mapDecl) !== scope) || (go.goDeclaredTypeOfIdentifier (map) !== 'map[string]any') || go.goLocalIsRebound (scope, mapDecl.name)
+        || go.goTypeNameIsShadowed (scope, '[]any')) { return undefined; }
+    // the key is an element of a const `Object.keys (m)` local: the slot exists, so the read is never the nil slice
+    const keyDecl: any = go.goDeclarationOfIdentifier (access.argumentExpression);
+    const keyRead: any = goUnwrapTypeNonNull (keyDecl?.initializer);
+    const keysDecl: any = ((keyRead?.kind === SyntaxKind.ElementAccessExpression) && (keyRead.expression?.kind === SyntaxKind.Identifier)) ? go.goDeclarationOfIdentifier (keyRead.expression) : undefined;
+    const keysCall: any = goUnwrapTypeNonNull (keysDecl?.initializer);
+    const keyOfMap = grouped && ((keyDecl?.parent?.flags & NodeFlags.Const) !== 0) && ((keysDecl?.parent?.flags & NodeFlags.Const) !== 0)
+        && (keysCall?.kind === SyntaxKind.CallExpression) && (keysCall.arguments.length === 1) && (keysCall.expression?.kind === SyntaxKind.PropertyAccessExpression)
+        && (keysCall.expression.expression?.kind === SyntaxKind.Identifier) && (keysCall.expression.expression.text === 'Object') && (keysCall.expression.name?.text === 'keys')
+        && (keysCall.arguments[0].kind === SyntaxKind.Identifier) && (go.goDeclarationOfIdentifier (keysCall.arguments[0]) === mapDecl);
+    // a slot value: an array literal, or a const local read from a slot of the same map (`m[k]` / `this.safeList (m, k, [])`)
+    const listValue = (value: any): boolean => {
+        const v: any = goUnwrapTypeNonNull (value);
+        if (v?.kind === SyntaxKind.ArrayLiteralExpression) { return true; }
+        const d: any = (v?.kind === SyntaxKind.Identifier) ? go.goDeclarationOfIdentifier (v) : undefined;
+        if ((d === undefined) || ((d.parent?.flags & NodeFlags.Const) === 0)) { return false; }
+        const init: any = goUnwrapTypeNonNull (d.initializer);
+        const read: any = (init?.kind === SyntaxKind.ElementAccessExpression) ? init.expression
+            : ((h24n04EmptyDefaultSafeList (init) && (init.expression.name.text === 'safeList')) ? init.arguments[0] : undefined);
+        return (read?.kind === SyntaxKind.Identifier) && (go.goDeclarationOfIdentifier (read) === mapDecl);
+    };
+    const mapUseKeepsLists = (n: any): boolean => {
+        if (n === mapDecl.name) { return true; }
+        const parent: any = n.parent;
+        if ((parent?.kind === SyntaxKind.PropertyAccessExpression) && (parent.name === n)) { return true; } // a member that only shares the name
+        if ((go.goDeclarationOfIdentifier (n) !== mapDecl) || (go.goEnclosingFunction (n) !== scope)) { return false; }
+        if ((parent?.kind === SyntaxKind.ElementAccessExpression) && (parent.expression === n)) {
+            const above: any = parent.parent;
+            if ((above?.kind === SyntaxKind.BinaryExpression) && (above.left === parent)) { return (above.operatorToken?.kind === SyntaxKind.EqualsToken) && listValue (above.right); }
+            return (above?.kind !== SyntaxKind.DeleteExpression) && (above?.kind !== SyntaxKind.PostfixUnaryExpression) && (above?.kind !== SyntaxKind.PrefixUnaryExpression);
+        }
+        if ((parent?.kind === SyntaxKind.BinaryExpression) && (parent.right === n) && (parent.operatorToken?.kind === SyntaxKind.InKeyword)) { return true; }
+        if ((parent?.kind === SyntaxKind.CallExpression) && (parent.arguments[0] === n) && (parent.expression?.kind === SyntaxKind.PropertyAccessExpression)) {
+            const callee: any = parent.expression;
+            return ((callee.expression?.kind === SyntaxKind.ThisKeyword) && /^safe(List|Value|String|Integer)$/.test (callee.name?.text ?? ''))
+                || ((callee.expression?.kind === SyntaxKind.Identifier) && (callee.expression.text === 'Object') && (callee.name?.text === 'keys'));
+        }
+        return parent?.kind === SyntaxKind.ReturnStatement;
+    };
+    if (!go.goScopeIdents (scope, map.text).every (mapUseKeepsLists)) { return undefined; }
+    // every reference the checker binds to this declaration (a sibling block's same-named local is another Go variable)
+    let lengths = 0;
+    const typed = go.goScopeIdents (scope, declaration.name.text).every ((n: any) => {
+        if ((n === declaration.name) || !go.goIdentifierRefersToDeclaration (n, declaration)) { return true; }
+        let outer: any = n;
+        while ((outer.parent?.kind === SyntaxKind.AsExpression) || (outer.parent?.kind === SyntaxKind.ParenthesizedExpression)) { outer = outer.parent; }
+        const parent: any = outer.parent;
+        if ((parent?.kind === SyntaxKind.PropertyAccessExpression) && (parent.expression === outer) && (parent.name?.text === 'length')) { lengths++; return true; }
+        if ((parent?.kind === SyntaxKind.ElementAccessExpression) && (parent.expression === outer)) { return !go.isGoElementAccessAssignmentTarget (parent); }
+        // BaseExchange.SortBy / SortBy2 copy the []any they are handed; a present slot is never the nil slice
+        return keyOfMap && goIsThisCall (parent) && (parent.arguments[0] === outer) && /^sortBy2?$/.test (parent.expression.name?.text ?? '');
+    });
+    const slot = go.printNode (access, 0).trim ();
+    if (!typed || (lengths === 0) || !new RegExp ('^' + map.text + '\\[\\*?\\w+\\]$').test (slot)) { return undefined; }
+    return slot;
+}
+goChainPre('getGoLocalType', function (declaration, parsedValue: string) { return (goListSlotReadAlias (this, declaration) !== undefined) ? '[]any' : undefined; });
+goChainPre('printVariableDeclarationList', function (node, identation) {
+    const declaration: any = (node?.declarations?.length === 1) ? node.declarations[0] : undefined;
+    const slot = (node?.parent?.kind === SyntaxKind.FirstStatement) ? goListSlotReadAlias (this, declaration) : undefined;
+    if (slot !== undefined) { return `${this.getIden(identation)}var ${this.printNode(declaration.name, 0)}, _ = ${slot}.([]any)`; }
+    return undefined;
+});
+// its element read keeps the accessor the box printed: the pushed values are not proven pointer-free
+goChainRewrite('goNativeListElementRead', function (shipped: any, node, containerStr: string, keyNode, keyStr: string) {
+    const base: any = goUnwrapTypeNonNull (node?.expression);
+    if ((typeof shipped !== 'string') || (base?.kind !== SyntaxKind.Identifier)) { return shipped; }
+    return (goListSlotReadAlias (this, this.goDeclarationOfIdentifier (base)) !== undefined) ? undefined : shipped;
+});
