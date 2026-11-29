@@ -24254,7 +24254,7 @@ ${this.getIden(identation)}${returnStatement}`;
     // a decoded array is a []any, and every other decoded value (map, string, number, bool, nil) fails it
     goIsArraySubstitution = undefined; // Map<Array.isArray call, sentinel>, set while an if-init print runs
     GO_IS_ARRAY_SENTINEL = 'goIsArrayBoundOk';
-    goIsArrayDecodedReaders = new Set(['safeValue', 'safeValue2', 'safeValueN', 'safeList', 'safeDict']);
+    goIsArrayDecodedReaders = new Set(['safeValue', 'safeValue2', 'safeValueN', 'safeList', 'safeDict', 'safeDictN', 'safeListN']);
 
     goIsArrayCallOperand(node): any {
         const call: any = this.goUnwrapParenthesizedNode(node);
@@ -24305,11 +24305,13 @@ ${this.getIden(identation)}${returnStatement}`;
         if (this.goIsArrayDecodedBoxActive.has(decl)) { return true; } // a write reading the box itself adds no other origin
         const goType = this.goPrintedArgType(ident);
         // the operand is the `any` box itself; a source may also be a typed map local, whose writes still decide what it holds
-        if ((goType !== undefined) && (goType !== 'any') && (operand || (goType !== 'map[string]any'))) { return false; }
+        // a source may also be a `[]any` list whose every write is decoded and holds no literal built in place
+        const listSource = !operand && (goType === '[]any');
+        if ((goType !== undefined) && (goType !== 'any') && (operand || (goType !== 'map[string]any')) && !listSource) { return false; }
         // the declaration line may still name a type its writes join to (a typed endpoint view, a nil-seeded map): the operand
-        // is an `any` box, and a source is that or a map
+        // is an `any` box, and a source is that, a map or such a list
         if ((decl.kind === SyntaxKind.VariableDeclaration)
-            && new RegExp('\\bvar ' + this.printNode(ident, 0).trim() + (operand ? ' (?!any\\b)' : ' (?!any\\b|map\\[string\\]any\\b)')).test(String(this.printNode(decl.parent, 0)))) { return false; }
+            && new RegExp('\\bvar ' + this.printNode(ident, 0).trim() + (operand ? ' (?!any\\b)' : ' (?!any\\b|map\\[string\\]any\\b|\\[\\]any\\b)')).test(String(this.printNode(decl.parent, 0)))) { return false; }
         if (decl.kind === SyntaxKind.Parameter) {
             if (!this.goIsArrayWsFrame(decl) && ((decl.dotDotDotToken !== undefined) || (decl.initializer !== undefined) || (decl.questionToken !== undefined)
                 || (scope.kind !== SyntaxKind.MethodDeclaration) || (decl.parent !== scope) || !this.goIsArrayDecodedParameter(scope, decl, depth))) { return false; }
@@ -24321,9 +24323,11 @@ ${this.getIden(identation)}${returnStatement}`;
                 if ((p?.kind === SyntaxKind.VariableDeclaration) && (p.name === n)) {
                     if (p !== decl) { continue; } // a same-named local of another block is another box
                     if ((p.parent?.parent?.kind !== SyntaxKind.VariableStatement) || ((p.initializer !== undefined) && !this.goIsArrayDecodedValue(p.initializer, depth))) { return false; }
+                    if (listSource && this.goIsArrayHoldsFilledLiteral(p.initializer)) { return false; }
                 } else if ((p?.kind === SyntaxKind.BinaryExpression) && (p.left === n)) {
                     const op = p.operatorToken?.kind;
                     if ((op === SyntaxKind.EqualsToken) ? !this.goIsArrayDecodedValue(p.right, depth) : goIsAssignmentOperatorKind(op)) { return false; }
+                    if (listSource && this.goIsArrayHoldsFilledLiteral(p.right)) { return false; }
                 } else if ((p?.kind === SyntaxKind.BindingElement) || ((p?.kind === SyntaxKind.ArrayLiteralExpression) && (p.parent?.kind === SyntaxKind.BinaryExpression) && (p.parent.left === p))) {
                     return false;
                 } else if (((p?.kind === SyntaxKind.ElementAccessExpression) || (p?.kind === SyntaxKind.PropertyAccessExpression)) && (p.expression === n)) {
@@ -24356,6 +24360,8 @@ ${this.getIden(identation)}${returnStatement}`;
         const myClass = this.goEnclosingClassName(fn);
         const venueSites = (tree.callIndex.get(name) ?? []).filter((site: any) => (site.file === myFile) || this.goTsSrcFileDerivesFrom(tree, site.file, myClass));
         if ((name === 'handleErrors') && (index === 6)) { return !myFile.startsWith('pro/') && venueSites.every((site: any) => this.goIsArraySafeDictSiteArg(tree, site, index)); }
+        if ((name === 'handleBookDelta') && (index === 1)) { return this.goIsArrayBookDeltaSlot(fn, tree, myFile, myClass, depth); }
+        if ((name === 'handleDelta') && (index === 1)) { return this.goIsArrayDeltaSlot(fn, tree, myFile, myClass, depth); }
         // an override the base never calls is reached only from its own venue
         if (this.goMethodKeepsBaseSignature(fn) && (((fn.modifiers ?? []) as any[]).every((m: any) => m.kind !== SyntaxKind.OverrideKeyword)
             || !name.startsWith('parse') || (tree.classBases.get(myClass) !== 'Exchange') || (tree.callIndex.get(name) ?? []).some((site: any) => site.file.startsWith('base/')))) { return false; }
@@ -24363,6 +24369,7 @@ ${this.getIden(identation)}${returnStatement}`;
         const tableRefs = this.goIsArrayHandlerTableRefs(fn, name, index, depth, tree, myFile, myClass);
         if ((tableRefs < 0) || (calls.length + tableRefs === 0) || calls.some((call: any) => (call.runner !== undefined) || (call.arguments?.[index] === undefined)
             || (call.arguments[index].kind === SyntaxKind.SpreadElement) || !this.goIsArrayDecodedValue(call.arguments[index], depth + 1))) { return false; }
+        if ((this.goPrintedArgType(param.name) === '[]any') && ((tableRefs > 0) || calls.some((call: any) => this.goIsArrayHoldsFilledLiteral(call.arguments[index])))) { return false; }
         // a file that declares the name itself (and never reaches up with `super`) calls its own method
         return !venueSites.some((site: any) => (site.file !== myFile)
             && !(tree.fileMethodDecls.get(site.file)?.has(name) && !String(tree.fileText.get(site.file) ?? '').includes('super.' + name)));
@@ -24486,6 +24493,59 @@ ${this.getIden(identation)}${returnStatement}`;
     goIsArraySlotOperand(node): boolean {
         return (node?.kind === SyntaxKind.ElementAccessExpression) && (node.expression?.kind === SyntaxKind.Identifier)
             && (node.argumentExpression?.kind === SyntaxKind.StringLiteral);
+    }
+
+    // a list or map literal with members: what it holds was built in place, not decoded
+    goIsArrayHoldsFilledLiteral(node): boolean {
+        const filled = (n: any) => ((n?.kind === SyntaxKind.ArrayLiteralExpression) && (n.elements.length > 0))
+            || ((n?.kind === SyntaxKind.ObjectLiteralExpression) && (n.properties.length > 0));
+        return (node !== undefined) && (filled(node) || this.hasNodeWhere(node, filled));
+    }
+
+    // the delta slot of a ws venue's handleBookDelta override: the base replays the book's cache into it, so every
+    // direct call and every `<book>.cache.push (..)` of the venue must hand a decoded delta, and no other file may feed it
+    goIsArrayBookDeltaSlot(fn, tree, myFile: string, myClass, depth: number): boolean {
+        if (!myFile.startsWith('pro/') || ((fn.modifiers ?? []) as any[]).every((m: any) => m.kind !== SyntaxKind.OverrideKeyword)) { return false; }
+        const feeds = /\bhandleBookDeltas?\b|\.\s*cache\b/;
+        for (const [ file, text ] of tree.fileText) {
+            if ((file !== myFile) && !file.startsWith('base/') && feeds.test(String(text)) && this.goTsSrcFileDerivesFrom(tree, file, myClass)) { return false; }
+        }
+        const own = String(tree.fileText.get(myFile) ?? '');
+        if (/\bhandleBookDeltas\b|\bhandleBookDelta\b(?!\s*\()|super\s*\.\s*handleBookDelta\b/.test(own)) { return false; }
+        const decoded = (arg: any) => (arg !== undefined) && (arg.kind !== SyntaxKind.SpreadElement) && this.goIsArrayDecodedValue(arg, depth + 1) && !this.goIsArrayHoldsFilledLiteral(arg);
+        const calls = this.goSameFileCallsOf(fn, 'handleBookDelta');
+        if ((calls.length === 0) || calls.some((call: any) => (call.runner !== undefined) || (call.arguments.length !== 2) || !decoded(call.arguments[1]))) { return false; }
+        // every use of a `.cache` member in the venue is a read or a push of a decoded delta
+        return this.goSourceFilePropAccesses(fn.getSourceFile(), 'cache').every((n: any) => {
+            const up: any = n.parent;
+            if ((up?.kind === SyntaxKind.BinaryExpression) && (up.left === n)) {
+                return (up.operatorToken?.kind === SyntaxKind.EqualsToken) && (up.right?.kind === SyntaxKind.ArrayLiteralExpression) && (up.right.elements.length === 0);
+            }
+            if ((up?.kind !== SyntaxKind.PropertyAccessExpression) || (up.expression !== n) || (up.parent?.kind !== SyntaxKind.CallExpression) || (up.parent.expression !== up)) {
+                return !((up?.kind === SyntaxKind.ElementAccessExpression) && (up.parent?.kind === SyntaxKind.BinaryExpression) && (up.parent.left === up));
+            }
+            if (up.name?.text === 'push') { return (up.parent.arguments.length === 1) && decoded(up.parent.arguments[0]); }
+            return [ 'slice', 'indexOf' ].includes(up.name?.text);
+        });
+    }
+
+    // the delta slot of a ws venue's handleDelta override, fed only by the base handleDeltas loop: every
+    // `this.handleDeltas (side, list)` of the venue hands a decoded list, and neither the base nor another file calls it
+    goIsArrayDeltaSlot(fn, tree, myFile: string, myClass, depth: number): boolean {
+        if (!myFile.startsWith('pro/') || ((fn.modifiers ?? []) as any[]).every((m: any) => m.kind !== SyntaxKind.OverrideKeyword)) { return false; }
+        const feeds = /\bhandleDeltas?\b/;
+        for (const [ file, text ] of tree.fileText) {
+            if ((file === myFile) || !feeds.test(String(text))) { continue; }
+            if (file.startsWith('base/') ? /this\s*\.\s*handleDeltas\s*\(/.test(String(text)) : this.goTsSrcFileDerivesFrom(tree, file, myClass)) { return false; }
+        }
+        // the base reaches the override from its handleDeltas loop alone
+        if ((tree.callIndex.get('handleDelta') ?? []).filter((site: any) => site.file.startsWith('base/')).length !== 1) { return false; }
+        const own = String(tree.fileText.get(myFile) ?? '');
+        if (/\bhandleDeltas?\b(?!\s*\()|this\s*\.\s*handleDelta\s*\(|super\s*\.\s*handleDeltas?\b/.test(own)) { return false; }
+        const calls = this.goSourceFilePropAccesses(fn.getSourceFile(), 'handleDeltas')
+            .filter((pa: any) => (pa.parent?.kind === SyntaxKind.CallExpression) && (pa.parent.expression === pa)).map((pa: any) => pa.parent);
+        return (calls.length > 0) && calls.every((call: any) => (call.expression.expression?.kind === SyntaxKind.ThisKeyword) && (call.arguments.length === 2)
+            && (call.arguments[1].kind !== SyntaxKind.SpreadElement) && this.goIsArrayDecodedValue(call.arguments[1], depth + 1) && !this.goIsArrayHoldsFilledLiteral(call.arguments[1]));
     }
 
     // the decoded frame the ws dispatch hands a handler, never rebound and never stored into
