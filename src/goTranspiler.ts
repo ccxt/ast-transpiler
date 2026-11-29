@@ -14393,7 +14393,7 @@ func New${this.capitalize(this.className)}() *${(this.className)} {
         const decl: any = this.goSymbolValueDecl(arg);
         const init: any = this.goUnwrapParenthesizedNode(decl?.initializer);
         if ((decl?.kind !== SyntaxKind.VariableDeclaration) || this.goDeclaredTypeInProgress.has(decl)
-            || ((init?.kind !== SyntaxKind.Identifier) && !((init?.kind === SyntaxKind.CallExpression) && /^(?:safeString[2N]?|numberToString)$/.test(`${init.expression?.name?.text ?? ''}`)))) { return false; }
+            || ((init?.kind !== SyntaxKind.Identifier) && !((init?.kind === SyntaxKind.CallExpression) && /^(?:safeString[2N]?|numberToString|amountToPrecision|priceToPrecision)$/.test(`${init.expression?.name?.text ?? ''}`)))) { return false; }
         return (this.goNativeAppendReceiver(pushNode) !== undefined) && this.goInOpPointerKeyProvenNonNil(pushNode.parent, arg);
     }
 
@@ -44731,7 +44731,7 @@ goChainAround('goTypeofStringPlainValue', function (prev: any, node) {
 });
 // A `DerefScalar(xs[i])` read prints bare when every element `xs` can hold is a decoded JSON value (map, list, string,
 // number, bool or nil, never a Go scalar pointer): lists cut by this.safeList from a JSON document or built only from such values.
-const GO_JSON_SUBDOCUMENT_READERS = /^(?:safeValue|safeDict|safeDict2|omit)$/;
+const GO_JSON_SUBDOCUMENT_READERS = /^(?:safeValue|safeDict|safeDict2|safeDictN|omit)$/;
 // `await Promise.all (ps)` with `ps` an empty literal that only receives pushed implicit endpoint calls
 function goAwaitsEndpointPromises (go: any, expression: any): boolean {
     const call: any = goUnwrapParens (expression);
@@ -44780,6 +44780,8 @@ function goJsonDocumentLocal (go: any, node: any, depth = 0): boolean {
     }
     if ((declaration.kind !== SyntaxKind.VariableDeclaration) || (declaration.name?.kind !== SyntaxKind.Identifier)) { return false; }
     if (init?.kind === SyntaxKind.AwaitExpression) { return endpoint (init) || goAwaitsEndpointPromises (go, init.expression); }
+    // the Go decodeProtoMsg unmarshals the frame through encoding/json: a decoded JSON document
+    if (goIsThisCall (init, 'decodeProtoMsg')) { return true; }
     return goIsThisCall (init) && GO_JSON_SUBDOCUMENT_READERS.test (`${init.expression.name?.text ?? ''}`) && (init.arguments.length >= 2)
         && goJsonDocumentLocal (go, init.arguments[0], depth + 1);
 }
