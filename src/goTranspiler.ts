@@ -6038,7 +6038,10 @@ export function installCcxtGoLocalTypes (goTranspiler, unifiedInt64Params = unde
             }
             const readSlot = (node?.declarations?.length === 1) ? ccxtGoPairHolderRead (this, declaration?.initializer) : undefined;
             if ((typeof printed === 'string') && (readSlot !== undefined)) {
-                return ccxtGoPairSlotConsumer (printed, readSlot, ccxtGoPairHolderSlots (this, ccxtGoPairHolderDeclaration (this, declaration.initializer.expression)).pointer);
+                const holder = ccxtGoPairHolderDeclaration (this, declaration.initializer.expression);
+                const slots = ccxtGoPairHolderSlots (this, holder);
+                const stringSlot = (slots.names[0] === readSlot) && (slots.call === 'Raw') && (ccxtGoVenuePairOfCall (holder.initializer)?.type === 'string');
+                return ccxtGoPairSlotConsumer (printed, readSlot, slots.pointer, stringSlot);
             }
             const armBind = ccxtGoVenuePairTernaryBind (this, declaration?.name, declaration?.initializer, identation, true);
             if (armBind !== undefined) { return armBind; }
@@ -8390,11 +8393,12 @@ function ccxtGoPairHolderRead (goTranspiler, node) {
 }
 
 // the typed local that reads a pair holder's slot: a pointer slot already is the pointer the declaration wrapped, and the params slot already is the map
-function ccxtGoPairSlotConsumer (printed, slotName, pointer) {
+function ccxtGoPairSlotConsumer (printed, slotName, pointer, stringSlot = false) {
     const escaped = slotName.replace (/[.*+?^${}()|[\]\\]/g, '\\$&');
+    // a Go `string` slot read into a *string local is the address of that slot local (never nil, as the wrap answered)
     const stripped = pointer
         ? printed.replace (new RegExp ('^(\\s*var \\w+ (?:\\*string|\\*bool|\\*int64) = )(?:ccxt\\.)?Safe(?:String|Bool|Integer)Ptr\\(' + escaped + '\\)$'), '$1' + slotName)
-        : printed;
+        : (stringSlot ? printed.replace (new RegExp ('^(\\s*var \\w+ \\*string = )(?:ccxt\\.)?SafeStringPtr\\(' + escaped + '\\)$'), '$1&' + slotName) : printed);
     return stripped
         .replace (new RegExp ('^(\\s*var \\w+ map\\[string\\]any = )(?:ccxt\\.)?MapTyped\\(' + escaped + '\\)$'), '$1' + slotName)
         .replace (new RegExp ('^(\\s*)var (\\w+) any = ' + escaped + '$'), '$1$2 := ' + slotName);
@@ -45704,6 +45708,68 @@ goChainRewriteDefined('printVariableDeclarationList', function (printed: any, no
     if (declaration.name?.kind !== SyntaxKind.Identifier) { return undefined; }
     if (goWsAwaitedWatch(init)) { return (received.test(printed) && goWsTupleHolderLocal(this, declaration)) ? twin(printed) : undefined; }
     return ((init?.kind === SyntaxKind.ElementAccessExpression) && goWsTupleHolderRef(this, init.expression)) ? reads(printed, init.expression.text) : undefined;
+});
+// `const flag = Array.isArray (x); const xs = (flag) ? x : <other>`: the comma-ok flag binds the asserted []any under a
+// fresh name and the ternary's then-arm reads it; x is a const, so the list stays the value the flag tested
+const goIsArrayFlagLists = new WeakMap<object, string | null> ();
+const goIsArrayFlagProbing = new Set<object> ();
+function goIsArrayFlagConsumer (go: any, list: any): { flag: any, operand: string } | undefined {
+    const declaration: any = (list?.declarations?.length === 1) ? list.declarations[0] : undefined;
+    const ternary: any = go.goUnwrapParenthesizedNode (declaration?.initializer);
+    const condition: any = (ternary?.kind === SyntaxKind.ConditionalExpression) ? go.goUnwrapParenthesizedNode (ternary.condition) : undefined;
+    const arm: any = go.goUnwrapParenthesizedNode (ternary?.whenTrue);
+    if ((declaration?.name?.kind !== SyntaxKind.Identifier) || (condition?.kind !== SyntaxKind.Identifier) || (arm?.kind !== SyntaxKind.Identifier)) { return undefined; }
+    return { 'flag': condition, 'operand': arm.text };
+}
+function goIsArrayFlagListName (go: any, flagDeclaration: any): string | undefined {
+    if (goIsArrayFlagLists.has (flagDeclaration)) { return goIsArrayFlagLists.get (flagDeclaration) ?? undefined; }
+    goIsArrayFlagLists.set (flagDeclaration, null);
+    const operand: any = go.goIsArrayCallOperand (flagDeclaration?.initializer)?.arguments?.[0];
+    const scope: any = go.goEnclosingFunction (flagDeclaration);
+    const source: any = (operand?.kind === SyntaxKind.Identifier) ? go.goSymbolValueDecl (operand) : undefined;
+    if ((flagDeclaration?.kind !== SyntaxKind.VariableDeclaration) || (flagDeclaration.name?.kind !== SyntaxKind.Identifier) || (scope === undefined)
+        || ((flagDeclaration.parent?.flags & ts.NodeFlags.Const) === 0)
+        || (source?.kind !== SyntaxKind.VariableDeclaration) || ((source.parent?.flags & ts.NodeFlags.Const) === 0)) { return undefined; }
+    const flag = flagDeclaration.name.text;
+    const consumers: any[] = [];
+    for (const use of go.goScopeIdents (scope, flag)) {
+        let node: any = use;
+        while (node.parent?.kind === SyntaxKind.ParenthesizedExpression) { node = node.parent; }
+        let ternary: any = ((node.parent?.kind === SyntaxKind.ConditionalExpression) && (node.parent.condition === node)) ? node.parent : undefined;
+        while (ternary?.parent?.kind === SyntaxKind.ParenthesizedExpression) { ternary = ternary.parent; }
+        const declarationList: any = ((ternary?.parent?.kind === SyntaxKind.VariableDeclaration) && (ternary.parent.initializer === ternary)) ? ternary.parent.parent : undefined;
+        const consumer = goIsArrayFlagConsumer (go, declarationList);
+        if ((consumer !== undefined) && (consumer.flag === use) && (consumer.operand === operand.text) && (go.goSymbolValueDecl (use) === flagDeclaration)) { consumers.push (declarationList); }
+    }
+    if (consumers.length === 0) { return undefined; }
+    const shape = new RegExp ('\\n[ \\t]*if ' + flag + ' \\{\\n[ \\t]*\\w+ = ArrayTyped\\(' + operand.text + '\\)\\n');
+    goIsArrayFlagProbing.add (flagDeclaration);
+    try {
+        if (!consumers.every ((c) => shape.test ('\n' + String (go.printNode (c, 0)) + '\n'))) { return undefined; }
+    } finally {
+        goIsArrayFlagProbing.delete (flagDeclaration);
+    }
+    const idents = go.goScopeIndex (scope).idents;
+    const name = [ operand.text + 'List', operand.text + 'Rows', operand.text + 'Items' ].find ((candidate) => !idents.has (candidate));
+    if (name === undefined) { return undefined; }
+    goIsArrayFlagLists.set (flagDeclaration, name);
+    return name;
+}
+goChainRewriteDefined ('printVariableDeclarationList', function (printed: any, node) {
+    const declaration: any = (node?.declarations?.length === 1) ? node.declarations[0] : undefined;
+    if ((typeof printed !== 'string') || (declaration?.name?.kind !== SyntaxKind.Identifier) || (declaration.initializer === undefined)) { return undefined; }
+    if (this.goIsArrayCallOperand (declaration.initializer) !== undefined) {
+        const bound = /^([\s\S]*?)_(, (\w+) := \w+\.\(\[\]any\))$/.exec (printed);
+        if ((bound === null) || (bound[3] !== declaration.name.text) || goIsArrayFlagProbing.has (declaration)) { return undefined; }
+        const list = goIsArrayFlagListName (this, declaration);
+        return (list === undefined) ? undefined : bound[1] + list + bound[2];
+    }
+    const consumer = goIsArrayFlagConsumer (this, node);
+    const flagDeclaration: any = (consumer === undefined) ? undefined : this.goSymbolValueDecl (consumer.flag);
+    if ((flagDeclaration?.kind !== SyntaxKind.VariableDeclaration) || goIsArrayFlagProbing.has (flagDeclaration) || (this.goIsArrayCallOperand (flagDeclaration.initializer) === undefined)) { return undefined; }
+    const list = goIsArrayFlagListName (this, flagDeclaration);
+    if (list === undefined) { return undefined; }
+    return printed.replace (new RegExp ('(\\n[ \\t]*if ' + consumer.flag.text + ' \\{\\n[ \\t]*\\w+ = )ArrayTyped\\(' + consumer.operand + '\\)(?=\\n)'), '$1' + list);
 });
 // `this.forceString (x)` resolving to the base/Exchange.ts declaration (go/v4/exchange_number.go returns *string)
 function goIsBaseForceStringCall (go: any, call: any): boolean {
