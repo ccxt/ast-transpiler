@@ -45350,3 +45350,49 @@ goChainAround('printToStringCall', function (prev, node, identation, name) {
     this.goFileStdlibImports.add('strconv');
     return `strconv.FormatInt(*${name.trim()}, 10)`;
 });
+// `if (Array.isArray (x)) { .. x.length .. }` whose head already prints the comma-ok `_, isArr := x.([]any); isArr`:
+// the head binds the asserted slice and a `.length` of the unwritten x inside the then-block is its `len`
+const goIsArrayInitShipped: any = GoTranspiler.prototype.goIsArrayIfInitClause;
+const goIsArrayBoundLists = new WeakMap<object, { name: string, decl: any } | undefined>();
+function goIsArrayBoundList (go: any, ifNode: any): { name: string, decl: any } | undefined {
+    if (goIsArrayBoundLists.has (ifNode)) { return goIsArrayBoundLists.get (ifNode); }
+    goIsArrayBoundLists.set (ifNode, undefined);
+    const call: any = go.goIsArrayCallOperand (ifNode.expression);
+    const operand: any = call?.arguments?.[0];
+    const then: any = ifNode.thenStatement;
+    const decl: any = (operand?.kind === SyntaxKind.Identifier) ? go.goSymbolValueDecl (operand) : undefined;
+    if ((decl === undefined) || (then?.kind !== SyntaxKind.Block)) { return undefined; }
+    const head = goIsArrayInitShipped.call (go, ifNode.expression);
+    const name = operand.text + 'List';
+    const scope: any = go.goEnclosingFunction (ifNode) ?? ifNode;
+    if ((typeof head !== 'string') || !new RegExp ('^_, (isArr\\d?) := ' + operand.text + '\\.\\(\\[\\]any\\); \\1$').test (head)
+        || go.goScopeIndex (scope).idents.has (name) || (go.goNameWriteSites (then, operand.text, decl).length > 0)) { return undefined; }
+    // the candidate answers while the block prints once: it stays only when a length really printed through it
+    const bound = { name, decl };
+    goIsArrayBoundLists.set (ifNode, bound);
+    const printed = go.printNode (then, 0);
+    if ((typeof printed !== 'string') || !printed.includes ('len(' + name + ')')) { goIsArrayBoundLists.set (ifNode, undefined); return undefined; }
+    return bound;
+}
+goChainAround('goIsArrayIfInitClause', function (prev, node) {
+    const head = prev.call(this, node);
+    const ifNode: any = node?.parent;
+    if ((typeof head !== 'string') || (ifNode?.kind !== SyntaxKind.IfStatement) || (ifNode.expression !== node)) { return head; }
+    const bound = goIsArrayBoundList(this, ifNode);
+    return (bound !== undefined) ? (bound.name + head.slice(1)) : head;
+});
+goChainAround('printInlineArrayLength', function (prev, expression, printedText: string, lengthNode) {
+    const operand: any = goUnwrapTypeNonNull(expression);
+    if ((operand?.kind === SyntaxKind.Identifier) && (printedText.trim() === operand.text)) {
+        let decl: any = undefined;
+        for (let child: any = operand, parent: any = operand.parent; parent !== undefined; child = parent, parent = parent.parent) {
+            if ((parent.kind === SyntaxKind.MethodDeclaration) || (parent.kind === SyntaxKind.FunctionDeclaration) || (parent.kind === SyntaxKind.ArrowFunction)) { break; }
+            if ((parent.kind !== SyntaxKind.IfStatement) || (parent.thenStatement !== child)) { continue; }
+            const bound = goIsArrayBoundList(this, parent);
+            if (bound === undefined) { continue; }
+            decl = decl ?? this.goSymbolValueDecl(operand);
+            if (bound.decl === decl) { return `len(${bound.name})`; }
+        }
+    }
+    return prev.call(this, expression, printedText, lengthNode);
+});
