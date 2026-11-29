@@ -15772,6 +15772,8 @@ export class RustTranspiler extends BaseTranspiler {
             if (literalKeys) return this.rustShadowKeyIsLiteral(parent.left);
             return this.rustShadowKeyIsReadable(parent.left, RUST_PARAM_SHADOWS.MAP);
         }
+        // `this.safe<Type>(xs, i[, default])` on a list parameter: the reader takes the borrowed slice by reference.
+        if (isCallExpression(parent) && kind === RUST_PARAM_SHADOWS.LIST) return !literalKeys && this.rustShadowListSafeReadUse(parent, id);
         // `this.safe<Type>(x, 'k'[, default])` — the read families the shadow inlines (literal keys only). Any other call keeps the box.
         if (isCallExpression(parent) && kind === RUST_PARAM_SHADOWS.MAP) {
             // `Object.keys/values(x)` outside the ws tier: the shadow map's own iterators (no ws tag to filter)
@@ -23562,6 +23564,8 @@ export class RustTranspiler extends BaseTranspiler {
         // a lent string-list slot read by `safeString (xs, i)` is lent on as it is
         if (this.rustStrListSafeStringUse(node) && this.rustVenueStrListParam(this.rustDeclarationOfIdentifier(node))) return RustTranspiler.rustLentMark(text);
         const call: any = node.parent;
+        // a shadowed list parameter is the `&Vec<Value>` slice the base reader takes
+        if (call !== undefined && isCallExpression(call) && this.rustParamShadowOf(node)?.kind === RUST_PARAM_SHADOWS.LIST && this.rustShadowListSafeReadUse(call, node)) return RustTranspiler.rustLentMark(text);
         // a lent group map slot (handleErrors `headers`) is already `&HashMap`, a `KeyRead` container: pass it uncloned
         if (call !== undefined && isCallExpression(call) && call.arguments[0] === node && isPropertyAccessExpression(call.expression) && RustTranspiler.RUST_BORROWED_ANY_KEY_READERS.test(String(call.expression.name.text)) && this.rustGroupMapParamType(this.rustDeclarationOfIdentifier(node)) === RUST_MAPREF_TYPE) return RustTranspiler.rustLentMark(text);
         // the Dict-bound params slot is lent to a base two-key bool reader too (its container is a `KeyRead`)
@@ -35795,6 +35799,15 @@ export class RustTranspiler extends BaseTranspiler {
             else if (ch === ')' && --depth < 0) return undefined;
         }
         return depth === 0 && !inner.includes('"') ? inner : undefined;
+    }
+    /** `this.safe<Type>(xs, i[, default])` reading a list parameter by a literal index or a loop counter: the base reader borrows the slice. */
+    rustShadowListSafeReadUse(call: any, id: any): boolean {
+        if (!isPropertyAccessExpression(call.expression) || call.expression.expression.kind !== SyntaxKind.ThisKeyword || !RUST_PARAM_SHADOWS.SAFE_READS.has(String(call.expression.name.text))) return false;
+        const args: any[] = Array.from(call.arguments ?? []);
+        if (args[0] !== id || args.length < 2 || args.length > 3 || !this.rustCalleeIsRuntimeBase(call)) return false;
+        const key: any = args[1];
+        if (isNumericLiteral(key)) return /^\d+$/.test(String(key.text));
+        return this.isRustValueIndexKey(key);
     }
 }
 (RustTranspiler as any).RUST_BY_REF_GENERATED_READERS = new RegExp((RustTranspiler as any).RUST_BY_REF_GENERATED_READERS.source + '|^safeStringList$');
