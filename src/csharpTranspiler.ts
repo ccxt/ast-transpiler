@@ -1656,6 +1656,8 @@ export class CSharpTranspiler extends BaseTranspiler {
             while (isParenthesizedExpression(inner)) { inner = inner.expression; }
             const proven = this.csharpExpressionTypeOf(inner);
             if ((proven === 'List<object>') || (proven === 'IList<object>')) { return printed; }
+            const assertedList = this.csharpAnyAssertedListLocal(inner, identation);
+            if (assertedList !== undefined) { return assertedList; }
             if (!isAsExpression(inner) && this.csharpListParamArgumentPrintsList(inner, decide)) { return printed; }
             // only an `any` or array argument can be a list at run time; a scalar or dictionary stays as printed. A ws cache local the printer leaves `object` (awaited venue wrapper) converts...
             const argType = this.getChecker().getTypeAtLocation(inner);
@@ -8071,4 +8073,12 @@ export class CSharpTranspiler extends BaseTranspiler {
     }
     // the string type the build layer prints for a destructured slot (`const [ type, rest ] = this.handleMarketTypeAndParams (..)`), when it names one
     csharpDestructuredStringSlotType(node): string | undefined { return undefined; }
+    // `x as any` handed to a list parameter, where the local `x` is declared List<object> / IList<object>: the assertion is TS-only, so the bare local is the argument
+    csharpAnyAssertedListLocal(argument, identation): string | undefined {
+        if (!isAsExpression(argument) || (argument.type.kind !== SyntaxKind.AnyKeyword)) { return undefined; }
+        const operand = this.csharpUnparenthesized(argument.expression);
+        if (!isIdentifier(operand) || !isVariableDeclaration(this.csharpReceiverBinding(operand) as any)) { return undefined; }
+        const declared = this.csharpExpressionTypeOf(operand);
+        return ((declared === 'List<object>') || (declared === 'IList<object>')) ? this.printNode(operand, identation).trim() : undefined;
+    }
 }
