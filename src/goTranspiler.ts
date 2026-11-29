@@ -14418,6 +14418,7 @@ func New${this.capitalize(this.className)}() *${(this.className)} {
         if (!this.goIsNativeAppendShape(receiver, pushNode)) { return false; }
         if (this.h29G04PushedStrPtrIsNonNil(pushNode)) { return true; }
         if (this.goDefaultedSafeStringCall(goUnwrapParens(pushNode.arguments[0]))) { return true; } // never nil: appended dereferenced
+        if (goPushedDefaultedStringLocal(this, pushNode)) { return true; }
         return this.goStringValueNodeIsProven(pushNode.arguments[0]);
     }
 
@@ -24383,6 +24384,7 @@ ${this.getIden(identation)}${returnStatement}`;
         if (nativeReceiver !== undefined) {
             if (this.goPushedStringPointerIsNonNil(node) && /^\w+$/.test(parsedArg ?? '')) { return `${nativeReceiver} = append(${nativeReceiver}, *${parsedArg})`; }
             if ((this.goResolvedLocalGoType((node.expression as any).expression) === GO_STRING_LIST_LOCAL_TYPE) && this.goDefaultedSafeStringCall(goUnwrapParens(node.arguments[0]))) { return `${nativeReceiver} = append(${nativeReceiver}, *${parsedArg})`; }
+            if ((this.goResolvedLocalGoType((node.expression as any).expression) === GO_STRING_LIST_LOCAL_TYPE) && goPushedDefaultedStringLocal(this, node) && /^\w+$/.test(parsedArg ?? '')) { return `${nativeReceiver} = append(${nativeReceiver}, *${parsedArg})`; }
             return `${nativeReceiver} = append(${nativeReceiver}, ${parsedArg})`;
         }
         // a map/slice index or a GetValue box is not addressable: copy it into a local first
@@ -44229,4 +44231,57 @@ goChainAround('printExpressionStatement', function (prev, node, identation) {
     const m = new RegExp('^([\\s\\S]*?)([ \\t]*)(\\w+\\["' + list.key + '"\\] = ' + local + ')\\s*$').exec(printed);
     if (m === null) { throw new Error('go slot list alias: unexpected store back ' + printed.trim()); }
     return `${m[1]}${m[2]}if ${local}IsList {\n${m[2]}\t${m[3]}\n${m[2]}}`;
+});
+// `xs.push (id)` with a const `id = this.safeString (o, k, 'lit')`: the literal default makes the `*string` never nil,
+// so the push appends `*id` and a []string receiver keeps its element type
+function goPushedDefaultedStringLocal (go: GoTranspiler, pushNode: any): boolean {
+    const arg: any = pushNode?.arguments?.[0];
+    if (arg?.kind !== SyntaxKind.Identifier) { return false; }
+    const decl: any = go.goSymbolValueDecl (arg);
+    if ((decl?.kind !== SyntaxKind.VariableDeclaration) || go.goDeclaredTypeInProgress.has (decl) || (((decl.parent?.flags ?? 0) & NodeFlags.Const) === 0)
+        || !go.goDefaultedSafeStringCall (go.goUnwrapParenthesizedNode (decl.initializer))) { return false; }
+    return go.goDeclaredTypeOfIdentifier (arg) === '*string';
+}
+// `const cut = this.arraySlice (xs, a, b)` with integer bounds, read only by `.length`, `.join (..)` and as a whole
+// `string[]` argument of an own method: over a []string `xs` it is a fresh copy of `xs[a:b]` (same range panic, same strings)
+function goStringListWindowShape (go: GoTranspiler, declaration: any): boolean {
+    const init: any = declaration?.initializer;
+    if ((declaration?.kind !== SyntaxKind.VariableDeclaration) || (declaration.name?.kind !== SyntaxKind.Identifier)
+        || (declaration.parent?.parent?.kind !== SyntaxKind.FirstStatement) || (declaration.parent.declarations.length !== 1)
+        || (((declaration.parent.flags ?? 0) & NodeFlags.Const) === 0) || !goIsThisCall (init, 'arraySlice') || (init.arguments.length !== 3)
+        || (init.arguments[0].kind !== SyntaxKind.Identifier)) { return false; }
+    const scope = go.goEnclosingFunction (declaration);
+    if ((scope === undefined) || go.goTypeNameIsShadowed (scope, GO_STRING_LIST_LOCAL_TYPE)) { return false; }
+    const integer = (bound: any): boolean => [ 'int', 'int64' ].includes (go.goOperandStaticType (bound, go.printNode (bound, 0)) ?? '');
+    if (!integer (init.arguments[1]) || !integer (init.arguments[2])) { return false; }
+    let reads = 0;
+    const unsafe = goLocalUsesUnsafe (go, scope, declaration, declaration.name.text, 'refers', (n, parent) => {
+        if ((parent?.kind === SyntaxKind.PropertyAccessExpression) && (parent.expression === n) && (parent.name?.text === 'length')) { return false; }
+        const joined = (parent?.kind === SyntaxKind.PropertyAccessExpression) && (parent.expression === n) && (parent.name?.text === 'join')
+            && (parent.parent?.kind === SyntaxKind.CallExpression) && (parent.parent.expression === parent);
+        if (joined || go.goStringListFeedsStringArrayParam (n)) { reads++; return false; }
+        return true;
+    });
+    return !unsafe && (reads > 0);
+}
+const goStringListWindowVerdicts = new WeakMap<object, boolean> ();
+function goStringListWindowLocal (go: GoTranspiler, declaration: any): boolean {
+    if (goStringListWindowVerdicts.has (declaration)) { return goStringListWindowVerdicts.get (declaration); }
+    if (!goStringListWindowShape (go, declaration)) { return false; }
+    goStringListWindowVerdicts.set (declaration, false);
+    const ok = go.goResolvedLocalGoType (declaration.initializer.arguments[0]) === GO_STRING_LIST_LOCAL_TYPE;
+    goStringListWindowVerdicts.set (declaration, ok);
+    return ok;
+}
+goChainPre ('goStringListUseReadsAs', function (node): boolean {
+    const call: any = node?.parent;
+    return (goIsThisCall (call, 'arraySlice') && (call.arguments[0] === node) && (call.parent?.initializer === call)
+        && goStringListWindowShape (this, call.parent)) ? true : undefined;
+});
+goChainNext ('getGoLocalType', function (declaration, parsedValue: string) { return goStringListWindowLocal (this, declaration) ? GO_STRING_LIST_LOCAL_TYPE : GO_NEXT; });
+goChainNext ('printVariableDeclarationList', function (node, identation) {
+    const declaration = node?.declarations?.[0];
+    if ((node?.declarations?.length !== 1) || !goStringListWindowLocal (this, declaration)) { return GO_NEXT; }
+    const [ list, from, to ] = declaration.initializer.arguments.map ((a) => this.printNode (a, 0).trim ());
+    return `${this.getIden (identation)}var ${this.printNode (declaration.name, 0)} ${GO_STRING_LIST_LOCAL_TYPE} = append(${GO_STRING_LIST_LOCAL_TYPE}{}, ${list}[${from}:${to}]...)`;
 });
