@@ -24282,6 +24282,8 @@ ${this.getIden(identation)}${returnStatement}`;
             if (callee.expression?.kind !== SyntaxKind.ThisKeyword) { return false; }
             if (callee.name?.text === 'parseJson') { return true; }
             const args: any[] = Array.from(value.arguments ?? []);
+            // a shallow merge keeps every slot of its decoded sources as it was
+            if (callee.name?.text === 'extend') { return (args.length >= 1) && (args.length <= 2) && args.every((arg: any) => this.goIsArrayDecodedValue(arg, depth + 1)); }
             const keys = (callee.name?.text === 'safeValue2') ? 3 : 2;
             return this.goIsArrayDecodedReaders.has(callee.name?.text) && (args.length >= keys) && (args.length <= keys + 1)
                 && this.goIsArrayDecodedValue(args[0], depth + 1) && ((args.length === keys) || this.goIsArrayDecodedValue(args[keys], depth + 1));
@@ -24349,14 +24351,62 @@ ${this.getIden(identation)}${returnStatement}`;
         if ((myFile === undefined) || myFile.startsWith('base/')) { return false; }
         const myClass = this.goEnclosingClassName(fn);
         const venueSites = (tree.callIndex.get(name) ?? []).filter((site: any) => (site.file === myFile) || this.goTsSrcFileDerivesFrom(tree, site.file, myClass));
-        if ((name === 'handleErrors') && (index === 6)) { return !myFile.startsWith('pro/') && (venueSites.length === 0); }
-        if (this.goMethodKeepsBaseSignature(fn)) { return false; }
+        if ((name === 'handleErrors') && (index === 6)) { return !myFile.startsWith('pro/') && venueSites.every((site: any) => this.goIsArraySafeDictSiteArg(tree, site, index)); }
+        // an override the base never calls is reached only from its own venue
+        if (this.goMethodKeepsBaseSignature(fn) && (((fn.modifiers ?? []) as any[]).every((m: any) => m.kind !== SyntaxKind.OverrideKeyword)
+            || !name.startsWith('parse') || (tree.classBases.get(myClass) !== 'Exchange') || (tree.callIndex.get(name) ?? []).some((site: any) => site.file.startsWith('base/')))) { return false; }
         const calls = this.goSameFileCallsOf(fn, name);
-        if ((calls.length === 0) || calls.some((call: any) => (call.runner !== undefined) || (call.arguments?.[index] === undefined)
+        const tableRefs = this.goIsArrayHandlerTableRefs(fn, name, index, depth, tree, myFile, myClass);
+        if ((tableRefs < 0) || (calls.length + tableRefs === 0) || calls.some((call: any) => (call.runner !== undefined) || (call.arguments?.[index] === undefined)
             || (call.arguments[index].kind === SyntaxKind.SpreadElement) || !this.goIsArrayDecodedValue(call.arguments[index], depth + 1))) { return false; }
         // a file that declares the name itself (and never reaches up with `super`) calls its own method
         return !venueSites.some((site: any) => (site.file !== myFile)
             && !(tree.fileMethodDecls.get(site.file)?.has(name) && !String(tree.fileText.get(site.file) ?? '').includes('super.' + name)));
+    }
+
+    // `this.<name>` held only in const local tables that are read through safeValue and dispatched with `.call (this, .., decoded)`:
+    // the count of such references, or -1 when a reference or dispatch is not of that shape
+    goIsArrayHandlerTableRefs(fn, name: string, index: number, depth: number, tree, myFile: string, myClass): number {
+        const held = new RegExp('this\\s*\\.\\s*' + name + '\\b(?!\\s*\\()');
+        for (const [ file, text ] of tree.fileText) {
+            if ((file !== myFile) && String(text).includes(name) && held.test(String(text)) && this.goTsSrcFileDerivesFrom(tree, file, myClass)) { return -1; }
+        }
+        let refs = 0;
+        for (const n of this.goSourceFilePropAccesses(fn.getSourceFile(), name)) {
+            if ((n.expression?.kind !== SyntaxKind.ThisKeyword) || ((n.parent?.kind === SyntaxKind.CallExpression) && (n.parent.expression === n))) { continue; }
+            let up: any = n.parent;
+            while ((up?.kind === SyntaxKind.PropertyAssignment) || (up?.kind === SyntaxKind.ObjectLiteralExpression)) { up = up.parent; }
+            const holder: any = this.goEnclosingFunction(n);
+            if ((up?.kind !== SyntaxKind.VariableDeclaration) || (up.name?.kind !== SyntaxKind.Identifier) || (up.parent?.parent?.kind !== SyntaxKind.VariableStatement)
+                || (holder?.kind !== SyntaxKind.MethodDeclaration)) { return -1; }
+            const tableRead = (t: any) => (t.parent?.kind === SyntaxKind.CallExpression) && (t.parent.arguments?.[0] === t) && (t.parent.arguments.length === 2)
+                && (t.parent.expression?.kind === SyntaxKind.PropertyAccessExpression) && (t.parent.expression.expression?.kind === SyntaxKind.ThisKeyword)
+                && (t.parent.expression.name?.text === 'safeValue');
+            if (!this.goScopeIdents(holder, up.name.text).every((t: any) => (t === up.name) || tableRead(t))) { return -1; }
+            const strays = this.hasNodeWhere(holder.body, (c: any) => {
+                const callee: any = (c.kind === SyntaxKind.CallExpression) ? c.expression : undefined;
+                if (callee?.kind === SyntaxKind.Identifier) { return true; }
+                if ((callee?.kind !== SyntaxKind.PropertyAccessExpression) || (callee.expression?.kind === SyntaxKind.ThisKeyword)
+                    || !['call', 'apply', 'bind'].includes(callee.name?.text)) { return false; }
+                return (callee.name.text !== 'call') || (c.arguments.length !== index + 2) || !this.goIsArrayDecodedValue(c.arguments[index + 1], depth + 1);
+            });
+            if (strays) { return -1; }
+            refs++;
+        }
+        return refs;
+    }
+
+    // a caller in another file whose argument is a const local of its own method bound from `this.safeDict (..)`: a map or nil, never an array
+    goIsArraySafeDictSiteArg(tree, site, index): boolean {
+        const arg = String(site.args?.[index] ?? '').trim();
+        const text = String(tree.fileText.get(site.file) ?? '');
+        if (!/^[A-Za-z_]\w*$/.test(arg)) { return false; }
+        const head = `const ${arg} = `;
+        const at = text.lastIndexOf(head, site.at);
+        if (at < 0) { return false; }
+        const between = text.substring(at, site.at);
+        return text.startsWith('this.safeDict (', at + head.length) && !/\n {4}[A-Za-z_]/.test(between)
+            && !new RegExp('(?<![.\\w])' + arg + '\\s*(?:=(?!=)|\\[|\\.\\w+\\s*=(?!=))').test(between.substring(head.length));
     }
 
     // the printed operand the comma-ok assertion may read: only where the helper call is what would print otherwise
