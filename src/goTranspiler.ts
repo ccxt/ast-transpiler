@@ -23455,7 +23455,7 @@ ${this.getIden(identation)}PanicOnError(${varName})`;
             // `i < slot` is a nil-safe native read (a nil slot compares false)
             const ordered = (parent?.kind === SyntaxKind.BinaryExpression) && [SyntaxKind.LessThanToken, SyntaxKind.LessThanEqualsToken,
                 SyntaxKind.GreaterThanToken, SyntaxKind.GreaterThanEqualsToken].includes(parent.operatorToken.kind);
-            return !nilTest && !ordered && !this.goHasEnclosingNilGuard(n) && !this.goHasExitingNilGuard(n);
+            return !nilTest && !ordered && !this.goHasEnclosingNilGuard(n) && !this.goHasExitingNilGuard(n) && !goSlotToStringUnderOrderedGuard(this, n);
         });
         return unread ? undefined : '*int64';
     }
@@ -44845,4 +44845,46 @@ function goJsonValueList (go: any, node: any, depth = 0): boolean {
 goChainRewrite('goNativeListElementRead', function (shipped: any, node, containerStr: string, keyNode, keyStr: string) {
     const plain = `${containerStr}[${keyStr}]`;
     return ((shipped === `DerefScalar(${plain})`) && goJsonValueList (this, node?.expression)) ? plain : shipped;
+});
+
+// the `if` whose then-branch holds `node`, when `test` accepts its condition (stops at a function boundary)
+function goEnclosingThenBranchOf (go: any, node: any, test: (condition: any) => boolean): boolean {
+    let child = node;
+    let up = node?.parent;
+    while ((up !== undefined) && !isFunctionLike (up)) {
+        if ((up.kind === SyntaxKind.IfStatement) && (up.thenStatement === child) && test (go.goUnwrapParenthesizedNode (up.expression))) { return true; }
+        child = up;
+        up = up.parent;
+    }
+    return false;
+}
+function goIsBareToStringReceiver (go: any, ident: any): boolean {
+    const access: any = go.goUnwrapParenthesizedNode (ident)?.parent;
+    return (access?.kind === SyntaxKind.PropertyAccessExpression) && (access.name?.text === 'toString')
+        && (access.parent?.kind === SyntaxKind.CallExpression) && (access.parent.expression === access) && ((access.parent.arguments?.length ?? 0) === 0);
+}
+// `slot.toString ()` under `if (i < slot)`: an ordered compare is false for a nil slot, so the pointer is non-nil there
+function goSlotToStringUnderOrderedGuard (go: any, ident: any): boolean {
+    if ((ident?.kind !== SyntaxKind.Identifier) || !goIsBareToStringReceiver (go, ident)) { return false; }
+    return goEnclosingThenBranchOf (go, ident, (condition: any) => (condition?.kind === SyntaxKind.BinaryExpression)
+        && [ SyntaxKind.LessThanToken, SyntaxKind.LessThanEqualsToken, SyntaxKind.GreaterThanToken, SyntaxKind.GreaterThanEqualsToken ].includes (condition.operatorToken.kind)
+        && [ condition.left, condition.right ].some ((side: any) => (go.goUnwrapParenthesizedNode (side)?.kind === SyntaxKind.Identifier) && (go.goUnwrapParenthesizedNode (side).text === ident.text)));
+}
+// `e.toString ()` under `if (e instanceof X)` in e's catch block: the typed *Error local is non-nil there and prints its own message
+function goTypedCatchToStringReceiver (go: any, node: any): any {
+    const receiver: any = go.goUnwrapParenthesizedNode (node?.expression?.expression);
+    const typed = (node?.kind === SyntaxKind.CallExpression) && (receiver?.kind === SyntaxKind.Identifier) && goIsBareToStringReceiver (go, receiver)
+        && goEnclosingThenBranchOf (go, receiver, (condition: any) => (condition?.kind === SyntaxKind.BinaryExpression)
+            && (condition.operatorToken?.kind === SyntaxKind.InstanceOfKeyword) && (go.goUnwrapParenthesizedNode (condition.left)?.text === receiver.text)
+            && (go.goCatchClauseOfInstanceOf (condition) !== undefined));
+    return typed ? receiver : undefined;
+}
+goChainAround('printToStringCall', function (prev, node, identation, name) {
+    const receiver = goTypedCatchToStringReceiver(this, node);
+    return (receiver !== undefined) ? receiver.text + 'Err.Error()' : prev.call(this, node, identation, name);
+});
+goChainAround('goStringCallStaticType', function (prev, node, printedText: string) {
+    const receiver = goTypedCatchToStringReceiver(this, this.goUnwrapParenthesizedNode(node));
+    if ((receiver !== undefined) && ((printedText ?? '').trim() === receiver.text + 'Err.Error()')) { return 'string'; }
+    return prev.call(this, node, printedText);
 });
