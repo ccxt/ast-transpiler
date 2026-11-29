@@ -41,6 +41,7 @@ export declare class CSharpTranspiler extends BaseTranspiler {
     csharpMemberWriteCache: WeakMap<object, Map<string, boolean>>;
     csharpMemberKeyCounters: WeakMap<object, number>;
     csharpInOpDictCounters: WeakMap<object, number>;
+    csharpJsonBoxProof: boolean;
     csharpBaseListParamDeclarations: WeakSet<Node>;
     csharpPromiseAllSites: WeakMap<Node, any>;
     csharpPromiseAllTaskDeclarations: WeakSet<Node>;
@@ -649,6 +650,9 @@ export declare class CSharpTranspiler extends BaseTranspiler {
         nullTest?: string;
     } | undefined;
     csharpNativeInExpression(key: any, obj: any): string | undefined;
+    csharpJsonBoxInExpression(key: any, obj: any): string | undefined;
+    csharpIsJsonBox(obj: any, literalKey: boolean): boolean;
+    csharpLiteralRowsLocal(node: any): boolean;
     csharpDictOrNullInExpression(key: any, obj: any): string | undefined;
     csharpIsDictionaryNarrowed(obj: any, declaration: any): boolean;
     csharpDictOrNullValue(node: any, depth: number): boolean;

@@ -3183,7 +3183,7 @@ export declare class RustTranspiler extends BaseTranspiler {
     rustWsDeclaredCacheWatch(declaration: any): boolean;
     rustWsTupleCacheSlot(element: any): boolean;
     rustWsTupleStrSlot(element: BindingElement): boolean;
-    /** A watch tuple destructure where every matching resolve is an array literal with no spread. */
+    /** A watch tuple destructure where every matching resolve settles a list (or nothing indexable: Null, a bool, a plain map). */
     rustWsTupleListProof(declaration: VariableDeclaration): boolean;
     rustWsTupleSlotProof(element: BindingElement, want: 'cache' | 'str' | 'tuple'): boolean;
     /** ral-84a: a resolved tuple element the checker types `string` (`market['symbol']`, a `Str` reader result). */
@@ -3233,6 +3233,7 @@ export declare class RustTranspiler extends BaseTranspiler {
     rustWsCacheMapEntry(node: any): boolean;
     /** `this.safeValue|safeDict (this.F, k)` on a cache map. */
     rustWsCacheMapLookup(node: any): boolean;
+    rustWsCacheShelfLocalEntry(node: any): any;
     rustWsCacheOptSource(node: any, orUndefined: boolean): boolean;
     /** The `Option<Cache>` text of an optional source. */
     rustWsCacheOptText(node: any): string;

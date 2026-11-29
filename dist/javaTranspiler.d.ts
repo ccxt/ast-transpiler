@@ -344,6 +344,7 @@ export declare class JavaTranspiler extends BaseTranspiler {
     javaStringListKeyedMapRead(node: any): string | undefined;
     javaMapLiteralKeyedMapRead(node: any): string | undefined;
     javaAssertedKeyMapFieldRead(receiver: any, key: any): string | undefined;
+    javaPredictionCacheKeyedRead(receiver: any, key: any): string | undefined;
     javaFieldMapReadText(receiver: any, key: any): string | undefined;
     javaFieldMapReadIfAllowed(node: any): string | undefined;
     printCheckerTypedElementAccessRead(node: any): string;

@@ -22,6 +22,7 @@ export declare const CCXT_GO_HELPER_RETURN_TYPES: {
     'this.FilterBy': string;
     'this.ArraySlice': string;
     'this.Sort': string;
+    'this.Unique': string;
     'this.ExtractParams': string;
     'this.ArrayConcat': string;
     'this.Account': string;
@@ -1346,6 +1347,7 @@ export declare class GoTranspiler extends BaseTranspiler {
     goCallSliceArgumentType(node: any, calleeName: string, index: number): string | undefined;
     goSliceCallArgs(node: any, identation: any): string | undefined;
     goUnifiedNumericSlotType(name: string, index: number, node?: any): 'int64' | 'float64' | undefined;
+    goUnifiedNullableInt64Slot(name: string, index: number): boolean;
     goFormatUnifiedNumericArg(name: string, index: number, arg: any, printed: string): string;
     goUnifiedNumericCallArgs(node: any, identation: any): string | undefined;
     goUnifiedNullableStringSlots(node: any, name: string): number[] | undefined;
@@ -1717,6 +1719,9 @@ export declare class GoTranspiler extends BaseTranspiler {
     goGetArgPassesIntoContainerDefault(callee: any, argIndex: number): boolean;
     printFunctionBody(node: any, identation: any, wrapInChannel?: boolean): string;
     printAwaitExpression(node: any, identation: any): string;
+    goNativeCatchInstanceOf: boolean;
+    goCatchClauseOfInstanceOf(node: any): any;
+    goCatchClauseTestsErrorType(clause: any): boolean;
     printInstanceOfExpression(node: BinaryExpression, identation: number): string;
     getLineBasedSuffix(node: any): string;
     goInt64TernaryStore(node: any, identation: any): string | undefined;
@@ -1735,7 +1740,18 @@ export declare class GoTranspiler extends BaseTranspiler {
     printNegatedSafeContainerIsArray(operand: any): string | undefined;
     goSingleWriteSafeContainerKind(nameNode: any): 'list' | 'dict' | undefined;
     printNativeIsArray(node: any, parsedArg: string | undefined): string | undefined;
-    printArrayIsArrayCall(node: any, identation: any, parsedArg?: any): string;
+    printArrayIsArrayCall(node: any, identation: any, parsedArg?: any): any;
+    goIsArraySubstitution: any;
+    GO_IS_ARRAY_SENTINEL: string;
+    goIsArrayDecodedReaders: Set<string>;
+    goIsArrayCallOperand(node: any): any;
+    goIsArrayDecodedValue(node: any, depth?: number): boolean;
+    goIsArrayDecodedBoxActive: Set<any>;
+    goIsArrayDecodedBox(ident: any, depth?: number, operand?: boolean): boolean;
+    goIsArrayDecodedParameter(fn: any, param: any, depth: any): boolean;
+    goIsArrayDecodedOperand(call: any): string | undefined;
+    goIsArrayIfInitClause(node: any): string | undefined;
+    goIsArrayFlagDeclaration(node: any, declaration: any, identation: any): string | undefined;
     printObjectKeysCall(node: any, identation: any, parsedArg?: any): string;
     printObjectValuesCall(node: any, identation: any, parsedArg?: any): string;
     goIsJsonParseMapDecl(declaration: any): boolean;
@@ -2059,6 +2075,7 @@ export declare class GoTranspiler extends BaseTranspiler {
     goH21g03BodyTextName(node: any): string;
     goH21g03NativeBodyAppend(append: any): boolean;
     goH22g04NonNilStringDefault(node: any): boolean;
+    goGuardedCacheFieldLength(expression: any, printedText: any, lengthNode: any): string;
     h25g12CacheLength(expression: any, printedText: any, lengthNode: any): string;
     h25g12GuardedCacheLocal(declaration: any): boolean;
     h25g17NonNilOptionSlotArg(arg: any): boolean;
