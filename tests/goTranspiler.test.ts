@@ -13143,12 +13143,12 @@ describe ('goEndpointReceiveTypedView', () => {
             const out = print (stubs ('map[string]any', '[]any'), true, venueWith (
                 '    async fetchThing (params = {}) {\n        const response = await this.privateGetOrdersId (params);\n' +
                 "        let rows: List = [];\n        if (Array.isArray (response)) {\n            rows = response;\n        }\n        return rows;\n    }\n"));
-            expect (out).toContain ('if _, isArr := response.([]any); isArr {');
+            expect (out).toContain ('if responseList, isArr := response.([]any); isArr {');
             expect (out).not.toMatch (/if response != nil \{/);
         });
         test('without the receiver stub table the box is asserted', () => {
             const out = print (undefined, true, venueWith (guarded));
-            expect (out).toContain ('if _, isArr := response.([]any); isArr {');
+            expect (out).toContain ('if responseList, isArr := response.([]any); isArr {');
             expect (out).not.toMatch (/if response != nil \{/);
         });
     });

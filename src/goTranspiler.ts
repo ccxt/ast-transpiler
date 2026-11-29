@@ -8657,6 +8657,8 @@ function ccxtGoVenuePairCallersDestructure (name, file = '', holders = false) {
             bound += (text.match (destructured) ?? []).length;
             // a call whose result is discarded (a bare statement) is legal on a Go multiple-value return
             bound += (text.match (new RegExp ('\\n[ \\t]*this\\.' + name + ' \\([^;\\n]*\\);', 'g')) ?? []).length;
+            // a const local reading one literal slot of the call binds that result (goVenuePairSlotRead)
+            bound += (text.match (new RegExp ('const \\w+(?:: \\w+)? = this\\.safe(?:String \\(this\\.' + name + ' \\([^;\\n]*\\), 0|Dict \\(this\\.' + name + ' \\([^;\\n]*\\), 1, \\{\\})\\);', 'g')) ?? []).length;
             if (holders) {
                 // a triple's holder may be kept only when every use of it is a literal-index read
                 for (const h of text.matchAll (new RegExp ('const (\\w+) = this\\.' + name + ' \\(', 'g'))) {
@@ -8761,8 +8763,9 @@ function ccxtGoVenueSlotText (goTranspiler, e, type, wrap) {
         // a Go local keeps its declared static type whatever is written to it later, so a rebind does not matter here
         if (ccxtGoTupleResultCall (bindingCall) && (decl.parent.elements.length === 2) && decl.parent.elements.every ((b) => ((b.name !== undefined) && ts.isIdentifier (b.name)))) {
             const names = decl.parent.elements.map ((b) => b.name.text);
-            const bound = new RegExp ('^\\s*' + names.join (', ') + ' := ').test (goTranspiler.printNode (decl.parent.parent.parent, 0) ?? '');
             const index = decl.parent.elements.indexOf (decl);
+            // the params result keeps its name when slot 0 is bound through a renamed pointer local
+            const bound = new RegExp ('^\\s*(?:' + names.join (', ') + ((index === 1) ? '|\\w+, ' + names[1] : '') + ') := ', 'm').test (goTranspiler.printNode (decl.parent.parent.parent, 0) ?? '');
             joined = !bound ? undefined : ((index === 1) ? 'map[string]any' : (CCXT_GO_PAIR_SLOT_0[bindingCall.expression.name.text] ?? ccxtGoVenuePairOfCall (bindingCall)?.type));
         }
         const fresh = (type === 'map[string]any') && /^this\.(?:Extend|DeepExtend|OmitDict)\(/.test (text) && goTranspiler.isWholePrintedCall (text, text.indexOf ('('));
@@ -35362,7 +35365,8 @@ function strPtrFamilyVerdict(goTranspiler: GoTranspiler, method): Map<object, St
         const familyCall = (callee?.kind === SyntaxKind.PropertyAccessExpression)
             && ((callee.expression?.kind === SyntaxKind.ThisKeyword) || (callee.expression?.kind === SyntaxKind.SuperKeyword))
             && CCXT_GO_STRING_PTR_METHOD_NAMES.includes(String(callee.name?.text ?? '').charAt(0).toUpperCase() + String(callee.name?.text ?? '').slice(1));
-        const goType = familyCall ? '*string' : ccxtGoReturnExpressionType(goTranspiler, expression);
+        // the hand-written base ForceString is declared `*string`
+        const goType = (familyCall || goIsBaseForceStringCall(goTranspiler, expression)) ? '*string' : ccxtGoReturnExpressionType(goTranspiler, expression);
         if (goType === '*string') { kinds.set(statement, 'bare'); } else if ((goType === 'string') && (expression.kind === SyntaxKind.Identifier)) { kinds.set(statement, 'addr'); } else if ((goType === 'string') && !/\bretStrVal\b/.test(method.body.getText())) { kinds.set(statement, 'temp'); } else { kinds.set(statement, 'wrap'); }
     }
     if (kinds.size === 0) { return undefined; }
@@ -45442,4 +45446,70 @@ function goProHandlerOnlySafeStringCallers (go, fn, name: string, index: number)
         const arg = call.arguments?.[index];
         return (arg?.kind === SyntaxKind.Identifier) && (go.goPrintedArgType (arg) === '*string');
     });
+}
+// `const x = this.safeString (this.m (..), 0)` / `const p = this.safeDict (this.m (..), 1, {})` over a venue
+// `(*string, map[string]any)` pair: the slot the read names, bound straight from the call's two results
+function goVenuePairSlotRead (declaration: any): { call: any, index: number } | undefined {
+    const init: any = declaration?.initializer;
+    if ((declaration?.name?.kind !== SyntaxKind.Identifier) || !goIsThisCall (init)) { return undefined; }
+    const [ call, index, fallback ] = init.arguments;
+    const venue: any = ccxtGoVenuePairOfCall (call);
+    if ((venue?.type !== '*string') || (venue.slots !== undefined) || (index?.kind !== SyntaxKind.NumericLiteral)) { return undefined; }
+    const reader = init.expression.name?.text;
+    if ((reader === 'safeString') && (init.arguments.length === 2) && (index.text === '0')) { return { call, 'index': 0 }; }
+    const emptyMap = (fallback?.kind === SyntaxKind.ObjectLiteralExpression) && (fallback.properties.length === 0);
+    return ((reader === 'safeDict') && (init.arguments.length === 3) && (index.text === '1') && emptyMap) ? { call, 'index': 1 } : undefined;
+}
+goChainAround ('printVariableDeclarationList', function (prev, node, identation) {
+    const declaration: any = (node?.declarations?.length === 1) ? node.declarations[0] : undefined;
+    const read = (((node?.flags ?? 0) & tsAst.NodeFlags.Const) !== 0) ? goVenuePairSlotRead (declaration) : undefined;
+    const bound = (read === undefined) ? undefined : ccxtGoTupleResultUnwrap (String (this.printNode (read.call, 0)));
+    if ((read === undefined) || (bound === undefined)) { return prev.call (this, node, identation); }
+    const iden = this.getIden (identation);
+    const name = String (this.printNode (declaration.name, 0)).trim ();
+    if (read.index === 0) { return iden + 'var ' + name + ' *string = nil\n' + iden + name + ', _ = ' + bound; }
+    // the reader's `{}` default: a nil params result reads as an empty map
+    return iden + 'var ' + name + ' map[string]any = nil\n' + iden + '_, ' + name + ' = ' + bound + '\n'
+        + iden + 'if ' + name + ' == nil {\n' + iden + '\t' + name + ' = map[string]any{}\n' + iden + '}';
+});
+// `if (Array.isArray (x)) { xs = x; }`: the then-branch reads the []any the comma-ok head asserted, bound under a
+// fresh name; an else branch or a rebound x keeps the wrap
+goChainRewriteDefined ('printIfStatement', function (printed: any, node) {
+    const operand: any = this.goIsArrayCallOperand (node?.expression)?.arguments?.[0];
+    const scope: any = this.goEnclosingFunction (node);
+    if ((typeof printed !== 'string') || (operand?.kind !== SyntaxKind.Identifier) || (scope === undefined)) { return undefined; }
+    const name = operand.text;
+    const head = new RegExp ('^((?:[ \\t]*//[^\\n]*\\n)*[ \\t]*if )_(, (isArr\\d?) := ' + name + '\\.\\(\\[\\]any\\); \\3 \\{\\n)').exec (printed);
+    const wrapped = new RegExp ('(?<![\\w.])ArrayTyped\\(' + name + '\\)', 'g');
+    const rebound = this.hasNodeWhere (node.thenStatement, (n: any) => ((n.kind === SyntaxKind.Identifier) && (n.text === name)
+        && (((n.parent?.kind === SyntaxKind.BinaryExpression) && (n.parent.left === n) && goIsAssignmentOperatorKind (n.parent.operatorToken?.kind))
+            || (n.parent?.name === n) || (n.parent?.kind === SyntaxKind.ArrayLiteralExpression))));
+    if ((head === null) || rebound || !wrapped.test (printed)) { return undefined; }
+    if ((node.elseStatement !== undefined) && new RegExp (wrapped.source).test (String (this.printNode (node.elseStatement, 0)))) { return undefined; }
+    const idents = this.goScopeIndex (scope).idents;
+    const list = [ name + 'List', name + 'Rows', name + 'Items' ].find ((candidate) => !idents.has (candidate));
+    if (list === undefined) { return undefined; }
+    return head[1] + list + head[2] + printed.slice (head[0].length).replace (wrapped, list);
+});
+// `const xs = Array.isArray (x) ? x : <other>`: the same binding for the ternary's printed if/else
+goChainRewriteDefined ('printVariableDeclarationList', function (printed: any, node) {
+    const ternary: any = (node?.declarations?.length === 1) ? this.goUnwrapParenthesizedNode (node.declarations[0].initializer) : undefined;
+    const operand: any = (ternary?.kind === SyntaxKind.ConditionalExpression) ? this.goIsArrayCallOperand (ternary.condition)?.arguments?.[0] : undefined;
+    const arm: any = this.goUnwrapParenthesizedNode (ternary?.whenTrue);
+    const scope: any = this.goEnclosingFunction (node);
+    if ((typeof printed !== 'string') || (operand?.kind !== SyntaxKind.Identifier) || (arm?.kind !== SyntaxKind.Identifier) || (arm.text !== operand.text) || (scope === undefined)) { return undefined; }
+    const name = operand.text;
+    const shape = new RegExp ('^([\\s\\S]*?\\n[ \\t]*if )_(, (isArr\\d?) := ' + name + '\\.\\(\\[\\]any\\); \\3 \\{\\n[ \\t]*\\w+ = )ArrayTyped\\(' + name + '\\)(\\n[\\s\\S]*)$').exec (printed);
+    if ((shape === null) || new RegExp ('(?<![\\w.])ArrayTyped\\(' + name + '\\)').test (shape[1] + shape[4])) { return undefined; }
+    const idents = this.goScopeIndex (scope).idents;
+    const list = [ name + 'List', name + 'Rows', name + 'Items' ].find ((candidate) => !idents.has (candidate));
+    return (list === undefined) ? undefined : shape[1] + list + shape[2] + list + shape[4];
+});
+// `this.forceString (x)` resolving to the base/Exchange.ts declaration (go/v4/exchange_number.go returns *string)
+function goIsBaseForceStringCall (go: any, call: any): boolean {
+    if (!goIsThisCall (call, 'forceString') || (call.arguments.length !== 1)) { return false; }
+    try {
+        const declaration: any = go.getChecker ()?.getResolvedSignature (call)?.declaration?.resolve ();
+        return /[\\/]base[\\/]Exchange(\.nooverloads\.\d+)?\.ts$/.test (String (declaration?.getSourceFile?.()?.fileName ?? ''));
+    } catch (e) { return false; }
 }
