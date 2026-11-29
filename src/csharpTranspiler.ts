@@ -1756,6 +1756,8 @@ export class CSharpTranspiler extends BaseTranspiler {
             // a const bound to `this.safeDict (<member>, 'k', {})` reads the member's 'k' view (null wherever the local holds {})
             const decl: any = isIdentifier(node) ? this.checkerOrUndefined()?.getSymbolAtLocation(node)?.valueDeclaration?.resolve() : undefined;
             const init: any = (decl !== undefined && isVariableDeclaration(decl) && ((decl.parent?.flags ?? 0) & NodeFlags.Const) !== 0) ? decl.initializer : undefined;
+            // a const bound to a literal entry of such a member reads that entry's view
+            if (init !== undefined && isElementAccessExpression(this.csharpUnwrapAssertion(init))) { return member(init); }
             if (init !== undefined && isCallExpression(init) && isPropertyAccessExpression(init.expression) && init.expression.expression.kind === SyntaxKind.ThisKeyword
                 && init.expression.name.text === 'safeDict' && init.arguments.length === 3 && isStringLiteralLikeNode(init.arguments[1])
                 && isObjectLiteralExpression(init.arguments[2]) && init.arguments[2].properties.length === 0) {
@@ -5667,6 +5669,7 @@ export class CSharpTranspiler extends BaseTranspiler {
     // `x.length` -> `x.Count`, same proof for the checker's array operands; strings keep the `((string)x).Length` branch and every unproven operand keeps getArrayLength
     csharpNativeLengthExpression(expression): string | undefined {
         const h30c05 = this.h30c05BoundListName(expression); if (h30c05 !== undefined) { return `${h30c05}.Count`; }
+        const guardName = this.csharpIsArrayGuardName(expression); if (guardName !== undefined) { return `${guardName}.Count`; }
         if (csharpListParamDeclaration(this, expression)) {
             // a parameter this printer typed as a list: keep getArrayLength's null -> 0 branch
             const declared = this.csharpDeclaredLengthExpression(expression);
@@ -6065,6 +6068,7 @@ export class CSharpTranspiler extends BaseTranspiler {
     printArrayIsArrayCall(node, identation, parsedArg = undefined) {
         const h30t01 = this.h30t01IsArrayBinding(node, parsedArg); if (h30t01 !== undefined) return h30t01;
         const h30c05 = this.h30c05BoundListTest(node); if (h30c05 !== undefined) { return h30c05; }
+        const guardTest = this.csharpIsArrayGuardTest(node, parsedArg); if (guardTest !== undefined) { return guardTest; }
         // a non-name argument (guarded element read, cast) is evaluated once and bound, not printed three times; a null value is not a list (no GetType on null)
         if (!/^[\w.]+$/.test(String(parsedArg).trim())) {
             const v = 'hxArr' + node.pos;
@@ -6258,6 +6262,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         const int64Read = this.csharpInt64ListLiteralRead(expression, argumentExpression);
         if (int64Read !== undefined) { return int64Read; }
         const h30c05 = this.h30c05BoundListLoopRead(expression, argumentExpression); if (h30c05 !== undefined) { return h30c05; }
+        const guardRead = this.csharpIsArrayGuardRead(node); if (guardRead !== undefined) { return guardRead; }
         const tupleSlot = this.csharpTupleElementSlotRead(node); if (tupleSlot !== undefined) { return tupleSlot; }
         const isStringKey = isStringLiteralLikeNode(argumentExpression);
         const isNumberKey = isNumericLiteral(argumentExpression);
@@ -7748,5 +7753,97 @@ export class CSharpTranspiler extends BaseTranspiler {
         if (!nonNull(node.left) || !nonNull(node.right)) { return undefined; }
         // the printed sum must be the native operator, never add(..) / subtract(..) boxing an object
         return (this.csharpPrintedArithmeticKind(node, this.printNode(node, 0)) === undefined) ? undefined : 'Int64';
+    }
+    // ==== `if (Array.isArray (x)) { .. x[i] .. }`: the test also binds x as the non-generic IList every C# list implements, and the branch reads elements through that binding ====
+    csharpIsArrayGuards = new WeakMap<any, { name: string, declaration: any }>();
+    // an int index the source spells: a small non-negative literal, or the counter of a `for (let i = <literal >= 0>; ..)`
+    csharpIsArrayGuardIndex(index): boolean {
+        if (isNumericLiteral(index)) { return /^\d{1,9}$/.test((index as any).text); }
+        if (!isIdentifier(index)) { return false; }
+        const declaration: any = this.csharpReceiverBinding(index);
+        const list: any = declaration?.parent;
+        const init: any = declaration?.initializer;
+        return declaration?.kind === SyntaxKind.VariableDeclaration && list?.kind === SyntaxKind.VariableDeclarationList && isForStatement(list.parent) && list.parent.initializer === list
+            && init !== undefined && isNumericLiteral(init) && /^\d{1,9}$/.test((init as any).text);
+    }
+    // the plain element reads of x inside `range` that no closure separates from it
+    csharpIsArrayGuardReads(range, declaration): any[] {
+        const reads: any[] = [];
+        this.csharpWalkIdentifiers(range, (identifier: any) => {
+            const access: any = identifier.parent;
+            if (!isElementAccessExpression(access) || access.expression !== identifier || !this.csharpIsSameDeclaration(identifier, declaration)) { return; }
+            if (this.csharpIsWriteTarget(access) || !this.csharpIsArrayGuardIndex(access.argumentExpression)) { return; }
+            if (findAncestor(access, (n) => n === range || isFunctionLike(n)) !== range) { return; }
+            reads.push(access);
+        });
+        return reads;
+    }
+    // x keeps its value through the branch: no write inside it, and no closure of the method writes it
+    csharpIsArrayGuardStable(ifStatement, declaration): boolean {
+        const scope: any = findAncestor(ifStatement, (n) => isFunctionLike(n));
+        if (scope === undefined) { return false; }
+        let stable = true;
+        this.csharpWalkIdentifiers(scope, (identifier: any) => {
+            if (!stable || !this.csharpIsSameDeclaration(identifier, declaration) || !this.csharpIsWriteTarget(identifier)) { return; }
+            const inBranch = this.csharpContains(ifStatement.thenStatement, identifier) && !this.csharpIsArrayGuardFinalWrite(ifStatement, identifier, declaration);
+            const inClosure = findAncestor(identifier, (n) => n === scope || isFunctionLike(n)) !== scope;
+            if (inBranch || inClosure) { stable = false; }
+        });
+        return stable;
+    }
+    // `x = <value>;` as a statement of the branch's own block with no mention of x after it: every read of the branch has run by then (no loop of the branch holds the write)
+    csharpIsArrayGuardFinalWrite(ifStatement, identifier, declaration): boolean {
+        const assignment: any = identifier.parent;
+        const statement: any = assignment?.parent;
+        if (!isBinaryExpression(assignment) || assignment.left !== identifier || assignment.operatorToken.kind !== SyntaxKind.EqualsToken) { return false; }
+        if (!isExpressionStatement(statement) || !isBlock(ifStatement.thenStatement) || statement.parent !== ifStatement.thenStatement) { return false; }
+        let last = true;
+        this.csharpWalkIdentifiers(ifStatement.thenStatement, (other: any) => {
+            if (other !== identifier && other.getStart() >= statement.getStart() && this.csharpIsSameDeclaration(other, declaration)) { last = false; }
+        });
+        return last;
+    }
+    csharpIsArrayGuardTest(call, parsedArg): string | undefined {
+        const printed = String(parsedArg ?? '').trim();
+        const arg = call?.arguments?.length === 1 ? this.csharpUnparenthesized(call.arguments[0]) : undefined;
+        const ifStatement = this.h30c05GuardingIf(call);
+        if (!/^\w+$/.test(printed) || !isIdentifier(arg) || ifStatement === undefined) { return undefined; }
+        const declaration: any = this.csharpReceiverBinding(arg);
+        if (declaration?.kind !== SyntaxKind.VariableDeclaration && declaration?.kind !== SyntaxKind.Parameter) { return undefined; }
+        // a receiver this printer already declared with a concrete type keeps its own native reads
+        const known = this.csharpPrintedParamType(arg) ?? this.csharpDeclaredLocalType(arg) ?? this.csharpDeclaredLocalResolverType(arg);
+        if (known !== undefined && known !== 'object') { return undefined; }
+        if (this.csharpIsArrayGuardReads(ifStatement.thenStatement, declaration).length === 0 || !this.csharpIsArrayGuardStable(ifStatement, declaration)) { return undefined; }
+        const name = this.h30c05Name(ifStatement);
+        this.csharpIsArrayGuards.set(ifStatement, { name, declaration });
+        // the list test itself is unchanged: the binding only names the value it accepted
+        return `(${printed} is System.Collections.IList ${name} && ((${printed} is IList<object>) || (${printed}.GetType().IsGenericType && ${printed}.GetType().GetGenericTypeDefinition().IsAssignableFrom(typeof(List<>)))))`;
+    }
+    // the bound name for a read of x inside the then-branch of its own bound test
+    csharpIsArrayGuardName(expression): string | undefined {
+        const x = this.csharpUnparenthesized(expression);
+        if (!isIdentifier(x)) { return undefined; }
+        let node: any = x;
+        while (node.parent !== undefined) {
+            const parent: any = node.parent;
+            if (isFunctionLike(parent)) { return undefined; }
+            if (isIfStatement(parent) && parent.thenStatement === node) {
+                const guard = this.csharpIsArrayGuards.get(parent);
+                if (guard !== undefined && this.csharpIsSameDeclaration(x, guard.declaration)) { return guard.name; }
+            }
+            node = parent;
+        }
+        return undefined;
+    }
+    // `x[i]` in the bound branch: the bare indexer under the counted loop that proves the range, else getValue's past-the-end null answer spelled on the binding
+    csharpIsArrayGuardRead(node): string | undefined {
+        const { expression, argumentExpression } = node;
+        if (!this.csharpIsArrayGuardIndex(argumentExpression) || this.csharpExpressionTypeOf(argumentExpression) !== 'int') { return undefined; }
+        const name = this.csharpIsArrayGuardName(expression);
+        if (name === undefined) { return undefined; }
+        const index = this.printNode(argumentExpression, 0);
+        const loop = isIdentifier(argumentExpression) ? this.csharpCounterRangeLoop(argumentExpression, expression) : undefined;
+        if (loop !== undefined && this.csharpCounterUnwrittenIn(loop.statement, argumentExpression) && this.csharpReceiverIntactIn(loop.statement, expression)) { return `${name}[${index}]`; }
+        return `(${index} < ${name}.Count ? ${name}[${index}] : null)`;
     }
 }
