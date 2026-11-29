@@ -3815,6 +3815,15 @@ export class CSharpTranspiler extends BaseTranspiler {
         if (node?.kind === SyntaxKind.PrefixUnaryExpression && node.operator === SyntaxKind.ExclamationToken) {
             return this.printPrefixUnaryExpression(node, identation); // avoid infinite recursion
         }
+        const flagGuard = (node?.kind === SyntaxKind.Identifier && node.parent !== undefined && isIfStatement(node.parent) && node.parent.expression === node) ? this.csharpIsArrayGuardShape(node.parent) : undefined;
+        const flagGuardName = (flagGuard?.flag === undefined) ? undefined : this.csharpIsArrayLengthGuard(node.parent);
+        if (flagGuardName !== undefined && !this.csharpFlagGuardPrinting) {
+            // only a flag whose own condition prints as the bare C# bool takes the binding
+            this.csharpFlagGuardPrinting = true;
+            let plain: string;
+            try { plain = this.printCondition(node, 0).trim(); } finally { this.csharpFlagGuardPrinting = false; }
+            if (plain === flagGuard.flag) { return `${this.getIden(identation)}(${flagGuard.flag} && ${this.printNode(flagGuard.arg, 0).trim()} is System.Collections.IList ${flagGuardName})`; }
+        }
         const nullableBool = this.csharpNullableBoolCondition(node);
         if (nullableBool !== undefined) { return `${this.getIden(identation)}${nullableBool}`; }
         const native = this.csharpConditionPositionAllowsNative(node) ? this.csharpNativeCondition(node, identation) : undefined;
@@ -5667,7 +5676,8 @@ export class CSharpTranspiler extends BaseTranspiler {
         return written;
     }
     // `x.length` -> `x.Count`, same proof for the checker's array operands; strings keep the `((string)x).Length` branch and every unproven operand keeps getArrayLength
-    csharpNativeLengthExpression(expression): string | undefined {
+    csharpNativeLengthExpression(expression): string | undefined { return this.csharpTypedLengthExpression(expression) ?? this.csharpIsArrayGuardedLength(expression); }
+    csharpTypedLengthExpression(expression): string | undefined {
         const h30c05 = this.h30c05BoundListName(expression); if (h30c05 !== undefined) { return `${h30c05}.Count`; }
         const guardName = this.csharpIsArrayGuardName(expression); if (guardName !== undefined) { return `${guardName}.Count`; }
         if (csharpListParamDeclaration(this, expression)) {
@@ -6069,6 +6079,8 @@ export class CSharpTranspiler extends BaseTranspiler {
         const h30t01 = this.h30t01IsArrayBinding(node, parsedArg); if (h30t01 !== undefined) return h30t01;
         const h30c05 = this.h30c05BoundListTest(node); if (h30c05 !== undefined) { return h30c05; }
         const guardTest = this.csharpIsArrayGuardTest(node, parsedArg); if (guardTest !== undefined) { return guardTest; }
+        const guardedLength = this.csharpIsArrayLengthGuard(this.csharpIsArrayGuardingIf(node));
+        if (guardedLength !== undefined) { return `(((${parsedArg} is IList<object>) || (${parsedArg} is not null && ${parsedArg}.GetType().IsGenericType && ${parsedArg}.GetType().GetGenericTypeDefinition().IsAssignableFrom(typeof(List<>)))) && ${parsedArg} is System.Collections.IList ${guardedLength})`; }
         // a non-name argument (guarded element read, cast) is evaluated once and bound, not printed three times; a null value is not a list (no GetType on null)
         if (!/^[\w.]+$/.test(String(parsedArg).trim())) {
             const v = 'hxArr' + node.pos;
@@ -7845,5 +7857,122 @@ export class CSharpTranspiler extends BaseTranspiler {
         const loop = isIdentifier(argumentExpression) ? this.csharpCounterRangeLoop(argumentExpression, expression) : undefined;
         if (loop !== undefined && this.csharpCounterUnwrittenIn(loop.statement, argumentExpression) && this.csharpReceiverIntactIn(loop.statement, expression)) { return `${name}[${index}]`; }
         return `(${index} < ${name}.Count ? ${name}[${index}] : null)`;
+    }
+    csharpFlagGuardPrinting = false;
+    // the if statement whose whole condition is this Array.isArray call or its negation
+    csharpIsArrayGuardingIf(call): any {
+        let node: any = call;
+        while (node.parent !== undefined && (isParenthesizedExpression(node.parent) || (isPrefixUnaryExpression(node.parent) && node.parent.operator === SyntaxKind.ExclamationToken))) { node = node.parent; }
+        const parent: any = node.parent;
+        return (parent !== undefined && isIfStatement(parent) && parent.expression === node) ? parent : undefined;
+    }
+    // the tested name of `if (Array.isArray (x))` (negated: false) or `if (!Array.isArray (x)) { ..; return / throw }` (negated: true)
+    csharpIsArrayGuardShape(ifStatement): any {
+        if (ifStatement === undefined || !isIfStatement(ifStatement)) { return undefined; }
+        let test: any = this.csharpUnparenthesized(ifStatement.expression);
+        const negated = isPrefixUnaryExpression(test) && test.operator === SyntaxKind.ExclamationToken;
+        if (negated) { test = this.csharpUnparenthesized((test as any).operand); }
+        let flag: string | undefined = undefined;
+        if (!negated && isIdentifier(test)) {
+            // `const isList = Array.isArray (x); .. if (isList)`: the flag is the test's answer while neither name is rebound
+            const flagDeclaration: any = this.csharpReceiverBinding(test);
+            const scope: any = flagDeclaration === undefined ? undefined : findAncestor(flagDeclaration, (n) => isFunctionLike(n));
+            if (scope === undefined || flagDeclaration.kind !== SyntaxKind.VariableDeclaration || ((flagDeclaration.parent?.flags & NodeFlags.Const) === 0) || flagDeclaration.initializer === undefined) { return undefined; }
+            const init: any = this.csharpUnparenthesized(flagDeclaration.initializer);
+            const tested: any = (isCallExpression(init) && init.arguments.length === 1) ? this.csharpReceiverBinding(this.csharpUnparenthesized(init.arguments[0])) : undefined;
+            if (tested === undefined || !this.h30c05WritesAll(scope, tested, () => false)) { return undefined; }
+            flag = this.printNode(test, 0).trim();
+            test = init;
+        }
+        if (!isCallExpression(test) || test.expression?.getText() !== 'Array.isArray' || test.arguments.length !== 1) { return undefined; }
+        const arg: any = this.csharpUnparenthesized(test.arguments[0]);
+        if (!isIdentifier(arg)) { return undefined; }
+        if (negated) {
+            const then: any = ifStatement.thenStatement;
+            const last: any = isBlock(then) ? then.statements[then.statements.length - 1] : then;
+            if (last === undefined || !(isReturnStatement(last) || isThrowStatement(last)) || ifStatement.elseStatement !== undefined || !isBlock(ifStatement.parent)) { return undefined; }
+        }
+        return { test, arg, negated, flag };
+    }
+    // `x.length` under an Array.isArray test of a local or parameter that is not rebound there: the test binds the list it proved once; the binding's name is returned when a `.length` read it guards has no typed form of its own
+    csharpIsArrayLengthGuard(ifStatement): string | undefined {
+        const shape = this.csharpIsArrayGuardShape(ifStatement);
+        if (shape === undefined) { return undefined; }
+        const printed = this.printNode(shape.arg, 0).trim();
+        if (!/^\w+$/.test(printed)) { return undefined; }
+        if (!shape.negated && shape.flag === undefined && (this.h30t01IsArrayBinding(shape.test, printed) !== undefined || this.h30c05BoundListTest(shape.test) !== undefined)) { return undefined; }
+        const declaration: any = this.csharpReceiverBinding(shape.arg);
+        if (declaration === undefined || (declaration.kind !== SyntaxKind.VariableDeclaration && !isParameterDeclaration(declaration))) { return undefined; }
+        // a `this.safeValue (R, 'k')` local is the bound-list rule's shape: its verdict (bound list or helper) stands
+        const init: any = declaration.initializer;
+        if (declaration.kind === SyntaxKind.VariableDeclaration && init !== undefined && isCallExpression(init) && init.expression?.getText() === 'this.safeValue' && init.arguments.length >= 2 && isStringLiteral(init.arguments[1])) { return undefined; }
+        const regions: any[] = [];
+        if (shape.negated) {
+            const statements = ifStatement.parent.statements;
+            for (let i = statements.indexOf(ifStatement) + 1; i < statements.length; i++) { regions.push(statements[i]); }
+        } else {
+            regions.push(ifStatement.thenStatement);
+        }
+        let written = false;
+        let reads = 0;
+        let lastRead = -1;
+        let rebindAt: number | undefined = undefined;
+        for (const region of regions) {
+            this.csharpWalkIdentifiers(region, (identifier: any) => {
+                if (written || !this.csharpIsSameDeclaration(identifier, declaration)) { return; }
+                if (this.csharpIsWriteTarget(identifier)) {
+                    // a plain rebind standing as a statement of the guarded block itself leaves the reads before it on the tested list
+                    const statement: any = identifier.parent?.parent;
+                    const trailing = !shape.negated && isBinaryExpression(identifier.parent) && identifier.parent.operatorToken.kind === SyntaxKind.EqualsToken
+                        && statement !== undefined && isExpressionStatement(statement) && statement.parent === region && isBlock(region);
+                    if (!trailing || rebindAt !== undefined) { written = true; return; }
+                    rebindAt = statement.pos;
+                    return;
+                }
+                if (this.csharpIsArrayGuardedLengthRead(identifier, ifStatement, shape.negated)) {
+                    lastRead = Math.max(lastRead, identifier.pos);
+                    if (this.csharpTypedLengthExpression(identifier) === undefined) { reads++; }
+                }
+            });
+        }
+        if (rebindAt !== undefined && lastRead > rebindAt) { written = true; }
+        return (written || reads === 0) ? undefined : 'hxLen' + ifStatement.pos;
+    }
+    // `x.length` in the region the test guards (then-branch, or the statements after an exiting negated test), through no closure
+    csharpIsArrayGuardedLengthRead(identifier, ifStatement, negated: boolean): boolean {
+        let top: any = identifier;
+        while (top.parent !== undefined && isParenthesizedExpression(top.parent)) { top = top.parent; }
+        const access: any = top.parent;
+        if (access === undefined || !isPropertyAccessExpression(access) || access.expression !== top || access.name?.text !== 'length') { return false; }
+        let node: any = access;
+        while (node.parent !== undefined && !isFunctionLike(node.parent)) {
+            if (!negated && node.parent === ifStatement) { return ifStatement.thenStatement === node; }
+            if (negated && node.parent === ifStatement.parent) { return node.pos > ifStatement.pos; }
+            node = node.parent;
+        }
+        return false;
+    }
+    // the member read on the binding of an enclosing (or preceding exiting) Array.isArray test of this `.length` receiver
+    csharpIsArrayGuardedLength(expression): string | undefined {
+        const x: any = this.csharpUnparenthesized(expression);
+        if (!isIdentifier(x)) { return undefined; }
+        const declaration = this.csharpReceiverBinding(x);
+        if (declaration === undefined) { return undefined; }
+        let node: any = x;
+        while (node.parent !== undefined && !isFunctionLike(node.parent)) {
+            const parent: any = node.parent;
+            const candidates: any[] = [];
+            if (isIfStatement(parent) && parent.thenStatement === node) { candidates.push(parent); }
+            if (isBlock(parent)) { for (const statement of parent.statements) { if (statement === node) { break; } if (isIfStatement(statement)) { candidates.push(statement); } } }
+            for (const candidate of candidates) {
+                const shape = this.csharpIsArrayGuardShape(candidate);
+                if (shape === undefined || (shape.negated !== (candidate !== parent)) || !this.csharpIsSameDeclaration(shape.arg, declaration)) { continue; }
+                if (!this.csharpIsArrayGuardedLengthRead(x, candidate, shape.negated)) { continue; }
+                const name = this.csharpIsArrayLengthGuard(candidate);
+                if (name !== undefined) { return `${name}.Count`; }
+            }
+            node = parent;
+        }
+        return undefined;
     }
 }
