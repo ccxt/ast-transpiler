@@ -7784,7 +7784,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         this.csharpWalkIdentifiers(range, (identifier: any) => {
             const access: any = identifier.parent;
             if (!isElementAccessExpression(access) || access.expression !== identifier || !this.csharpIsSameDeclaration(identifier, declaration)) { return; }
-            if (this.csharpIsWriteTarget(access) || !this.csharpIsArrayGuardIndex(access.argumentExpression)) { return; }
+            if (this.csharpIsWriteTarget(access) || !this.csharpIsArrayGuardIndex(access.argumentExpression) || this.csharpExpressionTypeOf(access.argumentExpression) !== 'int') { return; }
             if (findAncestor(access, (n) => n === range || isFunctionLike(n)) !== range) { return; }
             reads.push(access);
         });

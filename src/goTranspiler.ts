@@ -44766,7 +44766,18 @@ function goJsonDocumentLocal (go: any, node: any, depth = 0): boolean {
             && (site.parent.operatorToken.kind === SyntaxKind.EqualsToken) && endpoint (goUnwrapParens (site.parent.right)));
     }
     if (writes.length > 0) { return false; }
-    if (declaration.kind === SyntaxKind.Parameter) { return declaration.dotDotDotToken === undefined; }
+    if (declaration.kind === SyntaxKind.Parameter) {
+        if (declaration.dotDotDotToken !== undefined) { return false; }
+        const fn: any = declaration.parent;
+        if ((fn?.kind === SyntaxKind.MethodDeclaration) && (fn.name?.kind === SyntaxKind.Identifier)) {
+            const index = fn.parameters.indexOf (declaration);
+            const calls: any[] = go.goSameFileCallsOf (fn, fn.name.text);
+            if (calls.length > 0) {
+                return calls.every ((c: any) => (c.arguments?.[index] !== undefined) && goJsonDocumentLocal (go, c.arguments[index], depth + 1));
+            }
+        }
+        return true;
+    }
     if ((declaration.kind !== SyntaxKind.VariableDeclaration) || (declaration.name?.kind !== SyntaxKind.Identifier)) { return false; }
     if (init?.kind === SyntaxKind.AwaitExpression) { return endpoint (init) || goAwaitsEndpointPromises (go, init.expression); }
     return goIsThisCall (init) && GO_JSON_SUBDOCUMENT_READERS.test (`${init.expression.name?.text ?? ''}`) && (init.arguments.length >= 2)
