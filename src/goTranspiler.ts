@@ -44587,3 +44587,50 @@ goChainRewrite('goNativeListElementRead', function (shipped: any, node, containe
     const plain = `${containerStr}[${keyStr}]`;
     return ((shipped === `DerefScalar(${plain})`) && goElementReadIsClientHashOnly (this, node)) ? plain : shipped;
 });
+// `x === undefined` / `x !== undefined` the shipped arms left to the IsEqual helper, on an operand that never holds a
+// typed-nil pointer or container box, or whose Go type is a map/slice field: the native nil test answers the same
+const GO_NIL_EXACT_READERS = [ 'this.SafeValue', 'this.SafeValue2', 'this.SafeValueN', 'this.SafeDict', 'this.SafeList' ];
+const GO_NIL_EXACT_CONTAINER_FIELDS = /^this\.(?:Accounts|Markets)$/;
+const GO_PURE_INT64_ACCESSORS = [ 'this.SafeInteger', 'this.SafeInteger2' ];
+function goNilExactOperand (go: any, node: any, text: string): boolean {
+    if (node?.kind === SyntaxKind.CallExpression) {
+        // base safeValue derefScalars every hit; base safeDict / safeList answer a non-nil container or the literal default
+        return (GO_NIL_EXACT_READERS.indexOf (go.goPrintedCallee (text)) >= 0) && (go.goNonPointerAccessorSource (node) || go.h30g15BaseSafeReadInit (node));
+    }
+    if (node?.kind === SyntaxKind.PropertyAccessExpression) {
+        if (!GO_NIL_EXACT_CONTAINER_FIELDS.test (text)) { return false; }
+        return node.expression?.kind === SyntaxKind.ThisKeyword;
+    }
+    if (node?.kind === SyntaxKind.ElementAccessExpression) {
+        // the GetValue helper derefScalars what it read; a field container is never retyped into a native index later
+        if ((go.goPrintedCallee (text) === 'GetValue') && (node.expression?.kind === SyntaxKind.PropertyAccessExpression)) { return true; }
+        // a `has` row is a literal bool / string / nil, never a pointer
+        const base: any = node.expression;
+        return (base?.kind === SyntaxKind.PropertyAccessExpression) && (base.expression?.kind === SyntaxKind.ThisKeyword) && (base.name?.text === 'has')
+            && /^this\.Has\[(?:"\w+"|\w+)\]$/.test (text);
+    }
+    return false;
+}
+// an operand both halves of a `*int64` compare may read twice: a local / parameter, or a pure base reader over plain reads
+function goRepeatableInt64Pointer (go: any, node: any, text: string): boolean {
+    if (go.goPointerTypeOfExpression (node, text) !== '*int64') { return false; }
+    if (node?.kind === SyntaxKind.Identifier) { return true; }
+    return (node?.kind === SyntaxKind.CallExpression) && (GO_PURE_INT64_ACCESSORS.indexOf (go.goPrintedCallee (text)) >= 0)
+        && node.arguments.every ((argument: any) => go.goIsReadOnlyCallArgument (argument));
+}
+goChainAround('printInlineEquality', function (prev, left, right, leftText: string, rightText: string, isEq: boolean) {
+    const shipped = prev.call(this, left, right, leftText, rightText, isEq);
+    if ((shipped !== undefined) || leftText.includes('\n') || rightText.includes('\n')) { return shipped; }
+    const l: any = this.goUnwrapParenthesizedNode(left);
+    const r: any = this.goUnwrapParenthesizedNode(right);
+    if (goIsNilNode(r) && !/\bthis\.Orderbooks\b/.test(leftText) && goNilExactOperand(this, l, leftText)) { return isEq ? `(${leftText} == nil)` : `(${leftText} != nil)`; }
+    // the request-book snapshot getter is a plain read of a `*string`
+    if ((leftText === 'this.GetLast_http_response()') && this.goIsStringLiteralNode(r)) {
+        return isEq ? `(${leftText} != nil && *${leftText} == ${rightText})` : `(${leftText} == nil || *${leftText} != ${rightText})`;
+    }
+    if (!goIsNilNode(l) && !goIsNilNode(r) && goRepeatableInt64Pointer(this, l, leftText) && goRepeatableInt64Pointer(this, r, rightText)) {
+        if (isEq) { return `(${leftText} == ${rightText} || (${leftText} != nil && ${rightText} != nil && *${leftText} == *${rightText}))`; }
+        return `(${leftText} != ${rightText} && (${leftText} == nil || ${rightText} == nil || *${leftText} != *${rightText}))`;
+    }
+    return shipped;
+});
