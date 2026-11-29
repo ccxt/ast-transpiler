@@ -4500,5 +4500,10 @@ export declare class RustTranspiler extends BaseTranspiler {
     rustWsCacheRowIndex(keyNode: any): string | undefined;
     /** `this.safe<Type>(xs, i[, default])` reading a list parameter by a literal index or a loop counter: the base reader borrows the slice. */
     rustShadowListSafeReadUse(call: any, id: any): boolean;
+    /** `xs.length` on a `const xs = this.<cache field>` alias with no later write of that field in the method: the field's own size. */
+    rustWsCacheAliasLength(node: any): string | undefined;
+    private rustListBearerCallerProbing;
+    /** An unannotated `const x = this.m (..)` that prints as a list local on its own uses (never while that proof is itself running). */
+    rustListBearerCallerLocal(declaration: any): boolean;
 }
 export {};

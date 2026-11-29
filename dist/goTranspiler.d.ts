@@ -1212,6 +1212,7 @@ export declare class GoTranspiler extends BaseTranspiler {
     printCustomBinaryExpressionIfAny(node: any, identation: any): any;
     goDestructuringAssignment(node: any, identation: any): string | undefined;
     goElementWriteAssignment(node: any, identation: any): string | undefined;
+    goGetArgNilMapGuardedStore(n: any): boolean;
     goInOperator(node: any, identation: any): string | undefined;
     goHelperBinaryExpression(node: any, identation: any): string | undefined;
     goScalarFamily(node: any): string | undefined;
@@ -1755,6 +1756,9 @@ export declare class GoTranspiler extends BaseTranspiler {
     goIsArrayIfInitClause(node: any): string | undefined;
     goIsArrayFlagDeclaration(node: any, declaration: any, identation: any): string | undefined;
     goIsArraySlotOperand(node: any): boolean;
+    goIsArrayHoldsFilledLiteral(node: any): boolean;
+    goIsArrayBookDeltaSlot(fn: any, tree: any, myFile: string, myClass: any, depth: number): boolean;
+    goIsArrayDeltaSlot(fn: any, tree: any, myFile: string, myClass: any, depth: number): boolean;
     goIsArrayWsFrame(param: any): boolean;
     goIsArrayEndpointTasks(checker: any, node: any): boolean;
     goIsArrayEndpointResults(ident: any): boolean;

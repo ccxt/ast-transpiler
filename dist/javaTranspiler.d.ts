@@ -35,6 +35,8 @@ export declare class JavaTranspiler extends BaseTranspiler {
     javaHandlerReads: Set<string>;
     javaHandlerScannedFiles: WeakSet<object>;
     javaCheckedBoxLocalTypeCache: WeakMap<Node, string | typeof JAVA_MEMO_UNDEFINED>;
+    javaAnnotatedListLocalCache: WeakMap<Node, boolean | typeof JAVA_MEMO_UNDEFINED>;
+    javaAwaitedDictCallKeyLocalCache: WeakMap<Node, boolean | typeof JAVA_MEMO_UNDEFINED>;
     javaLongLimitLiteralLocalCache: WeakMap<Node, boolean>;
     javaHandBackVisiting: Set<any>;
     javaVenueCalleeInProgress: Set<Node>;
@@ -692,5 +694,9 @@ export declare class JavaTranspiler extends BaseTranspiler {
     h30J06ListJoin(node: any): string | undefined;
     javaRowContainerPut(left: any, baseExpr: any, keys: any[], right: any, lastKey: string, rhs: string): string | undefined;
     javaLoopBoundedListWrite(node: any, baseExpr: any, key: any): boolean;
+    javaAnnotatedListLocal(declaration: any): boolean;
+    javaStringCallKey(key: any): boolean;
+    javaAwaitedDictCallKeyLocal(declaration: any): boolean;
+    javaAwaitedDictCallKeyRead(node: any): string | undefined;
 }
 export {};

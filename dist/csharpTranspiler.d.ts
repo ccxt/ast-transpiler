@@ -740,6 +740,8 @@ export declare class CSharpTranspiler extends BaseTranspiler {
     csharpFlagGuardElementName(access: any): string | undefined;
     csharpInOpDictBindings: WeakMap<any, string>;
     csharpInOpBoundRead(node: any): string | undefined;
-    csharpInOpBoundStable(branch: any, test: any): boolean;
+    csharpInOpBoundStable(branch: any, test: any, node?: any): boolean;
+    csharpInOpLaterSlotStore(branch: any, slot: any, node: any): boolean;
     csharpDestructuredStringSlotType(node: any): string | undefined;
+    csharpAnyAssertedListLocal(argument: any, identation: any): string | undefined;
 }
