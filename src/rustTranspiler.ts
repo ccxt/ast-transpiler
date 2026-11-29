@@ -996,7 +996,7 @@ export class RustTranspiler extends BaseTranspiler {
         // ral-65e: a by-id row slice (`&[Market]`)
         if (isIdentifier(node.expression) && this.rustMarketStoreOf(node.expression) !== undefined && this.rust65eByIdListLocal(this.rustMarketStoreOf(node.expression))) return this.printNativeLength(node, receiver);
         if (this.provenListValue(node.expression)) return `${receiver}.as_array().map_or(Value::Int(0), |__a| Value::Int(__a.len() as i64))`;
-        return this.arrLength(node, receiver) ?? `get_array_length(&${receiver})`;
+        return this.arrLength(node, receiver) ?? this.rustWsCacheAliasLength(node) ?? `get_array_length(&${receiver})`;
     }
     // `.length` nodes printed as a native `len()` of a place, with that place (the loop-counter bound reads it)
     private rustNativeLengths = new WeakMap<any, string>();
@@ -35825,6 +35825,27 @@ export class RustTranspiler extends BaseTranspiler {
         const key: any = args[1];
         if (isNumericLiteral(key)) return /^\d+$/.test(String(key.text));
         return this.isRustValueIndexKey(key);
+    }
+    /** `xs.length` on a `const xs = this.<cache field>` alias with no later write of that field in the method: the field's own size. */
+    rustWsCacheAliasLength(node: any): string | undefined {
+        const recv: any = this.unwrapParens(node.expression);
+        if (recv === undefined || !isIdentifier(recv) || this.isTestSource(node)) return undefined;
+        const declaration: any = this.rustSingleLocalDeclaration(recv);
+        if (declaration === undefined || !isVariableDeclaration(declaration) || (declaration.parent.flags & NodeFlags.Const) === 0) return undefined;
+        const init: any = this.unwrapParens(declaration.initializer);
+        if (init === undefined || !this.rustWsCacheField(init)) return undefined;
+        const fn: any = this.rustEnclosingFunction(declaration);
+        if (fn === undefined || fn !== this.rustEnclosingFunction(node)) return undefined;
+        const field = String(init.name.text);
+        let written = false;
+        const visit = (n: any) => {
+            if (written) return;
+            if (isBinaryExpression(n) && n.operatorToken.kind === SyntaxKind.EqualsToken && n.end > declaration.end && isPropertyAccessExpression(n.left)
+                && n.left.expression.kind === SyntaxKind.ThisKeyword && String(n.left.name.text) === field) { written = true; return; }
+            n.forEachChild(visit);
+        };
+        fn.forEachChild(visit);
+        return written ? undefined : `Value::Int(CacheSlot::size(&self.${field}))`;
     }
 }
 (RustTranspiler as any).RUST_BY_REF_GENERATED_READERS = new RegExp((RustTranspiler as any).RUST_BY_REF_GENERATED_READERS.source + '|^safeStringList$');
