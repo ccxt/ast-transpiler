@@ -13131,21 +13131,25 @@ describe ('goEndpointReceiveTypedView', () => {
             expect (out).toMatch (/if response != nil \{/);
             expect (out).not.toContain ('IsArray(response)');
         });
-        test('an unguarded value use keeps the box and the helper', () => {
+        test('an unguarded value use keeps the box and asserts it', () => {
             const out = print (stubs ('map[string]any', '[]any'), true, venueWith (
                 '    async fetchRows (params = {}) {\n        const response = await this.privateGetRows (params);\n' +
                 "        if (Array.isArray (response)) {\n            return this.indexBy (response, 'id');\n        }\n        return { 'info': response };\n    }\n"));
-            expect (out).toContain ('IsArray(response)');
+            expect (out).toContain ('if _, isArr := response.([]any); isArr {');
             expect (out).not.toContain ('var response []any');
+            expect (out).not.toMatch (/if response != nil \{/);
         });
-        test('a map stub keeps the helper', () => {
+        test('a map stub keeps the box and asserts it', () => {
             const out = print (stubs ('map[string]any', '[]any'), true, venueWith (
                 '    async fetchThing (params = {}) {\n        const response = await this.privateGetOrdersId (params);\n' +
                 "        let rows: List = [];\n        if (Array.isArray (response)) {\n            rows = response;\n        }\n        return rows;\n    }\n"));
-            expect (out).toContain ('IsArray(response)');
+            expect (out).toContain ('if _, isArr := response.([]any); isArr {');
+            expect (out).not.toMatch (/if response != nil \{/);
         });
-        test('without the receiver stub table the helper stays', () => {
-            expect (print (undefined, true, venueWith (guarded))).toContain ('IsArray(response)');
+        test('without the receiver stub table the box is asserted', () => {
+            const out = print (undefined, true, venueWith (guarded));
+            expect (out).toContain ('if _, isArr := response.([]any); isArr {');
+            expect (out).not.toMatch (/if response != nil \{/);
         });
     });
 

@@ -16859,6 +16859,8 @@ func New${this.capitalize(this.className)}() *${(this.className)} {
 
         const typeofFlag = this.goTypeofStringFlagDeclaration(node, declaration, identation);
         if (typeofFlag !== undefined) { return typeofFlag; }
+        const isArrayFlag = this.goIsArrayFlagDeclaration(node, declaration, identation);
+        if (isArrayFlag !== undefined) { return isArrayFlag; }
 
         if (declaration?.initializer?.kind=== SyntaxKind.AwaitExpression) {
             const parsedName = this.printNode(declaration.name, 0);
@@ -21871,7 +21873,7 @@ ${this.getIden(identation)}PanicOnError(${varName})`;
         if (pointerTruthy !== undefined) { return pointerTruthy; }
         if (this.goTypeOfInitializer(node, printed) === 'bool') { return printed; }
         // a predicate the printer folds to a constant — IsArray on a proven slice or map — prints a Go bool that the probe above cannot name
-        if ((node?.kind === SyntaxKind.CallExpression) && ((printed === 'true') || (printed === 'false') || this.goIsSafeContainerIsArray(node)
+        if ((node?.kind === SyntaxKind.CallExpression) && ((printed === 'true') || (printed === 'false') || (printed === this.GO_IS_ARRAY_SENTINEL) || this.goIsSafeContainerIsArray(node)
             || (this.printRowSliceIsArray(node) !== undefined))) { return printed; }
         if (GO_BOOL_FIELDS.has(printed)) { return printed; }
         // a hand-written bool-returning base method already prints a Go bool
@@ -22375,6 +22377,8 @@ ${this.getIden(identation)}PanicOnError(${varName})`;
             const text = this.printInstanceOfExpression(caughtTest, 0);
             return `${this.getIden(identation)}${this.goControlClauseParens(node, (caughtTest === node) ? text : `(${text})`)}`;
         }
+        const isArrayInit = this.goIsArrayIfInitClause(node);
+        if (isArrayInit !== undefined) { return `${this.getIden(identation)}${isArrayInit}`; }
         // `(this.f !== undefined && this.f !== null)` collapses to one nil test of the cache field, which needs no parentheses as an operand of `&&` / `||`
         const cacheDup = ((node?.kind === SyntaxKind.ParenthesizedExpression) && (node.expression?.kind === SyntaxKind.BinaryExpression)
             && (node.parent?.kind === SyntaxKind.BinaryExpression)
@@ -24238,7 +24242,183 @@ ${this.getIden(identation)}${returnStatement}`;
         return undefined;
     }
 
-    printArrayIsArrayCall(node, identation, parsedArg = undefined) { return this.printRowSliceIsArray(node) ?? this.printNativeIsArray(node, parsedArg) ?? `IsArray(${parsedArg})`; }
+    printArrayIsArrayCall(node, identation, parsedArg = undefined) { return this.goIsArraySubstitution?.get(node) ?? this.printRowSliceIsArray(node) ?? this.printNativeIsArray(node, parsedArg) ?? `IsArray(${parsedArg})`; }
+
+    // `Array.isArray (x)` on an `any` box that only ever holds decoded JSON is the comma-ok assertion `x.([]any)`:
+    // a decoded array is a []any, and every other decoded value (map, string, number, bool, nil) fails it
+    goIsArraySubstitution = undefined; // Map<Array.isArray call, sentinel>, set while an if-init print runs
+    GO_IS_ARRAY_SENTINEL = 'goIsArrayBoundOk';
+    goIsArrayDecodedReaders = new Set(['safeValue', 'safeValue2', 'safeValueN', 'safeList', 'safeDict']);
+
+    goIsArrayCallOperand(node): any {
+        const call: any = this.goUnwrapParenthesizedNode(node);
+        const arg: any = call?.arguments?.[0];
+        return ((call?.kind === SyntaxKind.CallExpression) && (call.expression?.kind === SyntaxKind.PropertyAccessExpression)
+            && (call.expression.expression?.getText?.() === 'Array') && (call.expression.name?.text === 'isArray')
+            && (call.arguments.length === 1) && (arg?.kind === SyntaxKind.Identifier)) ? call : undefined;
+    }
+
+    // a value read out of decoded JSON: an awaited generated endpoint, parsed JSON, a reader over such a value, or a box holding one
+    goIsArrayDecodedValue(node, depth = 0): boolean {
+        const value: any = this.goUnwrapPrintedAssertions(this.goUnwrapParenthesizedNode(node));
+        if ((value === undefined) || (depth > 6)) { return false; }
+        if (goIsNilNode(value)) { return true; }
+        switch (value.kind) {
+        case SyntaxKind.AwaitExpression: {
+            const checker: any = this.checkerOrUndefined();
+            return (checker !== undefined) && ccxtGoAwaitsGeneratedEndpoint(checker, value.expression);
+        }
+        case SyntaxKind.ObjectLiteralExpression: return this.printNode(value, 0).trim().startsWith('map[string]any{'); // a map literal is never an array
+        case SyntaxKind.ArrayLiteralExpression: return this.printNode(value, 0).trim().startsWith('[]any{'); // a list literal always is
+        case SyntaxKind.Identifier: return this.goIsArrayDecodedBox(value, depth + 1);
+        case SyntaxKind.ElementAccessExpression: return this.goIsArrayDecodedValue(value.expression, depth + 1);
+        case SyntaxKind.CallExpression: {
+            const callee: any = value.expression;
+            if (callee?.kind !== SyntaxKind.PropertyAccessExpression) { return false; }
+            if ((callee.expression?.kind === SyntaxKind.Identifier) && (callee.expression.text === 'JSON') && (callee.name?.text === 'parse')) { return true; }
+            if (callee.expression?.kind !== SyntaxKind.ThisKeyword) { return false; }
+            if (callee.name?.text === 'parseJson') { return true; }
+            const args: any[] = Array.from(value.arguments ?? []);
+            const keys = (callee.name?.text === 'safeValue2') ? 3 : 2;
+            return this.goIsArrayDecodedReaders.has(callee.name?.text) && (args.length >= keys) && (args.length <= keys + 1)
+                && this.goIsArrayDecodedValue(args[0], depth + 1) && ((args.length === keys) || this.goIsArrayDecodedValue(args[keys], depth + 1));
+        }
+        }
+        return false;
+    }
+
+    // a required parameter of a venue method (the decoded row or message its callers hand over), or a local every write of which is decoded JSON
+    goIsArrayDecodedBoxActive = new Set<any>();
+    goIsArrayDecodedBox(ident, depth = 0, operand = false): boolean {
+        const decl: any = this.goValueDecl(ident);
+        const scope = this.goEnclosingFunction(decl);
+        if ((scope === undefined) || (decl?.name?.kind !== SyntaxKind.Identifier)) { return false; }
+        if (this.goIsArrayDecodedBoxActive.has(decl)) { return true; } // a write reading the box itself adds no other origin
+        const goType = this.goPrintedArgType(ident);
+        // the operand is the `any` box itself; a source may also be a typed map local, whose writes still decide what it holds
+        if ((goType !== undefined) && (goType !== 'any') && (operand || (goType !== 'map[string]any'))) { return false; }
+        // the declaration line may still name a type its writes join to (a typed endpoint view, a nil-seeded map): the operand
+        // is an `any` box, and a source is that or a map
+        if ((decl.kind === SyntaxKind.VariableDeclaration)
+            && new RegExp('\\bvar ' + this.printNode(ident, 0).trim() + (operand ? ' (?!any\\b)' : ' (?!any\\b|map\\[string\\]any\\b)')).test(String(this.printNode(decl.parent, 0)))) { return false; }
+        if (decl.kind === SyntaxKind.Parameter) {
+            if ((decl.dotDotDotToken !== undefined) || (decl.initializer !== undefined) || (decl.questionToken !== undefined)
+                || (scope.kind !== SyntaxKind.MethodDeclaration) || (decl.parent !== scope) || !this.goIsArrayDecodedParameter(scope, decl, depth)) { return false; }
+        } else if (decl.kind !== SyntaxKind.VariableDeclaration) { return false; }
+        this.goIsArrayDecodedBoxActive.add(decl);
+        try {
+            for (const n of this.goScopeIdents(scope, ident.text)) {
+                const p: any = n.parent;
+                if ((p?.kind === SyntaxKind.VariableDeclaration) && (p.name === n)) {
+                    if ((p.parent?.parent?.kind !== SyntaxKind.VariableStatement) || ((p.initializer !== undefined) && !this.goIsArrayDecodedValue(p.initializer, depth))) { return false; }
+                } else if ((p?.kind === SyntaxKind.BinaryExpression) && (p.left === n)) {
+                    const op = p.operatorToken?.kind;
+                    if ((op === SyntaxKind.EqualsToken) ? !this.goIsArrayDecodedValue(p.right, depth) : goIsAssignmentOperatorKind(op)) { return false; }
+                } else if ((p?.kind === SyntaxKind.BindingElement) || ((p?.kind === SyntaxKind.ArrayLiteralExpression) && (p.parent?.kind === SyntaxKind.BinaryExpression) && (p.parent.left === p))) {
+                    return false;
+                } else if (((p?.kind === SyntaxKind.ElementAccessExpression) || (p?.kind === SyntaxKind.PropertyAccessExpression)) && (p.expression === n)) {
+                    // a member write or a mutating method call may store a value that was never decoded
+                    let top: any = p;
+                    while ((top.parent?.kind === SyntaxKind.ElementAccessExpression) && (top.parent.expression === top)) { top = top.parent; }
+                    const up: any = top.parent;
+                    if ((up?.kind === SyntaxKind.BinaryExpression) && (up.left === top) && goIsAssignmentOperatorKind(up.operatorToken?.kind)) { return false; }
+                    const callee: any = (top.kind === SyntaxKind.PropertyAccessExpression) ? top : (((up?.kind === SyntaxKind.PropertyAccessExpression) && (up.expression === top)) ? up : undefined);
+                    if ((callee !== undefined) && (callee.parent?.kind === SyntaxKind.CallExpression) && (callee.parent.expression === callee)) { return false; }
+                    if ((up?.kind === SyntaxKind.DeleteExpression)) { return false; }
+                }
+            }
+        } finally {
+            this.goIsArrayDecodedBoxActive.delete(decl);
+        }
+        return true;
+    }
+
+    // the `response` slot of a venue handleErrors override (the body fetch decoded), or an `any` parameter of a
+    // venue-local method whose every caller hands it decoded JSON
+    goIsArrayDecodedParameter(fn, param, depth): boolean {
+        if (fn.name?.kind !== SyntaxKind.Identifier) { return false; }
+        const name = fn.name.text;
+        const index = fn.parameters.indexOf(param);
+        const tree = this.goTsSrcTree(fn.getSourceFile());
+        if (tree === undefined) { return false; }
+        const myFile = tree.relativeOf.get(path.resolve(fn.getSourceFile().fileName));
+        if ((myFile === undefined) || myFile.startsWith('base/')) { return false; }
+        const myClass = this.goEnclosingClassName(fn);
+        const venueSites = (tree.callIndex.get(name) ?? []).filter((site: any) => (site.file === myFile) || this.goTsSrcFileDerivesFrom(tree, site.file, myClass));
+        if ((name === 'handleErrors') && (index === 6)) { return !myFile.startsWith('pro/') && (venueSites.length === 0); }
+        if (this.goMethodKeepsBaseSignature(fn)) { return false; }
+        const calls = this.goSameFileCallsOf(fn, name);
+        if ((calls.length === 0) || calls.some((call: any) => (call.runner !== undefined) || (call.arguments?.[index] === undefined)
+            || (call.arguments[index].kind === SyntaxKind.SpreadElement) || !this.goIsArrayDecodedValue(call.arguments[index], depth + 1))) { return false; }
+        return !venueSites.some((site: any) => site.file !== myFile);
+    }
+
+    // the printed operand the comma-ok assertion may read: only where the helper call is what would print otherwise
+    goIsArrayDecodedOperand(call): string | undefined {
+        if (!this.goTypeofStringNativeFile() || (this.goIsArraySubstitution !== undefined)) { return undefined; }
+        const operand: any = call.arguments[0];
+        const text = this.printNode(operand, 0).trim();
+        if (!/^\w+$/.test(text) || (this.printNode(call, 0).trim() !== `IsArray(${text})`) || !this.goIsArrayDecodedBox(operand, 0, true)) { return undefined; }
+        return text;
+    }
+
+    goIsArrayIfInitClause(node): string | undefined {
+        const parent = node?.parent;
+        if ((parent?.kind !== SyntaxKind.IfStatement) || (parent.expression !== node) || (this.goIsArraySubstitution !== undefined)
+            || (this.goTypeofStringSubstitution !== undefined)) { return undefined; }
+        const found: any[] = [];
+        const walk = (n) => {
+            const inner: any = this.goUnwrapParenthesizedNode(n);
+            const call = this.goIsArrayCallOperand(inner);
+            if (call !== undefined) { found.push(call); return; }
+            if ((inner?.kind === SyntaxKind.PrefixUnaryExpression) && (inner.operator === SyntaxKind.ExclamationToken)) { walk(inner.operand); return; }
+            const op = (inner?.kind === SyntaxKind.BinaryExpression) ? inner.operatorToken?.kind : undefined;
+            if ((op === SyntaxKind.AmpersandAmpersandToken) || (op === SyntaxKind.BarBarToken)) { walk(inner.left); walk(inner.right); }
+        };
+        walk(node);
+        if (found.length !== 1) { return undefined; }
+        const call = found[0];
+        // a type test, an `in` read or a second `Array.isArray` keeps the rules that own those shapes
+        if (this.hasNodeWhere(node, (n: any) => (n.kind === SyntaxKind.TypeOfExpression)
+            || ((n.kind === SyntaxKind.BinaryExpression) && (n.operatorToken?.kind === SyntaxKind.InKeyword))
+            || ((n.kind === SyntaxKind.PropertyAccessExpression) && (n.name?.text === 'isArray') && (n !== call.expression)))) { return undefined; }
+        const operandText = this.goIsArrayDecodedOperand(call);
+        if (operandText === undefined) { return undefined; }
+        const idents = this.goScopeIndex(this.goEnclosingFunction(node) ?? parent).idents;
+        const name = ['isArr', 'isArr2', 'isArr3'].find((candidate) => !idents.has(candidate));
+        if ((name === undefined) || idents.has('any')) { return undefined; } // a local named `any` shadows the type
+        const sentinel = this.GO_IS_ARRAY_SENTINEL;
+        this.goIsArraySubstitution = new Map([[call, sentinel]]);
+        let text;
+        try {
+            text = this.printNode(node, 0);
+        } finally {
+            this.goIsArraySubstitution = undefined;
+        }
+        if ((typeof text !== 'string') || text.includes('\n') || (text.split(sentinel).length !== 2) || text.includes('(' + sentinel + ',') || text.includes('EvalTruthy(' + sentinel)) { return undefined; }
+        let condition = text.trim();
+        for (;;) {
+            const collapsed = condition.split('(' + sentinel + ')').join(sentinel);
+            if (collapsed === condition) { break; }
+            condition = collapsed;
+        }
+        return `_, ${name} := ${operandText}.([]any); ${condition.split(sentinel).join(name)}`;
+    }
+
+    // `const flag = Array.isArray (x)` binds the comma-ok result itself
+    goIsArrayFlagDeclaration(node, declaration, identation): string | undefined {
+        if ((node?.parent?.kind !== SyntaxKind.VariableStatement) || (node.declarations?.length !== 1) || (declaration?.name?.kind !== SyntaxKind.Identifier)
+            || (declaration.initializer === undefined)) { return undefined; }
+        const call = this.goIsArrayCallOperand(declaration.initializer);
+        if (call === undefined) { return undefined; }
+        const scope = this.goEnclosingFunction(declaration);
+        if ((scope === undefined) || this.goScopeIndex(scope).idents.has('any') || this.goScopeIdents(scope, declaration.name.text).some((n: any) => (n !== declaration.name)
+            && ((n.parent?.kind !== SyntaxKind.BinaryExpression && n.parent?.kind !== SyntaxKind.PrefixUnaryExpression && n.parent?.kind !== SyntaxKind.IfStatement
+                && n.parent?.kind !== SyntaxKind.ParenthesizedExpression) || (n.parent.left === n && goIsAssignmentOperatorKind(n.parent.operatorToken?.kind))))) { return undefined; }
+        const operandText = this.goIsArrayDecodedOperand(call);
+        if (operandText === undefined) { return undefined; }
+        return `${this.getIden(identation)}_, ${this.printNode(declaration.name, 0).trim()} := ${operandText}.([]any)`;
+    }
 
     printObjectKeysCall(node, identation, parsedArg = undefined) {
         const cacheKeys = this.goWsCacheKeysText(node.arguments?.[0]);
