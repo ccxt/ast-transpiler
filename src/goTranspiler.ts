@@ -32356,6 +32356,7 @@ export interface GoTranspiler {
     h37p10Skip: Map<any, Set<any>>;
     h38p04Cache: Map<any, boolean>;
     h38p04Active: Set<any>;
+    goInBoxSubstitution: Map<any, string> | undefined;
 }
 // `a - b` / `a * b` / `a + b` with one int64 and one int operand (or an int `- * %N` in a `var` initializer):
 Object.assign (CCXT_GO_HELPER_RETURN_TYPES, Object.fromEntries ([ 'ParseWsBidAsk', 'ParseWsPosition', 'ParseWsMyTrade', 'ParseWsOrderTrade', 'ParseWsUtaTrade', 'ParseWsFundingRate' ]
@@ -44887,4 +44888,113 @@ goChainAround('goStringCallStaticType', function (prev, node, printedText: strin
     const receiver = goTypedCatchToStringReceiver(this, this.goUnwrapParenthesizedNode(node));
     if ((receiver !== undefined) && ((printedText ?? '').trim() === receiver.text + 'Err.Error()')) { return 'string'; }
     return prev.call(this, node, printedText);
+});
+
+// ---- `k in x` on an `any` box: membership is a read of the box's comma-ok map view -----------
+// Only where the helper call would print otherwise: a library source, a plain box (a local / parameter
+// printed `any`, or a slot of a map[string]any local) and a Go string key (a `*string` key reads under its nil test).
+goChainFirst('goInHoistRead', function (inNode, statement) {
+    if (!this.goTypeofStringNativeFile() || (statement === undefined)) { return undefined; }
+    const key: any = this.goUnwrapParenthesizedNode(inNode?.left);
+    const dict: any = this.goUnwrapParenthesizedNode(inNode?.right);
+    const slot = (dict?.kind === SyntaxKind.ElementAccessExpression) && (dict.expression?.kind === SyntaxKind.Identifier) && (dict.argumentExpression?.kind === SyntaxKind.Identifier);
+    if ((key === undefined) || ((dict?.kind !== SyntaxKind.Identifier) && !slot)) { return undefined; }
+    const dictText = String(this.printNode(dict, 0)).trim();
+    const keyText = String(this.printNode(key, 0)).trim();
+    if (String(this.printNode(inNode, 0)).trim() !== `InOp(${dictText}, ${keyText})`) { return undefined; }
+    const fn: any = this.goEnclosingFunction(dict);
+    // a name that hides the predeclared type cannot spell the view
+    if ((fn === undefined) || this.goNameIsUsed(fn, 'string') || this.goNameIsUsed(fn, 'any')) { return undefined; }
+    if (slot) {
+        if (!goInBoxPlainContainer(this, dict.expression) || !/^[A-Za-z_]\w*\[\*?[A-Za-z_]\w*\]$/.test(dictText)) { return undefined; }
+    } else if (!/^[A-Za-z_]\w*$/.test(dictText) || !goInBoxHoldsPlainData(this, dict, 0)) { return undefined; }
+    if ((key.kind === SyntaxKind.StringLiteral) || (key.kind === SyntaxKind.NoSubstitutionTemplateLiteral)) {
+        return /^"[^"\\\n]*"$/.test(keyText) ? { inNode, dictText, keyText, 'boxText': dictText } : undefined;
+    }
+    if ((key.kind !== SyntaxKind.Identifier) || !/^[A-Za-z_]\w*$/.test(keyText)) { return undefined; }
+    const keyType = this.goDeclaredTypeOfIdentifier(key) ?? this.goBoundIdentifierType(key);
+    if (keyType === 'string') { return { inNode, dictText, keyText, 'boxText': dictText }; }
+    // InOp answers false for a nil key
+    return (keyType === '*string') ? { inNode, dictText, 'keyText': '*' + keyText, 'nilGuard': keyText, 'boxText': dictText } : undefined;
+});
+// a container local of the method itself the printer declares as a Go map / list of boxes
+function goInBoxPlainContainer (go: any, ident: any): boolean {
+    const declaration: any = go.goValueDecl(ident);
+    return (ident?.kind === SyntaxKind.Identifier) && (declaration?.kind === SyntaxKind.VariableDeclaration)
+        && (go.goEnclosingFunction(declaration) === go.goEnclosingFunction(ident))
+        && [ 'map[string]any', '[]any' ].includes(go.goDeclaredTypeOfIdentifier(ident) ?? go.goPrintedArgType(ident));
+}
+// the request-pipeline slots that receive the request params or the decoded body, by method name
+const GO_IN_BOX_PARAMETER_SLOTS: { [name: string]: number } = { 'handleErrors': 6, 'sign': 3, 'calculateRateLimiterCost': 3 };
+// the box holds request params or decoded data (a map, a list, a scalar or nil), never a typed cache or book:
+// a pipeline slot, the row of a parse method, or a local written once from one of those
+function goInBoxHoldsPlainData (go: any, ident: any, depth: number): boolean {
+    const declaration: any = go.goValueDecl(ident);
+    const fn: any = go.goEnclosingFunction(ident);
+    if ((depth > 4) || (declaration?.name?.kind !== SyntaxKind.Identifier) || (go.goEnclosingFunction(declaration) !== fn)) { return false; }
+    const boxType = go.goPrintedArgType(ident);
+    if ((boxType !== undefined) && (boxType !== 'any') && ((depth === 0) || (boxType !== 'map[string]any'))) { return false; }
+    if (go.goLocalIsRebound(fn, declaration.name) || go.goLocalIsReboundInClosure(fn, declaration.name)) { return (depth === 0) && go.goIsArrayDecodedBox(ident, 0, true); }
+    if (declaration.kind === SyntaxKind.Parameter) {
+        if ((declaration.dotDotDotToken !== undefined) || (fn.kind !== SyntaxKind.MethodDeclaration) || (declaration.parent !== fn) || (fn.name?.kind !== SyntaxKind.Identifier)) { return false; }
+        const name: string = fn.name.text;
+        const index = fn.parameters.indexOf(declaration);
+        return (GO_IN_BOX_PARAMETER_SLOTS[name] === index) || ((index === 0) && /^parse[A-Z]/.test(name)) || ((depth === 0) && go.goIsArrayDecodedBox(ident, 0, true));
+    }
+    if ((declaration.kind !== SyntaxKind.VariableDeclaration) || (declaration.parent?.parent?.kind !== SyntaxKind.VariableStatement)) { return false; }
+    // the declaration line may still name a type its writes join to
+    if ((depth === 0) && new RegExp('\\bvar ' + ident.text + ' (?!any\\b)').test(String(go.printNode(declaration.parent, 0)))) { return false; }
+    const value: any = goUnwrapTypeExpr(declaration.initializer);
+    if (value === undefined) { return false; }
+    if (value.kind === SyntaxKind.Identifier) {
+        // a `Dict` view of an awaited result of the exchange's own method
+        const source: any = go.goValueDecl(value);
+        const awaited: any = (source?.kind === SyntaxKind.VariableDeclaration) ? goUnwrapTypeExpr(source.initializer) : undefined;
+        if ((declaration.type?.getText?.() === 'Dict') && (awaited?.kind === SyntaxKind.AwaitExpression) && (awaited.expression?.kind === SyntaxKind.CallExpression)
+            && (awaited.expression.expression?.kind === SyntaxKind.PropertyAccessExpression) && (awaited.expression.expression.expression?.kind === SyntaxKind.ThisKeyword)
+            && (go.goEnclosingFunction(source) === fn) && !go.goLocalIsRebound(fn, source.name)) { return true; }
+        return goInBoxHoldsPlainData(go, value, depth + 1);
+    }
+    if (value.kind === SyntaxKind.ElementAccessExpression) { return goInBoxPlainContainer(go, value.expression); }
+    if ((value.kind === SyntaxKind.CallExpression) && (value.expression?.kind === SyntaxKind.PropertyAccessExpression) && (value.expression.expression?.kind === SyntaxKind.ThisKeyword)
+        && (value.expression.name?.text === 'omit') && (value.arguments?.[0]?.kind === SyntaxKind.Identifier)) { return goInBoxHoldsPlainData(go, value.arguments[0], depth + 1); }
+    return (depth === 0) && go.goIsArrayDecodedBox(ident, 0, true);
+}
+// one map view per box of a hoist group, named after its first read. A box read keeps its binding while an
+// init clause prints another read of the same condition, so those two rules compose.
+GoTranspiler.prototype.goInBoxSubstitution = undefined;
+goChainAround('goInOpSubstitutedText', function (prev, node) {
+    const shipped = prev.call(this, node);
+    if ((shipped !== undefined) || (this.goInBoxSubstitution === undefined)) { return shipped; }
+    const inner = this.goUnwrapParenthesizedNode(node);
+    return (inner === undefined) ? undefined : this.goInBoxSubstitution.get(inner);
+});
+goChainAround('goInHoistPrint', function (prev, node, identation, hoisted: any[], print) {
+    const attempt = (reads: any[]) => {
+        const views = new Map<string, string>();
+        for (const h of reads) {
+            if (h.boxText !== undefined) {
+                h.boxView = views.get(h.boxText) ?? (h.name + 'Map');
+                h.boxViewBinds = !views.has(h.boxText);
+                views.set(h.boxText, h.boxView);
+                if (h.boxViewBinds && this.goNameIsUsed(this.goEnclosingFunction(h.inNode), h.boxView)) { return undefined; }
+            }
+        }
+        const saved = this.goInBoxSubstitution;
+        this.goInBoxSubstitution = new Map(reads.filter((h) => h.boxText !== undefined).map((h) => [ h.inNode, h.name ]));
+        try {
+            return prev.call(this, node, identation, reads, print);
+        } finally {
+            this.goInBoxSubstitution = saved;
+        }
+    };
+    const boxes = hoisted.filter((h) => h.boxText !== undefined);
+    if (boxes.length === 0) { return prev.call(this, node, identation, hoisted, print); }
+    // the reads an init clause prints itself stay with it
+    return attempt(hoisted) ?? ((boxes.length < hoisted.length) ? attempt(boxes) : undefined);
+});
+goChainAround('goInHoistBindLines', function (prev, h, iden: string) {
+    if (h.boxView === undefined) { return prev.call(this, h, iden); }
+    const view = h.boxViewBinds ? `${iden}${h.boxView}, _ := ${h.boxText}.(map[string]any)\n` : '';
+    return view + prev.call(this, { ...h, 'dictText': h.boxView }, iden);
 });
