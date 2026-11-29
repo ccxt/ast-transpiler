@@ -35764,6 +35764,15 @@ export class RustTranspiler extends BaseTranspiler {
         if (picked !== null && !picked[1].includes(' } else { ')) return `${head[1]}(if ${picked[1]} { ${picked[2]}.unwrap_or_default() } else { Default::default() })`;
         const copy = /^Value::from\(&(\w+)\)$/.exec(rhs);
         const source: any = this.rustSkipWrappers(init);
+        // `xs[i]` on a list local with a counter index: the element is matched in place (a non-list element or an index out of range reads the empty list)
+        const keyed = /^crate::value::KeyRead::read\(&&(\w+), &Value::Int\((\w+)\)\)$/.exec(rhs);
+        if (keyed !== null && source !== undefined && isElementAccessExpression(source) && isIdentifier(source.expression)) {
+            const owner: any = this.rustDeclarationOfIdentifier(source.expression);
+            const key: any = this.rustSkipWrappers(source.argumentExpression);
+            const counted = key !== undefined && isIdentifier(key) && String(key.text) === keyed[2] && this.rustI64CounterOf(key) !== undefined;
+            if (counted && owner !== undefined && owner.kind === SyntaxKind.VariableDeclaration && owner.name !== source.expression && this.rustPrintedListKind.get(owner) === 'list') return `${head[1]}(if let Some(Value::Arr(__l)) = ${keyed[1]}.get(${keyed[2]} as usize) { std::sync::Arc::clone(__l) } else { Default::default() })`;
+            return text;
+        }
         const d: any = copy !== null && source !== undefined && isIdentifier(source) ? this.rustDeclarationOfIdentifier(source) : undefined;
         if (d !== undefined && d.kind === SyntaxKind.VariableDeclaration && d.name !== source && this.rustPrintedListKind.get(d) === 'list') return `${head[1]}std::sync::Arc::clone(&${copy[1]})`;
         return text;
