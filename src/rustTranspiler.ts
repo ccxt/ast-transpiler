@@ -24892,11 +24892,56 @@ export class RustTranspiler extends BaseTranspiler {
         const name = String(n.expression.name.text);
         return (name === 'safeValue' || name === 'safeDict') && n.arguments.length === 2 && this.rustWsCacheMapLike(n.arguments[0]);
     }
+    // `m[k]` on a never-reassigned local `m` bound to a shelf's inner map (`const m = this.safeDict (this.F, s)` / `this.F[s]`), where `s` is a never-reassigned parameter or local and the function names the shelf field nowhere else: the entry is read from the field's inner map. Answers the binding's initializer.
+    rustWsCacheShelfLocalEntry(node: any): any {
+        const n: any = this.unwrapParens(node);
+        if (n === undefined || !isElementAccessExpression(n) || this.isNativeWriteTargetBase(n) || isDeleteExpression(n.parent)) return undefined;
+        const map: any = this.unwrapParens(n.expression);
+        if (map === undefined || !isIdentifier(map)) return undefined;
+        const declaration: any = this.rustSingleLocalDeclaration(map);
+        if (declaration === undefined || !isVariableDeclaration(declaration) || declaration.type !== undefined) return undefined;
+        const init: any = this.unwrapParens(declaration.initializer);
+        if (init === undefined || (!this.rustWsCacheShelfLookup(init) && !this.rustWsCacheShelfEntry(init))) return undefined;
+        const fn: any = this.rustEnclosingFunction(n);
+        if (fn === undefined || fn !== this.rustEnclosingFunction(declaration) || this.rustLocalIsReassigned(declaration, String(map.text))) return undefined;
+        const key: any = this.rustStripWrappers(isElementAccessExpression(init) ? init.argumentExpression : init.arguments[1]);
+        if (key === undefined || !isIdentifier(key)) return undefined;
+        const keyDeclaration: any = this.rustSingleLocalDeclaration(key);
+        if (keyDeclaration === undefined || this.rustEnclosingFunction(keyDeclaration) !== fn && keyDeclaration.parent !== fn || this.rustLocalIsReassigned(keyDeclaration, String(key.text))) return undefined;
+        const field: any = this.unwrapParens(isElementAccessExpression(init) ? init.expression : init.arguments[0]);
+        if (this.rustScopeNameNodes(fn, String(field.name.text)).length !== 1) return undefined;
+        // nothing after the binding can change the shelf: no await, and every `this.` call is a pure base reader
+        const pure = /^(?:safe[A-Z][A-Za-z0-9]*|parseNumber|parseTimeframe|parseToInt|sum|milliseconds)$/;
+        // a method whose one declaration never names `this` / `super` cannot reach the field
+        const selfless = (name: any): boolean => {
+            let declarations: any[] = [];
+            try { declarations = symbolDeclarations(this.getChecker().getSymbolAtLocation(name)); } catch (e) { return false; }
+            const method: any = declarations.length === 1 ? declarations[0] : undefined;
+            if (method?.kind !== SyntaxKind.MethodDeclaration || method.body === undefined) return false;
+            const names = (x: any): boolean => { if (x.kind === SyntaxKind.ThisKeyword || x.kind === SyntaxKind.SuperKeyword) return true; let found = false; x.forEachChild((c: any) => { if (!found && names(c)) found = true; }); return found; };
+            return !names(method.body);
+        };
+        const dirty = (x: any): boolean => {
+            if (x === undefined) return false;
+            if (x.kind === SyntaxKind.AwaitExpression || x.kind === SyntaxKind.SuperKeyword) return true;
+            if (x.pos >= declaration.end && x.kind === SyntaxKind.ThisKeyword) {
+                const access: any = x.parent;
+                if (!isPropertyAccessExpression(access) || access.expression !== x) return true;
+                if (isCallExpression(access.parent) && access.parent.expression === access && !pure.test(String(access.name.text)) && !selfless(access.name)) return true;
+            }
+            let found = false;
+            x.forEachChild((c: any) => { if (!found && dirty(c)) found = true; });
+            return found;
+        };
+        if (dirty(fn.body)) return undefined;
+        return init;
+    }
     // A source an optional cache local takes as `Option<Cache>`: a map read, `undefined` (with `orUndefined`), a typed cache field, or a ternary of those with at least one map read or...
     rustWsCacheOptSource(node: any, orUndefined: boolean): boolean {
         const n: any = this.unwrapParens(node);
         if (n === undefined) return false;
         if (this.rustWsCacheMapEntry(n) || this.rustWsCacheMapLookup(n) || orUndefined && (this.rustWsCacheUndefined(n) || this.rustWsCacheField(n))) return true;
+        if (this.rustWsCacheShelfLocalEntry(n) !== undefined) return true;
         if (isConditionalExpression(n)) {
             const a = this.rustWsCacheOptSource(n.whenTrue, true);
             const b = this.rustWsCacheOptSource(n.whenFalse, true);
@@ -24913,6 +24958,8 @@ export class RustTranspiler extends BaseTranspiler {
         if (isVariableDeclaration(n?.parent) && this.unwrapParens(n.parent.initializer) === n && this.rustWsDeclaredCacheWatch(n.parent)) return `${this.printNode(n, 0).trim()}.into()`;
         if (this.rustWsCacheField(n)) return `self.${String(n.name.text)}.clone()`;
         if (this.rustWsCacheMapEntry(n) || this.rustWsCacheMapLookup(n)) return this.rustWsCacheMapReadText(n);
+        const shelfBinding: any = this.rustWsCacheShelfLocalEntry(n);
+        if (shelfBinding !== undefined) return `${this.rustWsCacheMapPlace(shelfBinding)}.at(&${this.rustWsCacheMapKey(n.argumentExpression)})`;
         if (isConditionalExpression(n)) { return `(if ${this.printCondition(n.condition, 0).trim()} { ${this.rustWsCacheOptText(n.whenTrue)} } else { ${this.rustWsCacheOptText(n.whenFalse)} })`; }
         throw new Error('ws cache map: not an optional cache source');
     }
