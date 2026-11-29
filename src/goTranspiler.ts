@@ -20860,6 +20860,9 @@ ${this.getIden(identation)}PanicOnError(${varName})`;
         if (flat !== undefined) {
             bookKey = flat;
             flatRead = true;
+        } else if (this.goOhlcvsBookLocalEntryRead(declaration) !== undefined) {
+            bookLocal = this.printNode(init.expression, 0);
+            entryKey = init.argumentExpression;
         } else if ((init?.kind === SyntaxKind.ElementAccessExpression) && (this.goOhlcvsBookAccess(init.expression) !== undefined)) {
             bookKey = this.goOhlcvsBookAccess(init.expression).argumentExpression;
             entryKey = init.argumentExpression;
@@ -27483,7 +27486,7 @@ ${tryBodyBlock}
         const init = this.goUnwrapPrintedAssertions(declaration.initializer);
         const flat = this.goOhlcvsFlatKeyNode(declaration);
         let shape = false;
-        if (flat !== undefined) { shape = this.goWsKey(flat) !== undefined; } else if ((init?.kind === SyntaxKind.ElementAccessExpression) && (this.goOhlcvsBookAccess(init.expression) !== undefined)) {
+        if (flat !== undefined) { shape = this.goWsKey(flat) !== undefined; } else if (this.goOhlcvsBookLocalEntryRead(declaration) !== undefined) { shape = true; } else if ((init?.kind === SyntaxKind.ElementAccessExpression) && (this.goOhlcvsBookAccess(init.expression) !== undefined)) {
             shape = (this.goWsKey(this.goOhlcvsBookAccess(init.expression).argumentExpression) !== undefined) && (this.goWsKey(init.argumentExpression) !== undefined);
         } else if ((init?.kind === SyntaxKind.CallExpression) && (init.arguments?.length === 2) && (init.expression?.kind === SyntaxKind.PropertyAccessExpression)
             && (init.expression.expression?.kind === SyntaxKind.ThisKeyword) && (init.expression.name?.text === 'safeValue')) {
@@ -27512,9 +27515,11 @@ ${tryBodyBlock}
                 continue;
             }
             if ((parent?.kind === SyntaxKind.PropertyAccessExpression) && (parent.expression === n)) {
+                if ((parent.name?.text === 'length') && this.goOhlcvsCacheLocalNonNilAt(n, declaration)) { continue; }
                 if ((parent.name?.text !== 'append') || (parent.parent?.kind !== SyntaxKind.CallExpression) || (parent.parent.expression !== parent)) { return undefined; }
                 continue;
             }
+            if (this.goOhlcvsCacheLocalElementRead(n, declaration)) { continue; }
             if ((parent?.kind === SyntaxKind.BinaryExpression) && (parent.right === n) && (parent.operatorToken.kind === SyntaxKind.EqualsToken)
                 && (this.goOhlcvsBookAccess(parent.left?.expression) !== undefined || (parent.left?.kind === SyntaxKind.ElementAccessExpression))) {
                 continue; // a book store `this.ohlcvs[s][tf] = stored` / `book[tf] = stored`
@@ -45723,3 +45728,90 @@ function goJsonToArrayList (go: any, list: any): boolean {
         || (goIsThisCall (n.parent, 'toArray') && (n.parent.arguments.length === 1) && (n.parent.arguments[0] === n)))) { return false; }
     return go.goJsonOriginBindingIsReadOnly (declaration, (n: any, name: string) => go.goJsonOriginListUseIsReadOnly (n, name) || go.h27a09SafeReaderArg (n, name));
 }
+
+// a never-written ohlcv cache local is a constructed cache at `ident`: its entry key was listed from the book, or an exiting
+// nil test dominates the use (a local filled by a create-if-absent guard keeps its box)
+GoTranspiler.prototype['goOhlcvsCacheLocalNonNilAt'] = function (this: any, ident: any, declaration: any): boolean {
+    const scope: any = this.goEnclosingFunction (declaration);
+    if ((scope === undefined) || (ident?.kind !== SyntaxKind.Identifier) || ((declaration?.parent?.flags & ts.NodeFlags.Const) === 0)) { return false; }
+    return (this.goOhlcvsBookLocalEntryRead (declaration) !== undefined) || this.goHasExitingNilGuard (ident);
+};
+// `x[i]` read off an ohlcv cache local (never a store or a delete target): the element helper reads the cache as it read the box
+GoTranspiler.prototype['goOhlcvsCacheLocalElementRead'] = function (this: any, ident: any, declaration: any): boolean {
+    const access: any = ident?.parent;
+    if ((access?.kind !== SyntaxKind.ElementAccessExpression) || (access.expression !== ident) || !this.goOhlcvsCacheLocalNonNilAt (ident, declaration)) { return false; }
+    const outer: any = access.parent;
+    if ((outer?.kind === SyntaxKind.BinaryExpression) && (outer.left === access)) { return false; }
+    return (outer?.kind !== SyntaxKind.DeleteExpression) && (outer?.kind !== SyntaxKind.ElementAccessExpression) && (outer?.kind !== SyntaxKind.PropertyAccessExpression)
+        && (outer?.kind !== SyntaxKind.PrefixUnaryExpression) && (outer?.kind !== SyntaxKind.PostfixUnaryExpression);
+};
+// `.length` of such a local: the cache interface is non-nil there, so the helper's own answer for a cache is its length
+goChainAround ('h25g12CacheLength', function (prev, expression, printedText: string, lengthNode) {
+    const shipped = prev.call (this, expression, printedText, lengthNode);
+    if ((shipped !== undefined) || (expression?.kind !== SyntaxKind.Identifier) || (printedText !== expression.text) || this.goLengthFeedsArithmeticClassifier (lengthNode)) { return shipped; }
+    const declaration: any = this.goDeclarationOfIdentifier (expression);
+    if ((declaration?.kind !== SyntaxKind.VariableDeclaration) || (this.goOhlcvsReadCacheType (declaration) !== GO_WS_CACHE_TYPE)
+        || (this.goDeclaredTypeOfIdentifier (expression) !== GO_WS_CACHE_TYPE) || !this.goOhlcvsCacheLocalNonNilAt (expression, declaration)) { return shipped; }
+    return `len(${printedText}.ToArray())`;
+});
+// `const stored = book[key]` in a function with no await, where `book` is a const `this.safeDict (this.ohlcvs, s)` printed as a
+// map, `key` a const `keys[i]` and `keys` a const `Object.keys (book)`: the entry exists, and a book entry is a cache
+GoTranspiler.prototype['goOhlcvsBookLocalEntryRead'] = function (this: any, declaration: any): any {
+    const init: any = this.goUnwrapPrintedAssertions (declaration?.initializer);
+    const constOf = (ident: any) => {
+        const d: any = (ident?.kind === SyntaxKind.Identifier) ? this.goDeclarationOfIdentifier (ident) : undefined;
+        return ((d?.kind === SyntaxKind.VariableDeclaration) && (d.name?.kind === SyntaxKind.Identifier) && ((d.parent?.flags & ts.NodeFlags.Const) !== 0)) ? d : undefined;
+    };
+    if ((init?.kind !== SyntaxKind.ElementAccessExpression) || ((declaration.parent?.flags & ts.NodeFlags.Const) === 0)) { return undefined; }
+    const book: any = constOf (init.expression);
+    const key: any = constOf (this.goUnwrapPrintedAssertions (init.argumentExpression));
+    const scope: any = this.goEnclosingFunction (declaration);
+    if ((book === undefined) || (key === undefined) || (scope === undefined) || (this.goOhlcvsBookCall (book.initializer) === undefined)
+        || (this.goDeclaredTypeOfIdentifier (init.expression) !== 'map[string]any') || this.hasNodeWhere (scope, (n: any) => n.kind === SyntaxKind.AwaitExpression)) { return undefined; }
+    const element: any = this.goUnwrapPrintedAssertions (key.initializer);
+    const keys: any = (element?.kind === SyntaxKind.ElementAccessExpression) ? constOf (element.expression) : undefined;
+    const call: any = this.goUnwrapPrintedAssertions (keys?.initializer);
+    const callee: any = call?.expression;
+    if ((call?.kind !== SyntaxKind.CallExpression) || (callee?.kind !== SyntaxKind.PropertyAccessExpression) || (callee.expression?.kind !== SyntaxKind.Identifier)
+        || (callee.expression.text !== 'Object') || (callee.name?.text !== 'keys') || (call.arguments.length !== 1) || (constOf (call.arguments[0]) !== book)) { return undefined; }
+    return book;
+};
+// `const xs = this.safeListN (c, keys, [])` in a ws venue file, handed only as a whole argument into `any[]` slots of this
+// file's own methods: the member list or the empty default, never nil, read by the reader that returns the slice
+const goListArgLocalVerdicts = new WeakMap<object, boolean> ();
+function goListArgLocal (go: any, declaration: any): boolean {
+    if ((declaration?.kind !== SyntaxKind.VariableDeclaration) || (declaration.name?.kind !== SyntaxKind.Identifier) || (declaration.type !== undefined)
+        || (declaration.parent?.parent?.kind !== SyntaxKind.FirstStatement) || (declaration.parent.declarations.length !== 1) || ((declaration.parent.flags & NodeFlags.Const) === 0)) { return false; }
+    if (goListArgLocalVerdicts.has (declaration)) { return goListArgLocalVerdicts.get (declaration) as boolean; }
+    goListArgLocalVerdicts.set (declaration, false);
+    const call: any = declaration.initializer;
+    const fileName = String (declaration.getSourceFile?.()?.fileName ?? '').replace (/\\/g, '/');
+    const scope: any = go.goEnclosingFunction (declaration);
+    if ((scope === undefined) || !/(^|\/)ts\/src\/pro\/[^/]+\.ts$/.test (fileName) || (goPagedListReader (call) !== 'this.SafeListNSliceDefault')
+        || (call.arguments[1]?.kind !== SyntaxKind.ArrayLiteralExpression) || go.goTypeNameIsShadowed (scope, GO_SAFE_LIST_LOCAL_TYPE)) { return false; }
+    let reader: any;
+    try { reader = go.getChecker ().getResolvedSignature (call)?.declaration?.resolve (); } catch (e) { return false; }
+    if (!/(^|[\\/])base[\\/](Exchange[^\\/]*|functions[\\/][^\\/]*)\.ts$/.test (String (reader?.getSourceFile?.()?.fileName ?? ''))) { return false; }
+    let uses = 0;
+    const unsafe = goLocalUsesUnsafe (go, scope, declaration, declaration.name.text, 'decl', (n: any, parent: any) => {
+        const index = (parent?.kind === SyntaxKind.CallExpression) ? (parent.arguments ?? []).indexOf (n) : -1;
+        const callee: any = parent?.expression;
+        if ((index < 0) || (callee?.kind !== SyntaxKind.PropertyAccessExpression) || (callee.expression?.kind !== SyntaxKind.ThisKeyword)) { return true; }
+        const param: any = go.goResolvedCallParameter (parent, index);
+        const fn: any = param?.parent;
+        const element: any = (param?.type?.kind === SyntaxKind.ArrayType) ? param.type.elementType : undefined;
+        if ((fn?.kind !== SyntaxKind.MethodDeclaration) || (fn.getSourceFile () !== declaration.getSourceFile ()) || go.goMethodKeepsBaseSignature (fn)
+            || (param.dotDotDotToken !== undefined) || (param.initializer !== undefined) || (param.questionToken !== undefined) || (element?.kind !== SyntaxKind.AnyKeyword)) { return true; }
+        uses++;
+        return false;
+    });
+    const ok = !unsafe && (uses > 0);
+    goListArgLocalVerdicts.set (declaration, ok);
+    return ok;
+}
+goChainPre ('goSafeListLocalUnbox', function (declaration) { return goListArgLocal (this, declaration) ? GO_SAFE_LIST_LOCAL_TYPE : undefined; });
+goChainNext ('goSafeListUnboxValue', function (declaration, identation: number) {
+    if (!goListArgLocal (this, declaration)) { return GO_NEXT; }
+    const args = declaration.initializer.arguments.map ((a: any, i: number) => this.printNode (a, i === 0 ? identation : 0).trim ());
+    return 'this.SafeListNSliceDefault(' + args.join (', ') + ')';
+});
