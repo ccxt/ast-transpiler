@@ -136,6 +136,8 @@ const CSHARP_SAFE_ACCESSOR_NAMES = Object.keys(CSHARP_THIS_RETURN_TYPES).filter(
 // hand-written `cs/ccxt/base` producers whose C# signature is a string box (verified against the declarations: decimalToPrecision/numberToString/implodeParams/totp/intToBase16/bin...
 const CSHARP_PRINTED_STRING_HELPERS = new Set([ 'decimalToPrecision', 'numberToString', 'implodeParams', 'totp', 'intToBase16', 'binaryToBase16', 'stringToBase64', 'uuid22', 'amountToPrecision', 'priceToPrecision', 'costToPrecision', ]);
 // calls whose C# signature is a hand-written `bool` (isTrue, isEqual, isGreaterThan, ..., inOp in cs/ccxt/base/Exchange.TranspileHelpers.cs; emitted for the comparison operators, ...
+// method -> index of the parameter the request / response pipeline hands parsed JSON or a JSON-shaped request body
+const CSHARP_JSON_BOX_PARAMS: { [name: string]: number } = { 'handleErrors': 6, 'sign': 3, 'calculateRateLimiterCost': 3 };
 const CSHARP_BOOLEAN_PRINTED_CALLS = [ 'isTrue', 'isEqual', 'isGreaterThan', 'isGreaterThanOrEqual', 'isLessThan', 'isLessThanOrEqual', 'inOp', ];
 // a transpiled parameter or local can literally be named `bool`, which would turn `bool x = ...` into a reference to that value instead of the type. `string` and `object` are alre...
 const CSHARP_TYPE_NAMES = [ 'string', 'bool', 'int', 'long', 'Int64', 'double', 'object', 'List', 'IList', 'Dictionary', 'IDictionary', 'var' ];
@@ -554,6 +556,8 @@ export class CSharpTranspiler extends BaseTranspiler {
     csharpMemberKeyCounters = new WeakMap<object, number>();
     // source file -> next `inOpDict<N>` pattern variable of csharpDictOrNullInExpression
     csharpInOpDictCounters = new WeakMap<object, number>();
+    // set while csharpIsJsonBox walks a local's writes: the request pipeline's own parameters count there
+    csharpJsonBoxProof = false;
     // the subset fixed by a base-tier declaration: printed `IList<object> x = null`, the spelling every override shares
     csharpBaseListParamDeclarations = new WeakSet<Node>();
     // variable statements whose `await Promise.all ([...])` prints as typed task locals + `Task.WhenAll`, and the promise-holding declarations that plan prints as `var`
@@ -6780,11 +6784,85 @@ export class CSharpTranspiler extends BaseTranspiler {
             return viewIn; // the typed view of a hand-written base dictionary carries the helper's null tests
         }
         const printedKey = this.csharpNativeStringKey(key);
-        if (printedKey === undefined) { return this.csharpDeclaredDictInExpression(key, obj) ?? this.csharpMemberInExpression(key, obj); }
+        if (printedKey === undefined) { return this.csharpDeclaredDictInExpression(key, obj) ?? this.csharpMemberInExpression(key, obj) ?? this.csharpJsonBoxInExpression(key, obj); }
         const receiver = this.csharpNativeDictionaryReceiver(obj);
         if (receiver !== undefined) { const call = `${receiver.text}.ContainsKey(${printedKey})`; return (receiver.nullTest === undefined) ? call : `(${receiver.nullTest} != null && ${call})`; }
         // a receiver the embedding build layer retypes AFTER printing: the checker may see `any` on it, so no table above names it (see csharpDeclaredDictInExpression)
-        return this.csharpDeclaredDictInExpression(key, obj) ?? this.csharpDictOrNullInExpression(key, obj);
+        return this.csharpDeclaredDictInExpression(key, obj) ?? this.csharpDictOrNullInExpression(key, obj) ?? this.csharpJsonBoxInExpression(key, obj);
+    }
+    // `key in x` on a box the request / response pipeline only fills with parsed JSON (a string-keyed dictionary, a list, a scalar or null): the dictionary test plus ContainsKey.
+    // Every other kind answers false, as `in` does on a non-object; a null identifier key answers false like the helper
+    csharpJsonBoxInExpression(key, obj): string | undefined {
+        const source: string = obj.getSourceFile?.()?.fileName ?? '';
+        if (!source.includes('ts/src/') || source.includes('ts/src/test/') || source.includes('examples/')) { return undefined; }
+        let printedKey: string | undefined;
+        if (isStringLiteralLikeNode(key)) {
+            printedKey = this.printNode(key, 0);
+        } else if (isIdentifier(key)) {
+            printedKey = this.csharpNativeStringKey(key) ?? this.csharpDeclaredStringKey(key);
+        }
+        // a string the checker proves but no printed declaration names is read through its own type test
+        const tested = (printedKey === undefined) && isIdentifier(key) && this.isStringType(this.getChecker().getTypeAtLocation(key).flags);
+        if (((printedKey === undefined) && !tested) || !this.csharpIsJsonBox(obj, isStringLiteralLikeNode(key))) { return undefined; }
+        const file: any = obj.getSourceFile?.();
+        const next = (this.csharpInOpDictCounters.get(file) ?? 0);
+        this.csharpInOpDictCounters.set(file, next + 1);
+        const head = `(${this.printNode(obj, 0)} is IDictionary<string, object> inOpDict${next} && `;
+        if (printedKey === undefined) {
+            const bound = this.csharpMemberKeyVariable(key);
+            return `${head}${this.printNode(key, 0)} is string ${bound} && inOpDict${next}.ContainsKey(${bound}))`;
+        }
+        const keyTest = isIdentifier(key) ? `${printedKey} != null && ` : '';
+        return `${head}${keyTest}inOpDict${next}.ContainsKey(${printedKey}))`;
+    }
+    csharpIsJsonBox(obj, literalKey: boolean): boolean {
+        if (isElementAccessExpression(obj)) { return this.csharpLiteralRowsLocal(obj.expression); }
+        if (!isIdentifier(obj)) { return false; }
+        const declaration: any = this.checkerOrUndefined()?.getSymbolAtLocation(obj)?.valueDeclaration?.resolve();
+        const method: any = this.csharpEnclosingFunction(obj);
+        if ((declaration === undefined) || (method?.body === undefined) || (this.csharpEnclosingFunction(declaration) !== method)) { return false; }
+        if (isVariableDeclaration(declaration)) {
+            // a local with a name key is left to the host's declared-dictionary rules
+            if (!literalKey) { return false; }
+            this.csharpJsonBoxProof = true;
+            try { return this.csharpDictOrNullValue(obj, 0); } finally { this.csharpJsonBoxProof = false; }
+        }
+        if (!isParameterDeclaration(declaration) || (this.csharpPrintedParamType(obj) !== undefined) || (this.csharpParamWrites(method, declaration).length !== 0)) { return false; }
+        const name: string = (method.name as any)?.text ?? '';
+        const index = Array.from(method.parameters ?? []).findIndex((p: any) => p.name?.text === (declaration.name as any)?.text);
+        if (CSHARP_JSON_BOX_PARAMS[name] === index) { return true; }
+        // a parser's subject is the response it parses
+        return (index === 0) && /^parse[A-Z]/.test(name) && this.isAnyType(this.getChecker().getTypeAtLocation(obj).flags);
+    }
+    // a `const x: Dict = {}` local whose every `x[k] = v` in the function stores an object literal: each element is a dictionary this function built
+    csharpLiteralRowsLocal(node): boolean {
+        if (!isIdentifier(node)) { return false; }
+        const declaration: any = this.checkerOrUndefined()?.getSymbolAtLocation(node)?.valueDeclaration?.resolve();
+        const method: any = this.csharpEnclosingFunction(node);
+        if ((declaration === undefined) || !isVariableDeclaration(declaration) || (method?.body === undefined) || (this.csharpEnclosingFunction(declaration) !== method)) { return false; }
+        if (((declaration.parent.flags & NodeFlags.Const) === 0) || (declaration.initializer === undefined) || !isObjectLiteralExpression(declaration.initializer)
+            || (declaration.initializer.properties.length !== 0)) {
+            return false;
+        }
+        let rows = 0;
+        let other = false;
+        const visit = (n) => {
+            if (isBinaryExpression(n) && CSHARP_ASSIGNMENT_TOKENS.has(n.operatorToken.kind) && isElementAccessExpression(n.left) && isIdentifier(n.left.expression)
+                && (n.left.expression.text === node.text)) {
+                if ((n.operatorToken.kind === SyntaxKind.EqualsToken) && isObjectLiteralExpression(n.right)) { rows++; } else { other = true; }
+            } else if (isIdentifier(n) && (n.text === node.text) && (n !== declaration.name)) {
+                // the local never leaves the function: it is only indexed, tested with `in` or listed
+                const parent: any = n.parent;
+                const indexed = isElementAccessExpression(parent) && (parent.expression === n);
+                const tested = isBinaryExpression(parent) && (parent.operatorToken.kind === SyntaxKind.InKeyword) && (parent.right === n);
+                const listed = isCallExpression(parent) && isPropertyAccessExpression(parent.expression) && isIdentifier(parent.expression.expression)
+                    && (parent.expression.expression.text === 'Object') && ((parent.expression.name.text === 'values') || (parent.expression.name.text === 'keys'));
+                if (!indexed && !tested && !listed) { other = true; }
+            }
+            n.forEachChild(visit);
+        };
+        method.body.forEachChild(visit);
+        return !other && (rows > 0);
     }
     // `"k" in x` on an `object` local every write of which is a params bag, a declared dictionary, `this.omit (<such>, ...)`, a ternary of two such values or slot 1 of a base handlePa...
     csharpDictOrNullInExpression(key, obj): string | undefined {
@@ -6837,7 +6915,7 @@ export class CSharpTranspiler extends BaseTranspiler {
             // a `params = {}` bag nothing writes; the request pipeline (sign / fetch2 / ...) forwards other boxes
             const name = (method.name as any)?.text ?? '';
             return (writes.length === 0) && (declaration.initializer !== undefined) && isObjectLiteralExpression(declaration.initializer)
-                && [ 'sign', 'request', 'fetch2', 'calculateRateLimiterCost', 'handleErrors' ].indexOf(name) < 0;
+                && (this.csharpJsonBoxProof || ([ 'sign', 'request', 'fetch2', 'calculateRateLimiterCost', 'handleErrors' ].indexOf(name) < 0));
         }
         if (!isVariableDeclaration(declaration) || !this.csharpIsSingleDeclarator(declaration) || (declaration.initializer === undefined)) { return false; }
         return [ declaration.initializer, ...writes ].every((value) => this.csharpDictOrNullValue(value, depth + 1));
