@@ -46714,3 +46714,38 @@ function goIsArrayStringParam (go: any, ident: any): boolean {
         || ![ 'string', 'OrderSide', 'OrderType' ].includes (String (decl.type?.getText?.()))) { return false; }
     return go.goScopeIdents (scope, ident.text).every ((n: any) => !((n.parent?.kind === SyntaxKind.BinaryExpression) && (n.parent.left === n) && goIsAssignmentOperatorKind (n.parent.operatorToken?.kind)));
 }
+// `const xs: List = JSON.parse (s)` read only through `xs.length` and a typed safe reader: the declared list is one
+// comma-ok read of the decoded value (a non-list answers the nil slice, length 0), so its length is `len(xs)`
+function goJsonParseListDecl (go: any, declaration: any): boolean {
+    if ((declaration?.kind !== SyntaxKind.VariableDeclaration) || (declaration.name?.kind !== SyntaxKind.Identifier)
+        || (declaration.parent?.declarations?.length !== 1) || (declaration.parent?.parent?.kind !== SyntaxKind.FirstStatement)) { return false; }
+    const annotation = String (declaration.type?.getText?.() ?? '').replace (/\s+/g, '');
+    if ((annotation !== 'List') && (annotation !== 'any[]')) { return false; }
+    const init: any = go.goUnwrapParenthesizedNode (declaration.initializer);
+    const callee: any = init?.expression;
+    if ((init?.kind !== SyntaxKind.CallExpression) || (init.arguments?.length !== 1)
+        || (callee?.kind !== SyntaxKind.PropertyAccessExpression) || (callee.expression?.kind !== SyntaxKind.Identifier)
+        || (callee.expression.text !== 'JSON') || (callee.name?.text !== 'parse')) { return false; }
+    const scope: any = go.goEnclosingFunction (declaration);
+    if ((scope === undefined) || go.goLocalIsRebound (scope, declaration.name)) { return false; }
+    for (const n of go.goScopeIdents (scope, declaration.name.text)) {
+        if ((n === declaration.name) || (go.goSymbolValueDecl (n) !== declaration)) { continue; }
+        const p: any = n.parent;
+        const lengthRead = (p?.kind === SyntaxKind.PropertyAccessExpression) && (p.expression === n) && (p.name?.text === 'length');
+        // a typed safe reader bounds-checks the nil slice exactly like the nil box
+        const callArgument = (p?.kind === SyntaxKind.CallExpression) && (p.arguments[0] === n) && (p.expression?.kind === SyntaxKind.PropertyAccessExpression)
+            && (p.expression.expression?.kind === SyntaxKind.ThisKeyword) && (/^safe(String|Integer|Number|Bool|Dict|List)$/).test (String (p.expression.name?.text));
+        if (!lengthRead && !callArgument) { return false; }
+    }
+    return true;
+}
+goChainAround ('goDeclaredTypeOfIdentifier', function (prev, node) {
+    const declared = prev.call (this, node);
+    if ((declared !== undefined) || (node?.kind !== SyntaxKind.Identifier)) { return declared; }
+    return goJsonParseListDecl (this, this.goValueDecl (node)) ? '[]any' : undefined;
+});
+goChainAround ('goJsonParseMapLocalDeclaration', function (prev, statement, declaration, identation) {
+    const printed = prev.call (this, statement, declaration, identation);
+    if ((printed !== undefined) || (statement?.parent?.kind !== SyntaxKind.FirstStatement) || !goJsonParseListDecl (this, declaration)) { return printed; }
+    return `${this.getIden (identation)}var ${this.printNode (declaration.name, 0)}, _ = ${this.printNode (declaration.initializer, identation).trim ()}.([]any)`;
+});
