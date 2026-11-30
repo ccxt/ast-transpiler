@@ -76383,7 +76383,88 @@ var JavaTranspiler = class extends BaseTranspiler {
     }
     return this.javaArrayListCopy(receiver, "values");
   }
-  printJsonParseCall(_node, _identation, parsedArg = void 0) {
+  // `JSON.parse(x)`: Helpers.parseJson is a thin wrapper over JsonHelper.deserialize((String) x).
+  // Emit JsonHelper.deserialize directly when x is statically String or guarded by `typeof x === 'string'`.
+  javaJsonParseStringArg(arg) {
+    if (this.javaNativeArgumentAlreadyTyped(arg, "String")) {
+      return true;
+    }
+    if (isIdentifier3(arg) && JAVA_DECLARED_STRING_TYPE.test(this.javaDeclaredTypeOf(arg) ?? "")) {
+      return true;
+    }
+    if (isCallExpression6(arg) && isPropertyAccessExpression3(arg.expression) && arg.expression.expression.kind === SyntaxKind6.ThisKeyword && arg.expression.name?.text === "extendedStarknetSign") {
+      const checker = this.checkerOrUndefined();
+      const file = checker === void 0 ? void 0 : this.javaCalleeFileName(arg, checker);
+      if (typeof file === "string" && JAVA_THIS_RETURN_TYPES_BASE_FILE.test(file)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  javaConditionProvesTypeofString(expr, sym, checker) {
+    const e = this.unwrapParenthesized(expr);
+    if (e === void 0) {
+      return false;
+    }
+    if (isBinaryExpression4(e) && e.operatorToken.kind === SyntaxKind6.AmpersandAmpersandToken) {
+      return this.javaConditionProvesTypeofString(e.left, sym, checker) || this.javaConditionProvesTypeofString(e.right, sym, checker);
+    }
+    if (isBinaryExpression4(e) && (e.operatorToken.kind === SyntaxKind6.EqualsEqualsEqualsToken || e.operatorToken.kind === SyntaxKind6.EqualsEqualsToken)) {
+      const checkPair = (a, b) => {
+        const ua = this.unwrapParenthesized(a);
+        const ub = this.unwrapParenthesized(b);
+        return ua?.kind === SyntaxKind6.TypeOfExpression && isIdentifier3(ua.expression) && checker.getSymbolAtLocation(ua.expression) === sym && isStringLiteralLikeNode3(ub) && ub.text === "string";
+      };
+      return checkPair(e.left, e.right) || checkPair(e.right, e.left);
+    }
+    return false;
+  }
+  javaGuardedStringIdentifier(callNode, arg) {
+    if (!isIdentifier3(arg)) {
+      return false;
+    }
+    const checker = this.checkerOrUndefined();
+    const sym = checker === void 0 ? void 0 : this.javaTry(() => checker.getSymbolAtLocation(arg));
+    if (sym === void 0) {
+      return false;
+    }
+    let prev = callNode;
+    let cur = callNode.parent;
+    while (cur !== void 0 && !isFunctionLike(cur) && !isSourceFile4(cur)) {
+      if (cur.kind === SyntaxKind6.IfStatement && cur.thenStatement === prev) {
+        if (this.javaConditionProvesTypeofString(cur.expression, sym, checker)) {
+          let writtenBefore = false;
+          const scan = (n) => {
+            if (writtenBefore || n === void 0 || n === callNode || n.pos >= callNode.pos) {
+              return;
+            }
+            if (isBinaryExpression4(n) && n.operatorToken.kind === SyntaxKind6.EqualsToken && isIdentifier3(n.left) && checker.getSymbolAtLocation(n.left) === sym && n.right.end <= callNode.pos) {
+              writtenBefore = true;
+              return;
+            }
+            n.forEachChild(scan);
+          };
+          scan(cur.thenStatement);
+          if (!writtenBefore) {
+            return true;
+          }
+        }
+      }
+      prev = cur;
+      cur = cur.parent;
+    }
+    return false;
+  }
+  printJsonParseCall(node, _identation, parsedArg = void 0) {
+    const arg = node?.arguments?.length === 1 ? this.unwrapParenthesized(node.arguments[0]) : void 0;
+    if (arg !== void 0) {
+      if (this.javaJsonParseStringArg(arg)) {
+        return `io.github.ccxt.base.JsonHelper.deserialize(${parsedArg})`;
+      }
+      if (this.javaGuardedStringIdentifier(node, arg)) {
+        return `io.github.ccxt.base.JsonHelper.deserialize((String) ${parsedArg})`;
+      }
+    }
     return `Helpers.parseJson(${parsedArg})`;
   }
   // `await Promise.all ([e1, ..., en])` with every element checker-typed `Promise<...>`: CompletableFuture.allOf waits for exactly those, so Helpers.promiseAll's reflective loop add...

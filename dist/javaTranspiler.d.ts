@@ -558,7 +558,10 @@ export declare class JavaTranspiler extends BaseTranspiler {
     javaArrayListCopy(text: any, accessor: any): string;
     printNativeBaseMapFieldKeys(access: any): string;
     printObjectValuesCall(node: any, _identation: any, parsedArg?: any): string;
-    printJsonParseCall(_node: any, _identation: any, parsedArg?: any): string;
+    javaJsonParseStringArg(arg: any): boolean;
+    javaConditionProvesTypeofString(expr: any, sym: any, checker: any): boolean;
+    javaGuardedStringIdentifier(callNode: any, arg: any): boolean;
+    printJsonParseCall(node: any, _identation: any, parsedArg?: any): string;
     printNativePromiseAllCall(node: any): string;
     printPromiseAllCall(node: any, identation: any, parsedArg?: any): string;
     printJavaPromiseAllStream(node: any, parsedArg: any): string;
