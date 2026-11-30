@@ -16835,6 +16835,7 @@ export class RustTranspiler extends BaseTranspiler {
             const native = nativeAllowed ? this.printNativeContainerAccess(acc, receiver, key) : (this.rustDictReadInNativeInsert(acc, receiver, key, node) ?? this.rustFieldLengthRead(acc, receiver, key, node));
             const bucketRead = native === undefined && !keepGetValue && chain.length === 1 ? this.rustLiteralBucketEntryRead(acc, receiver, key, node) : undefined; if (bucketRead !== undefined) { acc = bucketRead; continue; }
             const staticKey = native === undefined && !keepGetValue ? this.staticKeyLookup(key, receiver) : undefined;
+            const keysElemRead = native === undefined && staticKey === undefined && !keepGetValue && chain.length === 1 ? this.printKeysElemKeyRead(node) : undefined; if (keysElemRead !== undefined) { acc = keysElemRead; continue; }
             acc = native ?? (staticKey !== undefined ? `crate::value::get_value_k(&${acc}, ${staticKey})` : `get_value(&${acc}, &${this.rustI64HelperKeyText(key, node) ?? this.printNode(key, 0)})`);
         }
         return acc;
@@ -35894,6 +35895,27 @@ export class RustTranspiler extends BaseTranspiler {
         if (this.rustListBearerCallerProbing || !isIdentifier(declaration?.name)) return false;
         this.rustListBearerCallerProbing = true;
         try { return this.rustLentListLocal(declaration) || (this.rustBorrowedDictLocal(declaration) && this.rustBorrowedLocalKind(declaration) === 'list'); } catch (e) { return false; } finally { this.rustListBearerCallerProbing = false; }
+    }
+    // `m[keys[i]]`, read only, on a proven plain dict `Value` place (never a runtime-tagged dict), `keys` a `const keys = Object.keys (..)` local: the element's own string reads the map
+    // (an out-of-range element reads `Null`, as the boxed key did).
+    printKeysElemKeyRead(node: any): string | undefined {
+        const key: any = this.unwrapParens(node.argumentExpression);
+        if (key === undefined || !isElementAccessExpression(key) || !isIdentifier(key.expression) || isElementAccessExpression(node.expression) || this.isTestSource(node)) return undefined;
+        const list: any = this.rustDeclaredNode(key.expression);
+        const call: any = list !== undefined && isVariableDeclaration(list) && (list.parent.flags & NodeFlags.Const) !== 0 ? this.unwrapParens(list.initializer) : undefined;
+        if (call === undefined || !isCallExpression(call) || call.arguments.length !== 1 || call.expression.getText().replace(/\s+/g, '') !== 'Object.keys') return undefined;
+        // the list is the receiver's own key list, so every string it holds is a key of that map
+        if (this.unwrapParens(call.arguments[0]).getText() !== node.expression.getText() || this.rustEnclosingFunction(list) !== this.rustEnclosingFunction(node)) return undefined;
+        const up: any = node.parent;
+        if (up === undefined || (isElementAccessExpression(up) && up.expression === node) || up.kind === SyntaxKind.DeleteExpression || isPrefixUnaryExpression(up) || up.kind === SyntaxKind.PostfixUnaryExpression) return undefined;
+        if ((isBinaryExpression(up) && up.left === node && rustIsAssignmentOperator(up.operatorToken.kind)) || !this.isNativeAccessPositionSafe(node) || this.isNativeWriteTargetBase(node)) return undefined;
+        if (this.rustOkeyKind(node.expression, node) !== 'value') return undefined;
+        const recv = this.printNode(node.expression, 0).trim();
+        const keyText = this.printNode(key, 0).trim();
+        const boxed = '.cloned().unwrap_or(Value::Null)';
+        const element = keyText.endsWith(boxed) ? keyText.slice(0, keyText.length - boxed.length) : '';
+        if (!RUST_PLAIN_PLACE.test(recv) || !/^[A-Za-z_]\w*\.get\(\w+ as usize\)$/.test(element)) return undefined;
+        return `(if let (Some(__m), Some(__k)) = (${recv}.as_map(), ${element}.and_then(Value::as_str)) { __m.get(__k).cloned().unwrap_or(Value::Null) } else { Value::Null })`;
     }
 }
 (RustTranspiler as any).RUST_BY_REF_GENERATED_READERS = new RegExp((RustTranspiler as any).RUST_BY_REF_GENERATED_READERS.source + '|^safeStringList$');
