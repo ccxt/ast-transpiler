@@ -3588,7 +3588,7 @@ export class JavaTranspiler extends BaseTranspiler {
             const listIndexRead = this.javaDeclaredListIndexRead(node);
             if (listIndexRead !== undefined) { return listIndexRead; }
             // a declared map (a local the build layer typed, or a param the printer retypes) is the other proof a non-literal key binds natively
-            return this.javaDeclaredMapElementRead(node) ?? this.javaDescribedDictChainRead(node);
+            return this.javaDeclaredMapListElementRead(node) ?? this.javaDeclaredMapElementRead(node) ?? this.javaDescribedDictChainRead(node);
         }
         if (this.printElementAccessExpressionExceptionIfAny(node) !== undefined) {
             return undefined; // an exchange-specific override wins, the base prints it
@@ -7492,6 +7492,26 @@ export class JavaTranspiler extends BaseTranspiler {
         if (!isIdentifier(node.expression) || !this.javaAwaitedDictCallKeyLocal(this.javaDeclarationOfIdentifier(node.expression)) || !this.javaStringCallKey(node.argumentExpression)) { return undefined; }
         const target = this.printNode(node.expression, 0);
         return `(${target} == null ? null : ${target}.get(${this.printNode(node.argumentExpression, 0)}))`;
+    }
+    // `xs[i][k]` where xs is a declared List<Map<String, Object>>, i is a primitive counter, and k is a String local/param or string literal
+    javaDeclaredMapListElementRead(node): string | undefined {
+        if (this.javaElementReadClaimed(node) || this.isLeftSideOfAssignment(node)) { return undefined; }
+        const rowRead = this.unwrapParenthesized(node.expression);
+        if (rowRead === undefined || !isElementAccessExpression(rowRead) || !isIdentifier(rowRead.expression) || !this.javaPrimitiveCounterIndex(rowRead.argumentExpression)) { return undefined; }
+        const declared = this.javaDeclaredTypeOf(rowRead.expression);
+        if (declared === undefined || !/^(?:java\.util\.)?(?:List|ArrayList)\s*<\s*(?:java\.util\.)?Map\s*<\s*String\s*,\s*Object\s*>\s*>$/.test(declared)) { return undefined; }
+        const key = node.argumentExpression;
+        const xs = this.printNode(rowRead.expression, 0);
+        const idx = this.printNode(rowRead.argumentExpression, 0);
+        if (isStringLiteralLikeNode(key)) {
+            const keyText = this.printNode(key, 0);
+            return `(${xs} == null || ${idx} < 0 || ${idx} >= ${xs}.size() || ${xs}.get(${idx}) == null ? null : ${xs}.get(${idx}).get(${keyText}))`;
+        }
+        if (!isIdentifier(key) || !this.javaRepeatableOperand(key) || this.javaKeyPrintsPrimitive(key)) { return undefined; }
+        const keyType = this.javaTry(() => this.getChecker().getTypeAtLocation(key));
+        if (keyType === undefined || keyType.getAliasSymbol?.() !== undefined || keyType.flags !== TypeFlags.String) { return undefined; }
+        const keyText = this.printNode(key, 0);
+        return `(${xs} == null || ${idx} < 0 || ${idx} >= ${xs}.size() || ${xs}.get(${idx}) == null || ${keyText} == null ? null : ${xs}.get(${idx}).get(${keyText}))`;
     }
 }
 // `this.parseNumber ('0.0025')` inside a `tiers` row is a constant: BaseExchange.parseNumber returns the Double of Double.parseDouble(text), which is the correctly rounded value t...
