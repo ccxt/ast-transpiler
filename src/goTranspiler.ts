@@ -5682,6 +5682,8 @@ export function installCcxtGoLocalTypes (goTranspiler, unifiedInt64Params = unde
                 && (this.goDeclaredTypeOfIdentifier (node.left) === '[]any')
                 && (this.goTypeOfInitializer (node.right, this.printNode (node.right, 0)) !== '[]any')) {
                 const conversion = ccxtGoArrayLiteralWriteConversion (this, node);
+                // a guarded copy of a local declared `map[string]any`: ArrayTyped of a map is the nil slice
+                if ((conversion === 'ArrayTyped') && ts.isIdentifier (node.right) && ((this.goDeclaredTypeOfIdentifier (node.right) ?? ccxtGoNilJoinDeclarationType (this, node.right)) === 'map[string]any')) { return this.printNode (node.left, 0) + ' = nil'; }
                 // a `[]`-defaulted safeList of a decoded JSON map: the comma-ok read plus the empty default is already a []any
                 const native = (conversion === 'ArrayTyped') ? h53g49JsonListRebind (this, node, identation) : undefined;
                 if (native !== undefined) { return native; }
@@ -38357,7 +38359,7 @@ function h23x04ListTernaryDeclaration(ternaryOf: (go: any, d: any) => any, other
         return `${iden}var ${name} ${GO_SAFE_LIST_LOCAL_TYPE}\n` + lines.join('\n');
     });
 }
-h23x04ListTernaryDeclaration(h23x04RowListTernary, (go, ternary) => { const safeList = go.goPrintTernaryBranch(ternary.whenFalse, 1).trim(); return safeList.includes('\n') ? undefined : `ArrayTyped(${safeList})`; });
+h23x04ListTernaryDeclaration(h23x04RowListTernary, (go, ternary) => { const safeList = go.goPrintTernaryBranch(ternary.whenFalse, 1).trim(); return safeList.includes('\n') ? undefined : goNilListSafeListArm(go, ternary) ? '[]any{}' : `ArrayTyped(${safeList})`; });
 
 // the ts declaration names the type; every write and read is still vetted by the h18-g01 join, so a nil local
 // stays a nil *int64 (object-literal stores and deref-aware reads answer it as they did the box)
@@ -46169,4 +46171,48 @@ goChainRewrite ('h28g16CellNilCompare', function (known: any, left: any, rFam: a
     if ((known !== undefined) || (rFam !== 'nil') || (read?.kind !== SyntaxKind.ElementAccessExpression) || !goBaseExchangeParamPlainField (this, read.expression)
         || !this.goKeyIsString (read.argumentExpression, '') || nilText.includes ('GetValue(')) { return known; }
     return nilText;
+});
+// `Array.isArray (r) ? r : this.safeList (r, k, [])` with r printed as a `[]any`: the test is `r != nil`, so the other arm
+// reads a nil slice, where SafeList answers its empty default
+function goNilListSafeListArm (go: any, ternary: any): boolean {
+    const arm: any = h23x04ListArm (go, ternary);
+    const recv: any = h23x04SafeListArm (ternary)?.arguments?.[0];
+    if ((arm?.kind !== SyntaxKind.Identifier) || (recv?.kind !== SyntaxKind.Identifier) || (recv.text !== arm.text)) { return false; }
+    const text = go.printNode (arm, 0).trim ();
+    return ((go.goPrintedTypeOfExpression (arm, text) === GO_SAFE_LIST_LOCAL_TYPE) || h28a19ListTyped (go, arm))
+        && (go.goStripControlClauseParens (go.goWithExprDepth (1, () => go.printCondition (ternary.condition, 0))) === text + ' != nil');
+}
+// `this.accounts[i]` as the first statement of `for (let i = 0; i < this.accounts.length; i++)`: an in-range element
+function goAccountsLoopRead (go: any, read: any, statement: any): boolean {
+    const key: any = read.argumentExpression;
+    const loop: any = statement?.parent?.parent;
+    const seed: any = loop?.initializer?.declarations?.[0];
+    const test: any = loop?.condition;
+    const step: any = loop?.incrementor;
+    return (key?.kind === SyntaxKind.Identifier) && (baseMemberDecl (go, read.expression, 'accounts') !== undefined)
+        && (loop?.kind === SyntaxKind.ForStatement) && (statement.parent.kind === SyntaxKind.Block) && (statement.parent.statements[0] === statement)
+        && (loop.initializer?.declarations?.length === 1) && (seed.name?.text === key.text) && (seed.initializer?.kind === SyntaxKind.NumericLiteral) && (seed.initializer.text === '0')
+        && (test?.kind === SyntaxKind.BinaryExpression) && (test.operatorToken.kind === SyntaxKind.LessThanToken) && (test.left?.kind === SyntaxKind.Identifier) && (test.left.text === key.text)
+        && (test.right?.kind === SyntaxKind.PropertyAccessExpression) && (test.right.name?.text === 'length') && (baseMemberDecl (go, test.right.expression, 'accounts') !== undefined)
+        && (step?.kind === SyntaxKind.PostfixUnaryExpression) && (step.operator === SyntaxKind.PlusPlusToken) && (step.operand?.text === key.text);
+}
+// `T[k]` with T the base `markets_by_id` table (or a const local holding it): its rows are the lists setMarkets builds
+function goMarketsByIdRowRead (go: any, read: any): boolean {
+    let table: any = go.goUnwrapParenthesizedNode (read.expression);
+    if (table?.kind === SyntaxKind.Identifier) {
+        const declaration: any = go.goDeclarationOfIdentifier (table);
+        table = ((declaration?.kind === SyntaxKind.VariableDeclaration) && ((((declaration.parent?.flags ?? 0) & NodeFlags.Const) !== 0))) ? go.goUnwrapParenthesizedNode (declaration.initializer) : undefined;
+    }
+    return (table?.kind === SyntaxKind.PropertyAccessExpression) && (table.expression?.kind === SyntaxKind.ThisKeyword) && (table.name?.text === 'markets_by_id') && (go.goMarketTable (table) !== undefined);
+}
+goChainRewriteDefined ('printVariableDeclarationList', function (printed: any, node) {
+    const declaration: any = (node?.declarations?.length === 1) ? node.declarations[0] : undefined;
+    const read: any = goUnwrapTypeNonNull (declaration?.initializer);
+    if ((typeof printed !== 'string') || (declaration?.name?.kind !== SyntaxKind.Identifier) || (node.parent?.kind !== SyntaxKind.FirstStatement) || (read?.kind !== SyntaxKind.ElementAccessExpression)) { return undefined; }
+    const m = /^(\s*)var (\w+) (map\[string\]any|\[\]any) = (MapTyped|ArrayTyped)\((this\.Accounts\[\w+\]|this\.Urls\["\w+"\]|(?:this\.Markets_by_id|\w+)\[\*?\w+\])\)$/.exec (printed);
+    if ((m === null) || (m[2] !== declaration.name.text)) { return undefined; }
+    // a literal key of the base `urls` config map: its sections are the plain maps describe () builds
+    const urlsRead = (m[4] === 'MapTyped') && (read.argumentExpression?.kind === SyntaxKind.StringLiteral) && (baseMemberDecl (this, read.expression, 'urls') !== undefined);
+    const proven = urlsRead || ((m[4] === 'MapTyped') ? (m[5].startsWith ('this.Accounts[') && goAccountsLoopRead (this, read, node.parent)) : (!m[5].startsWith ('this.Urls[') && goMarketsByIdRowRead (this, read)));
+    return proven ? `${m[1]}var ${m[2]}, _ = ${m[5]}.(${m[3]})` : undefined;
 });
