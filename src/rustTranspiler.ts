@@ -19011,6 +19011,41 @@ export class RustTranspiler extends BaseTranspiler {
         return true;
     }
     // Base `toArray(x)` / `arrayConcat(a, b)`: the hand-written runtime answers a `Value::Arr` on every path (a cache's entries, the list itself, a dict's values, `[]` for anything el...
+    /** The base `this.handleOption (method, key, [ .. ])` with a list-literal default: the option's declared kind is a list. */
+    rustListDefaultedOptionRead(call: any): boolean {
+        const callee: any = call !== undefined && isCallExpression(call) ? call.expression : undefined;
+        if (callee === undefined || !isPropertyAccessExpression(callee) || callee.expression.kind !== SyntaxKind.ThisKeyword || String(callee.name.text) !== 'handleOption') return false;
+        if (call.arguments.length !== 3 || !isArrayLiteralExpression(this.rustSkipWrappers(call.arguments[2])) || this.rustTestTierSource(call)) return false;
+        const declaration: any = this.rustScalarCallee(call);
+        return declaration !== undefined && RustTranspiler.RUST_BASE_TIER_FILE.test(String(declaration.getSourceFile().fileName));
+    }
+    // A base-tier `const rows = await this[method] (..)` that is handed to `this.arrayConcat (acc, rows)`: the paginators' page, a list by use.
+    rustDynamicListCallLocal(declaration: any): boolean {
+        if (declaration?.kind !== SyntaxKind.VariableDeclaration || !isIdentifier(declaration.name) || (declaration.parent?.flags & NodeFlags.Const) === 0) return false;
+        const awaited: any = this.rustSkipWrappers(declaration.initializer);
+        const call: any = awaited?.kind === SyntaxKind.AwaitExpression ? this.rustSkipWrappers(awaited.expression) : undefined;
+        if (call === undefined || !isCallExpression(call) || !isElementAccessExpression(call.expression) || call.expression.expression.kind !== SyntaxKind.ThisKeyword) return false;
+        if (!RustTranspiler.RUST_BASE_TIER_FILE.test(String(declaration.getSourceFile?.()?.fileName ?? ''))) return false;
+        const fn: any = this.rustEnclosingFunction(declaration);
+        if (fn === undefined || isSourceFile(fn)) return false;
+        return (this.rustScopeNameNodes(fn, String(declaration.name.text)) as any[]).some((n) => this.rustIdentifierRefersToDeclaration(n, declaration) && this.rustDynamicListConcatUse(n));
+    }
+    rustDynamicListConcatUse(n: any): boolean {
+        const call: any = n?.parent;
+        return call !== undefined && isCallExpression(call) && call.arguments.length === 2 && call.arguments[1] === n && isPropertyAccessExpression(call.expression)
+            && call.expression.expression.kind === SyntaxKind.ThisKeyword && String(call.expression.name.text) === 'arrayConcat';
+    }
+    /** The page's last read is its `arrayConcat` hand-off, in the statement list that declares it: the list moves. */
+    rustDynamicListFinalUse(n: any, declaration: any): boolean {
+        if (!this.rustDynamicListConcatUse(n)) return false;
+        const fn: any = this.rustEnclosingFunction(declaration);
+        const block: any = declaration.parent?.parent?.parent;
+        let statement: any = n;
+        while (statement !== undefined && statement.parent !== block) statement = statement.parent;
+        if (statement === undefined || block === undefined) return false;
+        const end = n.getEnd?.() ?? n.end;
+        return !(this.rustScopeNameNodes(fn, String(declaration.name.text)) as any[]).some((m) => m !== n && (m.getStart?.() ?? m.pos) >= end && this.rustIdentifierRefersToDeclaration(m, declaration));
+    }
     rustAlwaysListProducer(call: any): boolean {
         const callee: any = call !== undefined && isCallExpression(call) ? call.expression : undefined;
         if (callee === undefined || !isPropertyAccessExpression(callee) || callee.expression.kind !== SyntaxKind.ThisKeyword) return false;
@@ -19894,7 +19929,8 @@ export class RustTranspiler extends BaseTranspiler {
     private static readonly RUST_CONTAINER_LOCAL_SKIP = new Set([ 'market', 'currency', 'safeMarket', 'safeCurrency', 'safeMarketStructure' ]);
     /** `'list' | 'map'` for a container local with at least one boxing use, else false. */
     rustContainerLocalKind(declaration: any): 'list' | 'map' | false {
-        const init: any = this.rustSkipWrappers(declaration.initializer);
+        const dynamicList = this.rustDynamicListCallLocal(declaration);
+        const init: any = dynamicList ? this.rustSkipWrappers(declaration.initializer).expression : this.rustSkipWrappers(declaration.initializer);
         if (declaration.name?.kind !== SyntaxKind.Identifier || init === undefined) return false;
         const list: any = declaration.parent;
         if (list?.kind !== SyntaxKind.VariableDeclarationList || list.declarations?.length !== 1 || isArrayLiteralExpression(init) || isObjectLiteralExpression(init)) return false;
@@ -19912,7 +19948,7 @@ export class RustTranspiler extends BaseTranspiler {
         const name = String(declaration.name.text);
         const fn: any = this.rustEnclosingFunction(declaration);
         if (fn === undefined || isSourceFile(fn) || this.rustLocalIsReassigned(declaration, name)) return false;
-        const neverNull = produced || this.rustContainerInitNeverNull(init, kind);
+        const neverNull = produced || this.rustContainerInitNeverNull(init, kind) || dynamicList;
         const boxes: [any, 'clone' | 'move'][] = [];
         let natives = 0;
         const safe = this.rustLocalUsesAll(declaration, name, false, (n: any) => {
@@ -19925,7 +19961,7 @@ export class RustTranspiler extends BaseTranspiler {
                 natives++;
                 return up?.kind !== SyntaxKind.PrefixUnaryExpression && up?.kind !== SyntaxKind.PostfixUnaryExpression && !(isBinaryExpression(up) && up.left === parent && rustIsAssignmentOperator(up.operatorToken.kind));
             }
-            const form = this.rustContainerBoxForm(n, neverNull);
+            const form = dynamicList && this.rustDynamicListFinalUse(n, declaration) ? 'move' : this.rustContainerBoxForm(n, neverNull);
             if (form !== undefined) boxes.push([n, form]);
             return form !== undefined;
         });
@@ -20014,6 +20050,8 @@ export class RustTranspiler extends BaseTranspiler {
         const value = form === 'move' ? text : `${text}.clone()`;
         const listDecl: any = kind === 'list' ? this.rustDeclarationOfIdentifier(node) : undefined;
         if (listDecl !== undefined && (this.rustAlwaysListProducer(this.rustSkipWrappers(listDecl.initializer)) || this.rustDefaultedListRead(this.rustSkipWrappers(listDecl.initializer)))) return `Value::Arr(${value})`;
+        // the page handed to `array_concat` (an `impl Into<Value>` slot) boxes explicitly
+        if (listDecl !== undefined && this.rustDynamicListCallLocal(listDecl)) return `Value::from(${value})`;
         // `this.json (x)` prints `json_stringify(&x)` (`impl JsonOperand` takes `&Vec<Value>`): the typed list is lent as itself
         if (this.rustIsJsonOperand(node) && kind === 'list') return text;
         // A call argument boxes through `Into` so ccxt's literal-key reader rewrite still parses the argument.
@@ -29917,6 +29955,7 @@ export class RustTranspiler extends BaseTranspiler {
         }
         if (!isCallExpression(node)) return undefined;
         const callee: any = (node as any).expression;
+        if (this.rustDynamicListCallLocal(node.parent?.parent)) return 'list';
         if (!isPropertyAccessExpression(callee)) return undefined;
         const method = String(callee.name.text);
         const owner: any = callee.expression;
@@ -29932,6 +29971,7 @@ export class RustTranspiler extends BaseTranspiler {
         // An array-returning reader: `safeList` only when its default is a list.
         if (method === 'safeList' || method === 'safeListValue') { const args: any[] = (node as any).arguments ?? []; return args.length < 3 || isArrayLiteralExpression(this.rustSkipWrappers(args[2])) ? 'list' : undefined; }
         if (this.rustAlwaysListProducer(node)) return 'list';
+        if (this.rustListDefaultedOptionRead(node)) return 'list';
         if (method === 'safeDict' || method === 'safeMarket' || method === 'safeMarketStructure' || method === 'market' || method === 'currency' || method === 'safeCurrency') return 'map';
         // `safeValue(container, key)` without a default: the element or `undefined`.
         if (method === 'safeValue' || method === 'safeValue2') {
