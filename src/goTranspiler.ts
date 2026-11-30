@@ -23277,6 +23277,7 @@ ${this.getIden(identation)}PanicOnError(${varName})`;
                 if (equality && ((other?.kind === SyntaxKind.StringLiteral) || (other?.kind === SyntaxKind.NumericLiteral))) { return true; }
                 // `x === this.safeString (..)`: both sides are *string, compared through IsEqual (derefs both)
                 if (equality && (goType === '*string') && h55g42SafeStringCall(other)) { return true; }
+                if (equality && (goType === '*string') && h63g10SafeStringConst(this, other)) { return true; }
                 // ordered comparison on `*int64`: printPointerOrderedComparison emits nil-safe or guarded deref
                 if ((goType === '*int64') && (ORDERED_COMPARISON_OPERATORS[op] !== undefined)) { return true; }
             }
@@ -40612,6 +40613,15 @@ function h55g42SafeStringCall (e) {
     const c = goUnwrapParens(e);
     return (c?.kind === SyntaxKind.CallExpression) && (c.expression?.kind === SyntaxKind.PropertyAccessExpression)
         && (c.expression.expression?.kind === SyntaxKind.ThisKeyword) && (c.expression.name?.text === 'safeString') && ((c.arguments ?? []).length === 2);
+}
+
+// `x === id` where `const id = this.safeString (d, k)`: both sides are *string, compared natively nil-safe
+function h63g10SafeStringConst (go, e) {
+    const id = goUnwrapParens(e);
+    if (id?.kind !== SyntaxKind.Identifier) { return false; }
+    const decl = go.goValueDecl(id);
+    return (decl?.kind === SyntaxKind.VariableDeclaration) && (decl.parent?.kind === SyntaxKind.VariableDeclarationList)
+        && ((decl.parent.flags & NodeFlags.Const) !== 0) && (decl.type === undefined) && h55g42SafeStringCall(decl.initializer);
 }
 
 function h28g08StrParamDerefArg (n) {
