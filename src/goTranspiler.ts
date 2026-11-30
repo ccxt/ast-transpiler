@@ -27239,7 +27239,7 @@ ${tryBodyBlock}
     }
     // the concat rule's `*string` leaf proof: goDerefableStringOperand, or a declared `*string` identifier the checker narrowed to a union of string literals at this use
     goConcatDerefableStringOperand(node) {
-        if (this.goDerefableStringOperand(node)) { return true; }
+        if (this.goDerefableStringOperand(node) || goGuardedLastHttpResponseRead(this, node)) { return true; }
         if ((node?.kind !== SyntaxKind.Identifier) || (this.goDeclaredTypeOfIdentifier(node) !== '*string')) { return this.goGuardedStringTupleSlot(node); }
         const checker: any = this.checkerOrUndefined();
         return ((checker !== undefined) && this.goStringLiteralUnionType(checker.getTypeAtLocation(node))) || this.goGuardedStringTupleSlot(node);
@@ -39427,6 +39427,7 @@ function h26g46VirtualDispatchCallType (goTranspiler, printedValue) {
     const open = '<-this.callInternal'.length;
     if ((head === null) || !goTranspiler.isWholePrintedCall (text, open)) { return undefined; }
     const known = CCXT_GO_HELPER_RETURN_TYPES['this.DerivedExchange.' + head[1].charAt (0).toUpperCase () + head[1].slice (1)];
+    if (GO_VIRTUAL_STRING_POINTER_DISPATCH.includes (head[1])) { return '*string'; }
     return ((known === 'map[string]any') || (known === '[]any')) ? known : undefined;
 }
 
@@ -46238,3 +46239,12 @@ goChainRewriteDefined ('printVariableDeclarationList', function (printed: any, n
     const proven = urlsRead || ((m[4] === 'MapTyped') ? (m[5].startsWith ('this.Accounts[') && goAccountsLoopRead (this, read, node.parent)) : (!m[5].startsWith ('this.Urls[') && goMarketsByIdRowRead (this, read)));
     return proven ? `${m[1]}var ${m[2]}, _ = ${m[5]}.(${m[3]})` : undefined;
 });
+
+// sync virtual base methods whose base, every override and the Go interface return `*string`
+const GO_VIRTUAL_STRING_POINTER_DISPATCH = [ 'safeCurrencyCode' ];
+
+// `this.last_http_response` (the request book's `*string` snapshot) read under an enclosing `!== undefined` guard of the same field
+function goGuardedLastHttpResponseRead (go, node): boolean {
+    return (node?.kind === SyntaxKind.PropertyAccessExpression) && (node.expression?.kind === SyntaxKind.ThisKeyword)
+        && (node.name?.text === 'last_http_response') && go.goThisFieldHasEnclosingNilGuard (node);
+}
