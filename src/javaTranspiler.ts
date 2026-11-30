@@ -5970,7 +5970,70 @@ export class JavaTranspiler extends BaseTranspiler {
         }
         return this.javaArrayListCopy(receiver, 'values');
     }
-    printJsonParseCall(_node, _identation, parsedArg = undefined) { return `Helpers.parseJson(${parsedArg})`; }
+    // `JSON.parse(x)`: Helpers.parseJson is a thin wrapper over JsonHelper.deserialize((String) x).
+    // Emit JsonHelper.deserialize directly when x is statically String or guarded by `typeof x === 'string'`.
+    javaJsonParseStringArg(arg): boolean {
+        if (this.javaNativeArgumentAlreadyTyped(arg, 'String')) { return true; }
+        if (isIdentifier(arg) && JAVA_DECLARED_STRING_TYPE.test(this.javaDeclaredTypeOf(arg) ?? '')) { return true; }
+        if (isCallExpression(arg) && isPropertyAccessExpression(arg.expression) && arg.expression.expression.kind === SyntaxKind.ThisKeyword && arg.expression.name?.text === 'extendedStarknetSign') {
+            const checker = this.checkerOrUndefined();
+            const file = checker === undefined ? undefined : this.javaCalleeFileName(arg, checker);
+            if (typeof file === 'string' && JAVA_THIS_RETURN_TYPES_BASE_FILE.test(file)) { return true; }
+        }
+        return false;
+    }
+    javaConditionProvesTypeofString(expr, sym, checker): boolean {
+        const e = this.unwrapParenthesized(expr);
+        if (e === undefined) { return false; }
+        if (isBinaryExpression(e) && e.operatorToken.kind === SyntaxKind.AmpersandAmpersandToken) {
+            return this.javaConditionProvesTypeofString(e.left, sym, checker) || this.javaConditionProvesTypeofString(e.right, sym, checker);
+        }
+        if (isBinaryExpression(e) && (e.operatorToken.kind === SyntaxKind.EqualsEqualsEqualsToken || e.operatorToken.kind === SyntaxKind.EqualsEqualsToken)) {
+            const checkPair = (a, b) => {
+                const ua = this.unwrapParenthesized(a);
+                const ub = this.unwrapParenthesized(b);
+                return ua?.kind === SyntaxKind.TypeOfExpression && isIdentifier(ua.expression) && checker.getSymbolAtLocation(ua.expression) === sym && isStringLiteralLikeNode(ub) && ub.text === 'string';
+            };
+            return checkPair(e.left, e.right) || checkPair(e.right, e.left);
+        }
+        return false;
+    }
+    javaGuardedStringIdentifier(callNode, arg): boolean {
+        if (!isIdentifier(arg)) { return false; }
+        const checker = this.checkerOrUndefined();
+        const sym = checker === undefined ? undefined : this.javaTry(() => checker.getSymbolAtLocation(arg));
+        if (sym === undefined) { return false; }
+        let prev = callNode;
+        let cur = callNode.parent;
+        while (cur !== undefined && !isFunctionLike(cur) && !isSourceFile(cur)) {
+            if (cur.kind === SyntaxKind.IfStatement && cur.thenStatement === prev) {
+                if (this.javaConditionProvesTypeofString(cur.expression, sym, checker)) {
+                    let writtenBefore = false;
+                    const scan = (n) => {
+                        if (writtenBefore || n === undefined || n === callNode || n.pos >= callNode.pos) { return; }
+                        if (isBinaryExpression(n) && n.operatorToken.kind === SyntaxKind.EqualsToken && isIdentifier(n.left) && checker.getSymbolAtLocation(n.left) === sym && n.right.end <= callNode.pos) {
+                            writtenBefore = true;
+                            return;
+                        }
+                        n.forEachChild(scan);
+                    };
+                    scan(cur.thenStatement);
+                    if (!writtenBefore) { return true; }
+                }
+            }
+            prev = cur;
+            cur = cur.parent;
+        }
+        return false;
+    }
+    printJsonParseCall(node, _identation, parsedArg = undefined) {
+        const arg = node?.arguments?.length === 1 ? this.unwrapParenthesized(node.arguments[0]) : undefined;
+        if (arg !== undefined) {
+            if (this.javaJsonParseStringArg(arg)) { return `io.github.ccxt.base.JsonHelper.deserialize(${parsedArg})`; }
+            if (this.javaGuardedStringIdentifier(node, arg)) { return `io.github.ccxt.base.JsonHelper.deserialize((String) ${parsedArg})`; }
+        }
+        return `Helpers.parseJson(${parsedArg})`;
+    }
     // `await Promise.all ([e1, ..., en])` with every element checker-typed `Promise<...>`: CompletableFuture.allOf waits for exactly those, so Helpers.promiseAll's reflective loop add...
     printNativePromiseAllCall(node) {
         const awaitNode = node?.parent;
