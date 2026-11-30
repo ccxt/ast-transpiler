@@ -46819,7 +46819,7 @@ goChainRewriteDefined('printVariableDeclarationList', function (printed: any, no
     }
     return bound[1] + bound[2] + ', _ := PanicOnError(' + bound[3] + ').([]any)';
 });
-// `const x = cache[k]` on a local declared as the ws list cache, k a loop counter, a literal or `n - 1` of an int local:
+// `const x = cache[k]` on a local declared as the ws list cache, k a loop counter or a literal:
 // the row of the cache's array when the cache is set and holds that index, nil otherwise
 goChainRewriteDefined('printVariableDeclarationList', function (printed: any, node, identation) {
     const declaration: any = (node?.declarations?.length === 1) ? node.declarations[0] : undefined;
@@ -46836,8 +46836,6 @@ goChainRewriteDefined('printVariableDeclarationList', function (printed: any, no
     let holds: string | undefined;
     if ((key.kind === SyntaxKind.NumericLiteral) && /^\d+$/.test(index)) { holds = 'len(ROWS) > ' + index; }
     if ((key.kind === SyntaxKind.Identifier) && (index === key.text) && this.h27g23IsIntLoopCounter(key)) { holds = index + ' < len(ROWS)'; }
-    if ((key.kind === SyntaxKind.BinaryExpression) && (key.operatorToken.kind === SyntaxKind.MinusToken) && (key.left.kind === SyntaxKind.Identifier) && (key.right.kind === SyntaxKind.NumericLiteral)
-        && (this.goDeclaredTypeOfIdentifier(key.left) === 'int') && (index === key.left.text + '-' + key.right.text)) { holds = index + ' >= 0 && ' + index + ' < len(ROWS)'; }
     const idents = this.goScopeIndex(scope).idents;
     const rows = [ name + 'Rows', name + 'Items' ].find((candidate) => !idents.has(candidate));
     if ((holds === undefined) || (rows === undefined)) { return undefined; }
