@@ -10631,7 +10631,7 @@ export function goDynamicCallParamsCheck (): string[] {
 
 export const GO_BASE_DICT_PARAMS: { [method: string]: number[] } = {
     'safeTrade': [ 0 ], 'safeLedgerEntry': [ 0 ], 'safeLiquidation': [ 0 ], 'safeCurrencyStructure': [ 0 ],
-    'mergeBalanceAccount': [ 0 ],
+    'mergeBalanceAccount': [ 0 ], 'throwExactlyMatchedException': [ 0 ],
     // every tree caller passes a map local, this.balance or a `{}`-defaulted safeDict read
     'safeBalance': [ 0 ],
     // a map receiver every tree call site passes as a map (no site calls it by quoted name)
@@ -10941,7 +10941,7 @@ function goDictParamCallSitesPassMap (go: any, fn: any, index: number): boolean 
         if ((!tabledBase && !go.goTsSrcFileDerivesFrom (tree, site.file, myClass)) || (tabledBase && goTsSrcSiteClassOverrides (tree, site.file, name))) { continue; }
         // `x as Dict` is the same value as `x`: the declaration of `x` decides
         const arg = String (site.args?.[index] ?? '').trim ().replace (/\s+as\s+Dict$/, '');
-        if ((arg.startsWith ('{')) || (/^this\s*\.\s*(extend|deepExtend|keysort|indexBy|groupBy)\s*\(/.test (arg)) || (goIsDictMethodCall (tree, arg))) { continue; }
+        if ((arg.startsWith ('{')) || (/^this\s*\.\s*(extend|deepExtend|keysort|indexBy|groupBy)\s*\(/.test (arg)) || (/^this\s*\.\s*exceptions(?:\s*\[\s*'ws'\s*\])?(?:\s*\[\s*'exact'\s*\])?$/.test (arg)) || (goIsDictMethodCall (tree, arg))) { continue; }
         const identifier = /^([A-Za-z_$][\w$]*)$/.exec (arg);
         if (identifier === null) {
             if (goDictParamSiblingSiteProven (go, tree, name, site, index)) { continue; }
@@ -11009,8 +11009,17 @@ function goDictParamSiblingSiteProven (go: any, tree: any, name: string, site: a
     }
 }
 
-// `this.balance` is the BaseExchange field go/v4/exchange.go declares `map[string]any` (never rebound to another kind)
-function goDictParamBalanceFieldArg (arg: any): boolean { return (arg?.kind === SK.PropertyAccessExpression) && (arg.expression?.kind === SK.ThisKeyword) && (arg.name?.text === 'balance'); }
+// BaseExchange map[string]any fields and typed exception submaps (never rebound to another kind)
+function goDictParamBalanceFieldArg (arg: any): boolean {
+    if ((arg?.kind === SK.PropertyAccessExpression) && (arg.expression?.kind === SK.ThisKeyword) && ((arg.name?.text === 'balance') || (arg.name?.text === 'exceptions'))) { return true; }
+    if ((arg?.kind === SK.ElementAccessExpression) && (arg.argumentExpression?.kind === SK.StringLiteral) && (arg.argumentExpression.text === 'exact')) {
+        const recv = arg.expression;
+        if ((recv?.kind === SK.PropertyAccessExpression) && (recv.expression?.kind === SK.ThisKeyword) && (recv.name?.text === 'exceptions')) { return true; }
+        if ((recv?.kind === SK.ElementAccessExpression) && (recv.argumentExpression?.kind === SK.StringLiteral) && (recv.argumentExpression.text === 'ws')
+            && (recv.expression?.kind === SK.PropertyAccessExpression) && (recv.expression.expression?.kind === SK.ThisKeyword) && (recv.expression.name?.text === 'exceptions')) { return true; }
+    }
+    return false;
+}
 
 // the printed-signature and body proofs, or the reason the parameter keeps the box
 function goDictParamRejection (go: any, fn: any, param: any): string | undefined {
@@ -13034,6 +13043,14 @@ function retypeGoProvenFamily (content: string, names: string[], type: string, p
             const balance = /^this\.SafeBalance\((\w+)\)$/.exec (expr);
             if ((type === 'map[string]any') && (balance !== null) && goBalanceLocalIsMap (newBody, balance[1])) {
                 newBody = newBody.replace (new RegExp ('\\n(\\t+)return this\\.SafeBalance\\(' + balance[1] + '\\)\\n', 'g'), '\n$1return this.SafeBalance(' + balance[1] + ').(map[string]any)\n');
+                continue;
+            }
+            const safeDict = /^this\.SafeDict\((\w+), (\w+), map\[string\]any\{\}\)$/.exec (expr);
+            if ((type === 'map[string]any') && (safeDict !== null)
+                && new RegExp ('\\bvar ' + safeDict[1] + ' map\\[string\\]any\\b').test (newBody)
+                && new RegExp ('(?:^|,\\s*)' + safeDict[2] + ' string(?:,|$)').test (m[3])) {
+                newBody = newBody.replace (new RegExp ('\\n(\\t+)return this\\.SafeDict\\(' + safeDict[1] + ', ' + safeDict[2] + ', map\\[string\\]any\\{\\}\\)\\n', 'g'),
+                    '\n$1if res, ok := ' + safeDict[1] + '[' + safeDict[2] + '].(map[string]any); ok {\n$1\treturn res\n$1}\n$1return map[string]any{}\n');
                 continue;
             }
             const local = /^\w+$/.test (expr) ? expr : undefined;
@@ -43900,9 +43917,13 @@ function h47g20MarketSlotRead (go: any, call: any, child: any, node: any): boole
     }
 }
 // `exceptions` is declared Dictionary<Dict> and is written once at options init, where the base
-// also keeps BaseExchange.ExceptionsWs (exceptions["ws"] as stored, nil when absent or not a map)
+// also keeps BaseExchange.ExceptionsExact, ExceptionsWs, and ExceptionsWsExact (nil when absent or not a map)
 goChainRewrite('goUrlsViewRead', function (shipped: any, node, baseExpr, keys, keyStrs: string[]) {
     if ((shipped !== undefined) || this.isGoElementAccessAssignmentTarget (node)) { return shipped; }
+    // `this.exceptions['exact']` -> `this.ExceptionsExact`
+    if ((keys.length === 1) && (keys[0]?.kind === SyntaxKind.StringLiteral) && (keys[0].text === 'exact')
+        && this.isGoThisPropertyAccessExpression (baseExpr) && (baseExpr.name?.text === 'exceptions')
+        && (this.goFieldContainerTypeNative (baseExpr) === 'map[string]any')) { return 'this.ExceptionsExact'; }
     // the chain arrives either flattened (`this.exceptions` with keys ws, k) or as a ws receiver with one key
     let field: any = baseExpr;
     let wsKey: any = keys[0];
@@ -43918,6 +43939,7 @@ goChainRewrite('goUrlsViewRead', function (shipped: any, node, baseExpr, keys, k
     if ((wsKey?.kind !== SyntaxKind.StringLiteral) || (wsKey.text !== 'ws')
         || !this.isGoThisPropertyAccessExpression (field) || (field.name?.text !== 'exceptions')
         || (this.goFieldContainerTypeNative (field) !== 'map[string]any') || !this.goKeyIsString (keys[entry], keyStrs[entry])) { return undefined; }
+    if ((keys[entry]?.kind === SyntaxKind.StringLiteral) && (keys[entry].text === 'exact')) { return 'this.ExceptionsWsExact'; }
     return `this.ExceptionsWs[${keyStrs[entry]}]`;
 });
 // the safeList write after a leading comment block: the comment lines print unchanged above the comma-ok read

@@ -23,7 +23,7 @@ describe('go reads of exceptions ws entries use the ExceptionsWs view', () => {
     };
     test('an exceptions ws entry reads natively (fails on the base printer)', () => {
         const out = print ("this.throwExactlyMatchedException (this.exceptions['ws']['exact'], code, msg);");
-        expect (out).toContain ('this.ExceptionsWs["exact"]');
+        expect (out).toContain ('this.ExceptionsWsExact');
         expect (out).not.toMatch (/GetValue\(this\.Exceptions/);
     });
     test('a local bound from an exceptions ws entry reads natively', () => {

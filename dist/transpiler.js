@@ -25820,6 +25820,7 @@ var GO_BASE_DICT_PARAMS = {
   "safeLiquidation": [0],
   "safeCurrencyStructure": [0],
   "mergeBalanceAccount": [0],
+  "throwExactlyMatchedException": [0],
   // every tree caller passes a map local, this.balance or a `{}`-defaulted safeDict read
   "safeBalance": [0],
   // a map receiver every tree call site passes as a map (no site calls it by quoted name)
@@ -26159,7 +26160,7 @@ function goDictParamCallSitesPassMap(go, fn, index) {
       continue;
     }
     const arg = String(site.args?.[index] ?? "").trim().replace(/\s+as\s+Dict$/, "");
-    if (arg.startsWith("{") || /^this\s*\.\s*(extend|deepExtend|keysort|indexBy|groupBy)\s*\(/.test(arg) || goIsDictMethodCall(tree, arg)) {
+    if (arg.startsWith("{") || /^this\s*\.\s*(extend|deepExtend|keysort|indexBy|groupBy)\s*\(/.test(arg) || /^this\s*\.\s*exceptions(?:\s*\[\s*'ws'\s*\])?(?:\s*\[\s*'exact'\s*\])?$/.test(arg) || goIsDictMethodCall(tree, arg)) {
       continue;
     }
     const identifier = /^([A-Za-z_$][\w$]*)$/.exec(arg);
@@ -26250,7 +26251,19 @@ function goDictParamSiblingSiteProven(go, tree, name, site, index) {
   }
 }
 function goDictParamBalanceFieldArg(arg) {
-  return arg?.kind === SK.PropertyAccessExpression && arg.expression?.kind === SK.ThisKeyword && arg.name?.text === "balance";
+  if (arg?.kind === SK.PropertyAccessExpression && arg.expression?.kind === SK.ThisKeyword && (arg.name?.text === "balance" || arg.name?.text === "exceptions")) {
+    return true;
+  }
+  if (arg?.kind === SK.ElementAccessExpression && arg.argumentExpression?.kind === SK.StringLiteral && arg.argumentExpression.text === "exact") {
+    const recv = arg.expression;
+    if (recv?.kind === SK.PropertyAccessExpression && recv.expression?.kind === SK.ThisKeyword && recv.name?.text === "exceptions") {
+      return true;
+    }
+    if (recv?.kind === SK.ElementAccessExpression && recv.argumentExpression?.kind === SK.StringLiteral && recv.argumentExpression.text === "ws" && recv.expression?.kind === SK.PropertyAccessExpression && recv.expression.expression?.kind === SK.ThisKeyword && recv.expression.name?.text === "exceptions") {
+      return true;
+    }
+  }
+  return false;
 }
 function goDictParamRejection(go, fn, param) {
   if (param?.kind !== SK.Parameter) {
@@ -28656,6 +28669,14 @@ function retypeGoProvenFamily(content, names, type, paramWrap, calls, receivers 
       const balance = /^this\.SafeBalance\((\w+)\)$/.exec(expr);
       if (type === "map[string]any" && balance !== null && goBalanceLocalIsMap(newBody, balance[1])) {
         newBody = newBody.replace(new RegExp("\\n(\\t+)return this\\.SafeBalance\\(" + balance[1] + "\\)\\n", "g"), "\n$1return this.SafeBalance(" + balance[1] + ").(map[string]any)\n");
+        continue;
+      }
+      const safeDict = /^this\.SafeDict\((\w+), (\w+), map\[string\]any\{\}\)$/.exec(expr);
+      if (type === "map[string]any" && safeDict !== null && new RegExp("\\bvar " + safeDict[1] + " map\\[string\\]any\\b").test(newBody) && new RegExp("(?:^|,\\s*)" + safeDict[2] + " string(?:,|$)").test(m[3])) {
+        newBody = newBody.replace(
+          new RegExp("\\n(\\t+)return this\\.SafeDict\\(" + safeDict[1] + ", " + safeDict[2] + ", map\\[string\\]any\\{\\}\\)\\n", "g"),
+          "\n$1if res, ok := " + safeDict[1] + "[" + safeDict[2] + "].(map[string]any); ok {\n$1	return res\n$1}\n$1return map[string]any{}\n"
+        );
         continue;
       }
       const local = /^\w+$/.test(expr) ? expr : void 0;
@@ -66046,6 +66067,9 @@ goChainRewrite("goUrlsViewRead", function(shipped, node, baseExpr, keys, keyStrs
   if (shipped !== void 0 || this.isGoElementAccessAssignmentTarget(node)) {
     return shipped;
   }
+  if (keys.length === 1 && keys[0]?.kind === SyntaxKind5.StringLiteral && keys[0].text === "exact" && this.isGoThisPropertyAccessExpression(baseExpr) && baseExpr.name?.text === "exceptions" && this.goFieldContainerTypeNative(baseExpr) === "map[string]any") {
+    return "this.ExceptionsExact";
+  }
   let field = baseExpr;
   let wsKey = keys[0];
   let entry = 1;
@@ -66065,6 +66089,9 @@ goChainRewrite("goUrlsViewRead", function(shipped, node, baseExpr, keys, keyStrs
   }
   if (wsKey?.kind !== SyntaxKind5.StringLiteral || wsKey.text !== "ws" || !this.isGoThisPropertyAccessExpression(field) || field.name?.text !== "exceptions" || this.goFieldContainerTypeNative(field) !== "map[string]any" || !this.goKeyIsString(keys[entry], keyStrs[entry])) {
     return void 0;
+  }
+  if (keys[entry]?.kind === SyntaxKind5.StringLiteral && keys[entry].text === "exact") {
+    return "this.ExceptionsWsExact";
   }
   return `this.ExceptionsWs[${keyStrs[entry]}]`;
 });
