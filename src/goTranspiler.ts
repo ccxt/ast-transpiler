@@ -26268,7 +26268,7 @@ ${tryBodyBlock}
         if ((containerStr.includes('\n') || keyStr.includes('\n')) || (this.isGoElementAccessAssignmentTarget(node) || !this.goIntIndexExpression(keyNode))) { return undefined; }
         const h27g11 = this.h27g11GuardedParamRead(node, containerStr, keyStr); if (h27g11 !== undefined) return h27g11;
         const readBase: any = node?.expression;
-        if ((readBase?.kind === SyntaxKind.Identifier) && this.goSliceParamKeepsGetValue(this.goSymbolValueDecl(readBase))) { return undefined; }
+        if ((readBase?.kind === SyntaxKind.Identifier) && this.goSliceParamKeepsGetValue(this.goSymbolValueDecl(readBase))) { return goSliceParamReadFeedsDictSlot(this, node) ? `${containerStr}[${keyStr}]` : undefined; }
         // an inlined asserted row (goAssertedRowLocal) prints its `rows[i]` source, which is not a slice
         if (this.goAssertedRowLocal(readBase)) { return undefined; }
         const bounded = this.goGb08BoundedListRead(node, keyNode);
@@ -46749,3 +46749,21 @@ goChainAround ('goJsonParseMapLocalDeclaration', function (prev, statement, decl
     if ((printed !== undefined) || (statement?.parent?.kind !== SyntaxKind.FirstStatement) || !goJsonParseListDecl (this, declaration)) { return printed; }
     return `${this.getIden (identation)}var ${this.printNode (declaration.name, 0)}, _ = ${this.printNode (declaration.initializer, identation).trim ()}.([]any)`;
 });
+
+// `this.m (rows[i])` in a loop over the `[]any` parameter's own length, where m declares that slot a dictionary
+// (or an absent one): the element is a map or nil by the callee's contract, which GetValue hands back unchanged
+function goSliceParamReadFeedsDictSlot (goTranspiler: any, node: any): boolean {
+    const call: any = node?.parent;
+    if (!goIsThisCall (call) || !goTranspiler.goBoundedLoopListRead (node)) { return false; }
+    const index = call.arguments.indexOf (node);
+    const checker: any = goTranspiler.checkerOrUndefined ();
+    const method: any = ((index >= 0) && (checker !== undefined)) ? goTranspiler.goMethodDeclarationOfCallee (call.expression) : undefined;
+    const slot: any = method?.parameters?.[index];
+    if ((slot?.type === undefined) || (slot.dotDotDotToken !== undefined)) { return false; }
+    try {
+        const type: any = checker.getTypeFromTypeNode (slot.type);
+        const parts: any[] = ((typeof type.isUnionType === 'function') && type.isUnionType ()) ? type.getTypes () : [ type ];
+        const dictionary = (p: any): boolean => (p.flags & TypeFlags.Object) !== 0;
+        return parts.some (dictionary) && parts.every ((p: any) => dictionary (p) || ((p.flags & (TypeFlags.Undefined | TypeFlags.Null)) !== 0));
+    } catch (e) { return false; }
+}
