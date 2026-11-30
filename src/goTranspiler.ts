@@ -865,7 +865,8 @@ export const CCXT_GO_STRING_PTR_METHOD_NAMES = [ 'NetworkIdToCode', 'FindTimefra
     'OutcomeSearchQuery',
     'CheckAddress',
     'FindTimeframeByGranularity',
-    'TokenIdToSymbol' ];
+    'TokenIdToSymbol',
+    'ChainIdToNetworkCode' ];
 
 export const CCXT_GO_HELPER_RETURN_TYPES = {
     // Typed twins of GetArg (go/v4/exchange_helpers.go) -- the `var x <T> = GetArg<T>(...)` locals the printer declares for a provable optional argument
