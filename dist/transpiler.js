@@ -13371,7 +13371,8 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
       return void 0;
     }
     const callType = this.csharpCallReturnType(argumentExpression) ?? this.csharpExpressionTypeOf(argumentExpression);
-    if (callType !== "string" && callType !== "string?") {
+    const checkedString = this.csharpCalleeResolves(argumentExpression) && this.isStringType(this.getChecker().getTypeAtLocation(argumentExpression).flags);
+    if (callType !== "string" && callType !== "string?" && !checkedString) {
       return void 0;
     }
     const receiver = this.printNode(expression, 0);
