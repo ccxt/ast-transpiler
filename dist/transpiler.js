@@ -21692,6 +21692,7 @@ var CCXT_GO_PRODUCER_DECLARATIONS = {
   "this.EditOrderRequest": "map",
   "this.EditOrdersRequest": "map",
   "this.GetListFromObjectValues": "list",
+  "this.GetListFromArrayIndex": "list",
   "this.IndexPositionBreakList": "map",
   "this.OrdersToTrades": "list",
   "this.ParseAccountPosition": "map",
@@ -64090,7 +64091,7 @@ var H30G07_ACCESSOR = /^safe(?:String|Integer|Number|Float|Bool)(?:2|N)?$/;
 var H30G07_PRINTED = /^this\.Safe(?:String|Integer|Number|Float|Bool)[N2-9]*\((?:[^()]|\([^()]*\))*\)$/;
 Object.assign(CCXT_GO_HELPER_RETURN_TYPES, Object.fromEntries(["ParsePredictionPosition", "ParseWsOptionsPosition"].flatMap((name) => [["this." + name, "map[string]any"], ["this.DerivedExchange." + name, "map[string]any"]])));
 function h30g11ListFromValuesBase(go, node) {
-  if (node?.kind !== SyntaxKind5.MethodDeclaration || node.name?.text !== "getListFromObjectValues" || node.body === void 0 || go.isAsyncFunction(node) || !/[\\/]base[\\/]Exchange(\.nooverloads\.\d+)?\.ts$/.test(String(node.getSourceFile?.()?.fileName ?? ""))) {
+  if (node?.kind !== SyntaxKind5.MethodDeclaration || node.name?.text !== "getListFromObjectValues" && node.name?.text !== "getListFromArrayIndex" || node.body === void 0 || go.isAsyncFunction(node) || !/[\\/]base[\\/]Exchange(\.nooverloads\.\d+)?\.ts$/.test(String(node.getSourceFile?.()?.fileName ?? ""))) {
     return false;
   }
   const returns = collectReturnStatements(node.body);
@@ -64099,7 +64100,7 @@ function h30g11ListFromValuesBase(go, node) {
 goChainPre("goStrPtrFamilyReturnType", function(node) {
   return h30g11ListFromValuesBase(this, node) ? "[]any" : void 0;
 });
-Object.assign(CCXT_GO_HELPER_RETURN_TYPES, { "this.GetListFromObjectValues": "[]any", "this.DerivedExchange.GetListFromObjectValues": "[]any" });
+Object.assign(CCXT_GO_HELPER_RETURN_TYPES, { "this.GetListFromObjectValues": "[]any", "this.DerivedExchange.GetListFromObjectValues": "[]any", "this.GetListFromArrayIndex": "[]any", "this.DerivedExchange.GetListFromArrayIndex": "[]any" });
 var H30G13_PURE_READERS = /* @__PURE__ */ new Set([
   "safeString",
   "safeStringLower",
