@@ -3158,6 +3158,8 @@ export function ccxtGoNilDeclaredJoinType (goTranspiler, declaration) {
     let stringPtrArgumentRead = false; // 90g1
     let nilTestRead = false;           // 90g1
     let numParseWrite = false;         // 92g1
+    let mapKeyRead = false;            // a `*string` map key
+    let inKeyRead = false;
     const visit = (n) => {
         if (readUnproven) { return; }
         if ((n.kind === SyntaxKind.Identifier) && (n.text === varName) && (n !== name) && !ccxtGo93OtherBinding (goTranspiler, n, declaration)) {
@@ -3182,6 +3184,9 @@ export function ccxtGoNilDeclaredJoinType (goTranspiler, declaration) {
                     literalCompareRead = true;      // 90g1 R2: *string join only (checked below)
                 } else if (ccxtGo90StringPtrArgument (goTranspiler, n)) {
                     stringPtrArgumentRead = true;   // 90g1 R3: *string join with a native read only (checked below)
+                } else if (ccxtGoNilDeclaredMapKeyRead (n) !== undefined) {
+                    mapKeyRead = true;              // `x in m` / `m[x]` / a safe-reader key: *string join with a nil test and an `in` test (checked below)
+                    inKeyRead = inKeyRead || (ccxtGoNilDeclaredMapKeyRead (n) === 'in');
                 } else if (ccxtGo93ConcatOperand (n)) {
                     concatRead = true;              // a `+` operand: Add derefScalars, a nil-proven deref prints `*x` (checked below)
                 } else if (ccxtGo93GuardedTernaryArm (goTranspiler, n, declaration)) {
@@ -3208,9 +3213,10 @@ export function ccxtGoNilDeclaredJoinType (goTranspiler, declaration) {
     if ((dateArgumentRead && ((joinType !== '*int64') || !nilTestRead)) || (literalCompareRead && (joinType !== '*string'))) { return undefined; }
     if (numParseWrite && !nilTestRead) { return undefined; } // 92g1 R1: only a local the pointer is tested on natively
     if (stringPtrArgumentRead && ((joinType !== '*string') || !(nilTestRead || literalCompareRead))) { return undefined; }
+    if (mapKeyRead && ((joinType !== '*string') || !nilTestRead || !inKeyRead || (copyReadTypes.length > 0))) { return undefined; }
     // the upstream rejects (shadowed type name, `x.push`, `++`, spread, destructuring, a write of another type) must all pass for the same type
     if (goTranspiler.goTypeNameIsShadowed (scope, joinType) || !goTranspiler.goLocalIsSafeToType (scope, declaration, varName, joinType)) { return undefined; }
-    if (dateArgumentRead || literalCompareRead || stringPtrArgumentRead) { CCXT_GO_90_POINTER_JOINS.set (declaration, joinType); } // 90g1: consumers must see the pointer
+    if (dateArgumentRead || literalCompareRead || stringPtrArgumentRead || mapKeyRead) { CCXT_GO_90_POINTER_JOINS.set (declaration, joinType); } // 90g1: consumers must see the pointer
     return joinType;
 }
 
@@ -45966,3 +45972,16 @@ goChainNext ('goSafeListUnboxValue', function (declaration, identation: number) 
     const args = declaration.initializer.arguments.map ((a: any, i: number) => this.printNode (a, i === 0 ? identation : 0).trim ());
     return 'this.SafeListNSliceDefault(' + args.join (', ') + ')';
 });
+
+// A nil-declared local read as a map key: `x in m`, `m[x]`, or the key slot of a this.safe* reader. On a `*string`
+// each prints a nil-guarded native lookup or a reader that dereferences the key itself.
+const CCXT_GO_KEY_SLOT_READERS = [ 'safeString', 'safeNumber', 'safeInteger', 'safeBool', 'safeValue', 'safeDict', 'safeList' ];
+function ccxtGoNilDeclaredMapKeyRead (node): string | undefined {
+    const parent = node?.parent;
+    if ((parent?.kind === SyntaxKind.BinaryExpression) && (parent.operatorToken.kind === SyntaxKind.InKeyword)) { return (parent.left === node) ? 'in' : undefined; }
+    if (parent?.kind === SyntaxKind.ElementAccessExpression) { return (parent.argumentExpression === node) ? 'index' : undefined; }
+    const callee = parent?.expression;
+    if ((parent?.kind === SyntaxKind.CallExpression) && (parent.arguments[1] === node) && (callee?.kind === SyntaxKind.PropertyAccessExpression)
+        && (callee.expression?.kind === SyntaxKind.ThisKeyword) && CCXT_GO_KEY_SLOT_READERS.includes (String (callee.name?.text))) { return 'reader'; }
+    return undefined;
+}
