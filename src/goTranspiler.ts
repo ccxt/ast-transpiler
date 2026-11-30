@@ -18036,6 +18036,8 @@ ${this.getIden(identation)}PanicOnError(${varName})`;
             const balanceStore = (op === SyntaxKind.EqualsToken) ? this.goBalanceStoreText(node, baseExpr, keys, right, rhs, identation) : undefined;
             if (balanceStore !== undefined) { return balanceStore; }
             const h30g31 = ((op === SyntaxKind.EqualsToken) && (native === undefined)) ? this.h30g31RowFieldStore(node, baseExpr, keys, keyStrs, right, rhs, identation) : undefined; if (h30g31 !== undefined) return h30g31;
+            const nestedMapStore = ((op === SyntaxKind.EqualsToken) && (native === undefined)) ? this.goNestedMapFieldStore(node, baseExpr, containerStr, acc, keys, keyStrs, right, rhs, identation) : undefined;
+            if (nestedMapStore !== undefined) { return nestedMapStore; }
             return (native !== undefined) ? native : `AddElementToObject(${acc}, ${lastKey}, ${rhs})`;
         }
         return undefined;
@@ -28359,7 +28361,9 @@ ${tryBodyBlock}
         const value: any = this.goUnwrapParenthesizedNode(node.right);
         const valueType = (value?.kind === SyntaxKind.Identifier) ? this.goDeclaredTypeOfIdentifier(value) : undefined;
         const plain = h26g27PureCall(this, value, [ 'sum' ]) || ((valueType !== undefined) && /^(?:int|int64|float64|string|bool)$/.test(valueType));
-        if (((indexType !== 'int') && (indexType !== 'int64')) || !plain) { return undefined; }
+        // a `*T` local is stored dereferenced, or as nil when absent: the helper's derefScalar of the value
+        const pointer = !plain && H30G31_POINTER_TYPES.includes(valueType ?? '') && /^\w+$/.test(value.text ?? '');
+        if (((indexType !== 'int') && (indexType !== 'int64')) || !(plain || pointer)) { return undefined; }
         const list = this.printNode(row.expression, 0);
         const r = this.printNode(index, 0);
         const c = this.printNode(left.argumentExpression, 0);
@@ -28373,6 +28377,10 @@ ${tryBodyBlock}
             this.goStatementLevel = previous;
         }
         const bound = (indexType === 'int') ? `len(${list})` : `int64(len(${list}))`;
+        if (pointer) {
+            const inner = this.getIden(identation + 1);
+            return `if ${r} >= 0 && ${r} < ${bound} {\n${inner}if ${rhs} != nil {\n${inner}\t${list}[${r}][${c}] = *${rhs}\n${inner}} else {\n${inner}\t${list}[${r}][${c}] = nil\n${inner}}\n${this.getIden(identation)}}`;
+        }
         return `if ${r} >= 0 && ${r} < ${bound} {\n${this.getIden(identation + 1)}${list}[${r}][${c}] = ${rhs}\n${this.getIden(identation)}}`;
     }
     // `book.timestamp|nonce|datetime|symbol = v` that goOrderBookSetterText declined: the book is a never-rebound local that
@@ -32300,6 +32308,34 @@ ${tryBodyBlock}
             return parent?.kind === SyntaxKind.ReturnStatement;
         });
         return usesOk ? { 'map': this.printNode(map, 0).trim(), 'key': keyText } : undefined;
+    }
+    // `m[a][b] = v` whose container is the plain read `m[a]` of a `map[string]any`: the element is bound by a comma-ok map
+    // read (a nil or non-map element is skipped, as the helper skipped it) and a `*T` value is stored dereferenced or nil
+    goNestedMapFieldStore(node, baseExpr, containerStr: string, acc: string, keys, keyStrs: string[], valueNode, rhs: string, identation: number): string | undefined {
+        if ((node.parent?.kind !== SyntaxKind.ExpressionStatement) || (keys.length !== 2) || containerStr.includes('\n') || keyStrs.some((k) => k.includes('\n'))
+            || (acc !== `${containerStr}[${keyStrs[0]}]`) || (this.goIndexableTypeOf(baseExpr, containerStr) !== 'map[string]any')
+            || !this.goKeyIsString(keys[0], keyStrs[0])) { return undefined; }
+        const key: any = this.goUnwrapPrintedAssertions(keys[1]);
+        let index: string;
+        if (this.goKeyIsString(key, keyStrs[1])) { index = keyStrs[1]; } else if ((key?.kind === SyntaxKind.Identifier) && /^\w+$/.test(keyStrs[1]) && this.goIsNilGuardedStringPointerKey(key)) { index = `*${keyStrs[1]}`; } else { return undefined; }
+        let row = 'row';
+        for (let n = 1; new RegExp('\\b' + row + '\\b').test(rhs + ' ' + keyStrs[1] + ' ' + acc); n++) { row = 'row' + n; }
+        const iden = this.getIden(identation);
+        const target = `${row}[${index}]`;
+        const value: any = this.goUnwrapParenthesizedNode(valueNode);
+        const localType = (value?.kind === SyntaxKind.Identifier) ? this.goDeclaredTypeOfIdentifier(value) : undefined;
+        const callType = ((value?.kind === SyntaxKind.CallExpression) && !rhs.includes('\n')) ? this.goTypeOfInitializer(value, rhs) : undefined;
+        let store: string;
+        if (H30G31_POINTER_TYPES.includes(localType ?? '') && /^\w+$/.test(rhs)) {
+            store = `if ${rhs} != nil {\n${iden}\t\t${target} = *${rhs}\n${iden}\t} else {\n${iden}\t\t${target} = nil\n${iden}\t}`;
+        } else if (H30G31_POINTER_TYPES.includes(callType ?? '')) {
+            store = `if ptrValue := ${rhs}; ptrValue != nil {\n${iden}\t\t${target} = *ptrValue\n${iden}\t} else {\n${iden}\t\t${target} = nil\n${iden}\t}`;
+        } else if (this.goMapWriteValueIsNotPointer(valueNode) && !this.goValueMayHoldPointer(valueNode)) {
+            store = `${target} = ${rhs.replace(/\n/g, '\n\t')}`;
+        } else {
+            return undefined;
+        }
+        return `if ${row}, ok := ${acc}.(map[string]any); ok && (${row} != nil) {\n${iden}\t${store}\n${iden}}`;
     }
 }
 

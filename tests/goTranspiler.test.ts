@@ -2949,7 +2949,8 @@ describe('go native element assignment', () => {
         "    }\n" +
         "}";
         const output = squash(transpiler.transpileGo(input).content);
-        expect(output).toContain("AddElementToObject(request[\"a\"], \"b\", 1)");
+        expect(output).toContain("if row, ok := request[\"a\"].(map[string]any); ok && (row != nil) {");
+        expect(output).toContain("row[\"b\"] = 1");
         expect(output).not.toContain("GetValue(request,");
     });
     test('a nested element chain over an any box keeps the helper: GetValue is any', () => {
@@ -3000,7 +3001,8 @@ describe('go native element assignment', () => {
         "}";
         const output = squash(transpiler.transpileGo(input).content);
         expect(output).toContain("var k string = \"a\"");
-        expect(output).toContain("AddElementToObject(request[k], \"b\", 1)");
+        expect(output).toContain("if row, ok := request[k].(map[string]any); ok && (row != nil) {");
+        expect(output).toContain("row[\"b\"] = 1");
     });
     test('a non-string first key keeps the whole chain on the helper', () => {
         const input =
@@ -3024,7 +3026,8 @@ describe('go native element assignment', () => {
         "    }\n" +
         "}";
         const output = squash(transpiler.transpileGo(input).content);
-        expect(output).toContain("AddElementToObject(request[\"a\"], \"b\", 1)");
+        expect(output).toContain("if row, ok := request[\"a\"].(map[string]any); ok && (row != nil) {");
+        expect(output).toContain("row[\"b\"] = 1");
     });
     test('an any receiver stays on the helper: Go cannot index an interface', () => {
         const input =

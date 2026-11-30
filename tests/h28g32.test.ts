@@ -62,7 +62,7 @@ describe ('go nested map write chain first step', () => {
         expect (out).toMatch (/AddElementToObject\(withdrawFees\[\*code\], networkCode, /);
     });
     test ('kept: a string literal key on a safeDict map local', () => {
-        expect (out).toMatch (/AddElementToObject\(previousOrder\["fee"\], "cost", cost\)/);
+        expect (out).toMatch (/if row, ok := previousOrder\["fee"\]\.\(map\[string\]any\); ok && \(row != nil\) \{\n\s*row\["cost"\] = cost\n\s*\}/);
     });
     test ('negative: an unguarded *string key never dereferences', () => {
         expect (out).not.toMatch (/out\[\*code\]/);
