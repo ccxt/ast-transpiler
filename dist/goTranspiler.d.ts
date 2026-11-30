@@ -973,6 +973,7 @@ export declare class GoTranspiler extends BaseTranspiler {
     goSafeDictMapLocalUncached(declaration: any): string | undefined;
     goMapLocalRebindWrites: Map<any, Set<any>>;
     goMapLocalFreshMapWrite(write: any, name: string): boolean;
+    goMapLocalGuardedMapWrite(write: any): boolean;
     goInsideReaderPresenceBlock(use: any, name: string): boolean;
     goDeepExtendWrite(write: any): boolean;
     goSelfNarrowingRead(write: any, name: string, family: string): boolean;
@@ -1759,6 +1760,9 @@ export declare class GoTranspiler extends BaseTranspiler {
     goIsArrayHoldsFilledLiteral(node: any): boolean;
     goIsArrayBookDeltaSlot(fn: any, tree: any, myFile: string, myClass: any, depth: number): boolean;
     goIsArrayDeltaSlot(fn: any, tree: any, myFile: string, myClass: any, depth: number): boolean;
+    goIsArrayOhlcvSlot(fn: any, tree: any, myFile: string, myClass: any, depth: number): boolean;
+    goIsArrayDecodedRows(node: any, depth: number): boolean;
+    goIsArrayTradeSlot(fn: any, tree: any, myFile: string, myClass: any, depth: number): boolean;
     goIsArrayWsFrame(param: any): boolean;
     goIsArrayEndpointTasks(checker: any, node: any): boolean;
     goIsArrayEndpointResults(ident: any): boolean;
@@ -2451,6 +2455,7 @@ export declare class GoTranspiler extends BaseTranspiler {
         map: string;
         key: string;
     };
+    goNestedMapFieldStore(node: any, baseExpr: any, containerStr: string, acc: string, keys: any, keyStrs: string[], valueNode: any, rhs: string, identation: number): string | undefined;
 }
 export interface GoTranspiler {
     goRequiredParameterNativeType(fn: any, param: any, index: number): string | undefined;

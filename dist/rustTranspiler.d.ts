@@ -2539,6 +2539,12 @@ export declare class RustTranspiler extends BaseTranspiler {
     rustDictLocalIsTypedUncached(declaration: any): boolean;
     private rustReaderTables;
     rustReaderTableLocal(declaration: any, literal: any): boolean;
+    /** The base `this.handleOption (method, key, [ .. ])` with a list-literal default: the option's declared kind is a list. */
+    rustListDefaultedOptionRead(call: any): boolean;
+    rustDynamicListCallLocal(declaration: any): boolean;
+    rustDynamicListConcatUse(n: any): boolean;
+    /** The page's last read is its `arrayConcat` hand-off, in the statement list that declares it: the list moves. */
+    rustDynamicListFinalUse(n: any, declaration: any): boolean;
     rustAlwaysListProducer(call: any): boolean;
     rustDictProducer(node: any): boolean;
     copyOnlyPlainMap(arg: any): boolean;
@@ -3188,6 +3194,11 @@ export declare class RustTranspiler extends BaseTranspiler {
     /** A watch tuple destructure where every matching resolve settles a list (or nothing indexable: Null, a bool, a plain map). */
     rustWsTupleListProof(declaration: VariableDeclaration): boolean;
     rustWsTupleSlotProof(element: BindingElement, want: 'cache' | 'str' | 'tuple'): boolean;
+    /** Resolve-table rows whose settled value is never a list, a string or a list-like marker of another kind than the row says (rustWsNonListSettle). */
+    private rustWsNonListRows;
+    rustWsNonListSettle(x: Node | undefined, depth: number): boolean;
+    /** `this.f` where the base class declares field `f` as `ArrayCache` (or `ArrayCache | undefined`). */
+    rustWsBaseCacheFieldRead(x: Node): boolean;
     /** ral-84a: a resolved tuple element the checker types `string` (`market['symbol']`, a `Str` reader result). */
     rustWsResolvedStr(x: Node): boolean;
     rustWsPlainMapResolve(x: any): boolean;
@@ -4505,5 +4516,6 @@ export declare class RustTranspiler extends BaseTranspiler {
     private rustListBearerCallerProbing;
     /** An unannotated `const x = this.m (..)` that prints as a list local on its own uses (never while that proof is itself running). */
     rustListBearerCallerLocal(declaration: any): boolean;
+    printKeysElemKeyRead(node: any): string | undefined;
 }
 export {};

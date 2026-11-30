@@ -744,4 +744,9 @@ export declare class CSharpTranspiler extends BaseTranspiler {
     csharpInOpLaterSlotStore(branch: any, slot: any, node: any): boolean;
     csharpDestructuredStringSlotType(node: any): string | undefined;
     csharpAnyAssertedListLocal(argument: any, identation: any): string | undefined;
+    csharpAnnotatedListLocals: WeakSet<Node>;
+    csharpAnnotatedListReceiverType(node: any): string | undefined;
+    csharpAnnotatedListLocalType(declaration: any): string | undefined;
+    csharpIsTupleHolderType(type: string | undefined): boolean;
+    csharpTupleHolderSlotTypes(type: string | undefined, count: number): string[] | undefined;
 }
