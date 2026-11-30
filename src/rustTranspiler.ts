@@ -13120,7 +13120,7 @@ export class RustTranspiler extends BaseTranspiler {
     rustBookSideLocalUncached(declaration: any): boolean {
         if (!isIdentifier(declaration.name) || declaration.parent?.declarations?.length !== 1 || (declaration.parent.flags & NodeFlags.Const) === 0) return false;
         const file = String(declaration.getSourceFile?.()?.fileName ?? '');
-        if (!/ts[/]src[/]pro[/]/.test(file) || /ts[/]src[/](pro[/])?test[/]/.test(file)) return false;
+        if (!/ts[/]src[/](pro|prediction)[/]/.test(file) || /ts[/]src[/](pro[/])?test[/]/.test(file)) return false;
         const init: any = this.rustSkipWrappers(declaration.initializer);
         const symbol: any = (this.typeOfNodeIfAny(declaration.name) as any)?.getSymbol?.();
         const scope = this.rustEnclosingFunction(declaration);

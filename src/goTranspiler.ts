@@ -29497,9 +29497,11 @@ ${tryBodyBlock}
         const cfg = this.goOrderBook;
         const side: any = node?.expression;
         const key: any = node?.argumentExpression;
+        // a non-negative integer literal is an int index exactly like the loop counter
+        const literalKey = (key?.kind === SyntaxKind.NumericLiteral) && /^\d+$/.test(String(key.text));
         if ((cfg === undefined) || (node?.kind !== SyntaxKind.ElementAccessExpression) || (side?.kind !== SyntaxKind.Identifier)
-            || (key?.kind !== SyntaxKind.Identifier) || this.isGoElementAccessAssignmentTarget(node)
-            || (this.goDeclaredTypeOfIdentifier(side) !== cfg.sideType) || !this.h27g23IsIntLoopCounter(key)) { return undefined; }
+            || ((key?.kind !== SyntaxKind.Identifier) && !literalKey) || this.isGoElementAccessAssignmentTarget(node)
+            || (this.goDeclaredTypeOfIdentifier(side) !== cfg.sideType) || (!literalKey && !this.h27g23IsIntLoopCounter(key))) { return undefined; }
         const decl: any = this.goValueDecl(side);
         if ((decl?.kind !== SyntaxKind.VariableDeclaration) || !this.h27g23SideLengthBefore(node, decl)) { return undefined; }
         return `${side.text}.GetData()[${key.text}]`;
