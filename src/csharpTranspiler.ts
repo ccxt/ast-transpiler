@@ -5014,14 +5014,17 @@ export class CSharpTranspiler extends BaseTranspiler {
         const parsedArrayBindingElements = arrayBindingPatternElements.map((e) => this.printNode(e, 0));
         const syntheticName = parsedArrayBindingElements.join("") + "Variable";
         // when the holder's C# type is known (see csharpDestructuringTempType), declare the holder with it and index it directly: `((IList<object>)holder)[i]` names nothing new
-        const tempType = this.csharpDestructuringTempType(right);
+        const holderType = this.csharpDestructuringTempType(right);
+        const tupleSlots = this.csharpTupleHolderSlotTypes(holderType, arrayBindingPatternElements.length);
+        const tempType = (this.csharpIsTupleHolderType(holderType) && (tupleSlots === undefined)) ? undefined : holderType;
         const tempExpression = this.printNode(right, 0);
         const tempCast = (tempType && this.csharpDestructuringTempNeedsCast(right, tempExpression)) ? `(${tempType})` : '';
         let arrayBindingStatement = tempType ? `${tempType} ${syntheticName} = ${tempCast}${tempExpression};\n` : `var ${syntheticName} = ${tempExpression};\n`;
         const boolSlot = this.csharpBoolOptionSlotWriteIsTyped(left);
         parsedArrayBindingElements.forEach((e, index) => {
             const slotCast = (boolSlot && (index === 0)) ? '(bool)' : '';
-            const statement = this.getIden(identation) + (tempType ? `${e} = ${slotCast}${syntheticName}[${index}]` : `${e} = ${slotCast}((IList<object>)${syntheticName})[${index}]`);
+            const statement = this.getIden(identation) + ((tupleSlots !== undefined) ? `${e} = ${syntheticName}.Item${index + 1}`
+                : (tempType ? `${e} = ${slotCast}${syntheticName}[${index}]` : `${e} = ${slotCast}((IList<object>)${syntheticName})[${index}]`));
             // printStatement adds the last ;
             arrayBindingStatement += statement + ((index < parsedArrayBindingElements.length - 1) ? ";\n" : "");
         });
@@ -5844,7 +5847,9 @@ export class CSharpTranspiler extends BaseTranspiler {
             const parsedArrayBindingElements = arrayBindingPatternElements.map((e) => (e.name === undefined ? '' : this.printNode(e.name, 0)));
             const syntheticName = parsedArrayBindingElements.join("") + "Variable";
             // typed holder (see csharpDestructuringTempType): same value, read without the re-cast
-            const tempType = this.csharpDestructuringTempType(declaration.initializer);
+            const holderType = this.csharpDestructuringTempType(declaration.initializer);
+            const tupleSlots = this.csharpTupleHolderSlotTypes(holderType, arrayBindingPatternElements.length);
+            const tempType = (this.csharpIsTupleHolderType(holderType) && (tupleSlots === undefined)) ? undefined : holderType;
             const tempExpression = this.printNode(declaration.initializer, 0);
             const tempCast = (tempType && this.csharpDestructuringTempNeedsCast(declaration.initializer, tempExpression)) ? `(${tempType})` : '';
             const tempDeclaration = tempType ? `${tempType} ${syntheticName} = ${tempCast}${tempExpression}` : `var ${syntheticName} = ${tempExpression}`;
@@ -5855,7 +5860,9 @@ export class CSharpTranspiler extends BaseTranspiler {
                 // a `List<string>` holder (a runtime list of strings) reads each slot as a string
                 const slotDeclaration = (tempType === 'List<string>') ? 'string ' : (((index === 0) && this.csharpBoolSlotBinding(arrayBindingPatternElements[0])) ? 'bool ' : 'var ');
                 const slotCast = (slotDeclaration === 'bool ') ? '(bool)' : '';
-                const statement = this.getIden(identation) + `${slotDeclaration}${e} = ${slotCast}` + (tempType ? `${syntheticName}[${index}]` : `((IList<object>) ${syntheticName})[${index}]`);
+                // a value-tuple holder names each slot's type: the slot is declared with it and read as `.ItemN`
+                const statement = (tupleSlots !== undefined) ? (this.getIden(identation) + `${tupleSlots[index]} ${e} = ${syntheticName}.Item${index + 1}`)
+                    : (this.getIden(identation) + `${slotDeclaration}${e} = ${slotCast}` + (tempType ? `${syntheticName}[${index}]` : `((IList<object>) ${syntheticName})[${index}]`));
                 // printStatement adds the last ;
                 arrayBindingStatement += statement + ((index < lastNamed) ? ";\n" : "");
             });
@@ -8149,5 +8156,21 @@ export class CSharpTranspiler extends BaseTranspiler {
         };
         scope.forEachChild(visit);
         return (bad || bindings !== 1 || reads === 0) ? undefined : type;
+    }
+    // a holder type spelled as a C# value tuple `(A, B, ..)`
+    csharpIsTupleHolderType(type: string | undefined): boolean { return (type !== undefined) && type.startsWith('(') && type.endsWith(')'); }
+    // the element types of a value-tuple holder covering `count` destructured slots, or undefined (another holder type, named elements, fewer elements than slots)
+    csharpTupleHolderSlotTypes(type: string | undefined, count: number): string[] | undefined {
+        if ((type === undefined) || !this.csharpIsTupleHolderType(type)) { return undefined; }
+        const parts: string[] = [];
+        let depth = 0;
+        let last = 1;
+        for (let i = 1; i < type.length - 1; i++) {
+            const ch = type[i];
+            if ((ch === '<') || (ch === '(')) { depth++; } else if ((ch === '>') || (ch === ')')) { depth--; } else if ((ch === ',') && (depth === 0)) { parts.push(type.substring(last, i).trim()); last = i + 1; }
+        }
+        parts.push(type.substring(last, type.length - 1).trim());
+        const plain = parts.every((part) => /^[\w.<>?, ()[\]]+$/.test(part) && !/[\w>?\])] \w+$/.test(part));
+        return (plain && (parts.length >= 2) && (count >= 1) && (count <= parts.length)) ? parts : undefined;
     }
 }
