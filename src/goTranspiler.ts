@@ -10704,6 +10704,8 @@ export const GO_BASE_DICT_PARAMS: { [method: string]: number[] } = {
     'parseMarginModification': [ 0 ],
     // its venue callers pass the awaited fetchDepositAddressesByNetwork map or an indexBy map
     'selectNetworkKeyFromNetworks': [ 2 ],
+    // its one tree caller passes an object literal
+    'safeNetwork': [ 0 ],
 };
 // the async rows above (each one's typed wrapper converts its struct argument)
 const GO_BASE_DICT_ASYNC_PARAMS: string[] = ['cancelUnifiedOrder', 'fetchUnifiedOrder',];
