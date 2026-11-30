@@ -24442,6 +24442,7 @@ ${this.getIden(identation)}${returnStatement}`;
         if ((name === 'handleDelta') && (index === 1)) { return this.goIsArrayDeltaSlot(fn, tree, myFile, myClass, depth); }
         if ((name === 'parseOHLCV') && (index === 0)) { return this.goIsArrayOhlcvSlot(fn, tree, myFile, myClass, depth); }
         if ((name === 'parseTrade') && (index === 0)) { return this.goIsArrayTradeSlot(fn, tree, myFile, myClass, depth); }
+        if ((name === 'parseTicker') && (index === 0)) { return goIsArrayTickerSlot (this, fn, tree, myFile, myClass, depth); }
         // an override the base never calls is reached only from its own venue
         if (this.goMethodKeepsBaseSignature(fn) && (((fn.modifiers ?? []) as any[]).every((m: any) => m.kind !== SyntaxKind.OverrideKeyword)
             || !name.startsWith('parse') || (tree.classBases.get(myClass) !== 'Exchange') || (tree.callIndex.get(name) ?? []).some((site: any) => site.file.startsWith('base/')))) { return false; }
@@ -46286,3 +46287,125 @@ function ccxtGoWsKeyedSymbolLocalStore (store, name: string): boolean {
     }
     return false;
 }
+
+// the row slot of a rest venue's parseTicker override, reached through the base parseTickers loops alone: every row or list
+// the venue hands over is decoded, and a derived ws file may only pass a dict cut from a table-dispatched frame
+function goIsArrayTickerSlot (go: any, fn: any, tree: any, myFile: string, myClass: any, depth: number): boolean {
+    if (myFile.startsWith ('pro/') || ((fn.modifiers ?? []) as any[]).every ((m: any) => m.kind !== SyntaxKind.OverrideKeyword)) { return false; }
+    const feeders = [ 'parseTicker', 'parseTickers', 'parseTickersList', 'parseTickersDict', 'parseWsTicker', 'parseWsTickers' ];
+    const baseCalls = [ 2, 0, 1, 1, 0, 0 ]; // the base loops as they stand: any other base caller is unproven
+    if (feeders.some ((f, i) => (tree.callIndex.get (f) ?? []).filter ((site: any) => site.file.startsWith ('base/')).length !== baseCalls[i])) { return false; }
+    const held = /(?:this|super)\s*\.\s*parse(?:Ws)?Tickers?(?:List|Dict)?\b(?!\s*\()|super\s*\.\s*parse(?:Ws)?Tickers?(?:List|Dict)?\b/;
+    for (const [ file, text ] of tree.fileText) {
+        const t = String (text);
+        if (!t.includes ('Ticker')) { continue; }
+        if (file.startsWith ('base/') || (file === myFile)) {
+            if (held.test (t)) { return false; }
+            continue;
+        }
+        if (!/\bparse(?:Ws)?Tickers?(?:List|Dict)?\b/.test (t) || !go.goTsSrcFileDerivesFrom (tree, file, myClass)) { continue; }
+        if (!goIsArrayTickerDerivedFile (tree, file, t)) { return false; }
+    }
+    let calls = 0;
+    for (const f of feeders) {
+        for (const pa of go.goSourceFilePropAccesses (fn.getSourceFile (), f)) {
+            const call: any = pa.parent;
+            const arg: any = call?.arguments?.[0];
+            if ((call?.kind !== SyntaxKind.CallExpression) || (call.expression !== pa) || (pa.expression?.kind !== SyntaxKind.ThisKeyword)
+                || (arg === undefined) || (arg.kind === SyntaxKind.SpreadElement)) { return false; }
+            if (f === 'parseTicker') {
+                if (!goIsArrayTickerRowArg (go, arg, depth)) { return false; }
+            } else if ((f !== 'parseTickers') || !(go.goIsArrayDecodedRows (arg, depth + 1) || goIsArrayTwoKeyListLocal (go, arg, depth))) { return false; }
+            calls++;
+        }
+    }
+    return calls > 0;
+}
+
+// a local bound once to `this.safeList2 (decoded, k1, k2, [])` and used once
+function goIsArrayTwoKeyListLocal (go: any, arg: any, depth: number): boolean {
+    const decl: any = (arg?.kind === SyntaxKind.Identifier) ? go.goValueDecl (arg) : undefined;
+    const init: any = go.goUnwrapParenthesizedNode (decl?.initializer);
+    const callee: any = init?.expression;
+    const args: any[] = Array.from (init?.arguments ?? []);
+    return (decl?.kind === SyntaxKind.VariableDeclaration) && (init?.kind === SyntaxKind.CallExpression) && (callee?.kind === SyntaxKind.PropertyAccessExpression)
+        && (callee.expression?.kind === SyntaxKind.ThisKeyword) && (callee.name?.text === 'safeList2') && (args.length >= 3) && (args.length <= 4)
+        && go.goIsArrayDecodedValue (args[0], depth + 1)
+        && ((args.length === 3) || ((args[3].kind === SyntaxKind.ArrayLiteralExpression) && (args[3].elements.length === 0)))
+        && (go.goScopeIdents (go.goEnclosingFunction (decl), arg.text).length === 2);
+}
+
+// a derived ws file reaches the rest parser only through `this.parseTicker (x)` calls that pass the proof below
+function goIsArrayTickerDerivedFile (tree: any, file: string, text: string): boolean {
+    const sites = (tree.callIndex.get ('parseTicker') ?? []).filter ((site: any) => site.file === file);
+    const mentions = text.match (/\bparse(?:Ws)?Tickers?(?:List|Dict)?\b/g) ?? [];
+    if (!file.startsWith ('pro/') || (sites.length === 0) || (mentions.length !== sites.length) || mentions.some ((m) => m !== 'parseTicker')) { return false; }
+    return sites.every ((site: any) => goIsArrayFrameDictSiteArg (site, text));
+}
+
+// `const x = this.safeDict (frame, 'k')` read once, inside a `handleX (client, frame: Dict)` that never writes its frame
+// and is referenced only as an entry of literal dispatch tables
+function goIsArrayFrameDictSiteArg (site: any, text: string): boolean {
+    const arg = String (site.args?.[0] ?? '').trim ();
+    if (!/^[A-Za-z_]\w*$/.test (arg)) { return false; }
+    const head = `const ${arg} = this.safeDict (`;
+    const at = text.lastIndexOf (head, site.at);
+    const start = text.lastIndexOf ('\n    handle', site.at);
+    if ((at < 0) || (start < 0) || (start > at)) { return false; }
+    const body = text.substring (start, site.at).replace (/\n\s*\/\/[^\n]*/g, '');
+    const header = /^\n {4}(handle\w+) \(client: Client, (\w+): Dict\)(?:: \w+)? \{\n/.exec (body);
+    if ((header === null) || /\n {4}[A-Za-z_}]/.test (body.substring (header[0].length))) { return false; }
+    const lead = `${head}${header[2]}, `;
+    if (!text.startsWith (lead, at) || !/^'[^'\\\n]*'(?:, \{\})?\);\n/.test (text.substring (at + lead.length))) { return false; }
+    const count = (re: RegExp, within: string) => (within.match (re) ?? []).length;
+    if ((count (new RegExp ('(?<![.\\w\'])' + arg + '\\b', 'g'), body) !== 1) || (count (/\bhandleMessage\b/g, text) !== 1)
+        || (count (new RegExp ('(?<![.\\w\'])' + header[2] + '\\s*(?:=(?!=)|\\[[^\\]\\n]*\\]\\s*=(?!=)|\\.\\w+\\s*=(?!=))|\\bdelete\\b', 'g'), body) !== 0)) { return false; }
+    const table = count (new RegExp ('\'[^\'\\n]*\': this\\.' + header[1] + ',\\n', 'g'), text);
+    if ((table === 0) || (count (new RegExp ('\\b' + header[1] + '\\b', 'g'), text) !== table + 1)) { return false; }
+    // the tables sit in handleMessage, or in one handler that handleMessage alone calls with its own frame; the frame
+    // name is bound by handler headers only and every dynamic dispatch of the file hands that name on
+    const frame = header[2];
+    const methodAt = (pos: number) => /^\n {4}(?:override )?(\w+) \(client: Client, (\w+): Dict\)(?:: \w+)? \{\n/.exec (text.substring (goIsArrayMethodHeadAt (text, pos) - 1));
+    const entry = new RegExp ('\'[^\'\\n]*\': this\\.' + header[1] + ',\\n', 'g');
+    let m: RegExpExecArray | null;
+    while ((m = entry.exec (text)) !== null) {
+        const holder = methodAt (m.index);
+        if ((holder === null) || (holder[2] !== frame)) { return false; }
+        if (holder[1] === 'handleMessage') { continue; }
+        const uses = new RegExp ('\\b' + holder[1] + '\\b', 'g');
+        let u: RegExpExecArray | null;
+        let callsSeen = 0;
+        while ((u = uses.exec (text)) !== null) {
+            if (text.startsWith (holder[1] + ' (client: Client, ', u.index)) { continue; }
+            const from = methodAt (u.index);
+            if ((from === null) || (from[1] !== 'handleMessage') || (from[2] !== frame) || !text.startsWith (`this.${holder[1]} (client, ${frame});`, u.index - 5)) { return false; }
+            callsSeen++;
+        }
+        if (callsSeen === 0) { return false; }
+    }
+    const dispatches = text.match (/\.call \(this, client, \w+/g) ?? [];
+    return (dispatches.length > 0) && dispatches.every ((d) => d.endsWith (' ' + frame)) && !/\.apply\b/.test (text)
+        && (count (new RegExp ('(?:const|let|var)\\s+' + frame + '\\b|(?<![.\\w\'])' + frame + '\\s*(?:=(?!=)|\\[[^\\]\\n]*\\]\\s*=(?!=))', 'g'), text) === 0);
+}
+
+// the offset of the 4-space method header line that encloses `pos`
+function goIsArrayMethodHeadAt (text: string, pos: number): number {
+    const re = /\n {4}(?=[A-Za-z_])/g;
+    let at = -1;
+    let m: RegExpExecArray | null;
+    while (((m = re.exec (text)) !== null) && (m.index < pos)) { at = m.index; }
+    return at + 1;
+}
+
+// `this.safeDict (decoded, ..)` itself, or a local bound once to it that is never rebound or written into
+function goIsArrayTickerRowArg (go: any, arg: any, depth: number): boolean {
+    const value: any = go.goUnwrapParenthesizedNode (arg);
+    const decl: any = (value?.kind === SyntaxKind.Identifier) ? go.goValueDecl (value) : undefined;
+    const read: any = go.goUnwrapParenthesizedNode ((decl !== undefined) ? decl.initializer : value);
+    if ((read?.kind !== SyntaxKind.CallExpression) || (read.expression?.kind !== SyntaxKind.PropertyAccessExpression)
+        || (read.expression.expression?.kind !== SyntaxKind.ThisKeyword) || (read.expression.name?.text !== 'safeDict')) { return false; }
+    if ((decl !== undefined) && ((decl.kind !== SyntaxKind.VariableDeclaration)
+        || go.goScopeIdents (go.goEnclosingFunction (decl), value.text).some ((n: any) => (n.parent?.kind === SyntaxKind.BinaryExpression) && (n.parent.left === n)))) { return false; }
+    return go.goIsArrayDecodedValue (value, depth + 1);
+}
+
