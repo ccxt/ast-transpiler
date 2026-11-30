@@ -10721,6 +10721,14 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
     if (keyRead !== void 0) {
       return keyRead;
     }
+    const dictListRead = this.csharpDeclaredDictListElementRead(node);
+    if (dictListRead !== void 0) {
+      return dictListRead;
+    }
+    const callKeyRead = this.ELEMENT_ACCESS_WRAPPER_OPEN && !this.printElementAccessExpressionExceptionIfAny(node) ? this.csharpDeclaredDictCallKeyRead(node.expression, node.argumentExpression) : void 0;
+    if (callKeyRead !== void 0) {
+      return callKeyRead;
+    }
     const baseField = this.csharpBaseFieldElementRead(node);
     if (baseField !== void 0) {
       return baseField;
@@ -13305,6 +13313,73 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
     parts.push(type.substring(last, type.length - 1).trim());
     const plain = parts.every((part) => /^[\w.<>?, ()[\]]+$/.test(part) && !/[\w>?\])] \w+$/.test(part));
     return plain && parts.length >= 2 && count >= 1 && count <= parts.length ? parts : void 0;
+  }
+  // `xs[i][k]` where xs is a Dict[] list (IList<object>/List<object>), i is a bounded loop counter, and k is a string key
+  csharpDeclaredDictListElementRead(node) {
+    if (!this.ELEMENT_ACCESS_WRAPPER_OPEN || this.printElementAccessExpressionExceptionIfAny(node) || !this.csharpIsPlainRead(node)) {
+      return void 0;
+    }
+    const rowRead = this.csharpUnparenthesized(node.expression);
+    if (!isElementAccessExpression2(rowRead) || !isIdentifier2(rowRead.expression)) {
+      return void 0;
+    }
+    const binding = this.csharpReceiverBinding(rowRead.expression);
+    if (binding === void 0 || !isVariableDeclaration(binding) || binding.type?.getText?.() !== "Dict[]") {
+      return void 0;
+    }
+    const listType = this.csharpDeclaredCollectionType(rowRead.expression) ?? this.csharpPrintedLocalTypeOf(rowRead.expression);
+    if (listType !== "IList<object>" && listType !== "List<object>") {
+      return void 0;
+    }
+    const rowExpr = this.csharpLoopIndexListRead(rowRead.expression, rowRead.argumentExpression);
+    if (rowExpr === void 0) {
+      return void 0;
+    }
+    const key = node.argumentExpression;
+    const keyText = this.printNode(key, 0);
+    const file = node.getSourceFile?.();
+    if (isStringLiteralLikeNode2(key)) {
+      const next2 = this.csharpInOpDictCounters.get(file) ?? 0;
+      this.csharpInOpDictCounters.set(file, next2 + 1);
+      return `(${rowExpr} is IDictionary<string, object> rowDict${next2} && rowDict${next2}.ContainsKey(${keyText}) ? rowDict${next2}[${keyText}] : null)`;
+    }
+    if (!isIdentifier2(key)) {
+      return void 0;
+    }
+    const keyType = this.csharpDeclaredKeyType(key) ?? this.csharpDeclaredLocalResolverType(key) ?? this.csharpParameterOperandType(key);
+    if (keyType !== "string" && keyType !== "string?") {
+      return void 0;
+    }
+    const next = this.csharpInOpDictCounters.get(file) ?? 0;
+    this.csharpInOpDictCounters.set(file, next + 1);
+    return `(${rowExpr} is IDictionary<string, object> rowDict${next} && ${keyText} != null && rowDict${next}.ContainsKey(${keyText}) ? rowDict${next}[${keyText}] : null)`;
+  }
+  // `dict[call()]` on a declared dictionary with a string-returning call key (evaluated once via pattern binding)
+  csharpDeclaredDictCallKeyRead(expression, argumentExpression) {
+    if (!isIdentifier2(expression) || !isCallExpression4(argumentExpression) || !this.csharpIsPlainRead(argumentExpression.parent)) {
+      return void 0;
+    }
+    if (CSHARP_MARKET_RECEIVER_NAMES.indexOf(expression.text) >= 0 || this.csharpEnclosingFunction(expression) === void 0) {
+      return void 0;
+    }
+    let csharpType = this.csharpDeclaredCollectionType(expression);
+    if (csharpType === void 0) {
+      const printed = this.csharpPrintedLocalTypeOf(expression);
+      csharpType = CSHARP_NATIVE_COLLECTION_TYPES.indexOf(printed) >= 0 ? printed : void 0;
+    }
+    if (csharpType === void 0 || csharpType.indexOf("Dictionary<") < 0) {
+      return void 0;
+    }
+    const callType = this.csharpCallReturnType(argumentExpression) ?? this.csharpExpressionTypeOf(argumentExpression);
+    if (callType !== "string" && callType !== "string?") {
+      return void 0;
+    }
+    const receiver = this.printNode(expression, 0);
+    const printedKey = this.printNode(argumentExpression, 0);
+    const file = expression.getSourceFile?.();
+    const next = this.csharpInOpDictCounters.get(file) ?? 0;
+    this.csharpInOpDictCounters.set(file, next + 1);
+    return `(${receiver} != null && ${printedKey} is string dictKey${next} && ${receiver}.ContainsKey(dictKey${next}) ? ${receiver}[dictKey${next}] : null)`;
   }
 };
 
