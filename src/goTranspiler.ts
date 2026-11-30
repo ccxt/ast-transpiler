@@ -46154,3 +46154,19 @@ function ccxtGoNilDeclaredMapKeyRead (node): string | undefined {
         && (callee.expression?.kind === SyntaxKind.ThisKeyword) && CCXT_GO_KEY_SLOT_READERS.includes (String (callee.name?.text))) { return 'reader'; }
     return undefined;
 }
+// `x.options[k]` on a parameter declared as the base Exchange class: the same plain-valued map field `this.options` is
+function goBaseExchangeParamPlainField (go: any, node: any): boolean {
+    if ((node?.kind !== SyntaxKind.PropertyAccessExpression) || (node.expression?.kind !== SyntaxKind.Identifier)
+        || (typeof node.name?.text !== 'string') || !GO_PLAIN_VALUED_MAP_FIELDS.includes (go.transformPropertyAccessExpressionName (node.name.text, node.name))) { return false; }
+    const parameter: any = go.goValueDecl (node.expression);
+    return (parameter?.kind === SyntaxKind.Parameter) && (parameter.type?.kind === SyntaxKind.TypeReference) && [ 'Exchange', 'BaseExchange' ].includes (parameter.type.typeName?.text)
+        && GO_BASE_EXCHANGE_FILE.test (String (parameter.getSourceFile?.()?.fileName ?? ''));
+}
+goChainRewrite ('goIndexableTypeOf', function (known: any, node: any) { return ((known === undefined) && goBaseExchangeParamPlainField (this, node)) ? 'map[string]any' : known; });
+// a string-keyed element of that field is stored derefed, so its nil test is the interface test
+goChainRewrite ('h28g16CellNilCompare', function (known: any, left: any, rFam: any, nilText: string) {
+    const read: any = this.goUnwrapParenthesizedNode (left);
+    if ((known !== undefined) || (rFam !== 'nil') || (read?.kind !== SyntaxKind.ElementAccessExpression) || !goBaseExchangeParamPlainField (this, read.expression)
+        || !this.goKeyIsString (read.argumentExpression, '') || nilText.includes ('GetValue(')) { return known; }
+    return nilText;
+});
