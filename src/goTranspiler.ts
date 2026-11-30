@@ -5085,17 +5085,19 @@ function ccxtGoAsyncScalarReceive (goTranspiler, awaitNode, call) {
 // read by key and stored as `d[x['symbol']] = x`, so TS types it as that dict's plain-dict value
 const CCXT_GO_WS_KEYED_STRUCTURE_RETURNS = /^Promise<\s*(Tickers|FundingRates)\s*>$/;
 
-function ccxtGoWsKeyedStructureRead (n) {
+function ccxtGoWsKeyedStructureRead (n, symbolLocal = false) {
     const parent = n.parent;
     if ((parent?.kind === SyntaxKind.ElementAccessExpression) && (parent.expression === n)) {
         const grandparent = parent.parent;
         const isWrite = (grandparent?.kind === SyntaxKind.BinaryExpression) && (grandparent.left === parent);
         return !isWrite && (parent.argumentExpression?.kind === SyntaxKind.StringLiteral);
     }
+    if (symbolLocal && ccxtGoWsKeyedSymbolRead (parent, n.text)) { return true; }
     if ((parent?.kind !== SyntaxKind.BinaryExpression) || (parent.right !== n)
         || (parent.operatorToken.kind !== SyntaxKind.EqualsToken) || (parent.parent?.kind !== SyntaxKind.ExpressionStatement)) { return false; }
     const target = parent.left;
     const key = target?.argumentExpression;
+    if (symbolLocal && ccxtGoWsKeyedSymbolLocalStore (parent, n.text)) { return true; }
     return (target?.kind === SyntaxKind.ElementAccessExpression) && (target.expression.kind === SyntaxKind.Identifier)
         && (key?.kind === SyntaxKind.ElementAccessExpression) && (key.expression.kind === SyntaxKind.Identifier)
         && (key.expression.text === n.text) && (key.argumentExpression?.kind === SyntaxKind.StringLiteral)
@@ -5111,14 +5113,16 @@ function ccxtGoWsKeyedStructureReceive (goTranspiler, awaitNode, text) {
     const method = goTranspiler.goEnclosingFunction (declaration);
     if ((method?.kind !== SyntaxKind.MethodDeclaration) || !CCXT_GO_WS_KEYED_STRUCTURE_RETURNS.test (method.type?.getText?. () ?? '')) { return undefined; }
     const name = declaration.name.text;
+    // a local the source declares `Dict` may also be keyed through a const `safeString (x, 'symbol')` local
+    const symbolLocal = declaration.type?.getText?. () === 'Dict';
     let stored = false;
     const visit = (node) => {
         stored = stored || ((node.kind === SyntaxKind.Identifier) && (node.text === name) && (node !== declaration.name)
-            && (node.parent?.kind === SyntaxKind.BinaryExpression) && ccxtGoWsKeyedStructureRead (node));
+            && (node.parent?.kind === SyntaxKind.BinaryExpression) && ccxtGoWsKeyedStructureRead (node, symbolLocal));
         node?.forEachChild (visit);
     };
     visit (method);
-    if (!stored || (goTranspiler.goDeclaredLocalTypeIfSafe (declaration, 'map[string]any', ccxtGoWsKeyedStructureRead) === undefined)) { return undefined; }
+    if (!stored || (goTranspiler.goDeclaredLocalTypeIfSafe (declaration, 'map[string]any', (n) => ccxtGoWsKeyedStructureRead (n, symbolLocal)) === undefined)) { return undefined; }
     return { goType: 'map[string]any', wrap: (recv) => 'MapTyped(PanicOnError(' + recv.trim () + '))' };
 }
 
@@ -46248,4 +46252,35 @@ const GO_VIRTUAL_STRING_POINTER_DISPATCH = [ 'safeCurrencyCode' ];
 function goGuardedLastHttpResponseRead (go, node): boolean {
     return (node?.kind === SyntaxKind.PropertyAccessExpression) && (node.expression?.kind === SyntaxKind.ThisKeyword)
         && (node.name?.text === 'last_http_response') && go.goThisFieldHasEnclosingNilGuard (node);
+}
+
+// `this.safeString (x, 'symbol')` seeding a const local: the typed map and the box answer the reader alike
+function ccxtGoWsKeyedSymbolRead (call, name: string): boolean {
+    const callee = call?.expression;
+    const declaration = call?.parent;
+    return (call?.kind === SyntaxKind.CallExpression) && (callee?.kind === SyntaxKind.PropertyAccessExpression)
+        && (callee.expression?.kind === SyntaxKind.ThisKeyword) && (callee.name?.text === 'safeString') && (call.arguments.length === 2)
+        && (call.arguments[0].kind === SyntaxKind.Identifier) && (call.arguments[0].text === name)
+        && (call.arguments[1].kind === SyntaxKind.StringLiteral) && (call.arguments[1].text === 'symbol')
+        && (declaration?.kind === SyntaxKind.VariableDeclaration) && (declaration.initializer === call)
+        && (declaration.name?.kind === SyntaxKind.Identifier) && (((declaration.parent?.flags ?? 0) & ts.NodeFlags.Const) !== 0);
+}
+
+// `d[k] = x` where k is such a const local declared by an earlier statement of an enclosing block
+function ccxtGoWsKeyedSymbolLocalStore (store, name: string): boolean {
+    const target = store?.left;
+    const key = target?.argumentExpression;
+    if ((target?.kind !== SyntaxKind.ElementAccessExpression) || (target.expression.kind !== SyntaxKind.Identifier) || (key?.kind !== SyntaxKind.Identifier)) { return false; }
+    let child = store.parent;
+    for (let block = child?.parent; (block !== undefined) && !isFunctionLike (block); child = block, block = block.parent) {
+        if (block.kind !== SyntaxKind.Block) { continue; }
+        for (const statement of block.statements) {
+            if (statement === child) { break; }
+            const declarations = (statement.kind === SyntaxKind.VariableStatement) ? statement.declarationList.declarations : [];
+            for (const declaration of declarations) {
+                if ((declaration.name?.kind === SyntaxKind.Identifier) && (declaration.name.text === key.text)) { return ccxtGoWsKeyedSymbolRead (declaration.initializer, name); }
+            }
+        }
+    }
+    return false;
 }
