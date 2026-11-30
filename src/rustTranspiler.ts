@@ -14577,6 +14577,7 @@ export class RustTranspiler extends BaseTranspiler {
         const expression = node.expression;
         const bookCall = this.printWsBookMapRead(node) ?? this.printWsBookCtorCall(node, identation); if (bookCall !== undefined) return bookCall;
         const rowArg = this.printVenueDictRowReadArg(node); if (rowArg !== undefined) return rowArg;
+        const handleEntry = this.printClientHandleSafeDictEntry(node); if (handleEntry !== undefined) return handleEntry;
         const typed67g = this.printTyped67gSafeDict(node, identation); if (typed67g !== undefined) return typed67g;
         const p21Row = (this as any).printRustP21RowCall(node); if (p21Row !== undefined) return p21Row;
         const mapLookup = this.printWsCacheMapRead(node); if (mapLookup !== undefined) return mapLookup;
@@ -35950,6 +35951,25 @@ export class RustTranspiler extends BaseTranspiler {
         const element = keyText.endsWith(boxed) ? keyText.slice(0, keyText.length - boxed.length) : '';
         if (!RUST_PLAIN_PLACE.test(recv) || !/^[A-Za-z_]\w*\.get\(\w+ as usize\)$/.test(element)) return undefined;
         return `(if let (Some(__m), Some(__k)) = (${recv}.as_map(), ${element}.and_then(Value::as_str)) { __m.get(__k).cloned().unwrap_or(Value::Null) } else { Value::Null })`;
+    }
+    // `this.safeX (this.safeDict (client.subscriptions, k), 'f')` where the snapshot field is refused (a write or an await came first): the entry is the handle's
+    // live keyed read. The outer reader answers Null for any entry that is not a map, which is all the inner `safeDict` filtered.
+    printClientHandleSafeDictEntry(node: any): string | undefined {
+        if (!isCallExpression(node) || node.arguments.length !== 2 || !isPropertyAccessExpression(node.expression) || node.expression.expression.kind !== SyntaxKind.ThisKeyword
+            || String(node.expression.name.text) !== 'safeDict') return undefined;
+        const field: any = this.unwrapParens(node.arguments[0]);
+        if (!isPropertyAccessExpression(field) || !isIdentifier(field.expression) || field.expression.text !== 'client' || String(field.name.text) !== 'subscriptions') return undefined;
+        const outer: any = this.rustSkipWrappersUp(node.parent);
+        if (outer === undefined || !isCallExpression(outer) || outer.arguments.length < 2 || this.rustSkipWrappers(outer.arguments[0]) !== node || !isPropertyAccessExpression(outer.expression)
+            || outer.expression.expression.kind !== SyntaxKind.ThisKeyword || !RUST_PARAM_SHADOWS.SAFE_READS.has(String(outer.expression.name.text))
+            || !isStringLiteral(this.unwrapParens(outer.arguments[1])) || /^\d*$/.test(this.unwrapParens(outer.arguments[1]).text) || !this.rustCalleeIsRuntimeBase(outer) || !this.rustCalleeIsRuntimeBase(node)) return undefined;
+        const key: any = this.unwrapParens(node.arguments[1]);
+        if (!((isStringLiteral(key) && !(key.text in this.StringLiteralReplacements)) || this.rustWsStrKey(key))) return undefined;
+        // a field the snapshot still serves keeps its borrowed read
+        if (this.rustClientHandleAccess(field) !== undefined) return undefined;
+        const access = this.rustClientHandleAccess(field, true);
+        if (access === undefined || access.write || access.key !== 'subscriptions') return undefined;
+        return `${this.rustClientHandleReceiver(access.plan, false)}.get_subscription(${this.rustWsKeyText(key)})`;
     }
 }
 (RustTranspiler as any).RUST_BY_REF_GENERATED_READERS = new RegExp((RustTranspiler as any).RUST_BY_REF_GENERATED_READERS.source + '|^safeStringList$');
