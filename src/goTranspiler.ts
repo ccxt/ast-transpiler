@@ -46461,3 +46461,51 @@ goChainAround('printInlineArrayLength', function (prev, expression, printedText:
     const unbox = this.goAwaitReceiveUnbox(init, this.printNode(init, 0));
     return ((unbox?.commaOk === true) && (unbox.goType === GO_SAFE_LIST_LOCAL_TYPE)) ? `len(${operand.text})` : shipped;
 });
+// a method of the venue whose every return is `this.safeBalance (x)`, x a const map-literal local that only takes
+// pointer-free entries (a typed local, a literal, a container parameter): no entry of its result is a scalar pointer
+GoTranspiler.prototype['goPointerFreeBalanceProducer'] = function (this: any, call: any): boolean {
+    const method: any = (this.goThisCallName(call) !== undefined) ? this.goResolvedCallDecl(call) : undefined;
+    const checker: any = this.checkerOrUndefined();
+    if ((method?.kind !== SyntaxKind.MethodDeclaration) || (method.body === undefined) || (checker === undefined)) { return false; }
+    const plain = (v: any): boolean => {
+        const value: any = this.goUnwrapParenthesizedNode(v);
+        if (this.goMapWriteValueIsNotPointer(value)) { return true; }
+        const decl: any = (value?.kind === SyntaxKind.Identifier) ? this.goValueDecl(value) : undefined;
+        const type: any = (decl?.kind === SyntaxKind.Parameter) ? checker.getTypeAtLocation(value) : undefined;
+        return (type !== undefined) && ((type.flags & TypeFlags.Object) !== 0) && !this.goLocalIsRebound(method, decl.name);
+    };
+    const returns: any[] = [];
+    this.hasNodeWhere(method.body, (n: any) => { if (n.kind === SyntaxKind.ReturnStatement) { returns.push(n); } return false; });
+    const results = returns.map((r: any) => this.goUnwrapParenthesizedNode(r.expression));
+    if ((results.length === 0) || results.some((r: any) => (this.goThisCallName(r) !== 'safeBalance') || !this.goIsBaseExchangeMethod(r.expression.name)
+        || (r.arguments.length !== 1) || (r.arguments[0].kind !== SyntaxKind.Identifier))) { return false; }
+    const decl: any = this.goValueDecl(results[0].arguments[0]);
+    const literal: any = this.goUnwrapParenthesizedNode(decl?.initializer);
+    if ((decl?.kind !== SyntaxKind.VariableDeclaration) || (decl.name?.kind !== SyntaxKind.Identifier) || (literal?.kind !== SyntaxKind.ObjectLiteralExpression)
+        || results.some((r: any) => this.goValueDecl(r.arguments[0]) !== decl)
+        || !literal.properties.every((p: any) => (p.kind === SyntaxKind.PropertyAssignment) && plain(p.initializer))) { return false; }
+    return this.goScopeIdents(method, decl.name.text).every((n: any) => {
+        const parent: any = n.parent;
+        if ((n === decl.name) || results.some((r: any) => r.arguments[0] === n)) { return true; }
+        const store: any = parent?.parent;
+        return (parent?.kind === SyntaxKind.ElementAccessExpression) && (parent.expression === n) && (store?.kind === SyntaxKind.BinaryExpression)
+            && (store.left === parent) && (store.operatorToken.kind === SyntaxKind.EqualsToken) && plain(store.right);
+    });
+};
+// `src[k]` under a Go string key, src a never-rebound map local bound to such a producer call: the entry is a map or
+// list box, so a store keeps it exactly as the helper's deref did
+GoTranspiler.prototype['goTypedRowElementRead'] = function (this: any, valueNode: any): boolean {
+    const value: any = this.goUnwrapParenthesizedNode(valueNode);
+    if ((value?.kind !== SyntaxKind.ElementAccessExpression) || (value.expression?.kind !== SyntaxKind.Identifier)
+        || (this.goDeclaredTypeOfIdentifier(value.expression) !== 'map[string]any') || (value.argumentExpression?.kind !== SyntaxKind.Identifier)
+        || (this.goDeclaredTypeOfIdentifier(value.argumentExpression) !== 'string')) { return false; }
+    const decl: any = this.goDeclarationOfIdentifier(value.expression);
+    const scope: any = (decl === undefined) ? undefined : this.goEnclosingFunction(decl);
+    return (decl?.kind === SyntaxKind.VariableDeclaration) && (decl.name?.kind === SyntaxKind.Identifier) && (scope !== undefined)
+        && !this.goLocalIsRebound(scope, decl.name) && this.goPointerFreeBalanceProducer(this.goUnwrapParenthesizedNode(decl.initializer));
+};
+goChainOr('goBalancePlainValue', function (valueNode) { return this.goTypedRowElementRead(valueNode); });
+goChainAround('goNilableMapStoreValue', function (prev, valueNode, valueStr: string) {
+    const shipped = prev.call(this, valueNode, valueStr);
+    return ((shipped === undefined) && !valueStr.includes('\n') && this.goTypedRowElementRead(valueNode)) ? valueStr : shipped;
+});
