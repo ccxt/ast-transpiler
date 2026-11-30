@@ -11832,6 +11832,8 @@ export class RustTranspiler extends BaseTranspiler {
     /** `'str'` when the method is emitted `-> Option<String>`, else undefined. */
     rustNativeStrReturnKind(node: Node): string | undefined {
         if (node === undefined || node.kind !== SyntaxKind.MethodDeclaration) { return undefined; }
+        // a method the typed-return table prints `-> String` answers that String: no call of it holds an `Option<String>`
+        if (this.rustMethodTypedReturnKind(node) === 'str') { return undefined; }
         let decision = this.rustNativeStrReturnDecisions.get(node);
         if (decision === undefined) {
             this.rustNativeStrReturnDecisions.set(node, false); // re-entrancy guard
