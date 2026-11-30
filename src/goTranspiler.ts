@@ -29506,7 +29506,7 @@ ${tryBodyBlock}
             || ((key?.kind !== SyntaxKind.Identifier) && !literalKey) || this.isGoElementAccessAssignmentTarget(node)
             || (this.goDeclaredTypeOfIdentifier(side) !== cfg.sideType) || (!literalKey && !this.h27g23IsIntLoopCounter(key))) { return undefined; }
         const decl: any = this.goValueDecl(side);
-        if ((decl?.kind !== SyntaxKind.VariableDeclaration) || !this.h27g23SideLengthBefore(node, decl)) { return undefined; }
+        if (((decl?.kind !== SyntaxKind.VariableDeclaration) && (decl?.kind !== SyntaxKind.Parameter)) || !this.h27g23SideLengthBefore(node, decl)) { return undefined; }
         return `${side.text}.GetData()[${key.text}]`;
     }
     h27g23SideLengthBefore(node, decl) {
@@ -45894,7 +45894,7 @@ function goWsAwaitedWrapper(node: any): boolean {
         const last = statements[statements.length - 1];
         known.set(name, (last?.kind === SyntaxKind.ReturnStatement) && returns.every((r: any) => goWsAwaitedWatch(r.expression)));
     }
-    return known.get(name) === true;
+    return (known.get(name) === true) || goWsGuardedWrapperCall(owner, name, call);
 }
 function goWsKeySlotUse(ref: any): boolean {
     const call = ref.parent;
@@ -45918,7 +45918,8 @@ function goWsTupleHolderLocal(go: any, declaration: any): boolean {
     if ((declaration?.kind !== SyntaxKind.VariableDeclaration) || (declaration.name?.kind !== SyntaxKind.Identifier) || (declaration.initializer === undefined)
         || (scope === undefined) || !goWsFileResolvesTriple(declaration)) { return false; }
     // a wrapper's holder is received as the []any its `List` annotation asserts; the direct watch reads the list twin
-    const wrapped = goWsAwaitedWrapper(declaration.initializer) && (declaration.type?.getText() === 'List');
+    const annotation = declaration.type?.getText();
+    const wrapped = goWsAwaitedWrapper(declaration.initializer) && ((annotation === 'List') || ((annotation === 'any[]') && goWsAssertedHolders.has(declaration)));
     if (!goWsAwaitedWatch(declaration.initializer) && !wrapped) { return false; }
     const refs = go.goDescendantsOf(scope).filter((n: any) => (n.kind === SyntaxKind.Identifier) && (n.text === declaration.name.text) && (n !== declaration.name));
     return (refs.length > 0) && refs.every((ref: any) => {
@@ -46767,3 +46768,80 @@ function goSliceParamReadFeedsDictSlot (goTranspiler: any, node: any): boolean {
         return parts.some (dictionary) && parts.every ((p: any) => dictionary (p) || ((p.flags & (TypeFlags.Undefined | TypeFlags.Null)) !== 0));
     } catch (e) { return false; }
 }
+
+// a wrapper whose other exits are `return undefined` under `if (p)`, p a `= false` parameter its body never writes:
+// a call that omits p takes a watch exit. Answers the parameter indexes such a call must leave out.
+const goWsGuardedWrappers = new WeakMap<any, Map<string, number[] | null>>();
+function goWsGuardedWrapperCall(owner: any, name: string, call: any): boolean {
+    if (!goWsGuardedWrappers.has(owner)) { goWsGuardedWrappers.set(owner, new Map<string, number[] | null>()); }
+    const known = goWsGuardedWrappers.get(owner) as Map<string, number[] | null>;
+    if (!known.has(name)) {
+        const methods = owner.members.filter((m: any) => (m.kind === SyntaxKind.MethodDeclaration) && (m.name?.text === name));
+        const method: any = (methods.length === 1) ? methods[0] : undefined;
+        const statements: any[] = method?.body?.statements ?? [];
+        const params: any[] = method?.parameters ?? [];
+        const returns: any[] = [];
+        const written = new Set<string>();
+        const visit = (n: any) => {
+            if ((n.kind === SyntaxKind.ArrowFunction) || (n.kind === SyntaxKind.FunctionExpression)) { return; }
+            if (n.kind === SyntaxKind.ReturnStatement) { returns.push(n); }
+            if ((n.kind === SyntaxKind.BinaryExpression) && (n.left?.kind === SyntaxKind.Identifier) && goIsAssignmentOperatorKind(n.operatorToken?.kind)) { written.add(n.left.text); }
+            n.forEachChild(visit);
+        };
+        statements.forEach(visit);
+        const omitted: number[] = [];
+        const guarded = (r: any): boolean => {
+            const test: any = (r.parent?.kind === SyntaxKind.Block) && (r.parent.parent?.kind === SyntaxKind.IfStatement) && (r.parent.parent.thenStatement === r.parent) ? r.parent.parent.expression : undefined;
+            const index = params.findIndex((p: any) => (p.name?.kind === SyntaxKind.Identifier) && (p.name.text === test?.text));
+            if ((r.expression?.kind !== SyntaxKind.Identifier) || (r.expression.text !== 'undefined') || (test?.kind !== SyntaxKind.Identifier) || (index < 0)
+                || (params[index].initializer?.kind !== SyntaxKind.FalseKeyword) || written.has(test.text)) { return false; }
+            omitted.push(index);
+            return true;
+        };
+        const last = statements[statements.length - 1];
+        const ok = (last?.kind === SyntaxKind.ReturnStatement) && goWsAwaitedWatch(last.expression) && returns.every((r: any) => goWsAwaitedWatch(r.expression) || guarded(r));
+        known.set(name, (ok && (omitted.length > 0)) ? omitted : null);
+    }
+    const omitted = known.get(name);
+    return (omitted !== null) && (omitted !== undefined) && omitted.every((index) => call.arguments.length <= index);
+}
+// `const holder: any[] = await this.m (..)` of a wrapper, read only as a proven tuple: received through the comma-ok `.([]any)`
+const goWsAssertedHolders = new WeakSet<object>();
+goChainRewriteDefined('printVariableDeclarationList', function (printed: any, node) {
+    const declaration: any = (node?.declarations?.length === 1) ? node.declarations[0] : undefined;
+    if ((typeof printed !== 'string') || (declaration?.name?.kind !== SyntaxKind.Identifier) || (declaration.type?.getText() !== 'any[]')
+        || !goWsAwaitedWrapper(goUnwrapParens(declaration.initializer))) { return undefined; }
+    const bound = /^(\s*)(\w+) := (\(<-this\.\w+\([^\n]*\)\))\n\s*PanicOnError\(\2\)\s*$/.exec(printed);
+    goWsAssertedHolders.add(declaration);
+    if ((bound === null) || !goWsTupleHolderLocal(this, declaration)) {
+        goWsAssertedHolders.delete(declaration);
+        return undefined;
+    }
+    return bound[1] + bound[2] + ', _ := PanicOnError(' + bound[3] + ').([]any)';
+});
+// `const x = cache[k]` on a local declared as the ws list cache, k a loop counter, a literal or `n - 1` of an int local:
+// the row of the cache's array when the cache is set and holds that index, nil otherwise
+goChainRewriteDefined('printVariableDeclarationList', function (printed: any, node, identation) {
+    const declaration: any = (node?.declarations?.length === 1) ? node.declarations[0] : undefined;
+    const read: any = goUnwrapParens(declaration?.initializer);
+    const cache: any = read?.expression;
+    const key: any = read?.argumentExpression;
+    const scope: any = this.goEnclosingFunction(node);
+    if ((typeof printed !== 'string') || (declaration?.name?.kind !== SyntaxKind.Identifier) || (read?.kind !== SyntaxKind.ElementAccessExpression)
+        || (cache?.kind !== SyntaxKind.Identifier) || (scope === undefined) || (this.goDeclaredTypeOfIdentifier(cache) !== GO_WS_CACHE_TYPE)) { return undefined; }
+    const name = declaration.name.text;
+    const shape = new RegExp('^(\\n?)([ \\t]*)var ' + name + ' any = GetValue\\(' + cache.text + ', ([\\w-]+)\\)$').exec(printed);
+    if (shape === null) { return undefined; }
+    const index = shape[3];
+    let holds: string | undefined;
+    if ((key.kind === SyntaxKind.NumericLiteral) && /^\d+$/.test(index)) { holds = 'len(ROWS) > ' + index; }
+    if ((key.kind === SyntaxKind.Identifier) && (index === key.text) && this.h27g23IsIntLoopCounter(key)) { holds = index + ' < len(ROWS)'; }
+    if ((key.kind === SyntaxKind.BinaryExpression) && (key.operatorToken.kind === SyntaxKind.MinusToken) && (key.left.kind === SyntaxKind.Identifier) && (key.right.kind === SyntaxKind.NumericLiteral)
+        && (this.goDeclaredTypeOfIdentifier(key.left) === 'int') && (index === key.left.text + '-' + key.right.text)) { holds = index + ' >= 0 && ' + index + ' < len(ROWS)'; }
+    const idents = this.goScopeIndex(scope).idents;
+    const rows = [ name + 'Rows', name + 'Items' ].find((candidate) => !idents.has(candidate));
+    if ((holds === undefined) || (rows === undefined)) { return undefined; }
+    const iden = shape[2];
+    return shape[1] + iden + 'var ' + name + ' any\n' + iden + 'if ' + cache.text + ' != nil {\n' + iden + '\tif ' + rows + ' := ' + cache.text + '.ToArray(); ' + holds.replace('ROWS', rows) + ' {\n'
+        + iden + '\t\t' + name + ' = ' + rows + '[' + index + ']\n' + iden + '\t}\n' + iden + '}';
+});
