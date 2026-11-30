@@ -3306,7 +3306,7 @@ export class CSharpTranspiler extends BaseTranspiler {
     // `recv[i]` where `i` is the counter of an enclosing `for (...; i < recv.length; ...)`: that condition is the range proof, so the helper's out-of-range null branch is unreachable....
     csharpLoopIndexListRead(expression, argumentExpression): string | undefined {
         if (!isIdentifier(expression) || !isIdentifier(argumentExpression)) { return undefined; }
-        const receiverType = this.csharpExpressionTypeOf(expression);
+        const receiverType = this.csharpExpressionTypeOf(expression) ?? this.csharpAnnotatedListReceiverType(expression);
         if (receiverType === undefined || !this.csharpTypeIsList(receiverType)) { return undefined; }
         if (this.csharpExpressionTypeOf(argumentExpression) !== 'int') {
             return undefined; // a boxed/Int64/double index does not bind the List indexer
@@ -5688,6 +5688,9 @@ export class CSharpTranspiler extends BaseTranspiler {
             const declared = this.csharpDeclaredLengthExpression(expression);
             if (declared !== undefined) { return declared; }
         }
+        if (isIdentifier(expression) && this.csharpAnnotatedListReceiverType(expression) !== undefined) {
+            return `(${this.printNode(expression, 0)}?.Count ?? 0)`; // getArrayLength's `null -> 0` branch
+        }
         if (this.csharpIsArrayType(this.getChecker().getTypeAtLocation(expression))) {
             // a declared list member keeps getArrayLength's `null -> 0` branch
             const member = this.csharpMemberReceiver(expression);
@@ -5877,6 +5880,12 @@ export class CSharpTranspiler extends BaseTranspiler {
             if (tupleType !== undefined) {
                 this.csharpTypedLocals.set(declaration, tupleType);
                 return declare(tupleType, "(" + parsedValue + " as " + tupleType + ")"); // a box of another kind reads as null, like getValue
+            }
+            const annotatedList = this.csharpAnnotatedListLocalType(declaration);
+            if (annotatedList !== undefined) {
+                this.csharpTypedLocals.set(declaration, annotatedList);
+                this.csharpAnnotatedListLocals.add(declaration);
+                return declare(annotatedList, "(" + parsedValue + " as " + annotatedList + ")"); // a box of another kind reads as null
             }
         }
         // remember the concrete types this printer declared itself: the printed prefix is final (a host wrapper only rewrites untyped `object <name> = ` declarations), so the local's stat...
@@ -7551,6 +7560,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         if (!isIdentifier(expression) || CSHARP_MARKET_RECEIVER_NAMES.indexOf(expression.text as string) >= 0) { return undefined; }
         csharpType = this.csharpDeclaredCollectionType(expression);
         if (csharpType === undefined) { const printed = this.csharpPrintedLocalTypeOf(expression); csharpType = (CSHARP_NATIVE_COLLECTION_TYPES.indexOf(printed) >= 0) ? printed : undefined; }
+        if (csharpType === undefined) { csharpType = this.csharpAnnotatedListReceiverType(expression); }
         if (csharpType === undefined || this.csharpEnclosingFunction(expression) === undefined) { return undefined; }
         // eslint-disable-next-line prefer-const
         receiver = this.printNode(expression, 0);
@@ -8080,5 +8090,64 @@ export class CSharpTranspiler extends BaseTranspiler {
         if (!isIdentifier(operand) || !isVariableDeclaration(this.csharpReceiverBinding(operand) as any)) { return undefined; }
         const declared = this.csharpExpressionTypeOf(operand);
         return ((declared === 'List<object>') || (declared === 'IList<object>')) ? this.printNode(operand, identation).trim() : undefined;
+    }
+    csharpAnnotatedListLocals = new WeakSet<Node>();
+    // the printed list type of a read of such a local
+    csharpAnnotatedListReceiverType(node): string | undefined {
+        const declaration = this.getChecker().getSymbolAtLocation(node)?.valueDeclaration?.resolve();
+        return (declaration !== undefined && this.csharpAnnotatedListLocals.has(declaration)) ? this.csharpTypedLocals.get(declaration) : undefined;
+    }
+    // `const x: List = <awaited this-call | element read>`, or an unannotated keyed read the checker types as an array, that the printer would leave `object` and the body reads only as `x[i]` / `x.length`: the declaration names that list
+    csharpAnnotatedListLocalType(declaration): string | undefined {
+        if (declaration.name?.kind !== SyntaxKind.Identifier || ((declaration.parent?.flags & NodeFlags.Const) === 0)) { return undefined; }
+        const annotation: any = declaration.type;
+        const annotated = annotation?.kind === SyntaxKind.TypeReference && annotation.typeName?.text === 'List' && (annotation.typeArguments?.length ?? 0) === 0;
+        let init: any = declaration.initializer;
+        while (init?.kind === SyntaxKind.ParenthesizedExpression || (init?.kind === SyntaxKind.AsExpression && init.type?.kind === SyntaxKind.TypeReference)) { init = init.expression; }
+        const awaitedThisCall = init?.kind === SyntaxKind.AwaitExpression && isCallExpression(init.expression) && isPropertyAccessExpression(init.expression.expression)
+            && init.expression.expression.expression?.kind === SyntaxKind.ThisKeyword;
+        if (annotated) {
+            if (!awaitedThisCall && init?.kind !== SyntaxKind.ElementAccessExpression) { return undefined; }
+        } else {
+            // no annotation: a keyed read of a local whose declared value type is an array (`Dictionary<Dict[]>` row, an interface's list field)
+            if (annotation !== undefined || init !== declaration.initializer || init?.kind !== SyntaxKind.ElementAccessExpression || !isIdentifier(init.expression)) { return undefined; }
+            const checker: any = this.getChecker();
+            // the keyed local is itself the result of a `this.` call in this function, so its lists are the object lists generated code builds
+            const owner: any = checker.getSymbolAtLocation(init.expression)?.valueDeclaration?.resolve();
+            const ownerInit: any = owner?.kind === SyntaxKind.VariableDeclaration ? owner.initializer : undefined;
+            if (ownerInit === undefined || !isCallExpression(ownerInit) || !isPropertyAccessExpression(ownerInit.expression) || ownerInit.expression.expression?.kind !== SyntaxKind.ThisKeyword
+                || this.csharpEnclosingFunction(owner) !== this.csharpEnclosingFunction(declaration)) { return undefined; }
+            let valueType: any = checker.getTypeAtLocation(init);
+            if (valueType?.isUnionType?.()) { const arms = valueType.getTypes().filter((arm) => (arm.flags & (TypeFlags.Undefined | TypeFlags.Null)) === 0); valueType = (arms.length === 1) ? arms[0] : undefined; }
+            if (valueType === undefined || (valueType.flags & (TypeFlags.Any | TypeFlags.Unknown)) !== 0 || !checker.isArrayType(valueType)) { return undefined; }
+        }
+        const fileName = String(declaration.getSourceFile?.()?.fileName ?? '').replace(/\\/g, '/');
+        if (!fileName.includes('ts/src/') || fileName.includes('ts/src/test/') || fileName.includes('examples/')) { return undefined; }
+        const scope = this.csharpEnclosingFunction(declaration);
+        const type = 'IList<object>';
+        if (scope === undefined || this.csharpTypeNameIsShadowed(scope, type)) { return undefined; }
+        const name = declaration.name.text;
+        let bindings = 0;
+        let reads = 0;
+        let bad = false;
+        const visit = (n: any) => {
+            if (bad || n === undefined) { return; }
+            if ((n.kind === SyntaxKind.Parameter || n.kind === SyntaxKind.VariableDeclaration) && this.csharpBindingNames(n.name).indexOf(name) >= 0) { bindings += 1; }
+            const parent = n.parent;
+            const memberName = parent?.kind === SyntaxKind.PropertyAccessExpression && parent.name === n;
+            if (n !== declaration.name && !memberName && n.kind === SyntaxKind.Identifier && n.text === name) {
+                const indexRead = parent?.kind === SyntaxKind.ElementAccessExpression && parent.expression === n && this.csharpIsPlainRead(parent)
+                    && (isIdentifier(parent.argumentExpression) || (isNumericLiteral(parent.argumentExpression) && /^\d{1,9}$/.test(parent.argumentExpression.text as string)));
+                const lengthRead = parent?.kind === SyntaxKind.PropertyAccessExpression && parent.expression === n && parent.name?.text === 'length' && this.csharpIsPlainRead(parent);
+                // the hand-written sortBy takes `object` and returns a new list
+                const sorted = isCallExpression(parent) && parent.arguments[0] === n && isPropertyAccessExpression(parent.expression) && parent.expression.expression?.kind === SyntaxKind.ThisKeyword && parent.expression.name?.text === 'sortBy';
+                if (!indexRead && !lengthRead && !sorted) { bad = true; return; }
+                if (sorted) { return; }
+                reads += 1;
+            }
+            n.forEachChild(visit);
+        };
+        scope.forEachChild(visit);
+        return (bad || bindings !== 1 || reads === 0) ? undefined : type;
     }
 }
