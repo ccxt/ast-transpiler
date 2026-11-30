@@ -74444,7 +74444,7 @@ var JavaTranspiler = class extends BaseTranspiler {
       if (listIndexRead !== void 0) {
         return listIndexRead;
       }
-      return this.javaDeclaredMapElementRead(node) ?? this.javaDescribedDictChainRead(node);
+      return this.javaDeclaredMapListElementRead(node) ?? this.javaDeclaredMapElementRead(node) ?? this.javaDescribedDictChainRead(node);
     }
     if (this.printElementAccessExpressionExceptionIfAny(node) !== void 0) {
       return void 0;
@@ -79700,6 +79700,36 @@ ${this.getIden(identation)}}}`;
     }
     const target = this.printNode(node.expression, 0);
     return `(${target} == null ? null : ${target}.get(${this.printNode(node.argumentExpression, 0)}))`;
+  }
+  // `xs[i][k]` where xs is a declared List<Map<String, Object>>, i is a primitive counter, and k is a String local/param or string literal
+  javaDeclaredMapListElementRead(node) {
+    if (this.javaElementReadClaimed(node) || this.isLeftSideOfAssignment(node)) {
+      return void 0;
+    }
+    const rowRead = this.unwrapParenthesized(node.expression);
+    if (rowRead === void 0 || !isElementAccessExpression4(rowRead) || !isIdentifier3(rowRead.expression) || !this.javaPrimitiveCounterIndex(rowRead.argumentExpression)) {
+      return void 0;
+    }
+    const declared = this.javaDeclaredTypeOf(rowRead.expression);
+    if (declared === void 0 || !/^(?:java\.util\.)?(?:List|ArrayList)\s*<\s*(?:java\.util\.)?Map\s*<\s*String\s*,\s*Object\s*>\s*>$/.test(declared)) {
+      return void 0;
+    }
+    const key = node.argumentExpression;
+    const xs = this.printNode(rowRead.expression, 0);
+    const idx = this.printNode(rowRead.argumentExpression, 0);
+    if (isStringLiteralLikeNode3(key)) {
+      const keyText2 = this.printNode(key, 0);
+      return `(${xs} == null || ${idx} < 0 || ${idx} >= ${xs}.size() || ${xs}.get(${idx}) == null ? null : ${xs}.get(${idx}).get(${keyText2}))`;
+    }
+    if (!isIdentifier3(key) || !this.javaRepeatableOperand(key) || this.javaKeyPrintsPrimitive(key)) {
+      return void 0;
+    }
+    const keyType = this.javaTry(() => this.getChecker().getTypeAtLocation(key));
+    if (keyType === void 0 || keyType.getAliasSymbol?.() !== void 0 || keyType.flags !== TypeFlags5.String) {
+      return void 0;
+    }
+    const keyText = this.printNode(key, 0);
+    return `(${xs} == null || ${idx} < 0 || ${idx} >= ${xs}.size() || ${xs}.get(${idx}) == null || ${keyText} == null ? null : ${xs}.get(${idx}).get(${keyText}))`;
   }
 };
 function javaFeeTierLiteral(node) {

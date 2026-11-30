@@ -701,5 +701,6 @@ export declare class JavaTranspiler extends BaseTranspiler {
     javaStringCallKey(key: any): boolean;
     javaAwaitedDictCallKeyLocal(declaration: any): boolean;
     javaAwaitedDictCallKeyRead(node: any): string | undefined;
+    javaDeclaredMapListElementRead(node: any): string | undefined;
 }
 export {};
