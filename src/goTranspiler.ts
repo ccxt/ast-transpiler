@@ -24446,6 +24446,7 @@ ${this.getIden(identation)}${returnStatement}`;
         if ((name === 'parseOHLCV') && (index === 0)) { return this.goIsArrayOhlcvSlot(fn, tree, myFile, myClass, depth); }
         if ((name === 'parseTrade') && (index === 0)) { return this.goIsArrayTradeSlot(fn, tree, myFile, myClass, depth); }
         if ((name === 'parseTicker') && (index === 0)) { return goIsArrayTickerSlot (this, fn, tree, myFile, myClass, depth); }
+        if ((name === 'parseOrder') && (index === 0)) { return goIsArrayOrderSlot (this, fn, tree, myFile, myClass, depth); }
         // an override the base never calls is reached only from its own venue
         if (this.goMethodKeepsBaseSignature(fn) && (((fn.modifiers ?? []) as any[]).every((m: any) => m.kind !== SyntaxKind.OverrideKeyword)
             || !name.startsWith('parse') || (tree.classBases.get(myClass) !== 'Exchange') || (tree.callIndex.get(name) ?? []).some((site: any) => site.file.startsWith('base/')))) { return false; }
@@ -46594,4 +46595,122 @@ function goIsArrayDecodedTextArg (tree: any, file: string, argText: string, at: 
     // a member write, a compound assignment or a mutating call may store a value that was never decoded
     if (new RegExp ('(?<![.\\w\'])' + arg + '(?:\\[[^\\]\\n]*\\] =(?!=)|\\.\\w+ \\(| [-+*/]= )').test (body)) { return false; }
     return (binds > 0) || new RegExp ('let ' + arg + '(?:: (?:any|Dict|List|any\\[\\]|Dict\\[\\]|NullableDict|NullableList))?;').test (body);
+}
+
+// the row slot of a rest venue's parseOrder override, reached through the base parseOrders loop alone: every row or list the
+// venue hands over is decoded JSON merged at most with string-only literals, and no derived file reaches the parser
+function goIsArrayOrderSlot (go: any, fn: any, tree: any, myFile: string, myClass: any, depth: number): boolean {
+    if (myFile.startsWith ('pro/') || ((fn.modifiers ?? []) as any[]).every ((m: any) => m.kind !== SyntaxKind.OverrideKeyword)) { return false; }
+    const feeders = [ 'parseOrder', 'parseOrders' ];
+    // the base loop as it stands (one row call, one self call): any other base caller is unproven
+    if (feeders.some ((f) => (tree.callIndex.get (f) ?? []).filter ((site: any) => site.file.startsWith ('base/')).length !== 1)) { return false; }
+    const held = /(?:this|super)\s*\.\s*parseOrders?\b(?!\s*\()|super\s*\.\s*parseOrders?\b/;
+    for (const [ file, text ] of tree.fileText) {
+        const t = String (text);
+        if (!t.includes ('parseOrder')) { continue; }
+        if (file.startsWith ('base/') || (file === myFile)) {
+            if (held.test (t)) { return false; }
+            continue;
+        }
+        if (/\bparseOrders?\b/.test (t) && go.goTsSrcFileDerivesFrom (tree, file, myClass)) { return false; }
+    }
+    let calls = 0;
+    for (const f of feeders) {
+        for (const pa of go.goSourceFilePropAccesses (fn.getSourceFile (), f)) {
+            const call: any = pa.parent;
+            const arg: any = call?.arguments?.[0];
+            if ((call?.kind !== SyntaxKind.CallExpression) || (call.expression !== pa) || (pa.expression?.kind !== SyntaxKind.ThisKeyword)
+                || (arg === undefined) || (arg.kind === SyntaxKind.SpreadElement)) { return false; }
+            if (goIsArrayUnnamedMethod (go, tree, call)) { continue; }
+            if (!goIsArrayOrderRows (go, arg, depth + 1, new Set<any> ())) { return false; }
+            calls++;
+        }
+    }
+    return calls > 0;
+}
+
+// the call sits in a plain `parse*` helper that is no override and that no file names beyond its own declaration: the library
+// never runs it
+function goIsArrayUnnamedMethod (go: any, tree: any, call: any): boolean {
+    const method: any = go.goEnclosingFunction (call);
+    if ((method?.kind !== SyntaxKind.MethodDeclaration) || (method.name?.kind !== SyntaxKind.Identifier) || !/^parse[A-Z]/.test (method.name.text)
+        || ((method.modifiers ?? []) as any[]).some ((m: any) => (m.kind === SyntaxKind.OverrideKeyword) || (m.kind === SyntaxKind.AsyncKeyword))) { return false; }
+    const named = new RegExp ('\\b' + method.name.text + '\\b', 'g');
+    let mentions = 0;
+    for (const text of tree.fileText.values ()) {
+        const t = String (text);
+        if (t.includes (method.name.text)) { mentions += (t.match (named) ?? []).length; }
+    }
+    return mentions === 1;
+}
+
+// decoded JSON whose slots are all decoded too: an awaited endpoint, parsed JSON, a reader or a shallow merge over such values,
+// an empty literal, a map literal of strings, or a local every write of which is one of those and that is never stored into
+function goIsArrayOrderRows (go: any, node: any, depth: number, active: Set<any>): boolean {
+    const value: any = go.goUnwrapPrintedAssertions (go.goUnwrapParenthesizedNode (node));
+    if ((value === undefined) || (depth > 16)) { return false; }
+    if (goIsNilNode (value)) { return true; }
+    const rows = (n: any): boolean => goIsArrayOrderRows (go, n, depth + 1, active);
+    switch (value.kind) {
+    case SyntaxKind.AwaitExpression: return go.goIsArrayDecodedValue (value, depth);
+    case SyntaxKind.ObjectLiteralExpression:
+        return value.properties.every ((p: any) => (p.kind === SyntaxKind.PropertyAssignment) && ((p.initializer.kind === SyntaxKind.StringLiteral)
+            || ((p.initializer.kind === SyntaxKind.Identifier) && ((go.goPrintedArgType (p.initializer) === 'string') || goIsArrayStringParam (go, p.initializer)))));
+    case SyntaxKind.ArrayLiteralExpression: return value.elements.length === 0;
+    case SyntaxKind.ElementAccessExpression: return rows (value.expression);
+    case SyntaxKind.ConditionalExpression: return rows (value.whenTrue) && rows (value.whenFalse);
+    case SyntaxKind.Identifier: {
+        const decl: any = go.goValueDecl (value);
+        const scope = go.goEnclosingFunction (decl);
+        if ((scope === undefined) || (decl?.kind !== SyntaxKind.VariableDeclaration) || (decl.name?.kind !== SyntaxKind.Identifier)
+            || (decl.parent?.parent?.kind !== SyntaxKind.VariableStatement)) { return false; }
+        if (active.has (decl)) { return true; } // a write reading the local itself adds no other origin
+        active.add (decl);
+        try {
+            for (const n of go.goScopeIdents (scope, value.text)) {
+                const p: any = n.parent;
+                if ((p?.kind === SyntaxKind.VariableDeclaration) && (p.name === n)) {
+                    if ((p !== decl) || ((p.initializer !== undefined) && !rows (p.initializer))) { return false; }
+                } else if ((p?.kind === SyntaxKind.BinaryExpression) && (p.left === n)) {
+                    if ((p.operatorToken?.kind !== SyntaxKind.EqualsToken) || !rows (p.right)) { return false; }
+                } else if ((p?.kind === SyntaxKind.BindingElement) || (p?.kind === SyntaxKind.ArrayLiteralExpression) || (p?.kind === SyntaxKind.DeleteExpression)) {
+                    return false;
+                } else if (((p?.kind === SyntaxKind.ElementAccessExpression) || (p?.kind === SyntaxKind.PropertyAccessExpression)) && (p.expression === n)) {
+                    // a member write or a method call on the local may store a value that was never decoded
+                    let top: any = p;
+                    while ((top.parent?.kind === SyntaxKind.ElementAccessExpression) && (top.parent.expression === top)) { top = top.parent; }
+                    const up: any = top.parent;
+                    if ((up?.kind === SyntaxKind.BinaryExpression) && (up.left === top) && (up.operatorToken?.kind !== SyntaxKind.EqualsEqualsEqualsToken)
+                        && (up.operatorToken?.kind !== SyntaxKind.ExclamationEqualsEqualsToken) && goIsAssignmentOperatorKind (up.operatorToken?.kind)) { return false; }
+                    if ((up?.kind === SyntaxKind.DeleteExpression) || ((up?.kind === SyntaxKind.CallExpression) && (up.expression === top))) { return false; }
+                    if ((up?.kind === SyntaxKind.PropertyAccessExpression) && (up.expression === top) && (up.parent?.kind === SyntaxKind.CallExpression) && (up.parent.expression === up)) { return false; }
+                }
+            }
+        } finally {
+            active.delete (decl);
+        }
+        return true;
+    }
+    case SyntaxKind.CallExpression: {
+        const callee: any = value.expression;
+        const args: any[] = Array.from (value.arguments ?? []);
+        if (callee?.kind !== SyntaxKind.PropertyAccessExpression) { return false; }
+        if ((callee.expression?.kind === SyntaxKind.Identifier) && (callee.expression.text === 'JSON') && (callee.name?.text === 'parse')) { return true; }
+        if (callee.expression?.kind !== SyntaxKind.ThisKeyword) { return false; }
+        if (callee.name?.text === 'parseJson') { return true; }
+        if (callee.name?.text === 'extend') { return (args.length >= 1) && (args.length <= 2) && args.every ((arg: any) => rows (arg)); }
+        return [ 'safeValue', 'safeDict', 'safeList' ].includes (callee.name?.text) && (args.length >= 2) && (args.length <= 3) && rows (args[0]) && ((args.length === 2) || rows (args[2]));
+    }
+    }
+    return false;
+}
+
+// a required parameter annotated as a string (or a unified string alias) that its method never rebinds
+function goIsArrayStringParam (go: any, ident: any): boolean {
+    const decl: any = go.goValueDecl (ident);
+    const scope = go.goEnclosingFunction (decl);
+    if ((decl?.kind !== SyntaxKind.Parameter) || (scope?.kind !== SyntaxKind.MethodDeclaration) || (decl.parent !== scope) || (decl.name?.kind !== SyntaxKind.Identifier)
+        || (decl.dotDotDotToken !== undefined) || (decl.questionToken !== undefined) || (decl.initializer !== undefined)
+        || ![ 'string', 'OrderSide', 'OrderType' ].includes (String (decl.type?.getText?.()))) { return false; }
+    return go.goScopeIdents (scope, ident.text).every ((n: any) => !((n.parent?.kind === SyntaxKind.BinaryExpression) && (n.parent.left === n) && goIsAssignmentOperatorKind (n.parent.operatorToken?.kind)));
 }
