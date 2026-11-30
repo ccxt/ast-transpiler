@@ -15209,7 +15209,7 @@ func New${this.capitalize(this.className)}() *${(this.className)} {
                     && !this.hasNodeWhere(again.call, (n: any) => (n.kind === SyntaxKind.Identifier) && (n.text === name)
                         && !((n.parent?.kind === SyntaxKind.PropertyAccessExpression) && (n.parent.name === n)))) {
                     rebinds.add(write); // every write is again a never-nil safeDict: one map type
-                } else if (noDefault && this.goNilGuardFill(write, name, found.family, ws)) { rebinds.add(write); } else if (noDefault && this.goSelfNarrowingRead(write, name, found.family)) { rebinds.add(write); } else if (!noDefault && this.goMapLocalFreshMapWrite(write, name)) { rebinds.add(write); }
+                } else if (noDefault && this.goNilGuardFill(write, name, found.family, ws)) { rebinds.add(write); } else if (noDefault && this.goSelfNarrowingRead(write, name, found.family)) { rebinds.add(write); } else if (!noDefault && (this.goMapLocalFreshMapWrite(write, name) || this.goMapLocalGuardedMapWrite(write))) { rebinds.add(write); }
                 else if (noDefault && (this.goMapLocalFreshMapWrite(write, name) || this.goDeepExtendWrite(write))) { freshWrites.add(write); }
             }
         }
@@ -15234,6 +15234,15 @@ func New${this.capitalize(this.className)}() *${(this.className)} {
         if (method === 'extend') { return (value.arguments.length >= 1) && !value.arguments.some((a: any) => a.kind === SyntaxKind.SpreadElement); }
         const first: any = this.goUnwrapParenthesizedNode(value.arguments[0]);
         return (method === 'omit') && (value.arguments.length >= 2) && (first?.kind === SyntaxKind.Identifier) && (first.text === name);
+    }
+
+    // `x = m` inside `if (m !== undefined)` where m is a const safeDict local printed map[string]any: the write hands on a non-nil map
+    goMapLocalGuardedMapWrite(write): boolean {
+        const value: any = this.goUnwrapParenthesizedNode(write.right);
+        if ((write.parent?.kind !== SyntaxKind.ExpressionStatement) || (value?.kind !== SyntaxKind.Identifier) || !this.goInsideNonNilBlock(write, value.text)) { return false; }
+        const decl: any = this.goSymbolValueDecl(value);
+        if ((decl?.kind !== SyntaxKind.VariableDeclaration) || (((decl.parent?.flags ?? 0) & NodeFlags.Const) === 0)) { return false; }
+        return this.goSafeDictMapLocal(decl) === GO_SAFE_DICT_LOCAL_TYPE;
     }
 
     // inside `if (s !== undefined)` with `const s = this.safeString (x, 'k')` (no default): s is nil for a nil map,

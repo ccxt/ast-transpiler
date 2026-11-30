@@ -28130,7 +28130,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (!isVariableDeclaration(declaration) || declaration.initializer === undefined || declaration.type === undefined || !/^Dict$/.test(String(declaration.type.getText()))) return false;
         // REST and ws venue files: base `extend` answers a fresh map without the ws tag keys, so the copy lists its own keys
         const file = String(declaration.getSourceFile().fileName).replace(/\\/g, '/');
-        if (!RustTranspiler.RUST_REST_FILE.test(file) && !RustTranspiler.RUST_WS_VENUE_FILE.test(file)) return false;
+        if (!RustTranspiler.RUST_REST_FILE.test(file) && !RustTranspiler.RUST_WS_VENUE_FILE.test(file) && !/ts\/src\/base\/[^/]+\.ts$/.test(file)) return false;
         return this.rustBaseCallNamed(this.rustSkipWrappers(declaration.initializer), new Set([ 'extend' ]));
     }
     // ── ral-ra: reassigned handed maps ── `let x = this.omit (m, k); .. x = this.omit (x, k2);` holds a map on every path when the initialiser and every write answer one: base `exten...
