@@ -24411,6 +24411,8 @@ ${this.getIden(identation)}${returnStatement}`;
         if ((name === 'handleErrors') && (index === 6)) { return !myFile.startsWith('pro/') && venueSites.every((site: any) => this.goIsArraySafeDictSiteArg(tree, site, index)); }
         if ((name === 'handleBookDelta') && (index === 1)) { return this.goIsArrayBookDeltaSlot(fn, tree, myFile, myClass, depth); }
         if ((name === 'handleDelta') && (index === 1)) { return this.goIsArrayDeltaSlot(fn, tree, myFile, myClass, depth); }
+        if ((name === 'parseOHLCV') && (index === 0)) { return this.goIsArrayOhlcvSlot(fn, tree, myFile, myClass, depth); }
+        if ((name === 'parseTrade') && (index === 0)) { return this.goIsArrayTradeSlot(fn, tree, myFile, myClass, depth); }
         // an override the base never calls is reached only from its own venue
         if (this.goMethodKeepsBaseSignature(fn) && (((fn.modifiers ?? []) as any[]).every((m: any) => m.kind !== SyntaxKind.OverrideKeyword)
             || !name.startsWith('parse') || (tree.classBases.get(myClass) !== 'Exchange') || (tree.callIndex.get(name) ?? []).some((site: any) => site.file.startsWith('base/')))) { return false; }
@@ -24595,6 +24597,117 @@ ${this.getIden(identation)}${returnStatement}`;
             .filter((pa: any) => (pa.parent?.kind === SyntaxKind.CallExpression) && (pa.parent.expression === pa)).map((pa: any) => pa.parent);
         return (calls.length > 0) && calls.every((call: any) => (call.expression.expression?.kind === SyntaxKind.ThisKeyword) && (call.arguments.length === 2)
             && (call.arguments[1].kind !== SyntaxKind.SpreadElement) && this.goIsArrayDecodedValue(call.arguments[1], depth + 1) && !this.goIsArrayHoldsFilledLiteral(call.arguments[1]));
+    }
+
+    // the row slot of a rest venue's parseOHLCV override, reached through the base parseOHLCVs and parseWsOHLCV loops alone:
+    // every list the venue hands parseOHLCVs holds decoded rows, and no derived file feeds the override another way
+    goIsArrayOhlcvSlot(fn, tree, myFile: string, myClass, depth: number): boolean {
+        if (myFile.startsWith('pro/') || ((fn.modifiers ?? []) as any[]).every((m: any) => m.kind !== SyntaxKind.OverrideKeyword)) { return false; }
+        const feeders = [ 'parseOHLCV', 'parseOHLCVs', 'parseWsOHLCV', 'parseWsOHLCVs', 'parseTradingViewOHLCV' ];
+        const baseCalls = [ 2, 1, 1, 0, 0 ]; // the base loops as they stand: any other base caller is unproven
+        if (feeders.some((f, i) => (tree.callIndex.get(f) ?? []).filter((site: any) => site.file.startsWith('base/')).length !== baseCalls[i])) { return false; }
+        const held = /(?:this|super)\s*\.\s*parse(?:Ws|TradingView)?OHLCVs?\b(?!\s*\()|super\s*\.\s*parse(?:Ws|TradingView)?OHLCVs?\b/;
+        for (const [ file, text ] of tree.fileText) {
+            const t = String(text);
+            if (!t.includes('OHLCV')) { continue; }
+            if (file.startsWith('base/') || (file === myFile)) {
+                if (held.test(t)) { return false; }
+                continue;
+            }
+            if (!/\bparse(?:Ws|TradingView)?OHLCVs?\b/.test(t) || !this.goTsSrcFileDerivesFrom(tree, file, myClass)) { continue; }
+            // a derived file may only own a parseWsOHLCV that never reaches the rest parser
+            if (/\bparseOHLCVs?\b|\bparseTradingViewOHLCV\b|super\s*\.\s*parseWsOHLCV/.test(t) || !tree.fileMethodDecls.get(file)?.has('parseWsOHLCV')) { return false; }
+        }
+        let calls = 0;
+        for (const f of feeders) {
+            for (const pa of this.goSourceFilePropAccesses(fn.getSourceFile(), f)) {
+                const call: any = pa.parent;
+                const arg: any = call?.arguments?.[0];
+                if ((call?.kind !== SyntaxKind.CallExpression) || (call.expression !== pa) || (pa.expression?.kind !== SyntaxKind.ThisKeyword)
+                    || (arg === undefined) || (arg.kind === SyntaxKind.SpreadElement)) { return false; }
+                if (f === 'parseOHLCV') {
+                    if (!this.goIsArrayDecodedValue(arg, depth + 1) || this.goIsArrayHoldsFilledLiteral(arg)) { return false; }
+                } else if ((f !== 'parseOHLCVs') || !this.goIsArrayDecodedRows(arg, depth + 1)) { return false; }
+                calls++;
+            }
+        }
+        return calls > 0;
+    }
+
+    // a list whose every row is decoded JSON: a decoded list, a literal of decoded values, or a local only ever bound to those
+    goIsArrayDecodedRows(node, depth: number): boolean {
+        const rows = (v: any): boolean => {
+            const u: any = this.goUnwrapPrintedAssertions(this.goUnwrapParenthesizedNode(v));
+            if (u === undefined) { return false; }
+            if (u.kind === SyntaxKind.ArrayLiteralExpression) {
+                return u.elements.every((e: any) => (e.kind !== SyntaxKind.SpreadElement) && this.goIsArrayDecodedValue(e, depth + 1) && !this.goIsArrayHoldsFilledLiteral(e));
+            }
+            return this.goIsArrayDecodedValue(u, depth + 1) && !this.goIsArrayHoldsFilledLiteral(u);
+        };
+        const value: any = this.goUnwrapPrintedAssertions(this.goUnwrapParenthesizedNode(node));
+        if (value?.kind !== SyntaxKind.Identifier) { return rows(value); }
+        const decl: any = this.goValueDecl(value);
+        const scope = this.goEnclosingFunction(decl);
+        if ((scope === undefined) || (decl?.kind !== SyntaxKind.VariableDeclaration) || (decl.name?.kind !== SyntaxKind.Identifier)
+            || (decl.parent?.parent?.kind !== SyntaxKind.VariableStatement)) { return false; }
+        for (const n of this.goScopeIdents(scope, value.text)) {
+            const p: any = n.parent;
+            if ((p?.kind === SyntaxKind.VariableDeclaration) && (p.name === n)) {
+                if ((p !== decl) || ((p.initializer !== undefined) && !rows(p.initializer))) { return false; }
+            } else if ((p?.kind === SyntaxKind.BinaryExpression) && (p.left === n)) {
+                const op = p.operatorToken?.kind;
+                if ((op === SyntaxKind.EqualsToken) ? !rows(p.right) : goIsAssignmentOperatorKind(op)) { return false; }
+            } else if ((p?.kind === SyntaxKind.BindingElement) || (p?.kind === SyntaxKind.ArrayLiteralExpression) || (p?.kind === SyntaxKind.ElementAccessExpression)) {
+                return false;
+            } else if ((p?.kind === SyntaxKind.PropertyAccessExpression) && (p.expression === n)) {
+                // the length is read, or one decoded row is pushed: any other member write or call may store a row that was never decoded
+                const push: any = (p.name?.text === 'push') ? p.parent : undefined;
+                if ((push?.kind === SyntaxKind.CallExpression) && (push.expression === p)) {
+                    if ((push.arguments.length !== 1) || (push.arguments[0].kind === SyntaxKind.SpreadElement) || !this.goIsArrayDecodedValue(push.arguments[0], depth + 1)
+                        || this.goIsArrayHoldsFilledLiteral(push.arguments[0])) { return false; }
+                } else if ((p.name?.text !== 'length') || ((p.parent?.kind === SyntaxKind.BinaryExpression) && (p.parent.left === p))) { return false; }
+            }
+        }
+        return true;
+    }
+
+    // the row slot of a rest venue's parseTrade override, reached through the base parseTrades loop alone: every list the venue
+    // hands parseTrades holds decoded rows, no derived file reaches the parser, and no order of the venue carries built trades
+    goIsArrayTradeSlot(fn, tree, myFile: string, myClass, depth: number): boolean {
+        if (myFile.startsWith('pro/') || ((fn.modifiers ?? []) as any[]).every((m: any) => m.kind !== SyntaxKind.OverrideKeyword)) { return false; }
+        const feeders = [ 'parseTrade', 'parseTrades', 'parseTradesHelper', 'parseWsTrades' ];
+        const baseCalls = [ 1, 1, 2, 0 ]; // the base loops as they stand: any other base caller is unproven
+        if (feeders.some((f, i) => (tree.callIndex.get(f) ?? []).filter((site: any) => site.file.startsWith('base/')).length !== baseCalls[i])) { return false; }
+        const held = /(?:this|super)\s*\.\s*parse(?:Ws)?Trades?(?:Helper)?\b(?!\s*\()|super\s*\.\s*parse(?:Ws)?Trades?(?:Helper)?\b/;
+        // the base parses an order's `trades` slot too: the venue may only ever leave that slot unset
+        const builtTrades = /['"]trades['"](?!\s*:\s*undefined\b)/;
+        for (const [ file, text ] of tree.fileText) {
+            const t = String(text);
+            if (file.startsWith('base/')) {
+                if (t.includes('Trade') && held.test(t)) { return false; }
+                continue;
+            }
+            if (file === myFile) {
+                if (held.test(t) || builtTrades.test(t)) { return false; }
+                continue;
+            }
+            if (!/\bparse(?:Ws)?Trades?(?:Helper)?\b|['"]trades['"]/.test(t) || !this.goTsSrcFileDerivesFrom(tree, file, myClass)) { continue; }
+            if (/\bparseTrades?\b|\bparseTradesHelper\b|\bparseWsTrades\b/.test(t) || builtTrades.test(t)) { return false; }
+        }
+        let calls = 0;
+        for (const f of feeders) {
+            for (const pa of this.goSourceFilePropAccesses(fn.getSourceFile(), f)) {
+                const call: any = pa.parent;
+                const arg: any = call?.arguments?.[0];
+                if ((call?.kind !== SyntaxKind.CallExpression) || (call.expression !== pa) || (pa.expression?.kind !== SyntaxKind.ThisKeyword)
+                    || (arg === undefined) || (arg.kind === SyntaxKind.SpreadElement)) { return false; }
+                if (f === 'parseTrade') {
+                    if (!this.goIsArrayDecodedValue(arg, depth + 1) || this.goIsArrayHoldsFilledLiteral(arg)) { return false; }
+                } else if ((f !== 'parseTrades') || !this.goIsArrayDecodedRows(arg, depth + 1)) { return false; }
+                calls++;
+            }
+        }
+        return calls > 0;
     }
 
     // the decoded frame the ws dispatch hands a handler, never rebound and never stored into
