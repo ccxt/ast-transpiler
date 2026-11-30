@@ -6269,6 +6269,14 @@ export class CSharpTranspiler extends BaseTranspiler {
         if (keyRead !== undefined) {
             return keyRead; // identifier-key read on a declared collection
         }
+        const dictListRead = this.csharpDeclaredDictListElementRead(node);
+        if (dictListRead !== undefined) {
+            return dictListRead;
+        }
+        const callKeyRead = (this.ELEMENT_ACCESS_WRAPPER_OPEN && !this.printElementAccessExpressionExceptionIfAny(node)) ? this.csharpDeclaredDictCallKeyRead(node.expression, node.argumentExpression) : undefined;
+        if (callKeyRead !== undefined) {
+            return callKeyRead;
+        }
         const baseField = this.csharpBaseFieldElementRead(node); // after every earlier typed rule
         if (baseField !== undefined) { return baseField; }
         const baseViewRead = (this.ELEMENT_ACCESS_WRAPPER_OPEN && keyRead === undefined && this.printElementAccessExpressionExceptionIfAny(node) === undefined)
@@ -8172,5 +8180,47 @@ export class CSharpTranspiler extends BaseTranspiler {
         parts.push(type.substring(last, type.length - 1).trim());
         const plain = parts.every((part) => /^[\w.<>?, ()[\]]+$/.test(part) && !/[\w>?\])] \w+$/.test(part));
         return (plain && (parts.length >= 2) && (count >= 1) && (count <= parts.length)) ? parts : undefined;
+    }
+    // `xs[i][k]` where xs is a Dict[] list (IList<object>/List<object>), i is a bounded loop counter, and k is a string key
+    csharpDeclaredDictListElementRead(node): string | undefined {
+        if (!this.ELEMENT_ACCESS_WRAPPER_OPEN || this.printElementAccessExpressionExceptionIfAny(node) || !this.csharpIsPlainRead(node)) { return undefined; }
+        const rowRead = this.csharpUnparenthesized(node.expression);
+        if (!isElementAccessExpression(rowRead) || !isIdentifier(rowRead.expression)) { return undefined; }
+        const binding: any = this.csharpReceiverBinding(rowRead.expression);
+        if (binding === undefined || !isVariableDeclaration(binding) || binding.type?.getText?.() !== 'Dict[]') { return undefined; }
+        const listType = this.csharpDeclaredCollectionType(rowRead.expression) ?? this.csharpPrintedLocalTypeOf(rowRead.expression);
+        if (listType !== 'IList<object>' && listType !== 'List<object>') { return undefined; }
+        const rowExpr = this.csharpLoopIndexListRead(rowRead.expression, rowRead.argumentExpression);
+        if (rowExpr === undefined) { return undefined; }
+        const key = node.argumentExpression;
+        const keyText = this.printNode(key, 0);
+        const file: any = node.getSourceFile?.();
+        if (isStringLiteralLikeNode(key)) {
+            const next = this.csharpInOpDictCounters.get(file) ?? 0;
+            this.csharpInOpDictCounters.set(file, next + 1);
+            return `(${rowExpr} is IDictionary<string, object> rowDict${next} && rowDict${next}.ContainsKey(${keyText}) ? rowDict${next}[${keyText}] : null)`;
+        }
+        if (!isIdentifier(key)) { return undefined; }
+        const keyType = this.csharpDeclaredKeyType(key) ?? this.csharpDeclaredLocalResolverType(key) ?? this.csharpParameterOperandType(key);
+        if (keyType !== 'string' && keyType !== 'string?') { return undefined; }
+        const next = this.csharpInOpDictCounters.get(file) ?? 0;
+        this.csharpInOpDictCounters.set(file, next + 1);
+        return `(${rowExpr} is IDictionary<string, object> rowDict${next} && ${keyText} != null && rowDict${next}.ContainsKey(${keyText}) ? rowDict${next}[${keyText}] : null)`;
+    }
+    // `dict[call()]` on a declared dictionary with a string-returning call key (evaluated once via pattern binding)
+    csharpDeclaredDictCallKeyRead(expression, argumentExpression): string | undefined {
+        if (!isIdentifier(expression) || !isCallExpression(argumentExpression) || !this.csharpIsPlainRead(argumentExpression.parent)) { return undefined; }
+        if (CSHARP_MARKET_RECEIVER_NAMES.indexOf(expression.text as string) >= 0 || this.csharpEnclosingFunction(expression) === undefined) { return undefined; }
+        let csharpType = this.csharpDeclaredCollectionType(expression);
+        if (csharpType === undefined) { const printed = this.csharpPrintedLocalTypeOf(expression); csharpType = (CSHARP_NATIVE_COLLECTION_TYPES.indexOf(printed) >= 0) ? printed : undefined; }
+        if (csharpType === undefined || csharpType.indexOf('Dictionary<') < 0) { return undefined; }
+        const callType = this.csharpCallReturnType(argumentExpression) ?? this.csharpExpressionTypeOf(argumentExpression);
+        if (callType !== 'string' && callType !== 'string?') { return undefined; }
+        const receiver = this.printNode(expression, 0);
+        const printedKey = this.printNode(argumentExpression, 0);
+        const file: any = expression.getSourceFile?.();
+        const next = this.csharpInOpDictCounters.get(file) ?? 0;
+        this.csharpInOpDictCounters.set(file, next + 1);
+        return `(${receiver} != null && ${printedKey} is string dictKey${next} && ${receiver}.ContainsKey(dictKey${next}) ? ${receiver}[dictKey${next}] : null)`;
     }
 }
