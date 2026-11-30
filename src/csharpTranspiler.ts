@@ -8215,7 +8215,8 @@ export class CSharpTranspiler extends BaseTranspiler {
         if (csharpType === undefined) { const printed = this.csharpPrintedLocalTypeOf(expression); csharpType = (CSHARP_NATIVE_COLLECTION_TYPES.indexOf(printed) >= 0) ? printed : undefined; }
         if (csharpType === undefined || csharpType.indexOf('Dictionary<') < 0) { return undefined; }
         const callType = this.csharpCallReturnType(argumentExpression) ?? this.csharpExpressionTypeOf(argumentExpression);
-        if (callType !== 'string' && callType !== 'string?') { return undefined; }
+        const checkedString = this.csharpCalleeResolves(argumentExpression) && this.isStringType(this.getChecker().getTypeAtLocation(argumentExpression).flags);
+        if (callType !== 'string' && callType !== 'string?' && !checkedString) { return undefined; }
         const receiver = this.printNode(expression, 0);
         const printedKey = this.printNode(argumentExpression, 0);
         const file: any = expression.getSourceFile?.();

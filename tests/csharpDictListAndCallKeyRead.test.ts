@@ -48,10 +48,6 @@ describe('csharp dict-list and call-key element reads', () => {
             if (decl?.name?.text === 'tickers') { return 'Dictionary<string, object>'; }
             return undefined;
         };
-        transpiler.csharpTranspiler.csharpExpressionTypeResolver = (node: any) => {
-            if (node?.getText?.() === 'this.symbol(sym)' || node?.getText?.() === 'this.symbol (sym)') { return 'string?'; }
-            return undefined;
-        };
         const ts = `
         class Test {
             symbol (s: string): string { return s; }
