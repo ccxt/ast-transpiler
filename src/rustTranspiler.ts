@@ -24722,13 +24722,20 @@ export class RustTranspiler extends BaseTranspiler {
             return v !== undefined && isArrayLiteralExpression(v) ? v : undefined;
         };
         let matched = 0;
+        // an awaited hash with a literal head is a namespace once a list resolve carries that head: a cache, book or map settled under a hash whose text starts unknown stays outside it
+        const literalHead = (p: Array<string | null>): boolean => { const h = RustTranspiler.rustWsPatternNorm(p)[0]; return typeof h === 'string' && h.length > 0 && h !== RustTranspiler.RUST_WS_DIGITS_HASH; };
+        const namespaced = want === 'tuple' && hashes.every(literalHead);
+        let owned = false;
+        let outside = false;
         for (const r of table) {
             // ral-80a: the refined resolve-side patterns (found-hash containment, request-id echo, caller arguments) are sound for the resolve's own hash text, so the slot proof reads them as...
             if (!(r.rpats ?? r.pats).some((rp) => hashes!.some((wp) => RustTranspiler.rustWsPatternsMeet(rp, wp)))) continue;
             // ral-55w: a Null settle or a plain map (a balance, never a cache / book marker) has no element at the slot: the slot read is Null either way, which the Option conversion maps to ...
             if (r.kind === 'none' || r.scalar === true || (r.kind === 'dict' && r.plainMap === true)) continue;
             // the list read needs no literal: any settled list answers an index as its element or Null, exactly as the boxed read
-            if (want === 'tuple' && r.kind === 'list') { matched++; continue; }
+            const meeting = (r.rpats ?? r.pats).filter((rp) => hashes!.some((wp) => RustTranspiler.rustWsPatternsMeet(rp, wp)));
+            if (want === 'tuple' && r.kind === 'list') { matched++; if (meeting.every(literalHead)) owned = true; continue; }
+            if (namespaced && (r.kind === 'cache' || r.kind === 'book' || r.kind === 'dict' || this.rustWsNonListRows.has(r)) && meeting.every((rp) => RustTranspiler.rustWsPatternNorm(rp)[0] === null)) { outside = true; continue; }
             const t = r.kind === 'list' && r.value !== undefined ? tuple(r.value) : undefined;
             const e: any = t?.elements[index];
             if (e === undefined || e.kind === SyntaxKind.SpreadElement || t.elements.some((x: any) => x.kind === SyntaxKind.SpreadElement)) return false;
@@ -24736,7 +24743,32 @@ export class RustTranspiler extends BaseTranspiler {
             if (want === 'cache' ? this.rustWsResolvedKind(e) !== 'cache' : !this.rustWsResolvedStr(e)) return false;
             matched++;
         }
-        return matched > 0;
+        return matched > 0 && (!outside || owned);
+    }
+    /** Resolve-table rows whose settled value is never a list, a string or a list-like marker of another kind than the row says (rustWsNonListSettle). */
+    private rustWsNonListRows = new WeakSet<object>();
+    // A settled value that answers no tuple index: a `Dict`-annotated parameter, a row of a proven list (`this.safeDict (rows, i, {})`), or a cache / book / map on both arms of a ternary; also an unreassigned local bound to one.
+    rustWsNonListSettle(x: Node | undefined, depth: number): boolean {
+        const n: any = x === undefined ? undefined : this.rustStripWrappers(x);
+        if (n === undefined || depth > 2) return false;
+        if (n.kind === SyntaxKind.ConditionalExpression) return [ n.whenTrue, n.whenFalse ].every((arm: Node) => { const k = this.rustWsResolvedKind(arm); return k === 'cache' || k === 'book' || k === 'dict' || this.rustWsBaseCacheFieldRead(arm) || this.rustWsNonListSettle(arm, depth + 1); });
+        if (isCallExpression(n)) return isPropertyAccessExpression(n.expression) && n.expression.expression.kind === SyntaxKind.ThisKeyword && String(n.expression.name.text) === 'safeDict' && n.arguments.length === 3 && this.rustWsResolvedList(n.arguments[0], 0);
+        if (!isIdentifier(n)) return false;
+        const d: any = this.rustDeclarationOfIdentifier(n);
+        if (d?.kind === SyntaxKind.Parameter) return d.type?.kind === SyntaxKind.TypeReference && isIdentifier(d.type.typeName) && String(d.type.typeName.text) === 'Dict' && d.questionToken === undefined && d.initializer === undefined;
+        if (d === undefined || !isVariableDeclaration(d) || !isIdentifier(d.name) || d.initializer === undefined || this.rustLocalReassigned(d)) return false;
+        return this.rustWsNonListSettle(d.initializer, depth + 1);
+    }
+    /** `this.f` where the base class declares field `f` as `ArrayCache` (or `ArrayCache | undefined`). */
+    rustWsBaseCacheFieldRead(x: Node): boolean {
+        const n: any = this.rustStripWrappers(x);
+        if (n === undefined || !isPropertyAccessExpression(n) || n.expression.kind !== SyntaxKind.ThisKeyword || !isIdentifier(n.name)) return false;
+        let declaration: any;
+        try { declaration = symbolValueDeclaration(this.getChecker().getSymbolAtLocation(n.name)); } catch (e) { return false; }
+        const type: any = declaration?.type;
+        const members: any[] = type?.kind === SyntaxKind.UnionType ? Array.from(type.types) : (type === undefined ? [] : [ type ]);
+        const cache = (m: any): boolean => m.kind === SyntaxKind.TypeReference && isIdentifier(m.typeName) && m.typeName.text === 'ArrayCache' && m.typeArguments === undefined;
+        return declaration?.kind === SyntaxKind.PropertyDeclaration && RustTranspiler.RUST_BASE_TIER_FILE.test(String(declaration.getSourceFile().fileName)) && members.some(cache) && members.every((m: any) => m.kind === SyntaxKind.UndefinedKeyword || cache(m));
     }
     /** ral-84a: a resolved tuple element the checker types `string` (`market['symbol']`, a `Str` reader result). */
     rustWsResolvedStr(x: Node): boolean { const n: Node | undefined = this.rustStripWrappers(x); return n !== undefined && !isArrayLiteralExpression(n) && this.primitiveKindOfType(this.typeOfNodeIfAny(n)) === 'string'; }
@@ -25876,6 +25908,7 @@ export class RustTranspiler extends BaseTranspiler {
             const sites = site !== undefined ? this.rustWsHelperCallSites(cls, site, [ hash, x ]) : undefined;
             if (sites === undefined) {
                 table!.push({ pats: hash === null ? [[ null ]] : this.rustWsHashPatterns(hash, 0, new Set()), rpats: hash === null ? [[ null ]] : this.rustWsRefinedHashPatterns(hash), kind: kind ?? kindOf(x), value: kind === undefined ? x : undefined, plainMap: kind === undefined && this.rustWsPlainMapResolve(x), scalar: scalar || (kind === undefined && boolean(x)) });
+                if (kind === undefined && this.rustWsNonListSettle(x, 0)) this.rustWsNonListRows.add(table![table!.length - 1]);
                 return;
             }
             // a helper's parameter stands for each caller's argument: one entry per call site
@@ -25885,6 +25918,7 @@ export class RustTranspiler extends BaseTranspiler {
                 try {
                     const bound = (e: any) => { const d: any = e !== undefined && isIdentifier(this.rustStripWrappers(e)) ? this.rustDeclarationOfIdentifier(this.rustStripWrappers(e)) : undefined; return d !== undefined && env.has(d) ? env.get(d)!.arg : e; };
                     table!.push({ pats: hash === null ? [[ null ]] : this.rustWsHashPatterns(hash, 0, new Set()), rpats: hash === null ? [[ null ]] : this.rustWsRefinedHashPatterns(hash), kind: kind ?? kindOf(bound(x)), value: kind === undefined ? this.rustWsSiteTupleValue(bound(x)) : undefined, plainMap: kind === undefined && this.rustWsPlainMapResolve(bound(x)), scalar: scalar || (kind === undefined && boolean(bound(x))) });
+                    if (kind === undefined && this.rustWsNonListSettle(bound(x), 0)) this.rustWsNonListRows.add(table![table!.length - 1]);
                 } finally {
                     this.rustWsHashEnv = save;
                 }
