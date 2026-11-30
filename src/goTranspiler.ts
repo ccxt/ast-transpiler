@@ -24436,6 +24436,7 @@ ${this.getIden(identation)}${returnStatement}`;
         const tree = this.goTsSrcTree(fn.getSourceFile());
         if (tree === undefined) { return false; }
         const myFile = tree.relativeOf.get(path.resolve(fn.getSourceFile().fileName));
+        if (GO_BASE_EXCHANGE_FILE.test(String(fn.getSourceFile().fileName).replace(/\\/g, '/'))) { return goIsArrayBaseParserSlot(tree, name, index); }
         if ((myFile === undefined) || myFile.startsWith('base/')) { return false; }
         const myClass = this.goEnclosingClassName(fn);
         const venueSites = (tree.callIndex.get(name) ?? []).filter((site: any) => (site.file === myFile) || this.goTsSrcFileDerivesFrom(tree, site.file, myClass));
@@ -24565,6 +24566,7 @@ ${this.getIden(identation)}${returnStatement}`;
         if (call === undefined) { return undefined; }
         const scope = this.goEnclosingFunction(declaration);
         if ((scope === undefined) || this.goScopeIndex(scope).idents.has('any') || this.goScopeIdents(scope, declaration.name.text).some((n: any) => (n !== declaration.name)
+            && !((n.parent?.kind === SyntaxKind.PropertyAccessExpression) && (n.parent.name === n)) // `Array.isArray` beside a flag of that name
             && ((n.parent?.kind !== SyntaxKind.BinaryExpression && n.parent?.kind !== SyntaxKind.PrefixUnaryExpression && n.parent?.kind !== SyntaxKind.IfStatement
                 && n.parent?.kind !== SyntaxKind.ParenthesizedExpression) || (n.parent.left === n && goIsAssignmentOperatorKind(n.parent.operatorToken?.kind))))) { return undefined; }
         const operandText = this.goIsArrayDecodedOperand(call);
@@ -46509,3 +46511,87 @@ goChainAround('goNilableMapStoreValue', function (prev, valueNode, valueStr: str
     const shipped = prev.call(this, valueNode, valueStr);
     return ((shipped === undefined) && !valueStr.includes('\n') && this.goTypedRowElementRead(valueNode)) ? valueStr : shipped;
 });
+
+// the list-or-dict slot of a base `parse*` method: every reference in the tree is a declaration or a direct `this.` call,
+// and every call hands over a decoded list ([]any), a map, or nothing
+function goIsArrayBaseParserSlot (tree: any, name: string, index: number): boolean {
+    if ((index !== 0) || !name.startsWith ('parse')) { return false; }
+    tree.goIsArrayBaseParserSlots ??= new Map<string, boolean> ();
+    const known = tree.goIsArrayBaseParserSlots.get (name);
+    if (known !== undefined) { return known; }
+    const count = (re: RegExp, text: string) => (text.match (re) ?? []).length;
+    let answer = true;
+    for (const [ , text ] of tree.fileText) {
+        const t = String (text);
+        if (!t.includes (name)) { continue; }
+        if (count (new RegExp ('\\b' + name + '\\b', 'g'), t) !== count (new RegExp ('this\\.' + name + ' \\(', 'g'), t) + count (new RegExp ('^ {4}(?:override )?' + name + ' \\(', 'gm'), t)) { answer = false; break; }
+    }
+    const sites = tree.callIndex.get (name) ?? [];
+    answer = answer && (sites.length > 0) && sites.every ((site: any) => goIsArrayDecodedTextArg (tree, site.file, String (site.args?.[0] ?? ''), site.at, 0));
+    tree.goIsArrayBaseParserSlots.set (name, answer);
+    return answer;
+}
+
+// the text of a value that prints a decoded `[]any`, a map or nil in Go: an awaited generated endpoint, a reader over one,
+// an empty literal, a map-building base call, a list-returning method of the same file, or a local only ever bound to those.
+// `source` asks for the stricter kind a reader may read from: decoded JSON itself, never a map built in place
+function goIsArrayDecodedTextArg (tree: any, file: string, argText: string, at: number, depth: number, source = false): boolean {
+    const arg = argText.trim ().replace (/ as (?:List|Dict|any|any\[\]|Dict\[\])$/, '');
+    if (depth > 6) { return false; }
+    if (arg === 'undefined') { return true; }
+    if ((arg === '{}') || (arg === '[]')) { return true; }
+    const text = String (tree.fileText.get (file) ?? '');
+    const call = /^(await )?this\.(\w+) \(/.exec (arg);
+    if (call !== null) {
+        const callee = call[2];
+        const args = goBalancedCallArgs (arg, call[0].length - 1);
+        // the call is the whole value: nothing reads a member of its result
+        if ((args === undefined) || (arg.replace (/\s+/g, '').length !== (call[0] + args.join (',') + ')').replace (/\s+/g, '').length)) { return false; }
+        const declared = tree.fileMethodDecls.get (file)?.has (callee) === true;
+        if (call[1] !== undefined) {
+            if (!declared) {
+                if (!/[a-z0-9](?:Get|Post|Put|Delete|Patch)(?:[A-Z0-9]|$)/.test (callee)) { return false; }
+                for (const [ other, otherText ] of tree.fileText) {
+                    if (String (other).startsWith ('abstract/') && String (otherText).includes ('    ' + callee + ' (')) { return true; }
+                }
+                return false;
+            }
+        } else {
+            if ([ 'extend', 'groupBy', 'indexBy' ].includes (callee)) { return !source; }
+            const keys = [ 'safeList', 'safeDict', 'safeValue' ].includes (callee) ? 2 : ([ 'safeList2', 'safeDict2', 'safeValue2' ].includes (callee) ? 3 : 0);
+            if (keys > 0) {
+                return (args.length >= keys) && (args.length <= keys + 1) && goIsArrayDecodedTextArg (tree, file, args[0], at, depth + 1, true)
+                    && ((args.length === keys) || [ '[]', '{}', 'undefined' ].includes (args[keys].trim ()));
+            }
+        }
+        // a method this file declares once with a list return type
+        const returns = text.match (new RegExp ('^ {4}(?:override )?(?:async )?' + callee + ' \\([^\\n]*\\): ([^\\n{]+) \\{$', 'gm')) ?? [];
+        return !source && declared && (returns.length === 1) && /\): (?:Promise<)?(?:Dict\[\]|List|any\[\])>? \{$/.test (returns[0]);
+    }
+    if (!/^[A-Za-z_]\w*$/.test (arg)) { return false; }
+    let start = -1;
+    const methodRe = /\n {4}(?:override )?(?:async )?\w+ \(/g;
+    let m;
+    while (((m = methodRe.exec (text)) !== null) && (m.index < at)) { start = m.index; }
+    if (start < 0) { return false; }
+    const body = text.substring (start, at);
+    const header = body.substring (0, body.indexOf ('{\n') + 1);
+    if (new RegExp ('[(,] ?' + arg + '\\b').test (header) || new RegExp ('[\\[{,] ?' + arg + ' ?[\\]},]').test (body.replace (/\(.*\)/g, ''))) { return false; } // a parameter or a destructured slot
+    const bindRe = new RegExp ('(?:(?:const|let) ' + arg + '(: [^=;\\n]+)?|(?<![.\\w\'])' + arg + ') = ', 'g');
+    let binds = 0;
+    let builtMap = !source;
+    while ((m = bindRe.exec (body)) !== null) {
+        const end = body.indexOf (';\n', m.index);
+        const init = (end < 0) ? '' : body.substring (m.index + m[0].length, end).trim ();
+        // the local is a box, a map or a `[]any`: never a slice of another kind
+        if ((end < 0) || ![ undefined, ': any', ': Dict', ': List', ': any[]', ': Dict[]', ': NullableDict', ': NullableList' ].includes (m[1])
+            || !goIsArrayDecodedTextArg (tree, file, init, start + m.index, depth + 1, source)) { return false; }
+        builtMap = builtMap && ((init === '{}') || /^this\.(?:extend|groupBy|indexBy) \(/.test (init));
+        binds++;
+    }
+    // a map built in place is a map whatever its slots hold
+    if ((binds > 0) && builtMap) { return true; }
+    // a member write, a compound assignment or a mutating call may store a value that was never decoded
+    if (new RegExp ('(?<![.\\w\'])' + arg + '(?:\\[[^\\]\\n]*\\] =(?!=)|\\.\\w+ \\(| [-+*/]= )').test (body)) { return false; }
+    return (binds > 0) || new RegExp ('let ' + arg + '(?:: (?:any|Dict|List|any\\[\\]|Dict\\[\\]|NullableDict|NullableList))?;').test (body);
+}
