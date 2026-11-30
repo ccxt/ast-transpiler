@@ -45866,6 +45866,33 @@ function goWsAwaitedWatch(node: any): boolean {
     const call: any = (awaited?.kind === SyntaxKind.AwaitExpression) ? goUnwrapParens(awaited.expression) : undefined;
     return goIsThisCall(call) && /^(?:watch|watchMultiple)$/.test(String(call.expression.name?.text));
 }
+// `await this.m (..)` with m a method of the same class whose every exit is `return await this.watch (..)` / `this.watchMultiple (..)`:
+// the awaited value is the one the watch resolved
+const goWsWrapperMethods = new WeakMap<any, Map<string, boolean>>();
+function goWsAwaitedWrapper(node: any): boolean {
+    const awaited: any = goUnwrapParens(node);
+    const call: any = (awaited?.kind === SyntaxKind.AwaitExpression) ? goUnwrapParens(awaited.expression) : undefined;
+    const name = goIsThisCall(call) ? String(call.expression.name?.text) : '';
+    let owner: any = call;
+    while ((owner !== undefined) && (owner.kind !== SyntaxKind.ClassDeclaration)) { owner = owner.parent; }
+    if ((name === '') || (owner === undefined) || /^(?:watch|watchMultiple)$/.test(name)) { return false; }
+    if (!goWsWrapperMethods.has(owner)) { goWsWrapperMethods.set(owner, new Map<string, boolean>()); }
+    const known = goWsWrapperMethods.get(owner) as Map<string, boolean>;
+    if (!known.has(name)) {
+        const methods = owner.members.filter((m: any) => (m.kind === SyntaxKind.MethodDeclaration) && (m.name?.text === name));
+        const statements: any[] = (methods.length === 1) ? (methods[0].body?.statements ?? []) : [];
+        const returns: any[] = [];
+        const visit = (n: any) => {
+            if ((n.kind === SyntaxKind.ArrowFunction) || (n.kind === SyntaxKind.FunctionExpression)) { return; }
+            if (n.kind === SyntaxKind.ReturnStatement) { returns.push(n); }
+            n.forEachChild(visit);
+        };
+        statements.forEach(visit);
+        const last = statements[statements.length - 1];
+        known.set(name, (last?.kind === SyntaxKind.ReturnStatement) && returns.every((r: any) => goWsAwaitedWatch(r.expression)));
+    }
+    return known.get(name) === true;
+}
 function goWsKeySlotUse(ref: any): boolean {
     const call = ref.parent;
     if ((call?.kind !== SyntaxKind.CallExpression) || (call.expression?.kind !== SyntaxKind.PropertyAccessExpression) || !call.arguments.some((a: any) => a === ref)) { return false; }
@@ -45886,7 +45913,10 @@ function goWsTuplePatternOk(go: any, pattern: any): boolean {
 function goWsTupleHolderLocal(go: any, declaration: any): boolean {
     const scope = go.goEnclosingFunction(declaration);
     if ((declaration?.kind !== SyntaxKind.VariableDeclaration) || (declaration.name?.kind !== SyntaxKind.Identifier) || (declaration.initializer === undefined)
-        || !goWsAwaitedWatch(declaration.initializer) || (scope === undefined) || !goWsFileResolvesTriple(declaration)) { return false; }
+        || (scope === undefined) || !goWsFileResolvesTriple(declaration)) { return false; }
+    // a wrapper's holder is received as the []any its `List` annotation asserts; the direct watch reads the list twin
+    const wrapped = goWsAwaitedWrapper(declaration.initializer) && (declaration.type?.getText() === 'List');
+    if (!goWsAwaitedWatch(declaration.initializer) && !wrapped) { return false; }
     const refs = go.goDescendantsOf(scope).filter((n: any) => (n.kind === SyntaxKind.Identifier) && (n.text === declaration.name.text) && (n !== declaration.name));
     return (refs.length > 0) && refs.every((ref: any) => {
         const parent = ref.parent;
@@ -45914,6 +45944,11 @@ goChainRewriteDefined('printVariableDeclarationList', function (printed: any, no
         if (head === null) { return undefined; }
         if (goWsAwaitedWatch(init)) {
             return (received.test(printed) && goWsFileResolvesTriple(declaration) && goWsTuplePatternOk(this, declaration.name)) ? reads(twin(printed), head[1]) : undefined;
+        }
+        if (goWsAwaitedWrapper(init)) {
+            const bound = /^(\s*\w+Variable) := (\(<-this\.\w+\([^\n]*\)\))\n/.exec(printed);
+            if ((bound === null) || !goWsFileResolvesTriple(declaration) || !goWsTuplePatternOk(this, declaration.name)) { return undefined; }
+            return reads(bound[1] + ', _ := PanicOnError(' + bound[2] + ').([]any)\n' + printed.slice(bound[0].length), head[1]);
         }
         return goWsTupleHolderRef(this, init) ? reads(printed, head[1]) : undefined;
     }
