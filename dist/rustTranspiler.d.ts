@@ -4517,5 +4517,6 @@ export declare class RustTranspiler extends BaseTranspiler {
     /** An unannotated `const x = this.m (..)` that prints as a list local on its own uses (never while that proof is itself running). */
     rustListBearerCallerLocal(declaration: any): boolean;
     printKeysElemKeyRead(node: any): string | undefined;
+    printClientHandleSafeDictEntry(node: any): string | undefined;
 }
 export {};

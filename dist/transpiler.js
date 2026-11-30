@@ -14332,7 +14332,8 @@ var CCXT_GO_STRING_PTR_METHOD_NAMES = [
   "OutcomeSearchQuery",
   "CheckAddress",
   "FindTimeframeByGranularity",
-  "TokenIdToSymbol"
+  "TokenIdToSymbol",
+  "ChainIdToNetworkCode"
 ];
 var CCXT_GO_HELPER_RETURN_TYPES = {
   // Typed twins of GetArg (go/v4/exchange_helpers.go) -- the `var x <T> = GetArg<T>(...)` locals the printer declares for a provable optional argument
@@ -19326,18 +19327,24 @@ function ccxtGoAsyncScalarReceive(goTranspiler, awaitNode, call) {
   return { goType: scalar[0], wrap: (recv) => scalar[1] + "(PanicOnError(" + recv.trim() + "))" };
 }
 var CCXT_GO_WS_KEYED_STRUCTURE_RETURNS = /^Promise<\s*(Tickers|FundingRates)\s*>$/;
-function ccxtGoWsKeyedStructureRead(n) {
+function ccxtGoWsKeyedStructureRead(n, symbolLocal = false) {
   const parent = n.parent;
   if (parent?.kind === SyntaxKind5.ElementAccessExpression && parent.expression === n) {
     const grandparent = parent.parent;
     const isWrite = grandparent?.kind === SyntaxKind5.BinaryExpression && grandparent.left === parent;
     return !isWrite && parent.argumentExpression?.kind === SyntaxKind5.StringLiteral;
   }
+  if (symbolLocal && ccxtGoWsKeyedSymbolRead(parent, n.text)) {
+    return true;
+  }
   if (parent?.kind !== SyntaxKind5.BinaryExpression || parent.right !== n || parent.operatorToken.kind !== SyntaxKind5.EqualsToken || parent.parent?.kind !== SyntaxKind5.ExpressionStatement) {
     return false;
   }
   const target = parent.left;
   const key = target?.argumentExpression;
+  if (symbolLocal && ccxtGoWsKeyedSymbolLocalStore(parent, n.text)) {
+    return true;
+  }
   return target?.kind === SyntaxKind5.ElementAccessExpression && target.expression.kind === SyntaxKind5.Identifier && key?.kind === SyntaxKind5.ElementAccessExpression && key.expression.kind === SyntaxKind5.Identifier && key.expression.text === n.text && key.argumentExpression?.kind === SyntaxKind5.StringLiteral && key.argumentExpression.text === "symbol";
 }
 function ccxtGoWsKeyedStructureReceive(goTranspiler, awaitNode, text) {
@@ -19354,13 +19361,14 @@ function ccxtGoWsKeyedStructureReceive(goTranspiler, awaitNode, text) {
     return void 0;
   }
   const name = declaration.name.text;
+  const symbolLocal = declaration.type?.getText?.() === "Dict";
   let stored = false;
   const visit = (node) => {
-    stored = stored || node.kind === SyntaxKind5.Identifier && node.text === name && node !== declaration.name && node.parent?.kind === SyntaxKind5.BinaryExpression && ccxtGoWsKeyedStructureRead(node);
+    stored = stored || node.kind === SyntaxKind5.Identifier && node.text === name && node !== declaration.name && node.parent?.kind === SyntaxKind5.BinaryExpression && ccxtGoWsKeyedStructureRead(node, symbolLocal);
     node?.forEachChild(visit);
   };
   visit(method);
-  if (!stored || goTranspiler.goDeclaredLocalTypeIfSafe(declaration, "map[string]any", ccxtGoWsKeyedStructureRead) === void 0) {
+  if (!stored || goTranspiler.goDeclaredLocalTypeIfSafe(declaration, "map[string]any", (n) => ccxtGoWsKeyedStructureRead(n, symbolLocal)) === void 0) {
     return void 0;
   }
   return { goType: "map[string]any", wrap: (recv) => "MapTyped(PanicOnError(" + recv.trim() + "))" };
@@ -25898,7 +25906,9 @@ var GO_BASE_DICT_PARAMS = {
   // every tree caller passes a map response, a `{}`-defaulted safeDict row or an extend copy
   "parseMarginModification": [0],
   // its venue callers pass the awaited fetchDepositAddressesByNetwork map or an indexBy map
-  "selectNetworkKeyFromNetworks": [2]
+  "selectNetworkKeyFromNetworks": [2],
+  // its one tree caller passes an object literal
+  "safeNetwork": [0]
 };
 var GO_BASE_DICT_ASYNC_PARAMS = ["cancelUnifiedOrder", "fetchUnifiedOrder"];
 function goDictParamTabledSafeDictArg(go, call, arg) {
@@ -42442,6 +42452,9 @@ ${this.getIden(identation)}${returnStatement}`;
         if (callee.name?.text === "parseJson") {
           return true;
         }
+        if (callee.name?.text === "decodeProtoMsg" && value.arguments?.length === 1) {
+          return true;
+        }
         const args = Array.from(value.arguments ?? []);
         if (callee.name?.text === "extend") {
           return args.length >= 1 && args.length <= 2 && args.every((arg) => this.goIsArrayDecodedValue(arg, depth + 1));
@@ -42555,6 +42568,9 @@ ${this.getIden(identation)}${returnStatement}`;
     }
     if (name === "parseTrade" && index === 0) {
       return this.goIsArrayTradeSlot(fn, tree, myFile, myClass, depth);
+    }
+    if (name === "parseTicker" && index === 0) {
+      return goIsArrayTickerSlot(this, fn, tree, myFile, myClass, depth);
     }
     if (this.goMethodKeepsBaseSignature(fn) && ((fn.modifiers ?? []).every((m) => m.kind !== SyntaxKind5.OverrideKeyword) || !name.startsWith("parse") || tree.classBases.get(myClass) !== "Exchange" || (tree.callIndex.get(name) ?? []).some((site) => site.file.startsWith("base/")))) {
       return false;
@@ -45881,7 +45897,7 @@ ${ind}}
   }
   // the concat rule's `*string` leaf proof: goDerefableStringOperand, or a declared `*string` identifier the checker narrowed to a union of string literals at this use
   goConcatDerefableStringOperand(node) {
-    if (this.goDerefableStringOperand(node)) {
+    if (this.goDerefableStringOperand(node) || goGuardedLastHttpResponseRead(this, node)) {
       return true;
     }
     if (node?.kind !== SyntaxKind5.Identifier || this.goDeclaredTypeOfIdentifier(node) !== "*string") {
@@ -48744,7 +48760,8 @@ ${iden}}`;
     const cfg = this.goOrderBook;
     const side = node?.expression;
     const key = node?.argumentExpression;
-    if (cfg === void 0 || node?.kind !== SyntaxKind5.ElementAccessExpression || side?.kind !== SyntaxKind5.Identifier || key?.kind !== SyntaxKind5.Identifier || this.isGoElementAccessAssignmentTarget(node) || this.goDeclaredTypeOfIdentifier(side) !== cfg.sideType || !this.h27g23IsIntLoopCounter(key)) {
+    const literalKey = key?.kind === SyntaxKind5.NumericLiteral && /^\d+$/.test(String(key.text));
+    if (cfg === void 0 || node?.kind !== SyntaxKind5.ElementAccessExpression || side?.kind !== SyntaxKind5.Identifier || key?.kind !== SyntaxKind5.Identifier && !literalKey || this.isGoElementAccessAssignmentTarget(node) || this.goDeclaredTypeOfIdentifier(side) !== cfg.sideType || !literalKey && !this.h27g23IsIntLoopCounter(key)) {
       return void 0;
     }
     const decl = this.goValueDecl(side);
@@ -60550,6 +60567,9 @@ function h26g46VirtualDispatchCallType(goTranspiler, printedValue) {
     return void 0;
   }
   const known = CCXT_GO_HELPER_RETURN_TYPES["this.DerivedExchange." + head[1].charAt(0).toUpperCase() + head[1].slice(1)];
+  if (GO_VIRTUAL_STRING_POINTER_DISPATCH.includes(head[1])) {
+    return "*string";
+  }
   return known === "map[string]any" || known === "[]any" ? known : void 0;
 }
 goChainNext("printBinaryExpression", function(node, identation) {
@@ -68368,6 +68388,41 @@ function goWsAwaitedWatch(node) {
   const call = awaited?.kind === SyntaxKind5.AwaitExpression ? goUnwrapParens(awaited.expression) : void 0;
   return goIsThisCall(call) && /^(?:watch|watchMultiple)$/.test(String(call.expression.name?.text));
 }
+var goWsWrapperMethods = /* @__PURE__ */ new WeakMap();
+function goWsAwaitedWrapper(node) {
+  const awaited = goUnwrapParens(node);
+  const call = awaited?.kind === SyntaxKind5.AwaitExpression ? goUnwrapParens(awaited.expression) : void 0;
+  const name = goIsThisCall(call) ? String(call.expression.name?.text) : "";
+  let owner = call;
+  while (owner !== void 0 && owner.kind !== SyntaxKind5.ClassDeclaration) {
+    owner = owner.parent;
+  }
+  if (name === "" || owner === void 0 || /^(?:watch|watchMultiple)$/.test(name)) {
+    return false;
+  }
+  if (!goWsWrapperMethods.has(owner)) {
+    goWsWrapperMethods.set(owner, /* @__PURE__ */ new Map());
+  }
+  const known = goWsWrapperMethods.get(owner);
+  if (!known.has(name)) {
+    const methods = owner.members.filter((m) => m.kind === SyntaxKind5.MethodDeclaration && m.name?.text === name);
+    const statements = methods.length === 1 ? methods[0].body?.statements ?? [] : [];
+    const returns = [];
+    const visit = (n) => {
+      if (n.kind === SyntaxKind5.ArrowFunction || n.kind === SyntaxKind5.FunctionExpression) {
+        return;
+      }
+      if (n.kind === SyntaxKind5.ReturnStatement) {
+        returns.push(n);
+      }
+      n.forEachChild(visit);
+    };
+    statements.forEach(visit);
+    const last = statements[statements.length - 1];
+    known.set(name, last?.kind === SyntaxKind5.ReturnStatement && returns.every((r) => goWsAwaitedWatch(r.expression)));
+  }
+  return known.get(name) === true;
+}
 function goWsKeySlotUse(ref) {
   const call = ref.parent;
   if (call?.kind !== SyntaxKind5.CallExpression || call.expression?.kind !== SyntaxKind5.PropertyAccessExpression || !call.arguments.some((a) => a === ref)) {
@@ -68391,7 +68446,11 @@ function goWsTuplePatternOk(go, pattern) {
 }
 function goWsTupleHolderLocal(go, declaration) {
   const scope = go.goEnclosingFunction(declaration);
-  if (declaration?.kind !== SyntaxKind5.VariableDeclaration || declaration.name?.kind !== SyntaxKind5.Identifier || declaration.initializer === void 0 || !goWsAwaitedWatch(declaration.initializer) || scope === void 0 || !goWsFileResolvesTriple(declaration)) {
+  if (declaration?.kind !== SyntaxKind5.VariableDeclaration || declaration.name?.kind !== SyntaxKind5.Identifier || declaration.initializer === void 0 || scope === void 0 || !goWsFileResolvesTriple(declaration)) {
+    return false;
+  }
+  const wrapped = goWsAwaitedWrapper(declaration.initializer) && declaration.type?.getText() === "List";
+  if (!goWsAwaitedWatch(declaration.initializer) && !wrapped) {
     return false;
   }
   const refs = go.goDescendantsOf(scope).filter((n) => n.kind === SyntaxKind5.Identifier && n.text === declaration.name.text && n !== declaration.name);
@@ -68427,6 +68486,13 @@ goChainRewriteDefined("printVariableDeclarationList", function(printed, node) {
     }
     if (goWsAwaitedWatch(init)) {
       return received.test(printed) && goWsFileResolvesTriple(declaration) && goWsTuplePatternOk(this, declaration.name) ? reads(twin(printed), head[1]) : void 0;
+    }
+    if (goWsAwaitedWrapper(init)) {
+      const bound = /^(\s*\w+Variable) := (\(<-this\.\w+\([^\n]*\)\))\n/.exec(printed);
+      if (bound === null || !goWsFileResolvesTriple(declaration) || !goWsTuplePatternOk(this, declaration.name)) {
+        return void 0;
+      }
+      return reads(bound[1] + ", _ := PanicOnError(" + bound[2] + ").([]any)\n" + printed.slice(bound[0].length), head[1]);
     }
     return goWsTupleHolderRef(this, init) ? reads(printed, head[1]) : void 0;
   }
@@ -68815,6 +68881,198 @@ goChainRewriteDefined("printVariableDeclarationList", function(printed, node) {
   const urlsRead = m[4] === "MapTyped" && read.argumentExpression?.kind === SyntaxKind5.StringLiteral && baseMemberDecl(this, read.expression, "urls") !== void 0;
   const proven = urlsRead || (m[4] === "MapTyped" ? m[5].startsWith("this.Accounts[") && goAccountsLoopRead(this, read, node.parent) : !m[5].startsWith("this.Urls[") && goMarketsByIdRowRead(this, read));
   return proven ? `${m[1]}var ${m[2]}, _ = ${m[5]}.(${m[3]})` : void 0;
+});
+var GO_VIRTUAL_STRING_POINTER_DISPATCH = ["safeCurrencyCode"];
+function goGuardedLastHttpResponseRead(go, node) {
+  return node?.kind === SyntaxKind5.PropertyAccessExpression && node.expression?.kind === SyntaxKind5.ThisKeyword && node.name?.text === "last_http_response" && go.goThisFieldHasEnclosingNilGuard(node);
+}
+function ccxtGoWsKeyedSymbolRead(call, name) {
+  const callee = call?.expression;
+  const declaration = call?.parent;
+  return call?.kind === SyntaxKind5.CallExpression && callee?.kind === SyntaxKind5.PropertyAccessExpression && callee.expression?.kind === SyntaxKind5.ThisKeyword && callee.name?.text === "safeString" && call.arguments.length === 2 && call.arguments[0].kind === SyntaxKind5.Identifier && call.arguments[0].text === name && call.arguments[1].kind === SyntaxKind5.StringLiteral && call.arguments[1].text === "symbol" && declaration?.kind === SyntaxKind5.VariableDeclaration && declaration.initializer === call && declaration.name?.kind === SyntaxKind5.Identifier && ((declaration.parent?.flags ?? 0) & ts.NodeFlags.Const) !== 0;
+}
+function ccxtGoWsKeyedSymbolLocalStore(store, name) {
+  const target = store?.left;
+  const key = target?.argumentExpression;
+  if (target?.kind !== SyntaxKind5.ElementAccessExpression || target.expression.kind !== SyntaxKind5.Identifier || key?.kind !== SyntaxKind5.Identifier) {
+    return false;
+  }
+  let child = store.parent;
+  for (let block = child?.parent; block !== void 0 && !isFunctionLike(block); child = block, block = block.parent) {
+    if (block.kind !== SyntaxKind5.Block) {
+      continue;
+    }
+    for (const statement of block.statements) {
+      if (statement === child) {
+        break;
+      }
+      const declarations = statement.kind === SyntaxKind5.VariableStatement ? statement.declarationList.declarations : [];
+      for (const declaration of declarations) {
+        if (declaration.name?.kind === SyntaxKind5.Identifier && declaration.name.text === key.text) {
+          return ccxtGoWsKeyedSymbolRead(declaration.initializer, name);
+        }
+      }
+    }
+  }
+  return false;
+}
+function goIsArrayTickerSlot(go, fn, tree, myFile, myClass, depth) {
+  if (myFile.startsWith("pro/") || (fn.modifiers ?? []).every((m) => m.kind !== SyntaxKind5.OverrideKeyword)) {
+    return false;
+  }
+  const feeders = ["parseTicker", "parseTickers", "parseTickersList", "parseTickersDict", "parseWsTicker", "parseWsTickers"];
+  const baseCalls = [2, 0, 1, 1, 0, 0];
+  if (feeders.some((f, i) => (tree.callIndex.get(f) ?? []).filter((site) => site.file.startsWith("base/")).length !== baseCalls[i])) {
+    return false;
+  }
+  const held = /(?:this|super)\s*\.\s*parse(?:Ws)?Tickers?(?:List|Dict)?\b(?!\s*\()|super\s*\.\s*parse(?:Ws)?Tickers?(?:List|Dict)?\b/;
+  for (const [file, text] of tree.fileText) {
+    const t = String(text);
+    if (!t.includes("Ticker")) {
+      continue;
+    }
+    if (file.startsWith("base/") || file === myFile) {
+      if (held.test(t)) {
+        return false;
+      }
+      continue;
+    }
+    if (!/\bparse(?:Ws)?Tickers?(?:List|Dict)?\b/.test(t) || !go.goTsSrcFileDerivesFrom(tree, file, myClass)) {
+      continue;
+    }
+    if (!goIsArrayTickerDerivedFile(tree, file, t)) {
+      return false;
+    }
+  }
+  let calls = 0;
+  for (const f of feeders) {
+    for (const pa of go.goSourceFilePropAccesses(fn.getSourceFile(), f)) {
+      const call = pa.parent;
+      const arg = call?.arguments?.[0];
+      if (call?.kind !== SyntaxKind5.CallExpression || call.expression !== pa || pa.expression?.kind !== SyntaxKind5.ThisKeyword || arg === void 0 || arg.kind === SyntaxKind5.SpreadElement) {
+        return false;
+      }
+      if (f === "parseTicker") {
+        if (!goIsArrayTickerRowArg(go, arg, depth)) {
+          return false;
+        }
+      } else if (f !== "parseTickers" || !(go.goIsArrayDecodedRows(arg, depth + 1) || goIsArrayTwoKeyListLocal(go, arg, depth))) {
+        return false;
+      }
+      calls++;
+    }
+  }
+  return calls > 0;
+}
+function goIsArrayTwoKeyListLocal(go, arg, depth) {
+  const decl = arg?.kind === SyntaxKind5.Identifier ? go.goValueDecl(arg) : void 0;
+  const init = go.goUnwrapParenthesizedNode(decl?.initializer);
+  const callee = init?.expression;
+  const args = Array.from(init?.arguments ?? []);
+  return decl?.kind === SyntaxKind5.VariableDeclaration && init?.kind === SyntaxKind5.CallExpression && callee?.kind === SyntaxKind5.PropertyAccessExpression && callee.expression?.kind === SyntaxKind5.ThisKeyword && callee.name?.text === "safeList2" && args.length >= 3 && args.length <= 4 && go.goIsArrayDecodedValue(args[0], depth + 1) && (args.length === 3 || args[3].kind === SyntaxKind5.ArrayLiteralExpression && args[3].elements.length === 0) && go.goScopeIdents(go.goEnclosingFunction(decl), arg.text).length === 2;
+}
+function goIsArrayTickerDerivedFile(tree, file, text) {
+  const sites = (tree.callIndex.get("parseTicker") ?? []).filter((site) => site.file === file);
+  const mentions = text.match(/\bparse(?:Ws)?Tickers?(?:List|Dict)?\b/g) ?? [];
+  if (!file.startsWith("pro/") || sites.length === 0 || mentions.length !== sites.length || mentions.some((m) => m !== "parseTicker")) {
+    return false;
+  }
+  return sites.every((site) => goIsArrayFrameDictSiteArg(site, text));
+}
+function goIsArrayFrameDictSiteArg(site, text) {
+  const arg = String(site.args?.[0] ?? "").trim();
+  if (!/^[A-Za-z_]\w*$/.test(arg)) {
+    return false;
+  }
+  const head = `const ${arg} = this.safeDict (`;
+  const at = text.lastIndexOf(head, site.at);
+  const start = text.lastIndexOf("\n    handle", site.at);
+  if (at < 0 || start < 0 || start > at) {
+    return false;
+  }
+  const body = text.substring(start, site.at).replace(/\n\s*\/\/[^\n]*/g, "");
+  const header = /^\n {4}(handle\w+) \(client: Client, (\w+): Dict\)(?:: \w+)? \{\n/.exec(body);
+  if (header === null || /\n {4}[A-Za-z_}]/.test(body.substring(header[0].length))) {
+    return false;
+  }
+  const lead = `${head}${header[2]}, `;
+  if (!text.startsWith(lead, at) || !/^'[^'\\\n]*'(?:, \{\})?\);\n/.test(text.substring(at + lead.length))) {
+    return false;
+  }
+  const count = (re, within) => (within.match(re) ?? []).length;
+  if (count(new RegExp("(?<![.\\w'])" + arg + "\\b", "g"), body) !== 1 || count(/\bhandleMessage\b/g, text) !== 1 || count(new RegExp("(?<![.\\w'])" + header[2] + "\\s*(?:=(?!=)|\\[[^\\]\\n]*\\]\\s*=(?!=)|\\.\\w+\\s*=(?!=))|\\bdelete\\b", "g"), body) !== 0) {
+    return false;
+  }
+  const table = count(new RegExp("'[^'\\n]*': this\\." + header[1] + ",\\n", "g"), text);
+  if (table === 0 || count(new RegExp("\\b" + header[1] + "\\b", "g"), text) !== table + 1) {
+    return false;
+  }
+  const frame = header[2];
+  const methodAt = (pos) => /^\n {4}(?:override )?(\w+) \(client: Client, (\w+): Dict\)(?:: \w+)? \{\n/.exec(text.substring(goIsArrayMethodHeadAt(text, pos) - 1));
+  const entry = new RegExp("'[^'\\n]*': this\\." + header[1] + ",\\n", "g");
+  let m;
+  while ((m = entry.exec(text)) !== null) {
+    const holder = methodAt(m.index);
+    if (holder === null || holder[2] !== frame) {
+      return false;
+    }
+    if (holder[1] === "handleMessage") {
+      continue;
+    }
+    const uses = new RegExp("\\b" + holder[1] + "\\b", "g");
+    let u;
+    let callsSeen = 0;
+    while ((u = uses.exec(text)) !== null) {
+      if (text.startsWith(holder[1] + " (client: Client, ", u.index)) {
+        continue;
+      }
+      const from = methodAt(u.index);
+      if (from === null || from[1] !== "handleMessage" || from[2] !== frame || !text.startsWith(`this.${holder[1]} (client, ${frame});`, u.index - 5)) {
+        return false;
+      }
+      callsSeen++;
+    }
+    if (callsSeen === 0) {
+      return false;
+    }
+  }
+  const dispatches = text.match(/\.call \(this, client, \w+/g) ?? [];
+  return dispatches.length > 0 && dispatches.every((d) => d.endsWith(" " + frame)) && !/\.apply\b/.test(text) && count(new RegExp("(?:const|let|var)\\s+" + frame + "\\b|(?<![.\\w'])" + frame + "\\s*(?:=(?!=)|\\[[^\\]\\n]*\\]\\s*=(?!=))", "g"), text) === 0;
+}
+function goIsArrayMethodHeadAt(text, pos) {
+  const re = /\n {4}(?=[A-Za-z_])/g;
+  let at = -1;
+  let m;
+  while ((m = re.exec(text)) !== null && m.index < pos) {
+    at = m.index;
+  }
+  return at + 1;
+}
+function goIsArrayTickerRowArg(go, arg, depth) {
+  const value = go.goUnwrapParenthesizedNode(arg);
+  const decl = value?.kind === SyntaxKind5.Identifier ? go.goValueDecl(value) : void 0;
+  const read = go.goUnwrapParenthesizedNode(decl !== void 0 ? decl.initializer : value);
+  if (read?.kind !== SyntaxKind5.CallExpression || read.expression?.kind !== SyntaxKind5.PropertyAccessExpression || read.expression.expression?.kind !== SyntaxKind5.ThisKeyword || read.expression.name?.text !== "safeDict") {
+    return false;
+  }
+  if (decl !== void 0 && (decl.kind !== SyntaxKind5.VariableDeclaration || go.goScopeIdents(go.goEnclosingFunction(decl), value.text).some((n) => n.parent?.kind === SyntaxKind5.BinaryExpression && n.parent.left === n))) {
+    return false;
+  }
+  return go.goIsArrayDecodedValue(value, depth + 1);
+}
+goChainAround("printInlineArrayLength", function(prev, expression, printedText, lengthNode) {
+  const shipped = prev.call(this, expression, printedText, lengthNode);
+  const operand = goUnwrapTypeNonNull(expression);
+  if (shipped !== void 0 || operand?.kind !== SyntaxKind5.Identifier || printedText.trim() !== operand.text) {
+    return shipped;
+  }
+  const declaration = this.goSymbolValueDecl(operand);
+  const init = declaration?.initializer;
+  if (declaration?.kind !== SyntaxKind5.VariableDeclaration || declaration.name?.kind !== SyntaxKind5.Identifier || init?.kind !== SyntaxKind5.AwaitExpression || ((declaration.parent?.flags ?? 0) & NodeFlags4.Const) === 0) {
+    return shipped;
+  }
+  const unbox = this.goAwaitReceiveUnbox(init, this.printNode(init, 0));
+  return unbox?.commaOk === true && unbox.goType === GO_SAFE_LIST_LOCAL_TYPE ? `len(${operand.text})` : shipped;
 });
 
 // src/javaTranspiler.ts
@@ -94390,6 +94648,9 @@ ${ind}];`;
     if (node === void 0 || node.kind !== SyntaxKind7.MethodDeclaration) {
       return void 0;
     }
+    if (this.rustMethodTypedReturnKind(node) === "str") {
+      return void 0;
+    }
     let decision = this.rustNativeStrReturnDecisions.get(node);
     if (decision === void 0) {
       this.rustNativeStrReturnDecisions.set(node, false);
@@ -95657,7 +95918,7 @@ ${i1}}`;
     if (!isIdentifier4(declaration.name) || declaration.parent?.declarations?.length !== 1 || (declaration.parent.flags & NodeFlags6.Const) === 0)
       return false;
     const file = String(declaration.getSourceFile?.()?.fileName ?? "");
-    if (!/ts[/]src[/]pro[/]/.test(file) || /ts[/]src[/](pro[/])?test[/]/.test(file))
+    if (!/ts[/]src[/](pro|prediction)[/]/.test(file) || /ts[/]src[/](pro[/])?test[/]/.test(file))
       return false;
     const init = this.rustSkipWrappers(declaration.initializer);
     const symbol = this.typeOfNodeIfAny(declaration.name)?.getSymbol?.();
@@ -97458,6 +97719,9 @@ ${this.getIden(identation + 1)}let mut ${this.printNode(p.name, 0)}: Value = get
     const rowArg = this.printVenueDictRowReadArg(node);
     if (rowArg !== void 0)
       return rowArg;
+    const handleEntry = this.printClientHandleSafeDictEntry(node);
+    if (handleEntry !== void 0)
+      return handleEntry;
     const typed67g = this.printTyped67gSafeDict(node, identation);
     if (typed67g !== void 0)
       return typed67g;
@@ -124548,6 +124812,27 @@ ${indent}    ${body("__r06v")}${head[1]}`;
     if (!RUST_PLAIN_PLACE.test(recv) || !/^[A-Za-z_]\w*\.get\(\w+ as usize\)$/.test(element))
       return void 0;
     return `(if let (Some(__m), Some(__k)) = (${recv}.as_map(), ${element}.and_then(Value::as_str)) { __m.get(__k).cloned().unwrap_or(Value::Null) } else { Value::Null })`;
+  }
+  // `this.safeX (this.safeDict (client.subscriptions, k), 'f')` where the snapshot field is refused (a write or an await came first): the entry is the handle's
+  // live keyed read. The outer reader answers Null for any entry that is not a map, which is all the inner `safeDict` filtered.
+  printClientHandleSafeDictEntry(node) {
+    if (!isCallExpression7(node) || node.arguments.length !== 2 || !isPropertyAccessExpression4(node.expression) || node.expression.expression.kind !== SyntaxKind7.ThisKeyword || String(node.expression.name.text) !== "safeDict")
+      return void 0;
+    const field = this.unwrapParens(node.arguments[0]);
+    if (!isPropertyAccessExpression4(field) || !isIdentifier4(field.expression) || field.expression.text !== "client" || String(field.name.text) !== "subscriptions")
+      return void 0;
+    const outer = this.rustSkipWrappersUp(node.parent);
+    if (outer === void 0 || !isCallExpression7(outer) || outer.arguments.length < 2 || this.rustSkipWrappers(outer.arguments[0]) !== node || !isPropertyAccessExpression4(outer.expression) || outer.expression.expression.kind !== SyntaxKind7.ThisKeyword || !RUST_PARAM_SHADOWS.SAFE_READS.has(String(outer.expression.name.text)) || !isStringLiteral3(this.unwrapParens(outer.arguments[1])) || /^\d*$/.test(this.unwrapParens(outer.arguments[1]).text) || !this.rustCalleeIsRuntimeBase(outer) || !this.rustCalleeIsRuntimeBase(node))
+      return void 0;
+    const key = this.unwrapParens(node.arguments[1]);
+    if (!(isStringLiteral3(key) && !(key.text in this.StringLiteralReplacements) || this.rustWsStrKey(key)))
+      return void 0;
+    if (this.rustClientHandleAccess(field) !== void 0)
+      return void 0;
+    const access = this.rustClientHandleAccess(field, true);
+    if (access === void 0 || access.write || access.key !== "subscriptions")
+      return void 0;
+    return `${this.rustClientHandleReceiver(access.plan, false)}.get_subscription(${this.rustWsKeyText(key)})`;
   }
 };
 // node kinds the printer types that the core per-file prefetch leaves to single round trips
