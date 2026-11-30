@@ -7118,6 +7118,7 @@ const CCXT_GO_PRODUCER_DECLARATIONS = {
     'this.EditOrderRequest': 'map',
     'this.EditOrdersRequest': 'map',
     'this.GetListFromObjectValues': 'list',
+    'this.GetListFromArrayIndex': 'list',
     'this.IndexPositionBreakList': 'map',
     'this.OrdersToTrades': 'list',
     'this.ParseAccountPosition': 'map',
@@ -42296,13 +42297,13 @@ Object.assign (CCXT_GO_HELPER_RETURN_TYPES, Object.fromEntries ([ 'ParsePredicti
 // The base body builds `results` (printed `[]any`) and returns it on its only path, never nil, so the
 // signature and every `var x = this.GetListFromObjectValues(..)` local take `[]any`; a passed value re-boxes the same slice.
 function h30g11ListFromValuesBase (go: any, node: any): boolean {
-    if ((node?.kind !== SyntaxKind.MethodDeclaration) || (node.name?.text !== 'getListFromObjectValues') || (node.body === undefined)
+    if ((node?.kind !== SyntaxKind.MethodDeclaration) || ((node.name?.text !== 'getListFromObjectValues') && (node.name?.text !== 'getListFromArrayIndex')) || (node.body === undefined)
         || go.isAsyncFunction(node) || !/[\\/]base[\\/]Exchange(\.nooverloads\.\d+)?\.ts$/.test(String(node.getSourceFile?.()?.fileName ?? ''))) { return false; }
     const returns = collectReturnStatements(node.body);
     return (returns.length > 0) && returns.every((r: any) => (r.expression?.kind === SyntaxKind.Identifier) && (go.goDeclaredTypeOfIdentifier(r.expression) === '[]any'));
 }
 goChainPre('goStrPtrFamilyReturnType', function (node) { return (h30g11ListFromValuesBase(this, node)) ? ('[]any') : undefined; });
-Object.assign (CCXT_GO_HELPER_RETURN_TYPES, { 'this.GetListFromObjectValues': '[]any', 'this.DerivedExchange.GetListFromObjectValues': '[]any' });
+Object.assign (CCXT_GO_HELPER_RETURN_TYPES, { 'this.GetListFromObjectValues': '[]any', 'this.DerivedExchange.GetListFromObjectValues': '[]any', 'this.GetListFromArrayIndex': '[]any', 'this.DerivedExchange.GetListFromArrayIndex': '[]any' });
 
 // The h28-G23 / h29-G19 ternary-entry stores, with arms and condition that may also read a map element (`m[k]`)
 const H30G13_PURE_READERS = new Set ([ 'safeString', 'safeStringLower', 'safeStringUpper', 'safeString2', 'safeBool', 'safeInteger', 'safeInteger2',
