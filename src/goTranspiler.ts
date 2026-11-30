@@ -46409,3 +46409,16 @@ function goIsArrayTickerRowArg (go: any, arg: any, depth: number): boolean {
     return go.goIsArrayDecodedValue (value, depth + 1);
 }
 
+// `.length` of a `const xs: List = await this.m (..)` local the await hook binds through the comma-ok `.([]any)`
+// receive: the local is a Go []any (nil for another kind), so its `len` answers what the helper did
+goChainAround('printInlineArrayLength', function (prev, expression, printedText: string, lengthNode) {
+    const shipped = prev.call(this, expression, printedText, lengthNode);
+    const operand: any = goUnwrapTypeNonNull(expression);
+    if ((shipped !== undefined) || (operand?.kind !== SyntaxKind.Identifier) || (printedText.trim() !== operand.text)) { return shipped; }
+    const declaration: any = this.goSymbolValueDecl(operand);
+    const init: any = declaration?.initializer;
+    if ((declaration?.kind !== SyntaxKind.VariableDeclaration) || (declaration.name?.kind !== SyntaxKind.Identifier) || (init?.kind !== SyntaxKind.AwaitExpression)
+        || (((declaration.parent?.flags ?? 0) & NodeFlags.Const) === 0)) { return shipped; }
+    const unbox = this.goAwaitReceiveUnbox(init, this.printNode(init, 0));
+    return ((unbox?.commaOk === true) && (unbox.goType === GO_SAFE_LIST_LOCAL_TYPE)) ? `len(${operand.text})` : shipped;
+});
