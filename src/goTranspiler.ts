@@ -24361,6 +24361,8 @@ ${this.getIden(identation)}${returnStatement}`;
             if ((callee.expression?.kind === SyntaxKind.Identifier) && (callee.expression.text === 'JSON') && (callee.name?.text === 'parse')) { return true; }
             if (callee.expression?.kind !== SyntaxKind.ThisKeyword) { return false; }
             if (callee.name?.text === 'parseJson') { return true; }
+            // the protobuf frame decoder hands back the frame's JSON form unmarshalled into plain maps and lists
+            if ((callee.name?.text === 'decodeProtoMsg') && (value.arguments?.length === 1)) { return true; }
             const args: any[] = Array.from(value.arguments ?? []);
             // a shallow merge keeps every slot of its decoded sources as it was
             if (callee.name?.text === 'extend') { return (args.length >= 1) && (args.length <= 2) && args.every((arg: any) => this.goIsArrayDecodedValue(arg, depth + 1)); }
