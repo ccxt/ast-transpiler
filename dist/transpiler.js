@@ -100387,7 +100387,8 @@ ${ind}let ${view}: &${map} = &${arc};
     const key = this.rustDictKeyText(keyNode);
     if (key === void 0)
       return void 0;
-    if (proof !== "plain" && !nestedPlainDict && !(proof === "dicty" && nonWs && !isElementAccessExpression5(keyNode) && this.rustKeyIsProvenString(keyNode) && !this.rustNodeIsKeyUnsafePlace(key)))
+    const read = this.rustElementReadOfKey(keyNode);
+    if (proof !== "plain" && !nestedPlainDict && !(proof === "dicty" && nonWs && !isElementAccessExpression5(keyNode) && (read === void 0 || !this.isWriteBackBindRead(read)) && this.rustKeyIsProvenString(keyNode) && !this.rustNodeIsKeyUnsafePlace(key)))
       return void 0;
     return this.rustDictRead(receiverText, key, receiverNode, true);
   }
