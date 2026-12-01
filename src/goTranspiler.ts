@@ -36923,9 +36923,8 @@ function ccxtGo93OtherBinding (goTranspiler: GoTranspiler, n, declaration): bool
     return (bound !== undefined) && (bound !== declaration) && ((bound.kind === SyntaxKind.VariableDeclaration) || (bound.kind === SyntaxKind.Parameter));
 }
 
-// `const ids = this.marketIds (symbols)` read only by nil tests and `.join ('lit')` is the []string
-// BaseExchange.MarketIdsStrings returns (nil exactly where MarketIds is nil, else what Join joins).
-GO92G2_STRING_LIST_READERS['marketIds'] = [ 'MarketIdsStrings', 1 ];
+// `const ids = this.marketIds (symbols)` read only by nil tests and `.join ('lit')` is the []string BaseExchange.MarketIds returns
+GO92G2_STRING_LIST_READERS['marketIds'] = [ 'MarketIds', 1 ];
 // `const ids = this.currencyIds (codes)` under the same reads is the []string BaseExchange.CurrencyIds returns
 GO92G2_STRING_LIST_READERS['currencyIds'] = [ 'CurrencyIds', 1 ];
 // a string-list local handed as the container of `this.safeString (xs, i[, dflt])`: SafeString reads a

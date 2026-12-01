@@ -18108,7 +18108,7 @@ describe ('ral-93g2 R1 marketIds locals joined as strings', () => {
         '    }\n';
     test ('a marketIds local only nil-tested and joined is a []string read by strings.Join', () => {
         const out = run (body);
-        expect (out).toContain ('var ids []string = this.MarketIdsStrings(symbols)');
+        expect (out).toContain ('var ids []string = this.MarketIds(symbols)');
         expect (out).toContain ('strings.Join(ids, ",")');
     });
     test ('a marketIds local handed on whole keeps the box', () => {
@@ -18183,7 +18183,7 @@ describe ('ral-93g2 R3 string-list locals also read through safeString', () => {
         '    }\n';
     test ('a joined string list also indexed through safeString is a []string', () => {
         const out = run (body);
-        expect (out).toContain ('var marketIds []string = this.MarketIdsStrings(symbols)');
+        expect (out).toContain ('var marketIds []string = this.MarketIds(symbols)');
         expect (out).toContain ('strings.Join(marketIds, ",")');
     });
     test ('another reader of the list keeps the box', () => {
