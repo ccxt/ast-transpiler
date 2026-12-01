@@ -271,7 +271,7 @@ function tupleJoinDefaultIsValue (arg) {
 const GO_TUPLE_JOIN_ABSENT_SAFE_CALLEES = [
     'GetValue', 'InOp', 'ObjectKeys', 'ObjectValues', 'GetArrayLength', 'ToArray', 'CastToSlice', 'IsDictionary', 'IsArray', 'MapTyped', 'ListTyped',
     'SafeMapToMap', 'this.SafeValue', 'this.SafeDict', 'this.SafeDict2', 'this.SafeList', 'this.SafeList2', 'this.Omit', 'this.OmitN', 'this.OmitMap',
-    'this.Extend', 'this.DeepExtend', 'this.DeepExtend2', 'this.Merge', 'this.Aggregate', 'this.SafeString', 'this.SafeString2', 'this.SafeStringN',
+    'this.Extend', 'this.DeepExtend', 'this.Merge', 'this.Aggregate', 'this.SafeString', 'this.SafeString2', 'this.SafeStringN',
     'this.SafeInteger', 'this.SafeInteger2', 'this.SafeIntegerN', 'this.SafeNumber', 'this.SafeNumber2', 'this.SafeNumberN', 'this.SafeBool',
     'this.SafeBool2', 'this.SafeBoolN', 'this.InOp',
 ];
