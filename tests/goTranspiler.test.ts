@@ -22143,3 +22143,45 @@ describe('h93: native safeDict2 lowering eliminates BaseExchange.SafeDict2Map', 
         expect(out).toContain('this.SafeDict2(raw, "a", "b", map[string]any{})');
     });
 });
+
+describe('h94: un-awaited typed implicit-API calls do not wrap in EndpointRaw', () => {
+    test('un-awaited implicit endpoint stub passed to Promise.all or returned prints bare call', () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'h94-endpointraw-'));
+        fs.mkdirSync(path.join(dir, 'ts', 'src', 'abstract'), { recursive: true });
+        fs.writeFileSync(path.join(dir, 'ts', 'src', 'abstract', 'ex.ts'), [
+            'type Dict = { [key: string]: any };',
+            'export default class ImplicitAPI {',
+            '    publicGetFoo (params?: Dict): Promise<Dict> { return undefined; }',
+            '}',
+        ].join('\n'));
+        fs.writeFileSync(path.join(dir, 'ts', 'src', 'ex.ts'), [
+            'import ImplicitAPI from "./abstract/ex.js";',
+            'type Dict = { [key: string]: any };',
+            'export default class ex extends ImplicitAPI {',
+            '    async fetchItems (params: Dict = {}): Promise<any> {',
+            '        const p = this.publicGetFoo (params);',
+            '        const promises = [ p ];',
+            '        const results = await Promise.all (promises);',
+            '        return results;',
+            '    }',
+            '    rawCall (params: Dict = {}): any {',
+            '        const response = this.publicGetFoo (params);',
+            '        return response;',
+            '    }',
+            '}',
+        ].join('\n'));
+        const cwd = process.cwd();
+        try {
+            process.chdir(dir);
+            const x = new Transpiler({ 'verbose': false, 'go': { 'parser': { 'NUM_LINES_END_FILE': 0 } } });
+            installCcxtGoLocalTypes(x.goTranspiler);
+            const out = x.transpileGoByPath('ts/src/ex.ts').content;
+            expect(out).not.toContain('EndpointRaw');
+            expect(out).toContain('var p any = this.PublicGetFoo(params)');
+            expect(out).toContain('var response any = this.PublicGetFoo(params)');
+        } finally {
+            process.chdir(cwd);
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+});

@@ -5002,11 +5002,6 @@ function ccxtGoEndpointListLocalIsTyped (goTranspiler, arg, init, inFlight) {
     }
 }
 
-function ccxtGoParentPastParens (node) {
-    const parent = goOuterParent(node);
-    return parent;
-}
-
 // `const x = await Promise.all ([...])`: promiseAll sends a fresh non-nil `[]any` or a panic string
 function ccxtGoPromiseAllUseIsSafe (n) {
     const parent = n.parent;
@@ -5772,8 +5767,7 @@ export function installCcxtGoLocalTypes (goTranspiler, unifiedInt64Params = unde
     // name the async-receive locals whose element type the core's channel carries
     goTranspiler.goAwaitReceiveUnbox = function (awaitNode, printedInitializer) { return ccxtGoAwaitReceiveUnbox (this, awaitNode, printedInitializer) ?? ccxtGoDeclaredAwaitReceive (this, awaitNode, printedInitializer); };
     installCcxtGoAsyncForwardRebox (goTranspiler);
-    // A typed stub yields EndpointResult[T]: every receive reads `.Raw` (the value the boxed channel
-    // carried), and an un-received call handed on as a value is re-boxed into `<-chan any`.
+    // A typed stub yields EndpointResult[T]: every receive reads `.Raw` (the value the boxed channel carried).
     goInstRewrite (goTranspiler, '', 'printAwaitExpression', function (this: any, printed, node, identation) {
         if (ccxtGoEndpointElement (this, node.expression) === undefined) { return printed; }
         if (!printed.startsWith ('(<-') || !printed.endsWith (')')) {
@@ -5781,11 +5775,6 @@ export function installCcxtGoLocalTypes (goTranspiler, unifiedInt64Params = unde
             throw new Error ('go endpoint receive printed as ' + printed.slice (0, 80));
         }
         return printed + '.Raw';
-    });
-    goInstRewrite (goTranspiler, '', 'printCallExpression', function (this: any, printed, node, identation) {
-        if ((ccxtGoParentPastParens (node)?.kind === SyntaxKind.AwaitExpression) || (ccxtGoEndpointElement (this, node) === undefined)) { return printed; }
-        const lead = /^\s*/.exec (printed)[0];
-        return lead + 'EndpointRaw(' + printed.slice (lead.length) + ')';
     });
     // `Array.isArray (x)` on a local declared from a `[]any` endpoint receive: the typed view is nil exactly when IsArray(Raw) is false
     {
