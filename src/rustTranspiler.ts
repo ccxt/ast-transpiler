@@ -1108,11 +1108,13 @@ export class RustTranspiler extends BaseTranspiler {
     }
     // `X["k"] = v` on a checker-proven plain Dict receiver: mutate the Dict natively. The helper's tag hooks (book meta, ws subscriptions, cache hashmap) only fire on tagged dicts, wh...
     printNativeBookMetaWrite(baseExpr, keyNode, keyText, valueText): string | undefined {
-        if (!isIdentifier(baseExpr) || !isStringLiteral(keyNode) || !RustTranspiler.RUST_ORDERBOOK_META_FIELDS.has(keyNode.text)) return undefined;
+        if (!isIdentifier(baseExpr) || !isStringLiteral(keyNode)) return undefined;
+        const isEntry = this.rustReadsOrderbooksEntry(baseExpr);
+        if (!isEntry && !RustTranspiler.RUST_ORDERBOOK_META_FIELDS.has(keyNode.text)) return undefined;
         if (this.rustDictBearerDeclaration(baseExpr) !== undefined || this.rustMapParamDeclaration(baseExpr) !== undefined) { return undefined; }
         const type = this.typeOfNodeIfAny(baseExpr);
         const name = type === undefined ? undefined : (this.typeSymbolOf(type) as any)?.name;
-        if ((name === undefined || !RustTranspiler.RUST_ORDERBOOK_CLASSES.has(name)) && !this.rustReadsOrderbooksStore(baseExpr)) { return undefined; }
+        if (!isEntry && (name === undefined || !RustTranspiler.RUST_ORDERBOOK_CLASSES.has(name)) && !this.rustReadsOrderbooksStore(baseExpr)) { return undefined; }
         const keyLiteral = keyText.match(/^Value::Str\((.+)\.(?:to_string|into)\(\)\)$/);
         if (keyLiteral === null) { return undefined; }
         let value = valueText;
@@ -1121,6 +1123,57 @@ export class RustTranspiler extends BaseTranspiler {
         if (new RegExp(`\\b${receiver}\\b`).test(value)) { return `{ let __be_tmp = ${value}; ${receiver}.set_book_meta(${keyLiteral[1]}, __be_tmp); }`; }
         value = RustTranspiler.cloneIfBareLocal(value.trim(), value);
         return `${receiver}.set_book_meta(${keyLiteral[1]}, ${value})`;
+    }
+    // `const ob = this.orderbooks[sym]`: an orderbook local read off `this.orderbooks` whose `: Dict` annotation kept it `Value`.
+    rustReadsOrderbooksEntry(ident): boolean {
+        const declaration: any = this.rustSingleLocalDeclaration(ident);
+        if (declaration === undefined || !isVariableDeclaration(declaration) || (declaration.parent.flags & NodeFlags.Const) === 0) return false;
+        const init: any = this.rustStripWrappers(declaration.initializer);
+        if (init === undefined || !isElementAccessExpression(init)) return false;
+        const store: any = this.rustStripWrappers(init.expression);
+        return store !== undefined && isPropertyAccessExpression(store) && store.expression.kind === SyntaxKind.ThisKeyword && store.name.text === 'orderbooks';
+    }
+    // `const orders = this.safeDict (cache.hashmap, sym, {}); ... orders[id] = order;` (last use): write directly to the typed `Cache::put_hashmap`.
+    printCacheHashmapWrite(baseExpr, keyNode, valueText): string | undefined {
+        if (!isIdentifier(baseExpr) || this.rustTestTierSource(baseExpr)) return undefined;
+        const declaration: any = this.rustSingleLocalDeclaration(baseExpr);
+        if (declaration === undefined || !isVariableDeclaration(declaration) || (declaration.parent.flags & NodeFlags.Const) === 0) return undefined;
+        if (!this.rustLocalLastUse(baseExpr, declaration)) return undefined;
+        const init: any = this.rustStripWrappers(declaration.initializer);
+        if (init === undefined || !isCallExpression(init) || !isPropertyAccessExpression(init.expression) || init.expression.expression.kind !== SyntaxKind.ThisKeyword || init.expression.name.text !== 'safeDict' || init.arguments.length < 2) return undefined;
+        const src: any = this.rustStripWrappers(init.arguments[0]);
+        if (src === undefined || !isPropertyAccessExpression(src) || String(src.name.text) !== 'hashmap') return undefined;
+        const holder: any = this.rustStripWrappers(src.expression);
+        let cacheRecv: string | undefined;
+        if (this.rustWsCacheField(holder)) {
+            cacheRecv = `self.${String(holder.name.text)}`;
+        } else if (isIdentifier(holder)) {
+            const hd: any = this.rustSingleLocalDeclaration(holder);
+            const hinit: any = hd !== undefined && isVariableDeclaration(hd) ? this.rustStripWrappers(hd.initializer) : undefined;
+            if (hinit !== undefined && this.rustWsCacheField(hinit)) cacheRecv = `self.${String(hinit.name.text)}`;
+            else if (this.rustWsCacheUses.get(holder) === 'bare') cacheRecv = super.printIdentifier(holder);
+        }
+        if (cacheRecv === undefined || !this.rustWsStrKey(init.arguments[1]) || !this.rustWsStrKey(keyNode)) return undefined;
+        const symArg = this.rustWsKeyText(init.arguments[1]);
+        const keyArg = this.rustWsKeyText(keyNode);
+        const value = this.rustPrintedBoolArg(valueText) ? `Value::Bool(${valueText})` : valueText;
+        return `${cacheRecv}.put_hashmap(${symArg}, ${keyArg}, ${RustTranspiler.cloneIfBareLocal(value.trim(), value)})`;
+    }
+    // `const sub = this.safeDict (client.subscriptions, k, {}); sub[field] = v;` -> `client.set_subscription_field(&mut sub, key, v)`.
+    printClientSubFieldWrite(baseExpr, keyNode, keyText, valueText): string | undefined {
+        if (!isIdentifier(baseExpr) || this.rustTestTierSource(baseExpr)) return undefined;
+        const declaration: any = this.rustSingleLocalDeclaration(baseExpr);
+        if (declaration === undefined || !isVariableDeclaration(declaration) || (declaration.parent.flags & NodeFlags.Const) === 0) return undefined;
+        const init: any = this.rustStripWrappers(declaration.initializer);
+        if (init === undefined || !isCallExpression(init) || !isPropertyAccessExpression(init.expression) || init.expression.expression.kind !== SyntaxKind.ThisKeyword || init.expression.name.text !== 'safeDict' || init.arguments.length < 2) return undefined;
+        const access = this.rustClientHandleAccess(this.rustStripWrappers(init.arguments[0]), true);
+        if (access === undefined || access.key !== 'subscriptions') return undefined;
+        const recv = this.rustClientHandleReceiver(access.plan, false);
+        const keyArg = this.rustWsStrKey(keyNode) ? this.rustWsKeyText(keyNode) : `&${keyText.trim()}`;
+        const value = this.rustPrintedBoolArg(valueText) ? `Value::Bool(${valueText})` : valueText;
+        const name = baseExpr.text;
+        if (new RegExp(`\\b${name}\\b`).test(value)) { return `{ let __be_tmp = ${value}; ${recv}.set_subscription_field(&mut ${name}, ${keyArg}, __be_tmp); }`; }
+        return `${recv}.set_subscription_field(&mut ${name}, ${keyArg}, ${RustTranspiler.cloneIfBareLocal(value.trim(), value)})`;
     }
     // `let b = this.safeValue (this.orderbooks, k)`: the checker types it `any`, but it is an order book; `set_book_meta` falls back to the helper on a non-book value.
     rustReadsOrderbooksStore(ident): boolean {
@@ -1131,7 +1184,7 @@ export class RustTranspiler extends BaseTranspiler {
         return isPropertyAccessExpression(store) && store.expression.kind === SyntaxKind.ThisKeyword && store.name.text === 'orderbooks';
     }
     printNativeDictInsert(baseExpr, keyNode, keyText, valueText): string | undefined {
-        const fresh = this.rustFreshDictInsertReceiver(baseExpr, keyNode) ?? this.rustFreshDictDynamicKeyReceiver(baseExpr, keyNode);
+        const fresh = this.rustFreshDictInsertReceiver(baseExpr, keyNode) ?? this.rustFreshDictDynamicKeyReceiver(baseExpr, keyNode) ?? this.rustPlainUntaggedInsertReceiver(baseExpr, keyNode);
         const receiver = fresh ?? this.rustNativeInsertReceiver(baseExpr);
         if (receiver === undefined || (fresh === undefined && !this.rustReceiverStaysDict(baseExpr, receiver))) { return undefined; }
         // A bucket read off `cache.hashmap` / client `subscriptions`/`futures` carries a runtime backref: only the helper writes through to the shared store, so keep it.
@@ -1216,7 +1269,10 @@ export class RustTranspiler extends BaseTranspiler {
         const declaration = this.rustSingleLocalDeclaration(ident);
         if (declaration !== undefined && isParameterDeclaration(declaration as any)) {
             // A default value (`params: Dict = {}`) keeps the pre-unit initializer proof — `rustReceiverStaysDict` runs both it and the annotation proof and rejects the site when neither holds.
-            if (this.rustParamStaysPlainDict(declaration as ParameterDeclaration) || (declaration as ParameterDeclaration).initializer !== undefined) { return false; }
+            if (this.rustParamStaysPlainDict(declaration as ParameterDeclaration) || (declaration as ParameterDeclaration).initializer !== undefined) {
+                const file = String(declaration.getSourceFile?.()?.fileName ?? '');
+                return !this.rustTestTierSource(ident) && ident.text === 'params' && /(?:^|[\\/])ts[\\/]src[\\/](?!pro[\\/])/.test(file);
+            }
         } else if (declaration !== undefined && isVariableDeclaration(declaration as any)) {
             if (this.rustInsertReceiverBuildsPlainDict(declaration as VariableDeclaration) || this.rustPlainFieldRowLocal(declaration as VariableDeclaration)) return true;
             // A local the declared-Dict table proves holds a Dict at every use (alwaysDict && stable): the helper's non-dict branches are dead, so only the tag hooks and the insert remain — t...
@@ -1298,6 +1354,88 @@ export class RustTranspiler extends BaseTranspiler {
         const declaration: any = this.rustSingleLocalDeclaration(ident);
         if (declaration === undefined || !isVariableDeclaration(declaration) || !this.rustDeclaredFreshDictLocal(declaration) || this.rustDictLocalIsTyped(declaration) || this.rustDeclaredLocalEntry(ident) !== undefined) return undefined;
         return { text: String(ident.text), isField: false, plain: true, nameNode: ident };
+    }
+    // Untagged plain-Dict locals whose every write comes from plain dict sources (safeDict/omit/extend/deepExtend, super.setMarkets, Dict[]/plain-dict element reads, or tuple-destructured Dict locals).
+    rustPlainUntaggedInsertReceiver(ident: any, keyNode: any): { text: string, isField: boolean, plain: boolean, nameNode: any } | undefined {
+        if (!isIdentifier(ident) || this.rustTestTierSource(ident)) return undefined;
+        const declaration: any = this.rustSingleLocalDeclaration(ident);
+        if (declaration === undefined || !isVariableDeclaration(declaration) || this.rustDictLocalIsTyped(declaration) || this.rustLocalInitReadsTaggedContainer(ident)) return undefined;
+        const kind = this.rustPlainUntaggedDictLocal(declaration);
+        if (kind === undefined || (kind === 'elem' && !isStringLiteral(keyNode))) return undefined;
+        return { text: String(ident.text), isField: false, plain: true, nameNode: ident };
+    }
+    rustPlainUntaggedDictLocal(declaration: VariableDeclaration, visited: Set<Node> = new Set()): 'dict' | 'elem' | undefined {
+        if (visited.has(declaration) || !isIdentifier(declaration.name) || declaration.initializer === undefined) return undefined;
+        visited.add(declaration);
+        const scope = this.rustEnclosingFunction(declaration);
+        if (scope === undefined) return undefined;
+        const isBaseTier = RustTranspiler.RUST_BASE_TIER_FILE.test(String(declaration.getSourceFile?.()?.fileName ?? ''));
+        const isConst = (declaration.parent.flags & NodeFlags.Const) !== 0;
+        const name = String(declaration.name.text);
+        const declSym = this.rustSymbolOf(declaration.name);
+        const initKind = this.rustUntaggedDictSource(declaration.initializer, visited, isBaseTier, isConst);
+        if (initKind === undefined) return undefined;
+        let ok = true;
+        let kind: 'dict' | 'elem' = initKind;
+        this.rustWalkScope(scope, (n) => {
+            if (!ok) return RUST_WALK_STOP;
+            if (n !== declaration && this.rustBindsName(n, name)) { ok = false; return RUST_WALK_STOP; }
+            if (isArrayLiteralExpression(n) && isBinaryExpression(n.parent) && n.parent.left === n && n.elements.some((e) => isIdentifier(e) && String(e.text) === name)) { ok = false; return RUST_WALK_STOP; }
+            if (isBinaryExpression(n) && rustIsAssignmentOperator(n.operatorToken.kind) && isIdentifier(n.left) && String(n.left.text) === name
+                && (declSym === undefined || this.rustSymbolOf(n.left) === declSym)) {
+                if (n.operatorToken.kind !== SyntaxKind.EqualsToken) { ok = false; return RUST_WALK_STOP; }
+                const rk = this.rustUntaggedDictSource(n.right, visited, isBaseTier, false);
+                if (rk === undefined) { ok = false; return RUST_WALK_STOP; }
+                if (rk === 'elem') kind = 'elem';
+            }
+        });
+        return ok ? kind : undefined;
+    }
+    private static readonly RUST_UNTAGGED_DICT_CALLS = new Set([ 'safeDict', 'omit', 'extend', 'deepExtend', 'clone' ]);
+    rustUntaggedDictSource(node: any, visited: Set<Node>, isBaseTier: boolean, isConst: boolean): 'dict' | 'elem' | undefined {
+        const e: any = this.rustStripWrappers(node);
+        if (e === undefined) return undefined;
+        if (isCallExpression(e) && isPropertyAccessExpression(e.expression)) {
+            const recv = e.expression.expression;
+            const fn = String(e.expression.name.text);
+            if (isConst && recv.kind === SyntaxKind.SuperKeyword && fn === 'setMarkets') return 'dict';
+            if (isBaseTier && recv.kind === SyntaxKind.ThisKeyword && RustTranspiler.RUST_UNTAGGED_DICT_CALLS.has(fn) && e.arguments.length >= 1) {
+                const taggedArg = e.arguments.some((a: any) => { const s = this.rustStripWrappers(a); return s !== undefined && isPropertyAccessExpression(s) && (RustTranspiler.RUST_TAGGED_CONTAINER_FIELDS.has(String(s.name.text)) || RustTranspiler.RUST_TAGGED_HANDLE_FIELDS.has(String(s.name.text)) || String(s.name.text) === 'orderbooks'); });
+                if (taggedArg) return undefined;
+                if (fn === 'extend' || fn === 'deepExtend') return 'dict';
+                const first: any = this.rustStripWrappers(e.arguments[0]);
+                if (first !== undefined && isIdentifier(first)) {
+                    const fd: any = this.rustSingleLocalDeclaration(first);
+                    if (fd !== undefined && isParameterDeclaration(fd) && this.rustParamStaysPlainDict(fd) && !/orderbook|book/i.test(first.text)) return 'dict';
+                    if (fd !== undefined && isVariableDeclaration(fd) && (visited.has(fd) || this.rustPlainUntaggedDictLocal(fd, visited) !== undefined)) return 'dict';
+                }
+                if (this.rustPlainDictLiteral(first) || this.rustUntaggedDictSource(first, visited, isBaseTier, false) !== undefined) return 'dict';
+            }
+            return undefined;
+        }
+        if (isIdentifier(e)) {
+            const d: any = this.rustDeclaredNode(e);
+            if (d !== undefined && d.kind === SyntaxKind.BindingElement && isIdentifier(d.name)) {
+                const t = this.typeOfNodeIfAny(e);
+                if (t !== undefined && this.isProvenMapType(t)) return 'dict';
+            }
+            return undefined;
+        }
+        if (isConst && isElementAccessExpression(e)) {
+            const base: any = this.rustStripWrappers(e.expression);
+            if (base === undefined || !isIdentifier(base)) return undefined;
+            const bd: any = this.rustSingleLocalDeclaration(base);
+            if (bd === undefined || !isVariableDeclaration(bd)) return undefined;
+            if (this.rustLocalInitReadsTaggedContainer(base)) return undefined;
+            if (isBaseTier && this.rustPlainUntaggedDictLocal(bd, visited) !== undefined) return 'elem';
+            const bt = this.typeOfNodeIfAny(base);
+            const checker: any = this.checkerOrUndefined();
+            if (bt !== undefined && checker !== undefined && checker.isArrayType(bt)) {
+                const elemType = checker.getTypeArguments?.(bt)?.[0];
+                if (elemType !== undefined && this.rustWriteDictShape(elemType)) return 'elem';
+            }
+        }
+        return undefined;
     }
     static readonly RUST_FRESH_DICT_COPIES = new Set([ 'extend', 'deepExtend', 'clone' ]);
     rustFreshDictProducer(node: any): boolean {
@@ -1687,7 +1825,7 @@ export class RustTranspiler extends BaseTranspiler {
             if (bearerChain !== undefined) return bearerChain;
             // a bare `let` local or parameter at its last use moves into a typed map insert (owned, never cloned)
             const ownedRhs = keyStrs.length === 1 && isIdentifier(this.unwrapParens(right)) && (isVariableDeclaration(this.rustDeclarationOfIdentifier(this.unwrapParens(right)) ?? right) || isParameterDeclaration(this.rustDeclarationOfIdentifier(this.unwrapParens(right)) ?? right)) ? this.rustOwnedArgText(right, rhs.trim()) : rhs;
-            const nativeInsert = keyStrs.length === 1 ? (this.rustBearerDictInsert(baseExpr, keys[0], keyStrs[0], ownedRhs) ?? this.rustMapParamDictInsert(baseExpr, keys[0], keyStrs[0], ownedRhs) ?? this.printNativeBookMetaWrite(baseExpr, keys[0], keyStrs[0], rhs) ?? this.printNativeDictInsert(baseExpr, keys[0], keyStrs[0], rhs) ?? this.rustNativeDictInsert(baseExpr, keys[0], keyStrs[0], rhs)) : undefined;
+            const nativeInsert = keyStrs.length === 1 ? (this.rustBearerDictInsert(baseExpr, keys[0], keyStrs[0], ownedRhs) ?? this.rustMapParamDictInsert(baseExpr, keys[0], keyStrs[0], ownedRhs) ?? this.printCacheHashmapWrite(baseExpr, keys[0], rhs) ?? this.printClientSubFieldWrite(baseExpr, keys[0], keyStrs[0], rhs) ?? this.printNativeBookMetaWrite(baseExpr, keys[0], keyStrs[0], rhs) ?? this.printNativeDictInsert(baseExpr, keys[0], keyStrs[0], rhs) ?? this.rustNativeDictInsert(baseExpr, keys[0], keyStrs[0], rhs)) : undefined;
             if (nativeInsert === undefined && counterKeyText !== undefined) this.rustI64CounterUse(counterKey);
             return nativeInsert ?? helperWrite;
         }
