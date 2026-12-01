@@ -14598,6 +14598,7 @@ func New${this.capitalize(this.className)}() *${(this.className)} {
                         if (((goType === 'string') && this.goSelfConcatWriteIsString(parent.right, varName)) || (this.goSelfIntStepWriteKeepsType(parent.right, varName, goType))) { return false; }
                         if (this.goLiteralDefaultSafeBoolWrite(parent.right, goType)) { return false; }
                         if ((goType === 'string') && this.h26g37NonNilSeed(declaration) && this.h26g37NonNilSafeStringWrite(parent.right, varName)) { return false; }
+                        if ((goType === 'string') && this.goIsNonNilStringPointer(parent.right)) { return false; }
                         // the nil-init string scan already proved every write prints a Go string
                         if (stringWriteProven && (goType === 'string')) { return false; }
                         if ((goType === GO_STRING_LIST_LOCAL_TYPE) && (this.h28G05GetArgSliceCopy(parent.right, goType) !== undefined)) { return false; }
@@ -14671,13 +14672,28 @@ func New${this.capitalize(this.className)}() *${(this.className)} {
         return undefined;
     }
 
+    // a `*string` local or parameter proved non-nil at this use site dereferences as `*x`
+    goIsNonNilStringPointer(node): boolean {
+        const inner: any = goUnwrapTypeExpr(node);
+        if (inner?.kind !== SyntaxKind.Identifier) { return false; }
+        return (this.goDeclaredTypeOfIdentifier(inner) === '*string')
+            && (this.goHasEnclosingNilGuard(inner) || this.goHasExitingNilGuard(inner) || this.goInElseOfNilTest(inner));
+    }
+
     // `x = "limit"` on a *string local prints `x = SafeStringPtr("limit")`; undefined otherwise
     goPointerWriteText(node, identation): string | undefined {
         const { left, right } = node;
+        if ((left?.kind === SyntaxKind.PropertyAccessExpression) && (left.expression?.kind === SyntaxKind.ThisKeyword)
+            && (GO_STRING_FIELD_NAMES.indexOf(this.goAstFieldGoName(left)) >= 0) && this.goIsNonNilStringPointer(right)) {
+            return `${this.printNode(left, 0)} = *${this.printNode(goUnwrapTypeExpr(right), 0).trim()}`;
+        }
         if (left?.kind !== SyntaxKind.Identifier) { return undefined; }
         const decl: any = this.goValueDecl(left);
         if (decl?.kind !== SyntaxKind.VariableDeclaration) { return undefined; }
         const goType = this.goDeclaredTypeOfIdentifier(left);
+        if ((goType === 'string') && this.goIsNonNilStringPointer(right)) {
+            return `${this.printNode(left, 0)} = *${this.printNode(goUnwrapTypeExpr(right), 0).trim()}`;
+        }
         if ((goType === 'string') && this.goLiteralDefaultStringWrite(left, right)) {
             return `${this.printNode(left, 0)} = *${this.goWithExprDepth(this.goExprDepth + 1, () => this.printNode(right, identation)).trim()}`;
         }
