@@ -94488,7 +94488,7 @@ ${ind}];`;
   }
   /** 'map' for a typed map receiver, 'value' for a proven-dict `Value` receiver, else undefined. */
   rustOkeyKind(receiver, read) {
-    if (this.isTestSource(receiver) || this.isWriteBackBindRead(read) && !this.rustOwnedWriteBackPushBind(read) && !this.rustH26r12RebindOnlyBind(read))
+    if (this.isTestSource(receiver) || this.isWriteBackBindRead(read) && !this.rustOwnedWriteBackPushBind(read) && !this.rustH26r12RebindOnlyBind(read) && !this.rust64eNestedOnlyMutationBind(read))
       return void 0;
     if (this.rustDictBearerDeclaration(receiver) !== void 0 || this.rustMapParamDeclaration(receiver) !== void 0)
       return "map";
@@ -94497,7 +94497,8 @@ ${ind}];`;
     if (this.rustReadBearerKind(receiver) !== void 0 || this.rustParamShadowOf(receiver) !== void 0 || this.rustLentListUse(receiver) || this.printOptListElement(receiver, read.argumentExpression) !== void 0)
       return void 0;
     const field = this.rustDictField(receiver);
-    if (field !== void 0 && field !== "accounts" || this.rustProvenDynamicMapReceiver(receiver) !== void 0 || this.rustProvenDictThisField(receiver) !== void 0 || this.rustProvenDictThisFieldElement(receiver) || this.rustDictLocalProof(receiver) === "plain")
+    const baseConfigDict = _is.isIdentifier.call(void 0, receiver) && _RustTranspiler.RUST_BASE_TIER_FILE.test(String(receiver.getSourceFile().fileName).replace(/\\/g, "/")) && this.h29r06Binding(this.rustDeclarationOfIdentifier(receiver), /* @__PURE__ */ new Set());
+    if (field !== void 0 && field !== "accounts" || this.rustProvenDynamicMapReceiver(receiver) !== void 0 || this.rustProvenDictThisField(receiver) !== void 0 || this.rustProvenDictThisFieldElement(receiver) || this.rustDictLocalProof(receiver) === "plain" || baseConfigDict)
       return "value";
     return void 0;
   }
@@ -99412,7 +99413,25 @@ ${this.getIden(identation + 1)}let mut ${this.printNode(p.name, 0)}: Value = get
       return h29r06;
     if (dictRead !== void 0)
       return dictRead;
-    return _nullishCoalesce(this.printNativeDynamicListIndex(receiverText, receiverNode, keyNode), () => ( this.listArithIndex(receiverText, receiverNode, keyNode)));
+    return _nullishCoalesce(_nullishCoalesce(this.printNativeDynamicListIndex(receiverText, receiverNode, keyNode), () => ( this.listArithIndex(receiverText, receiverNode, keyNode))), () => ( this.printNativeStringCharIndex(receiverText, receiverNode, keyNode)));
+  }
+  /** Native char index on a Value-boxed string local keyed by a typed i64 loop counter. */
+  printNativeStringCharIndex(receiverText, receiverNode, keyNode) {
+    const recv = this.rustSkipWrappers(receiverNode);
+    if (recv === void 0 || !_is.isIdentifier.call(void 0, recv) || this.isTestSource(recv) || !RUST_PLAIN_PLACE.test(receiverText))
+      return void 0;
+    if (this.primitiveKindOfType(this.getCheckedTypeOf(recv)) !== "string" || this.isWriteBackBindRead(keyNode.parent))
+      return void 0;
+    const decl = this.rustDeclarationOfIdentifier(recv);
+    if (decl === void 0 || _is.isParameterDeclaration.call(void 0, decl) || this.rustScalarLocalOf(recv) !== void 0 || this.rustScalarIdentifierKind(recv) !== void 0 || this.rustStringLocalIdentifierIsTyped(recv))
+      return void 0;
+    const key = this.rustSkipWrappers(keyNode);
+    if (key === void 0 || !this.rustI64CounterUse(key))
+      return void 0;
+    const keyText = this.printNode(keyNode, 0).trim();
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(keyText))
+      return void 0;
+    return `(if ${keyText} >= 0 { if let Some(__s) = ${receiverText}.as_str() { if let Some(__c) = __s.chars().nth(${keyText} as usize) { Value::Str(__c.to_string().into()) } else { Value::Null } } else { Value::Null } } else { Value::Null })`;
   }
   // `get_value(&X, &i)` for a checker-proven list `X` and a dynamic integer index local `i`: the runtime's own array branch, spelled natively. `get_value` reaches its array arm for ...
   printNativeDynamicListIndex(receiverText, receiverNode, keyNode) {
@@ -99606,13 +99625,24 @@ ${this.getIden(identation + 1)}let mut ${this.printNode(p.name, 0)}: Value = get
   }
   /** `x[k]` where `x` is a proven-dict parameter and `k` a proven string. */
   printNativeDynamicMapAccess(receiverText, receiverNode, keyNode) {
-    if (this.rustProvenDynamicMapReceiver(receiverNode) === void 0 || !this.rustKeyIsProvenString(keyNode))
+    const file = String(receiverNode.getSourceFile().fileName).replace(/\\/g, "/");
+    const nonWs = !this.isTestSource(receiverNode) && !/\/(?:pro|base\/ws)\//.test(file);
+    const receiverDecl = this.rustProvenDynamicMapReceiver(receiverNode);
+    const dictListElem = receiverDecl === void 0 && nonWs && _is.isElementAccessExpression.call(void 0, receiverNode) && this.isProvenListExpression(receiverNode.expression) && this.isProvenMapExpression(receiverNode);
+    if (receiverDecl === void 0 && !dictListElem || !this.rustKeyIsProvenString(keyNode))
       return void 0;
     const read = this.rustElementReadOfKey(keyNode);
     if (read !== void 0 && this.isWriteBackBindRead(read))
       return void 0;
     const keyText = this.printNode(keyNode, 0).trim();
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(keyText) || this.rustNodeIsKeyUnsafePlace(keyText))
+    const keyUnwrapped = this.rustSkipWrappers(keyNode);
+    if (receiverDecl !== void 0 && _is.isCallExpression.call(void 0, keyUnwrapped) && _is.isPropertyAccessExpression.call(void 0, keyUnwrapped.expression) && keyUnwrapped.expression.expression.kind === _ast.SyntaxKind.ThisKeyword && String(keyUnwrapped.expression.name.text) === "symbol" && keyText.startsWith("Value::from(") && keyText.endsWith(")") && RUST_PLAIN_PLACE.test(receiverText) && !this.isTestSource(receiverNode)) {
+      const inner = keyText.slice("Value::from(".length, -1);
+      return `(if let Some(__m) = ${receiverText}.as_map() { __m.get(${inner}.as_str()).cloned().unwrap_or(Value::Null) } else { Value::Null })`;
+    }
+    const init = receiverDecl !== void 0 && _is.isVariableDeclaration.call(void 0, receiverDecl) ? this.rustSkipWrappers(receiverDecl.initializer) : void 0;
+    const restFetchInit = nonWs && init !== void 0 && init.kind === _ast.SyntaxKind.AwaitExpression && _is.isCallExpression.call(void 0, init.expression) && _is.isPropertyAccessExpression.call(void 0, init.expression.expression) && init.expression.expression.expression.kind === _ast.SyntaxKind.ThisKeyword && /^fetch[A-Z]/.test(String(init.expression.expression.name.text));
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(keyText) || this.rustNodeIsKeyUnsafePlace(keyText) && !restFetchInit)
       return void 0;
     return this.rustDictRead(receiverText, keyText, receiverNode);
   }
@@ -100347,12 +100377,16 @@ ${ind}let ${view}: &${map} = &${arc};
       return "dicty";
     return void 0;
   }
-  /** `X[k]` on a proven local with a non-literal key. */
+  /** `X[k]` on a proven local (or nested plain-dict entry) with a non-literal key. */
   rustLocalDictRead(receiverText, receiverNode, keyNode) {
-    if (this.rustDictLocalProof(receiverNode) !== "plain")
-      return void 0;
+    const file = String(receiverNode.getSourceFile().fileName).replace(/\\/g, "/");
+    const nonWs = !this.isTestSource(receiverNode) && !/\/(?:pro|base\/ws)\//.test(file);
+    const proof = this.rustDictLocalProof(receiverNode);
+    const nestedPlainDict = !this.isTestSource(receiverNode) && _is.isElementAccessExpression.call(void 0, receiverNode) && receiverNode.argumentExpression !== void 0 && this.rustPlainDictValuesAreDicts(receiverNode.expression);
     const key = this.rustDictKeyText(keyNode);
     if (key === void 0)
+      return void 0;
+    if (proof !== "plain" && !nestedPlainDict && !(proof === "dicty" && nonWs && this.rustKeyIsProvenString(keyNode) && !this.rustNodeIsKeyUnsafePlace(key)))
       return void 0;
     return this.rustDictRead(receiverText, key, receiverNode, true);
   }
@@ -100597,7 +100631,15 @@ ${ind}let ${view}: &${map} = &${arc};
     const writesNatively = !_is.isElementAccessExpression.call(void 0, base) && (_nullishCoalesce(_nullishCoalesce(_nullishCoalesce(_nullishCoalesce(this.rustBearerDictInsert(base, keyNode, keyText, "x"), () => ( this.rustMapParamDictInsert(base, keyNode, keyText, "x"))), () => ( this.printNativeBookMetaWrite(base, keyNode, keyText, "x"))), () => ( this.printNativeDictInsert(base, keyNode, keyText, "x"))), () => ( this.rustNativeDictInsert(base, keyNode, keyText, "x")))) !== void 0;
     if (_is.isStringLiteralLikeNode.call(void 0, key))
       return void 0;
-    const read = _nullishCoalesce(this.rustFieldDynamicRead(acc, receiver, key), () => ( this.rustLocalDictRead(acc, receiver, key)));
+    let read = _nullishCoalesce(this.rustFieldDynamicRead(acc, receiver, key), () => ( this.rustLocalDictRead(acc, receiver, key)));
+    if (read === void 0 && _is.isIdentifier.call(void 0, receiver) && this.rustKeyIsProvenString(key)) {
+      const decl = this.rustSingleLocalDeclaration(receiver);
+      const initField = decl !== void 0 && _is.isVariableDeclaration.call(void 0, decl) && decl.initializer !== void 0 ? this.rustDictField(decl.initializer) : void 0;
+      const keyText2 = this.rustDictKeyText(key);
+      if (initField !== void 0 && _RustTranspiler.H29R06_FIELDS.has(initField) && !this.rustLocalIsReassigned(decl, String(receiver.text)) && keyText2 !== void 0) {
+        read = this.rustDictRead(acc, keyText2, receiver, true);
+      }
+    }
     if (read !== void 0 && !writesNatively)
       this.rustDictHoistHosts.add(host);
     return read;
@@ -103525,9 +103567,22 @@ ${iden}} }`;
     const parts = fieldType.flags & _sync.TypeFlags.Union ? (_nullishCoalesce(_chunkI2SMUAZ2cjs.typeParts.call(void 0, fieldType), () => ( []))).filter((p) => !this.rustTypeIsNullish(p)) : [fieldType];
     return parts.length === 1 && this.isProvenMapType(this.getChecker().getIndexTypeOfType(parts[0], _sync.IndexKind.String));
   }
+  /** Multi-level literal-keyed chain rooted at a tag-free base config field (`this.urls['api']['ws']`). */
+  rustNestedConfigFieldChain(node) {
+    let cur = this.rustSkipWrappers(node);
+    let depth = 0;
+    while (cur !== void 0 && _is.isElementAccessExpression.call(void 0, cur) && _is.isStringLiteralLikeNode.call(void 0, cur.argumentExpression)) {
+      cur = this.rustSkipWrappers(cur.expression);
+      depth++;
+    }
+    if (depth < 2 || cur === void 0)
+      return false;
+    const field = this.rustDictField(cur);
+    return field === "urls" || field === "features" || field === "fees" || field === "has" || field === "exceptions" || field === "options";
+  }
   /** `this.<field>[k]` with a proven-dict field and a proven string key place. */
   printNativeThisFieldDynamicMapAccess(receiverText, receiverNode, keyNode) {
-    if (this.rustProvenDictThisField(receiverNode) === void 0 && !this.rustProvenDictThisFieldElement(receiverNode) || !this.rustKeyIsProvenString(keyNode))
+    if (this.rustProvenDictThisField(receiverNode) === void 0 && !this.rustProvenDictThisFieldElement(receiverNode) && !this.rustNestedConfigFieldChain(receiverNode) || !this.rustKeyIsProvenString(keyNode))
       return void 0;
     const keyText = this.printNode(keyNode, 0).trim();
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(keyText))
@@ -125385,7 +125440,8 @@ ${indent}    ${body("__r06v")}${head[1]}`;
       return void 0;
     if (_is.isBinaryExpression.call(void 0, up) && up.left === node && rustIsAssignmentOperator(up.operatorToken.kind) || !this.isNativeAccessPositionSafe(node) || this.isNativeWriteTargetBase(node))
       return void 0;
-    if (this.rustOkeyKind(node.expression, node) !== "value")
+    const nonWs = !/\/(?:pro|base\/ws)\//.test(String(node.getSourceFile().fileName).replace(/\\/g, "/"));
+    if (this.rustOkeyKind(node.expression, node) !== "value" && !(nonWs && this.rustDictLocalProof(node.expression) === "dicty"))
       return void 0;
     const recv = this.printNode(node.expression, 0).trim();
     const keyText = this.printNode(key, 0).trim();

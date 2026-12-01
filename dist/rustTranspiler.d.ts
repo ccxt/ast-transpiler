@@ -2057,6 +2057,8 @@ export declare class RustTranspiler extends BaseTranspiler {
     /** Native read for one chain level, or undefined to keep `get_value`. */
     printNativeBookFieldRead(receiverText: string, receiverNode: Node, keyText: string, viaStore?: boolean): string | undefined;
     printNativeContainerAccess(receiverText: string, receiverNode: Node, keyNode: Node): string | undefined;
+    /** Native char index on a Value-boxed string local keyed by a typed i64 loop counter. */
+    printNativeStringCharIndex(receiverText: string, receiverNode: Node, keyNode: Node): string | undefined;
     printNativeDynamicListIndex(receiverText: string, receiverNode: Node, keyNode: Node): string | undefined;
     printTypedIntKeyListIndex(receiverText: string, keyNode: Node): string | undefined;
     isWriteBackBindRead(read: Node): boolean;
@@ -2161,7 +2163,7 @@ export declare class RustTranspiler extends BaseTranspiler {
     rustDictLocalProof(ident: Node): 'plain' | 'dicty' | undefined;
     /** 'plain' for a fresh object literal (or nullish when `allowNullish`), 'dicty' for a dict-only base callee. */
     rustDictSource(node: any, allowNullish: boolean): 'plain' | 'dicty' | undefined;
-    /** `X[k]` on a proven local with a non-literal key. */
+    /** `X[k]` on a proven local (or nested plain-dict entry) with a non-literal key. */
     rustLocalDictRead(receiverText: string, receiverNode: Node, keyNode: Node): string | undefined;
     /** `X['k']` on a proven local, for a key the runtime does not route to a marker store. */
     rustLocalDictLiteralRead(receiverText: string, receiverNode: Node, keyText: string): string | undefined;
@@ -2496,6 +2498,8 @@ export declare class RustTranspiler extends BaseTranspiler {
     /** The class property declaration behind `this.<name>` when its annotation proves a plain dict. */
     rustProvenDictThisField(node: Node): Declaration | undefined;
     rustProvenDictThisFieldElement(node: Node): boolean;
+    /** Multi-level literal-keyed chain rooted at a tag-free base config field (`this.urls['api']['ws']`). */
+    rustNestedConfigFieldChain(node: Node): boolean;
     /** `this.<field>[k]` with a proven-dict field and a proven string key place. */
     printNativeThisFieldDynamicMapAccess(receiverText: string, receiverNode: Node, keyNode: Node): string | undefined;
     private rustVecLocalDecisions;
