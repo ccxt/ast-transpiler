@@ -4335,6 +4335,8 @@ export const CCXT_GO_GETARG_SAFE_CONSUMERS = {
     'HandleParamString': '*', 'HandleParamBool': '*', 'HandleParamInt': '*',
     'FilterBySinceLimit': '*', 'FilterBySymbolSinceLimit': '*', 'FilterBySymbolsSinceLimit': '*',
     'FilterByValueSinceLimit': '*', 'FilterByCurrencySinceLimit': '*',
+    // hand-written: derefScalars its argument first, a nil pointer is undefined
+    'ValueIsDefined': '*',
     'ParseTrades': '*', 'ParseOrders': '*', 'ParseOHLCVs': '*', 'ParseTransactions': '*',
     'ParseLedger': '*', 'ParseTransfers': '*', 'ParseIncomes': '*', 'ParseConversions': '*',
     'ParseLiquidations': '*', 'ParseFundingRateHistories': '*', 'ParsePredictionTrades': '*',
@@ -9616,7 +9618,7 @@ function installStringPtrParams (goTranspiler) {
         const depth = this.goExprDepth + ((args.length > 1) ? 1 : 0);
         return args.map ((a, i) => {
             const text = flat ? this.printNode (a, 0).trim () : this.goWithExprDepth (depth, () => this.printNode (a, identation)).trim ();
-            if (wrapKind[i] === 'string') { return goStringAddressArg (this, a, text) ?? ccxtGoStringParamAddress (this, a) ?? goStringListElementAddressArg (this, a, text) ?? ('SafeStringPtr(' + text + ')'); }
+            if (wrapKind[i] === 'string') { return goStringAddressArg (this, a, text) ?? ccxtGoStringParamAddress (this, a) ?? goStringListElementAddressArg (this, a, text) ?? goReadOnlyStringSlotAddressArg (this, calleeName, a, text) ?? ('SafeStringPtr(' + text + ')'); }
             if (wrapKind[i] === 'test') { return 'SafeStringPtr(' + text + ')'; }
             return text;
         }).join (', ');
@@ -48104,3 +48106,11 @@ goChainRewriteDefined('printIfStatement', function (printed: any, node) {
     const lengths = new RegExp('(?<![\\w.])GetArrayLength\\(' + local + '\\)', 'g');
     return head[1] + list + head[3] + body.replace(declared, '$1[]any = ' + list).replace(lengths, 'len(' + local + ')');
 });
+
+// base readers that only compare their nullable string slot during the call (never store or return the pointer):
+// a Go `string` local is handed over as `&x` even when it is reassigned elsewhere
+const GO_READ_ONLY_STRING_SLOT_CALLEES = [ 'findTimeframe' ];
+function goReadOnlyStringSlotAddressArg (goTranspiler, calleeName, arg, text) {
+    if ((arg?.kind !== SyntaxKind.Identifier) || !/^[A-Za-z_]\w*$/.test (text) || !GO_READ_ONLY_STRING_SLOT_CALLEES.includes (calleeName)) { return undefined; }
+    return (goTranspiler.goDeclaredTypeOfIdentifier (arg) === 'string') ? ('&' + text) : undefined;
+}
