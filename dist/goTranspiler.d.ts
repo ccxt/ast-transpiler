@@ -1946,6 +1946,7 @@ export declare class GoTranspiler extends BaseTranspiler {
     goListFieldLoopRead(node: any, baseExpr: any, keyNode: any, containerStr: string, keyStr: string): string | undefined;
     goAwaitedListLocal(base: any): boolean;
     asyncMapRowListCallees: Set<string>;
+    asyncMarketListCallees: Set<string>;
     asyncTickerMapCallees: Set<string>;
     asyncStringCallees: Set<string>;
     asyncStringPtrCallees: Set<string>;

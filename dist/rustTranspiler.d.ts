@@ -4577,5 +4577,10 @@ export declare class RustTranspiler extends BaseTranspiler {
     rustListLocalRowOptDict(receiver: any, name: string, key: string): string | undefined;
     rustListLocalSafeDictRow(init: any, printed: string): string | undefined;
     rustListLocalI64KeyRow(call: any, printed: string): RegExpExecArray | null;
+    rustP22CacheBucketLocal(recv: any): boolean;
+    rustP22CaseStringLocal(d: any, key: any): boolean;
+    rustP22FixedKeyText(key: any): string | undefined;
+    rustListParamSafeDictRow(init: any, printed: string): string | undefined;
+    rustPrintedVecLocals: WeakSet<any>;
 }
 export {};
