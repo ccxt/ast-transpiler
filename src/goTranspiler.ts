@@ -47705,6 +47705,10 @@ goChainRewriteDefined('printVariableDeclarationList', function (printed: any, no
     let holds: string | undefined;
     if ((key.kind === SyntaxKind.NumericLiteral) && /^\d+$/.test(index)) { holds = 'len(ROWS) > ' + index; }
     if ((key.kind === SyntaxKind.Identifier) && (index === key.text) && this.h27g23IsIntLoopCounter(key)) { holds = index + ' < len(ROWS)'; }
+    // `cache[n - 1]` with n a Go int local: the row when the index is inside the cache's array
+    if ((key.kind === SyntaxKind.BinaryExpression) && (key.operatorToken?.kind === SyntaxKind.MinusToken) && (key.left?.kind === SyntaxKind.Identifier)
+        && (key.right?.kind === SyntaxKind.NumericLiteral) && (index === key.left.text + '-' + key.right.text) && (key.left.text !== name)
+        && (this.goDeclaredTypeOfIdentifier(key.left) === 'int')) { holds = index + ' >= 0 && ' + index + ' < len(ROWS)'; }
     const idents = this.goScopeIndex(scope).idents;
     const rows = [ name + 'Rows', name + 'Items' ].find((candidate) => !idents.has(candidate));
     if ((holds === undefined) || (rows === undefined)) { return undefined; }
