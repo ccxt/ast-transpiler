@@ -13791,7 +13791,6 @@ var GO_TUPLE_JOIN_ABSENT_SAFE_CALLEES = [
   "this.OmitMap",
   "this.Extend",
   "this.DeepExtend",
-  "this.DeepExtend2",
   "this.Merge",
   "this.Aggregate",
   "this.SafeString",
