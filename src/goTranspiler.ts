@@ -866,7 +866,8 @@ export const CCXT_GO_STRING_PTR_METHOD_NAMES = [ 'NetworkIdToCode', 'FindTimefra
     'CheckAddress',
     'FindTimeframeByGranularity',
     'TokenIdToSymbol',
-    'ChainIdToNetworkCode' ];
+    'ChainIdToNetworkCode',
+    'WalletAddressOrUndefined', 'IbkrParseValue', 'SbeReadInt64', 'SbeReadDecimal' ];
 
 export const CCXT_GO_HELPER_RETURN_TYPES = {
     // Typed twins of GetArg (go/v4/exchange_helpers.go) -- the `var x <T> = GetArg<T>(...)` locals the printer declares for a provable optional argument
@@ -5058,6 +5059,9 @@ function ccxtGoWsListStreamRead (n) {
         const call = parent.parent;
         return (parent.name?.text === 'getLimit') && (call?.kind === SyntaxKind.CallExpression) && (call.expression === parent);
     }
+    // AsArrayCache answers an untyped nil for an absent stream value: the interface nil test reads what the box did
+    if ((parent.kind === SyntaxKind.BinaryExpression) && (parent.left === n) && isAbsentExpression (parent.right)
+        && [ SyntaxKind.EqualsEqualsEqualsToken, SyntaxKind.ExclamationEqualsEqualsToken ].includes (parent.operatorToken?.kind)) { return true; }
     if ((parent.kind !== SyntaxKind.CallExpression) || (parent.arguments?.[0] !== n)) { return false; }
     const callee = parent.expression;
     if ((callee?.kind !== SyntaxKind.PropertyAccessExpression) || (callee.expression?.kind !== SyntaxKind.ThisKeyword)) { return false; }
@@ -48114,3 +48118,30 @@ function goReadOnlyStringSlotAddressArg (goTranspiler, calleeName, arg, text) {
     if ((arg?.kind !== SyntaxKind.Identifier) || !/^[A-Za-z_]\w*$/.test (text) || !GO_READ_ONLY_STRING_SLOT_CALLEES.includes (calleeName)) { return undefined; }
     return (goTranspiler.goDeclaredTypeOfIdentifier (arg) === 'string') ? ('&' + text) : undefined;
 }
+// `x === undefined` on a ws list stream local declared ArrayCacheInterface: AsArrayCache answers an untyped nil or a
+// live cache (never a pointer of the derefScalar set), so the interface nil test is the helper's answer
+goChainAround('printInlineEquality', function (prev, left, right, leftText: string, rightText: string, isEq: boolean) {
+    const shipped = prev.call(this, left, right, leftText, rightText, isEq);
+    const l: any = this.goUnwrapParenthesizedNode(left);
+    if ((shipped !== undefined) || (l?.kind !== SyntaxKind.Identifier) || !/^\w+$/.test(leftText.trim()) || !goIsNilNode(this.goUnwrapParenthesizedNode(right))) { return shipped; }
+    const decl: any = this.goSymbolValueDecl(l);
+    const init: any = this.goUnwrapParenthesizedNode(decl?.initializer);
+    if ((decl?.kind !== SyntaxKind.VariableDeclaration) || (init?.kind !== SyntaxKind.AwaitExpression) || (ccxtGoWsListStreamReceive(this, init)?.goType !== 'ArrayCacheInterface')) { return shipped; }
+    return isEq ? `(${leftText} == nil)` : `(${leftText} != nil)`;
+});
+// `i === p` with `i` a local annotated `int` (printed Go `int`) and `p` a `*int64` local: the helper derefs p and widens
+// the int, so the nil-guarded compare of the widened int answers the same; an inferred int local keeps the helper
+function goIntLocalAgainstInt64Pointer (go: any, a: any, aText: string, b: any, bText: string, isEq: boolean): string | undefined {
+    if ((a?.kind !== SyntaxKind.Identifier) || (b?.kind !== SyntaxKind.Identifier) || !/^\w+$/.test (aText.trim ()) || !/^\w+$/.test (bText.trim ())) { return undefined; }
+    const decl: any = go.goSymbolValueDecl (a);
+    if ((decl?.kind !== SyntaxKind.VariableDeclaration) || (decl.type?.getText?. () !== 'int')) { return undefined; }
+    if ((go.goDeclaredTypeOfIdentifier (a) !== 'int') || (go.goPointerTypeOfExpression (b, bText) !== '*int64')) { return undefined; }
+    return isEq ? `(${bText} != nil && *${bText} == int64(${aText}))` : `(${bText} == nil || *${bText} != int64(${aText}))`;
+}
+goChainAround('printInlineEquality', function (prev, left, right, leftText: string, rightText: string, isEq: boolean) {
+    const shipped = prev.call(this, left, right, leftText, rightText, isEq);
+    if (shipped !== undefined) { return shipped; }
+    const l: any = this.goUnwrapParenthesizedNode(left);
+    const r: any = this.goUnwrapParenthesizedNode(right);
+    return goIntLocalAgainstInt64Pointer(this, l, leftText, r, rightText, isEq) ?? goIntLocalAgainstInt64Pointer(this, r, rightText, l, leftText, isEq);
+});
