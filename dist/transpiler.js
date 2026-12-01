@@ -47457,6 +47457,9 @@ ${iden}}
         if (declared === "int64") {
           return { "pointer": false, "text": printed };
         }
+        if (declared === "int" && this.go92g7MinMaxName(call) !== void 0) {
+          return { "pointer": false, "text": "int64(" + printed + ")" };
+        }
         return declared === "*int64" && this.goPointerNumberIsNonNil(operand) ? { "pointer": true, "text": "*" + printed } : void 0;
       }
       const h29g03 = this.h29g03NestedInt64Operand(operand, call.arguments.indexOf(operand));
@@ -56084,6 +56087,12 @@ function ral90g5WriteValueKind(goTranspiler, right, pointee) {
   if (goTranspiler.hasNodeWhere(value, (n) => n.kind === SyntaxKind5.AwaitExpression)) {
     return void 0;
   }
+  if (pointee === "int64" && value.kind === SyntaxKind5.ConditionalExpression) {
+    const write = right?.parent;
+    if (write?.kind === SyntaxKind5.BinaryExpression && write.operatorToken?.kind === SyntaxKind5.EqualsToken && write.right === right && write.left?.kind === SyntaxKind5.Identifier && write.parent?.kind === SyntaxKind5.ExpressionStatement && goTranspiler.goNilComparisonOf(goTranspiler.goUnwrapParenthesizedNode(value.condition), write.left, SyntaxKind5.EqualsEqualsToken, SyntaxKind5.EqualsEqualsEqualsToken) && ral90g5WriteValueKind(goTranspiler, value.whenTrue, "int64") !== void 0 && ral90g5WriteValueKind(goTranspiler, value.whenFalse, "int64") !== void 0) {
+      return "typed";
+    }
+  }
   let printed;
   try {
     printed = goTranspiler.goWithExprDepth(1, () => goTranspiler.printNode(value, 0));
@@ -56232,12 +56241,26 @@ goChainNext("goPointerWriteText", function(node, identation) {
   if (kind === void 0) {
     return void 0;
   }
-  const value = this.goWithExprDepth(1, () => this.printNode(goUnwrapTypeExpr(node.right), 0)).trim();
+  const unwrappedRight = goUnwrapTypeExpr(node.right);
   const name = this.printNode(left, 0);
   const temp = ral90g5WriteTemps.get(node);
   if (temp === void 0) {
     return void 0;
   }
+  if (pointee === "int64" && unwrappedRight?.kind === SyntaxKind5.ConditionalExpression) {
+    const cond = this.goStripControlClauseParens(this.goWithExprDepth(1, () => this.printCondition(unwrappedRight.condition, 0)));
+    const wt = this.goWithExprDepth(1, () => this.printNode(goUnwrapTypeExpr(unwrappedRight.whenTrue), 0)).trim();
+    const wf = this.goWithExprDepth(1, () => this.printNode(goUnwrapTypeExpr(unwrappedRight.whenFalse), 0)).trim();
+    const iden = this.getIden(identation);
+    return `var ${temp} int64
+${iden}if ${cond} {
+${iden}	${temp} = ${wt}
+${iden}} else {
+${iden}	${temp} = ${wf}
+${iden}}
+${iden}${name} = &${temp}`;
+  }
+  const value = this.goWithExprDepth(1, () => this.printNode(unwrappedRight, 0)).trim();
   const stored = kind === "const" && (pointee === "int64" || pointee === "float64") ? `${pointee}(${value})` : value;
   return `${temp} := ${stored}
 ${this.getIden(identation)}${name} = &${temp}`;
@@ -57664,17 +57687,10 @@ goChainNext("printCallExpression", function(node, identation) {
     return GO_NEXT;
   }
   const up = node.parent;
-  if (up?.kind === SyntaxKind5.BinaryExpression && up.operatorToken.kind === SyntaxKind5.EqualsToken && up.right === node && up.left?.kind === SyntaxKind5.Identifier && String(this.goDeclaredTypeOfIdentifier(up.left) ?? "").startsWith("*")) {
+  if (up?.kind === SyntaxKind5.BinaryExpression && up.operatorToken.kind === SyntaxKind5.EqualsToken && up.right === node && up.left?.kind === SyntaxKind5.Identifier && String(this.goDeclaredTypeOfIdentifier(up.left) ?? "").startsWith("*") && !ral90g5OwnsWrite(up)) {
     return GO_NEXT;
   }
   const minMax = this.go92g7MinMaxName(node);
-  let arm = up;
-  while (arm?.kind === SyntaxKind5.ParenthesizedExpression) {
-    arm = arm.parent;
-  }
-  if (minMax !== void 0 && arm?.kind === SyntaxKind5.ConditionalExpression) {
-    return GO_NEXT;
-  }
   if (minMax !== void 0) {
     return `${minMax}(${texts[0]}, ${texts[1]})`;
   }
@@ -57684,6 +57700,12 @@ goChainNext("printCallExpression", function(node, identation) {
   const text = texts.join(" + ");
   const bare2 = up?.kind === SyntaxKind5.VariableDeclaration || up?.kind === SyntaxKind5.ReturnStatement || up?.kind === SyntaxKind5.ParenthesizedExpression || up?.kind === SyntaxKind5.PropertyAssignment || up?.kind === SyntaxKind5.ElementAccessExpression || up?.kind === SyntaxKind5.CallExpression && up.expression !== node || up?.kind === SyntaxKind5.BinaryExpression && up.operatorToken.kind === SyntaxKind5.EqualsToken && up.right === node;
   return bare2 ? text : `(${text})`;
+});
+goChainPre("goOperandStaticType", function(node, printedText) {
+  if (this.go92g7MinMaxName(node) !== void 0 && /^(?:min|max)\(/.test((printedText ?? "").trim()) && (this.go92g7Int64Operands(node) !== void 0 || this.go93g4PointerOperands(node) !== void 0)) {
+    return "int64";
+  }
+  return void 0;
 });
 goChainPre("goTypeOfInitializer", function(initializer, printedValue) {
   const declaration = initializer?.parent;
@@ -58165,7 +58187,8 @@ function goIntSeedIntValue(goTranspiler, node, declaration) {
     if (goIntSeedRefersTo(goTranspiler, node, declaration)) {
       return goIntSeedIntValue(goTranspiler, node.left, declaration) && goIntSeedIntValue(goTranspiler, node.right, declaration);
     }
-    return goTranspiler.goNativeArithmetic(node)?.goType === "int64";
+    const kind = goTranspiler.goNativeArithmetic(node)?.goType;
+    return kind === "int64" || kind === "int";
   }
   if (node?.kind === SyntaxKind5.CallExpression) {
     return goIntSeedSumOfInts(goTranspiler, node, declaration) || goTranspiler.goTypeOfInitializer(node, goTranspiler.printNode(node, 0)) === "int64" || node === declaration.initializer && goTranspiler.goDefaultedSafeIntegerCall(node);
@@ -58272,8 +58295,13 @@ goChainNext("goTypeOfInitializer", function(initializer, printedValue) {
 });
 goLocalTypeUpgrade("any", "int64", goIntSeedInt64Local);
 goChainNext("printBinaryExpression", function(node, identation) {
-  if (node.left?.kind === SyntaxKind5.Identifier && node.right?.kind === SyntaxKind5.Identifier && goIntSeedIsIntWrite(this, node.right) && this.goDeclaredTypeOfIdentifier(node.left) === "int64") {
-    return this.printNode(node.left, 0).trim() + " = int64(" + this.printNode(node.right, 0).trim() + ")";
+  if (node.left?.kind === SyntaxKind5.Identifier && node.operatorToken?.kind === SyntaxKind5.EqualsToken && this.goDeclaredTypeOfIdentifier(node.left) === "int64") {
+    if (node.right?.kind === SyntaxKind5.Identifier && goIntSeedIsIntWrite(this, node.right)) {
+      return this.printNode(node.left, 0).trim() + " = int64(" + this.printNode(node.right, 0).trim() + ")";
+    }
+    if (node.right?.kind === SyntaxKind5.BinaryExpression && this.goNativeArithmetic(node.right)?.goType === "int") {
+      return this.printNode(node.left, 0).trim() + " = int64(" + this.printNode(node.right, 0).trim() + ")";
+    }
   }
   const narrowed = h26g02NarrowedPointerWriteText(this, node);
   if (narrowed !== void 0) {
@@ -63566,8 +63594,17 @@ ${iden}}`;
   return printed.trimEnd() + "\n" + stores.join("\n");
 });
 function h28g03TargetDeclaration(goTranspiler, call) {
-  const write = goUnwrapTypeExpr(call)?.parent;
-  if (write?.kind !== SyntaxKind5.BinaryExpression || write.operatorToken?.kind !== SyntaxKind5.EqualsToken || write.right !== call || write.left?.kind !== SyntaxKind5.Identifier || write.parent?.kind !== SyntaxKind5.ExpressionStatement) {
+  let cur = goUnwrapTypeExpr(call);
+  let write = cur?.parent;
+  if (write?.kind === SyntaxKind5.CallExpression && write.arguments?.length === 1 && write.arguments[0] === cur && goTranspiler.goThisCallName(write) === "parseToInt") {
+    cur = write;
+    write = cur.parent;
+  }
+  if (write?.kind === SyntaxKind5.ConditionalExpression && write.whenFalse === cur) {
+    cur = write;
+    write = cur.parent;
+  }
+  if (write?.kind !== SyntaxKind5.BinaryExpression || write.operatorToken?.kind !== SyntaxKind5.EqualsToken || write.right !== cur || write.left?.kind !== SyntaxKind5.Identifier || write.parent?.kind !== SyntaxKind5.ExpressionStatement) {
     return void 0;
   }
   const declaration = goTranspiler.goValueDecl(write.left);
@@ -63577,23 +63614,26 @@ function h28g03TargetDeclaration(goTranspiler, call) {
   return declaration;
 }
 function h56kInElseOfUndefinedOr(goTranspiler, ident) {
+  const hasUndef = (expr) => {
+    const inner = goTranspiler.goUnwrapParenthesizedNode(expr);
+    if (inner === void 0) {
+      return false;
+    }
+    if (goTranspiler.goNilComparisonOf(inner, ident, SyntaxKind5.EqualsEqualsToken, SyntaxKind5.EqualsEqualsEqualsToken)) {
+      return true;
+    }
+    if (inner.kind === SyntaxKind5.BinaryExpression && inner.operatorToken?.kind === SyntaxKind5.BarBarToken) {
+      return hasUndef(inner.left) || hasUndef(inner.right);
+    }
+    return false;
+  };
   for (let child = ident, parent = ident?.parent; parent !== void 0 && !isFunctionLike(parent); child = parent, parent = parent.parent) {
+    if (parent.kind === SyntaxKind5.ConditionalExpression && parent.whenFalse !== void 0 && parent.whenFalse.pos === child.pos && parent.whenFalse.end === child.end && hasUndef(parent.condition)) {
+      return true;
+    }
     if (parent.kind !== SyntaxKind5.IfStatement || parent.elseStatement === void 0 || parent.elseStatement.pos !== child.pos || parent.elseStatement.end !== child.end) {
       continue;
     }
-    const hasUndef = (expr) => {
-      const inner = goTranspiler.goUnwrapParenthesizedNode(expr);
-      if (inner === void 0) {
-        return false;
-      }
-      if (goTranspiler.goNilComparisonOf(inner, ident, SyntaxKind5.EqualsEqualsToken, SyntaxKind5.EqualsEqualsEqualsToken)) {
-        return true;
-      }
-      if (inner.kind === SyntaxKind5.BinaryExpression && inner.operatorToken?.kind === SyntaxKind5.BarBarToken) {
-        return hasUndef(inner.left) || hasUndef(inner.right);
-      }
-      return false;
-    };
     if (hasUndef(parent.expression)) {
       return true;
     }
@@ -63630,7 +63670,8 @@ goChainPre("goOperandStaticType", function(node, printedText) {
 });
 goChainNext("printCallExpression", function(node, identation) {
   const texts = h28g03SumTexts(this, node);
-  if (texts === void 0 || this.goDeclaredTypeOfIdentifier(node.parent.left) !== "*int64") {
+  const target = texts !== void 0 ? h28g03TargetDeclaration(this, node) : void 0;
+  if (texts === void 0 || target === void 0 || this.goDeclaredTypeOfIdentifier(target.name) !== "*int64") {
     return GO_NEXT;
   }
   const minMax = this.go92g7MinMaxName(node);
@@ -63646,6 +63687,10 @@ function h29g03NativeIntTree(goTranspiler, node) {
   if (node?.kind === SyntaxKind5.Identifier) {
     const declared = goTranspiler.goDeclaredTypeOfIdentifier(node);
     return declared === "int64" || declared === "*int64" && goTranspiler.goPointerNumberIsNonNil(node);
+  }
+  if (node?.kind === SyntaxKind5.CallExpression) {
+    const printed = goTranspiler.goWithExprDepth(goTranspiler.goExprDepth + 1, () => goTranspiler.printNode(node, 0)).trim();
+    return goTranspiler.goOperandStaticType(node, printed) === "int64";
   }
   return node?.kind === SyntaxKind5.BinaryExpression && [SyntaxKind5.PlusToken, SyntaxKind5.MinusToken, SyntaxKind5.AsteriskToken].includes(node.operatorToken?.kind) && h29g03NativeIntTree(goTranspiler, node.left) && h29g03NativeIntTree(goTranspiler, node.right);
 }
