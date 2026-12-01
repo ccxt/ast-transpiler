@@ -48593,3 +48593,56 @@ function goSelfOmitFeedsVenuePairMapSlot (assignment: any): boolean {
     method.body?.forEachChild(visit);
     return ok;
 }
+// `this.safeList (xs, k, [])` handed to a `[]any` slice-table slot, xs a `[]any` local and k a loop-bounded index or an
+// integer literal: the element is read once by comma-ok, `[]any{}` for a missing or non-list element
+function goHoistSafeListSliceArg (go: any, statement: any, printed: string, identation: number): string {
+    if ((typeof printed !== 'string') || !printed.includes('this.SafeListSlice(')) { return printed; }
+    const root: any = (statement.kind === SyntaxKind.VariableStatement) ? statement.declarationList : statement.expression;
+    if (root === undefined) { return printed; }
+    const found: any[] = [];
+    go.hasNodeWhere(root, (n: any) => {
+        if (!goIsThisCall(n)) { return false; }
+        const entry = Object.prototype.hasOwnProperty.call(go.unifiedSliceParams, n.expression.name?.text) ? go.unifiedSliceParams[n.expression.name.text] : undefined;
+        for (let i = 0; (entry !== undefined) && (i < n.arguments.length); i++) {
+            const arg: any = n.arguments[i];
+            if ((entry[i] === GO_SAFE_LIST_LOCAL_TYPE) && goIsThisCall(arg, 'safeList') && (arg.arguments.length === 3) && h37p01PlainLeadArgs(n, i)
+                && (go.goCallSliceArgumentType(n, n.expression.name.text, i) === GO_SAFE_LIST_LOCAL_TYPE)) { found.push(arg); }
+        }
+        return false;
+    });
+    if (found.length !== 1) { return printed; }
+    const call: any = found[0];
+    const list: any = call.arguments[0];
+    const key: any = call.arguments[1];
+    const fallback: any = call.arguments[2];
+    if ((list?.kind !== SyntaxKind.Identifier) || (fallback?.kind !== SyntaxKind.ArrayLiteralExpression) || (fallback.elements.length !== 0)
+        || !h37p01FirstArgPath(go, call, statement)) { return printed; }
+    const xs = list.text;
+    if ((go.goResolvedLocalGoType(list) !== GO_SAFE_LIST_LOCAL_TYPE) && (ccxtGoNilJoinDeclarationType(go, list) !== GO_SAFE_LIST_LOCAL_TYPE)
+        && (go.goPrintedArgType(list) !== GO_SAFE_LIST_LOCAL_TYPE)) { return printed; }
+    let k: string;
+    let guard: string | undefined;
+    if ((key?.kind === SyntaxKind.NumericLiteral) && /^\d+$/.test(key.text)) {
+        k = key.text;
+        guard = `len(${xs}) > ${k}`;
+    } else if ((key?.kind === SyntaxKind.Identifier) && (key.text !== xs) && (go.goLoopBoundedIndexRead(call, list, key, xs, key.text) === `${xs}[${key.text}]`)) {
+        k = key.text;
+    } else {
+        return printed;
+    }
+    const wrap = `this.SafeListSlice(${xs}, ${k}, []any{})`;
+    const at = printed.indexOf(wrap);
+    if ((at < 0) || (printed.indexOf(wrap, at + 1) >= 0)) { return printed; }
+    const name = `${xs}List${go.getLineBasedSuffix(call)}`;
+    const iden = go.getIden(identation);
+    const inner = go.getIden(identation + 1);
+    const read = (guard === undefined) ? `${iden}${name}, _ := ${xs}[${k}].([]any)\n`
+        : `${iden}var ${name} []any\n${iden}if ${guard} {\n${inner}${name}, _ = ${xs}[${k}].([]any)\n${iden}}\n`;
+    const hoist = `${read}${iden}if ${name} == nil {\n${inner}${name} = []any{}\n${iden}}\n`;
+    const line = printed.lastIndexOf('\n', at) + 1;
+    return printed.substring(0, line) + hoist + printed.substring(line, at) + name + printed.substring(at + wrap.length);
+}
+for (const method of [ 'printVariableStatement', 'printExpressionStatement', 'printReturnStatement' ]) {
+    const shipped = GoTranspiler.prototype[method];
+    GoTranspiler.prototype[method] = function (node, identation) { return goHoistSafeListSliceArg(this, node, shipped.call(this, node, identation), identation); };
+}
