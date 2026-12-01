@@ -259,6 +259,9 @@ export declare class RustTranspiler extends BaseTranspiler {
     printNativeInOperator(key: any, obj: any): string;
     rustStringLiteralOf(printedKey: string): string | undefined;
     printNativeBookMetaWrite(baseExpr: any, keyNode: any, keyText: any, valueText: any): string | undefined;
+    rustReadsOrderbooksEntry(ident: any): boolean;
+    printCacheHashmapWrite(baseExpr: any, keyNode: any, valueText: any): string | undefined;
+    printClientSubFieldWrite(baseExpr: any, keyNode: any, keyText: any, valueText: any): string | undefined;
     rustReadsOrderbooksStore(ident: any): boolean;
     printNativeDictInsert(baseExpr: any, keyNode: any, keyText: any, valueText: any): string | undefined;
     rustNativeInsertKeyArg(receiver: any, keyNode: any, keyText: string): string | undefined;
@@ -285,6 +288,15 @@ export declare class RustTranspiler extends BaseTranspiler {
         plain: boolean;
         nameNode: any;
     } | undefined;
+    rustPlainUntaggedInsertReceiver(ident: any, keyNode: any): {
+        text: string;
+        isField: boolean;
+        plain: boolean;
+        nameNode: any;
+    } | undefined;
+    rustPlainUntaggedDictLocal(declaration: VariableDeclaration, visited?: Set<Node>): 'dict' | 'elem' | undefined;
+    private static readonly RUST_UNTAGGED_DICT_CALLS;
+    rustUntaggedDictSource(node: any, visited: Set<Node>, isBaseTier: boolean, isConst: boolean): 'dict' | 'elem' | undefined;
     static readonly RUST_FRESH_DICT_COPIES: Set<string>;
     rustFreshDictProducer(node: any): boolean;
     rustPlainDictLiteral(node: Node | undefined): boolean;
