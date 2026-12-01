@@ -10474,7 +10474,6 @@ describe ('goMarketTableFields', () => {
         '    currencies_by_id: Dict | undefined = undefined;',
         '    createSafeDictionary (): Dict { return {}; }',
         '    mapToSafeMap (d: Dict): Dict { return d; }',
-        '    indexBySafe (a: any, k: string): Dict { return {}; }',
         '    indexBy (a: any, k: string): Dict { return {}; }',
         '}',
         '',
@@ -10488,15 +10487,14 @@ describe ('goMarketTableFields', () => {
                 '        this.markets = undefined;',
                 '        this.markets_by_id = this.mapToSafeMap (this.indexBy ([], \'id\'));',
                 '        this.currencies = this.createSafeDictionary ();',
-                '        this.currencies_by_id = this.indexBySafe (this.currencies, \'id\');',
-                '    }',
+                '        this.currencies_by_id = this.indexBy (this.currencies, \'id\');',
+                '    }'
             ].join ('\n') + '\n');
             expect (out).toContain ('this.Markets = nil');
             expect (out).toContain ('this.Markets_by_id = this.IndexBy([]any{}, "id")');
             expect (out).toContain ('this.Currencies = map[string]any{}');
             expect (out).toContain ('this.Currencies_by_id = this.IndexBy(this.Currencies, "id")');
             expect (out).not.toMatch (/= .*MapToSafeMap\(/);
-            expect (out).not.toMatch (/= .*IndexBySafe\(/);
             expect (out).not.toContain ('Publish');
         });
         test ('an element write copies instead of mutating the published map', () => {
