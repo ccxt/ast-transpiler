@@ -16215,8 +16215,9 @@ export class RustTranspiler extends BaseTranspiler {
             && receiverNode.argumentExpression !== undefined && this.rustPlainDictValuesAreDicts(receiverNode.expression);
         const key = this.rustDictKeyText(keyNode);
         if (key === undefined) return undefined;
+        const read = this.rustElementReadOfKey(keyNode);
         if (proof !== 'plain' && !nestedPlainDict
-            && !(proof === 'dicty' && nonWs && !isElementAccessExpression(keyNode) && this.rustKeyIsProvenString(keyNode) && !this.rustNodeIsKeyUnsafePlace(key))) return undefined;
+            && !(proof === 'dicty' && nonWs && !isElementAccessExpression(keyNode) && (read === undefined || !this.isWriteBackBindRead(read)) && this.rustKeyIsProvenString(keyNode) && !this.rustNodeIsKeyUnsafePlace(key))) return undefined;
         return this.rustDictRead(receiverText, key, receiverNode, true);
     }
     /** `X['k']` on a proven local, for a key the runtime does not route to a marker store. */
