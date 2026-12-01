@@ -16216,7 +16216,7 @@ export class RustTranspiler extends BaseTranspiler {
         const key = this.rustDictKeyText(keyNode);
         if (key === undefined) return undefined;
         if (proof !== 'plain' && !nestedPlainDict
-            && !(proof === 'dicty' && nonWs && this.rustKeyIsProvenString(keyNode) && !this.rustNodeIsKeyUnsafePlace(key))) return undefined;
+            && !(proof === 'dicty' && nonWs && !isElementAccessExpression(keyNode) && this.rustKeyIsProvenString(keyNode) && !this.rustNodeIsKeyUnsafePlace(key))) return undefined;
         return this.rustDictRead(receiverText, key, receiverNode, true);
     }
     /** `X['k']` on a proven local, for a key the runtime does not route to a marker store. */
@@ -16429,7 +16429,7 @@ export class RustTranspiler extends BaseTranspiler {
                 read = this.rustDictRead(acc, keyText, receiver, true);
             }
         }
-        if (read !== undefined && !writesNatively) this.rustDictHoistHosts.add(host);
+        if (read !== undefined && !writesNatively && !this.rustHelperWriteReadsRoot(base, host.right)) this.rustDictHoistHosts.add(host);
         return read;
     }
     // Characters the ccxt clone passes add to a printed line afterwards: every bare local passed by value in a call or array-literal argument slot gets a `.clone()` (`autoCloneCallArg...
