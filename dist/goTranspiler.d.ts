@@ -22,6 +22,10 @@ export declare const CCXT_GO_HELPER_RETURN_TYPES: {
     'this.FilterBy': string;
     'this.ArraySlice': string;
     'this.Sort': string;
+    'this.SetMarkets': string;
+    'this.BaseExchange.SetMarkets': string;
+    'this.base.SetMarkets': string;
+    'base.SetMarkets': string;
     'this.Unique': string;
     'this.ExtractParams': string;
     'this.ArrayConcat': string;
@@ -1431,6 +1435,15 @@ export declare class GoTranspiler extends BaseTranspiler {
     goLocalIsRebound(scope: any, nameNode: any): boolean;
     goLocalIsReboundInClosure(scope: any, nameNode: any): boolean;
     goRebindingTargetOf(identifier: any): any;
+    goInBoxMapBindings: Map<any, {
+        mapVar: string;
+        nonNil: boolean;
+        thenStatement: any;
+    }> | undefined;
+    goInBoxProvenMapFor(containerNode: any): {
+        mapVar: string;
+        nonNil: boolean;
+    } | undefined;
     printNativeElementAssignment(containerNode: any, containerStr: string, keyNode: any, keyStr: string, valueStr: string, compound?: boolean, valueNode?: any): string | undefined;
     printNativeGuardedPointerKeyAssignment(containerNode: any, containerStr: string, containerType: any, fieldType: any, keyNode: any, keyStr: string, valueStr: string, compound: boolean, valueNode: any): string | undefined;
     goGetArgMapParameterIsMapLocal(node: any): boolean;
