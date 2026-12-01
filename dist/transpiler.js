@@ -30782,6 +30782,9 @@ func New${this.capitalize(this.className)}() *${this.className} {
             if (goType === "string" && this.h26g37NonNilSeed(declaration) && this.h26g37NonNilSafeStringWrite(parent.right, varName)) {
               return false;
             }
+            if (goType === "string" && this.goIsNonNilStringPointer(parent.right)) {
+              return false;
+            }
             if (stringWriteProven && goType === "string") {
               return false;
             }
@@ -30871,9 +30874,20 @@ func New${this.capitalize(this.className)}() *${this.className} {
     }
     return void 0;
   }
+  // a `*string` local or parameter proved non-nil at this use site dereferences as `*x`
+  goIsNonNilStringPointer(node) {
+    const inner = goUnwrapTypeExpr(node);
+    if (inner?.kind !== SyntaxKind5.Identifier) {
+      return false;
+    }
+    return this.goDeclaredTypeOfIdentifier(inner) === "*string" && (this.goHasEnclosingNilGuard(inner) || this.goHasExitingNilGuard(inner) || this.goInElseOfNilTest(inner));
+  }
   // `x = "limit"` on a *string local prints `x = SafeStringPtr("limit")`; undefined otherwise
   goPointerWriteText(node, identation) {
     const { left, right } = node;
+    if (left?.kind === SyntaxKind5.PropertyAccessExpression && left.expression?.kind === SyntaxKind5.ThisKeyword && GO_STRING_FIELD_NAMES.indexOf(this.goAstFieldGoName(left)) >= 0 && this.goIsNonNilStringPointer(right)) {
+      return `${this.printNode(left, 0)} = *${this.printNode(goUnwrapTypeExpr(right), 0).trim()}`;
+    }
     if (left?.kind !== SyntaxKind5.Identifier) {
       return void 0;
     }
@@ -30882,6 +30896,9 @@ func New${this.capitalize(this.className)}() *${this.className} {
       return void 0;
     }
     const goType = this.goDeclaredTypeOfIdentifier(left);
+    if (goType === "string" && this.goIsNonNilStringPointer(right)) {
+      return `${this.printNode(left, 0)} = *${this.printNode(goUnwrapTypeExpr(right), 0).trim()}`;
+    }
     if (goType === "string" && this.goLiteralDefaultStringWrite(left, right)) {
       return `${this.printNode(left, 0)} = *${this.goWithExprDepth(this.goExprDepth + 1, () => this.printNode(right, identation)).trim()}`;
     }

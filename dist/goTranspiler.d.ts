@@ -903,6 +903,7 @@ export declare class GoTranspiler extends BaseTranspiler {
     goSelfConcatWriteIsString(node: any, varName: string): boolean;
     goSelfConcatIsString(node: any, varName: string): boolean;
     goPointerWriteConversion(right: any, goType: string): 'nil' | 'wrap' | undefined;
+    goIsNonNilStringPointer(node: any): boolean;
     goPointerWriteText(node: any, identation: any): string | undefined;
     goStringPointerStore(node: any, value: string, identation: any): string | undefined;
     goStringTernaryIntoLocal(right: any, local: string, identation: any): string | undefined;
