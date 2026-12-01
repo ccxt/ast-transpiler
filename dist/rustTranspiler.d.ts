@@ -49,7 +49,7 @@ interface RustScopeIndex {
     byName: Map<string, Node[]> | undefined;
     propAccess: Map<string, PropertyAccessExpression[]> | undefined;
 }
-export type RustDispatchParamKind = 'value' | 'slice' | 'map' | 'strvec' | 'flag' | 'str' | 'optstr' | 'f64' | 'optf64' | 'opti64' | 'i64' | 'optstrvec' | 'strvecvec' | 'params' | 'orderreqs' | 'dict' | 'list' | 'optdict' | 'optlist' | 'optmarket' | 'optcurrency' | 'side' | 'book' | 'vlist' | 'mapref' | 'optmapref' | 'dictrows' | 'client' | 'dictref' | 'mutclient' | 'other';
+export type RustDispatchParamKind = 'value' | 'slice' | 'map' | 'strvec' | 'flag' | 'str' | 'optstr' | 'f64' | 'optf64' | 'opti64' | 'i64' | 'optstrvec' | 'strvecvec' | 'params' | 'orderreqs' | 'dict' | 'list' | 'optdict' | 'optlist' | 'optmarket' | 'optcurrency' | 'side' | 'book' | 'vlist' | 'mutvec' | 'mapref' | 'optmapref' | 'dictrows' | 'client' | 'dictref' | 'mutclient' | 'other';
 export type RustDispatchReturnKind = 'optlist' | 'value' | 'void' | 'typed' | 'ostr' | 'oint' | 'keptostr' | 'keptint' | 'keptstr' | 'keptbool' | 'keptobool' | 'keptstruct' | 'int' | 'string' | 'bool' | 'dict' | 'list' | 'optdict' | 'struct' | 'dictpair' | 'other';
 export interface RustMethodSignature {
     file: any;
@@ -569,6 +569,10 @@ export declare class RustTranspiler extends BaseTranspiler {
     /** Condition text for a bare identifier of native-`bool` type, else undefined. */
     printNativeBoolParamCondition(node: any): string | undefined;
     private rustMapParamDecisions;
+    private rustMutVecParamDecisions;
+    rustParamPrintsMutVec(param: any): boolean;
+    rustMutVecParamIsTypedUncached(param: any): boolean;
+    rustMutVecParamDeclaration(node: any): any | undefined;
     private rustStrVecParamDecisions;
     rustParamPrintsStrVec(param: any): boolean;
     rustStrVecParamUncached(param: any): boolean;
@@ -3506,6 +3510,12 @@ export declare class RustTranspiler extends BaseTranspiler {
     rustBuiltListMovedLiteral(node: any): string | undefined;
     rustBuiltListBoxedLiteral(node: any): string | undefined;
     printBuiltListLiteral(node: any): string;
+    rustPushedListCallInit(init: any): boolean;
+    rustSafeDictListSlotPending(declaration: any): boolean;
+    rustSafeDictListSlotInit(node: any): {
+        dict: any;
+        key: string;
+    } | undefined;
     printBuiltListDeclaration(declaration: any, indent: string, varName: string): string | undefined;
     private rustNilListFirstCache;
     rustNilListAssignedFirst(declaration: any): boolean;
