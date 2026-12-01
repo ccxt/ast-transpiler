@@ -8792,7 +8792,10 @@ function ccxtGoVenuePairReturn (goTranspiler, node, printed, pair) {
 // `this.<field>` of a BaseExchange field Go declares `string` into a `*string` slot: the field's address is the
 // same non-nil string SafeStringPtr would copy (an empty field stays a pointer to "")
 function ccxtGoStringFieldSlotAddress (goTranspiler, e, type, wrap) {
-    if ((type !== '*string') || (wrap !== 'SafeStringPtr') || (GO_STRING_FIELD_NAMES.indexOf (goTranspiler.goAstFieldGoName (e)) < 0)) { return undefined; }
+    if ((type !== '*string') || (wrap !== 'SafeStringPtr')) { return undefined; }
+    const aliased = goStringFieldConstAlias (goTranspiler, e);
+    if (aliased !== undefined) { return aliased; }
+    if (GO_STRING_FIELD_NAMES.indexOf (goTranspiler.goAstFieldGoName (e)) < 0) { return undefined; }
     const text = String (goTranspiler.printNode (e, 0)).trim ();
     return /^this\.[A-Z]\w*$/.test (text) ? '&' + text : undefined;
 }
@@ -12114,6 +12117,7 @@ function blockPlan (go: any, block: any) {
 export function installFmGo5OG02 (goTranspiler: any) {
     if (!goInstallOnce (goTranspiler, 'goOwnedGetsInstalled')) { return; }
     installGoGuardedWrappedRead (goTranspiler); // the build installs this group last
+    installGoPlainRowStringRead (goTranspiler);
     installGoGuardedTypedArgHoist (goTranspiler);
     installGoGuardedRowSplit (goTranspiler);
 
@@ -47903,4 +47907,66 @@ function goNativeListWrite (go: any, node: any, identation: number): string | un
     const temp = goListWriteTemp(go, node, recv.arguments[1].text);
     if (temp === undefined) { return undefined; }
     return `${temp}, _ := ${text(outer)}["${recv.arguments[1].text}"].(map[string]any)\n${iden}` + orEmpty(`${temp}["${key.text}"]`);
+}
+// a `this.<m> (..)` call whose Go row holds no scalar pointer: market rows, a struct-backed ticker row, or a
+// same-file method whose every return is such a ticker call
+function goPlainRowCall (goTranspiler, call: any, follow: boolean): boolean {
+    // a prediction venue keeps its own row shapes
+    if (!goIsThisCall(call) || (/[\\/]prediction[\\/]|PredictionExchange/).test(call.getSourceFile?.()?.fileName ?? '')) { return false; }
+    const name = call.expression.name?.text;
+    if ([ 'market', 'safeMarket', 'parseTicker', 'safeTicker' ].indexOf(name) >= 0) { return true; }
+    if (!follow) { return false; }
+    let callee: any;
+    try { callee = goTranspiler.getChecker()?.getResolvedSignature(call)?.declaration?.resolve(); } catch (e) { return false; }
+    if ((callee?.kind !== SyntaxKind.MethodDeclaration) || (callee.body === undefined) || (callee.getSourceFile?.() !== call.getSourceFile?.())) { return false; }
+    let returns = 0;
+    const open = goTranspiler.hasNodeWhere(callee.body, (n: any) => {
+        if (n.kind !== SyntaxKind.ReturnStatement) { return false; }
+        returns++;
+        const value: any = goUnwrapParens(n.expression);
+        return !goIsThisCall(value) || ([ 'parseTicker', 'safeTicker' ].indexOf(value.expression.name?.text) < 0);
+    });
+    return !open && (returns > 0);
+}
+// `const x = row['k']` on a never-rebound, element-unwritten `const row = this.market|safeMarket|parseTicker (..)` map local: those
+// rows are pointer-free, so the comma-ok string read answers what SafeStringPtr did (the string, else nil)
+function installGoPlainRowStringRead (goTranspiler) {
+    if (!goInstallOnce(goTranspiler, '__goPlainRowStringReadInstalled', 'printVariableDeclarationList')) { return; }
+    const declarationList = goTranspiler.printVariableDeclarationList;
+    goTranspiler.printVariableDeclarationList = function (node, identation) {
+        const printed = declarationList.call(this, node, identation);
+        const declaration: any = (node?.declarations?.length === 1) ? node.declarations[0] : undefined;
+        const read: any = goUnwrapParens(declaration?.initializer);
+        const row: any = read?.expression;
+        const key: any = read?.argumentExpression;
+        if ((typeof printed !== 'string') || (printed.indexOf('SafeStringPtr(') < 0) || (declaration?.name?.kind !== SyntaxKind.Identifier) || (declaration.type !== undefined)
+            || (read?.kind !== SyntaxKind.ElementAccessExpression) || (row?.kind !== SyntaxKind.Identifier) || (key?.kind !== SyntaxKind.StringLiteral)) { return printed; }
+        const name = declaration.name.text;
+        const shape = /^(\n*)([ \t]*)var (\w+) \*string = SafeStringPtr\((\w+)\["([^"\\]+)"\]\)$/.exec(printed);
+        if ((shape === null) || (shape[3] !== name) || (shape[4] !== row.text) || (shape[5] !== key.text) || ([ name, row.text ].some((n) => (n === 's') || (n === 'ok')))) { return printed; }
+        const binder: any = this.goDeclarationOfIdentifier(row);
+        const call: any = goUnwrapParens(binder?.initializer);
+        const scope: any = this.goEnclosingFunction(node);
+        if ((binder?.kind !== SyntaxKind.VariableDeclaration) || ((binder.parent?.flags & ts.NodeFlags.Const) === 0) || (scope === undefined)
+            || !goPlainRowCall(this, call, true)
+            || (this.goDeclaredTypeOfIdentifier(row) !== 'map[string]any')
+            || this.hasNodeWhere(scope, (n: any) => (n.kind === SyntaxKind.ElementAccessExpression) && isIdentifierNamed(n.expression, row.text)
+                && this.isGoElementAccessAssignmentTarget(n))) { return printed; }
+        const iden = shape[2];
+        return `${shape[1]}${iden}var ${name} *string = nil\n${iden}if s, ok := ${row.text}["${key.text}"].(string); ok {\n${iden}${this.getIden(1)}${name} = &s\n${iden}}`;
+    };
+}
+// a `const a = this.<field>` local of a field Go declares `string`, in a function that never writes the field:
+// the local holds that same non-nil string, so the field's address answers the `*string` slot
+function goStringFieldConstAlias (goTranspiler, e): string | undefined {
+    if (e?.kind !== SyntaxKind.Identifier) { return undefined; }
+    const declaration: any = goTranspiler.goDeclarationOfIdentifier(e);
+    const field: any = goUnwrapParens(declaration?.initializer);
+    const name = goTranspiler.goAstFieldGoName(field);
+    const scope: any = goTranspiler.goEnclosingFunction(e);
+    if ((declaration?.kind !== SyntaxKind.VariableDeclaration) || ((declaration.parent?.flags & ts.NodeFlags.Const) === 0) || (declaration.type !== undefined)
+        || (name === undefined) || (GO_STRING_FIELD_NAMES.indexOf(name) < 0) || (scope === undefined) || (goTranspiler.goEnclosingFunction(declaration) !== scope)
+        || goTranspiler.hasNodeWhere(scope, (n: any) => (n.kind === SyntaxKind.BinaryExpression) && (n.operatorToken?.kind === SyntaxKind.EqualsToken)
+            && (goTranspiler.goAstFieldGoName(goUnwrapParens(n.left)) === name))) { return undefined; }
+    return '&this.' + name;
 }
