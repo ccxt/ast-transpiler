@@ -34075,7 +34075,9 @@ const ral84g6ShippedDictUnbox = GoTranspiler.prototype.goSafeDictLocalUnbox;
 GoTranspiler.prototype.goSafeDictLocalUnbox = function (declaration) { return ral84g6ShippedDictUnbox.call(this, declaration) ?? ral84g6OmitLocalType(this, declaration); };
 goChainPre('goSafeDictUnboxValue', function (declaration, identation: number) {
     if ((ral84g6ShippedDictUnbox.call(this, declaration) === undefined) && (ral84g6OmitLocalType(this, declaration) !== undefined)) {
-        return 'MapTyped(' + this.printNode(declaration.initializer, identation).trimStart() + ')';
+        const omit = this.printNode(declaration.initializer, identation).trimStart();
+        // Omit of a map slot of a venue pair result: the OmitDict twin takes that map and answers the same fresh map
+        return (goOmitOfVenuePairMapSlot(this, declaration.initializer) && omit.startsWith('this.Omit(')) ? 'this.OmitDict(' + omit.slice('this.Omit('.length) : 'MapTyped(' + omit + ')';
     }
     return undefined;
 });
@@ -38355,7 +38357,9 @@ function installGoGuardedWrappedRead (goTranspiler) {
             const typed = `if s, ok := ${m[2]}[${m[1]}].(string); ok {\n${this.getIden(identation + 2)}${head[1]} = &s\n${this.getIden(identation + 1)}}`;
             return `${iden}var ${head[1]} ${head[2]} = nil\n${goGuardedListReadIf(this, typed, m.slice(1), identation)}`;
         }
-        return `${iden}var ${head[1]} ${head[2]} = nil\n${goGuardedListReadIf(this, `${head[1]} = ${head[3]}(${m[2]}[${m[1]}])`, m.slice(1), identation)}`;
+        // a map local takes the element by the comma-ok read: a map as is, any other kind (or nil) the nil map
+        const store = head[3].endsWith('MapTyped') ? `${head[1]}, _ = ${m[2]}[${m[1]}].(map[string]any)` : `${head[1]} = ${head[3]}(${m[2]}[${m[1]}])`;
+        return `${iden}var ${head[1]} ${head[2]} = nil\n${goGuardedListReadIf(this, store, m.slice(1), identation)}`;
     };
 }
 
@@ -43413,9 +43417,13 @@ goChainRewrite('printVariableDeclarationList', function (printed: any, node, ide
     const read: any = this.goUnwrapParenthesizedNode(declaration?.initializer);
     if ((typeof printed !== 'string') || (node?.declarations?.length !== 1) || (declaration?.name?.kind !== SyntaxKind.Identifier)
         || (read?.kind !== SyntaxKind.ElementAccessExpression) || (read.questionDotToken !== undefined) || (read.expression?.kind !== SyntaxKind.Identifier)) { return printed; }
-    const m = /^(\s*)var (\w+) map\[string\]any = (?:ccxt\.)?MapTyped\((\w+)\[(\w+|"[^"\n]*")\]\)$/.exec(printed);
+    // a typed map local is also read by an element of a `[]string` local (`m[keys[i]]`, the index the printer already emitted)
+    const m = /^(\s*)var (\w+) map\[string\]any = (?:ccxt\.)?MapTyped\((\w+)\[(\w+|"[^"\n]*"|(\w+)\[\w+\])\]\)$/.exec(printed);
     if ((m === null) || (m[2] !== this.printNode(declaration.name, 0)) || (m[3] !== this.printNode(read.expression, 0))
         || ![ GO_SAFE_LIST_LOCAL_TYPE, GO_SAFE_DICT_LOCAL_TYPE ].includes(this.goResolvedLocalGoType(read.expression))) { return printed; }
+    const keyList: any = this.goUnwrapParenthesizedNode(read.argumentExpression)?.expression;
+    if ((m[5] !== undefined) && ((this.goResolvedLocalGoType(read.expression) !== GO_SAFE_DICT_LOCAL_TYPE) || (keyList?.kind !== SyntaxKind.Identifier)
+        || (keyList.text !== m[5]) || (this.goResolvedLocalGoType(keyList) !== GO_STRING_LIST_LOCAL_TYPE))) { return printed; }
     return `${m[1]}var ${m[2]}, _ = ${m[3]}[${m[4]}].(map[string]any)`;
 });
 goChainRewrite('printIdentifier', function (printed: any, node) {
@@ -48439,3 +48447,18 @@ goChainRewrite('printBinaryExpression', function (printed: any, node, identation
     if ((typeof printed !== 'string') || !printed.includes('SafeList')) { return printed; }
     return goJsonMapListRebind(this, node, identation, printed) ?? printed;
 });
+
+// `this.omit (x, ..)` with x a const destructured slot of a venue pair call that the Go pair returns as map[string]any
+function goOmitOfVenuePairMapSlot (go: any, init: any): boolean {
+    const call: any = ral84g6OmitCall(init);
+    let element: any;
+    try { element = (call === undefined) ? undefined : go.goSymbolValueDecl(call.arguments[0]); } catch (e) { return false; }
+    const pattern: any = element?.parent;
+    const holder: any = pattern?.parent;
+    if ((element?.kind !== SyntaxKind.BindingElement) || (pattern?.kind !== SyntaxKind.ArrayBindingPattern) || (pattern.elements.length !== 2)
+        || (element.dotDotDotToken !== undefined) || (element.initializer !== undefined) || (holder?.kind !== SyntaxKind.VariableDeclaration)
+        || (((holder.parent?.flags ?? 0) & NodeFlags.Const) === 0) || (go.goEnclosingFunction(holder) !== go.goEnclosingFunction(init))) { return false; }
+    const pair: any = ccxtGoVenuePairOfCall(holder.initializer);
+    if ((pair === undefined) || (pair.slots === 3)) { return false; }
+    return (pattern.elements.indexOf(element) === 1) || (pair.type === 'map[string]any');
+}
