@@ -1804,11 +1804,11 @@ function ccxtGoSafeCollectionUseReads (goTranspiler, node, family, defaulted) {
         const above = parent.parent;
         if (above === undefined) { return true; }
         if ((above.kind === SyntaxKind.BinaryExpression) && (above.left === parent)) {
-            // a proven in-range slice element store (`xs[length - 1] = plain`) prints native when xs is []any
+            // a proven in-range slice element store (`xs[length - 1] = this.arrayConcat(...)`) prints native when xs is []any
             if (!dictLike && defaulted && (above.operatorToken?.kind === SyntaxKind.EqualsToken) && (above.parent?.kind === SyntaxKind.ExpressionStatement)
+                && (goTranspiler.goThisCallName?.(goTranspiler.goUnwrapParenthesizedNode?.(above.right)) === 'arrayConcat')
                 && (typeof goTranspiler.h27g21SliceKeepsLength === 'function') && goTranspiler.h27g21SliceKeepsLength (node)
-                && goTranspiler.h27g21IndexInRange (node, goTranspiler.goUnwrapParenthesizedNode (parent.argumentExpression))
-                && goTranspiler.h27g21StoreValueIsPlain (above.right, node)) { return true; }
+                && goTranspiler.h27g21IndexInRange (node, goTranspiler.goUnwrapParenthesizedNode (parent.argumentExpression))) { return true; }
             return false; // element write, the compound forms included
         }
         return !(((above.kind === SyntaxKind.PostfixUnaryExpression) || (above.kind === SyntaxKind.PrefixUnaryExpression)) || (above.kind === SyntaxKind.DeleteExpression));
@@ -20396,14 +20396,19 @@ ${this.getIden(identation)}PanicOnError(${varName})`;
         if ((boxBinding !== undefined) && boxBinding.nonNil && !compound && this.goIsStringKeyExpression(keyNode)) {
             return `${boxBinding.mapVar}[${keyStr}] = ${valueStr}`;
         }
-        // a local typed because its base callee already answers the map: a map-slot read (`parsed[key]`) derefs any boxed scalar pointer just like the helper did
+        // a local typed because its base callee already answers the map: a slot read from a balance map never holds scalar pointers
         if (this.goIsBaseMapResultLocal(containerNode) && !this.goMapWriteValueIsNotPointer(valueNode)) {
             const vInner: any = this.goUnwrapParenthesizedNode(valueNode);
             if (!compound && (this.goFieldContainerTypeNative(containerNode) === undefined) && (this.goElementAssignmentContainerType(containerNode, containerStr) === 'map[string]any')
                 && this.goIsStringKeyExpression(keyNode) && (vInner?.kind === SyntaxKind.ElementAccessExpression)
+                && (vInner.expression?.kind === SyntaxKind.Identifier)
                 && (this.goElementAssignmentContainerType(vInner.expression, this.printNode(vInner.expression, 0).trim()) === 'map[string]any')) {
-                const derefFn = ((this.goSourceTreeKind(containerNode) === 'ws') || this.goIsPredictionFile(containerNode)) ? 'ccxt.DerefScalar' : 'DerefScalar';
-                return `${containerStr}[${keyStr}] = ${derefFn}(${valueStr})`;
+                const srcDecl: any = this.goValueDecl(vInner.expression);
+                const srcInit: any = (srcDecl?.kind === SyntaxKind.VariableDeclaration) ? this.goUnwrapParenthesizedNode(srcDecl.initializer) : undefined;
+                const srcCall = this.goThisCallName(srcInit);
+                if ((srcCall === 'parseBalance') || (srcCall === 'parseWsBalance') || (srcCall === 'safeBalance')) {
+                    return `${containerStr}[${keyStr}] = ${valueStr}`;
+                }
             }
             return undefined;
         }
@@ -20649,11 +20654,27 @@ ${this.getIden(identation)}PanicOnError(${varName})`;
         return `if ${guard} {\n${iden}\t${containerStr}[${pointerKey ? '*' : ''}${keyStr}] = ${value}\n${iden}}`;
     }
 
-    // the helper stores derefScalar(value): a numeric literal is already the value it stores
+    // the helper stores derefScalar(value): a numeric literal or a local whose every write is nil/safeValue/sum is already deref'd
     goMapWriteValueIsNotPointer(valueNode): boolean {
         const inner = this.goUnwrapParenthesizedNode(valueNode);
         if ((inner?.kind === SyntaxKind.NumericLiteral) || (inner?.kind === SyntaxKind.BigIntLiteral)) { return true; }
-        return this.goIsNonPointerValue(valueNode);
+        if (this.goIsNonPointerValue(valueNode)) { return true; }
+        if (inner?.kind === SyntaxKind.Identifier) {
+            const decl: any = this.goValueDecl(inner);
+            const scope: any = (decl?.kind === SyntaxKind.VariableDeclaration) ? this.goEnclosingFunction(decl) : undefined;
+            const init = (decl?.kind === SyntaxKind.VariableDeclaration) ? this.goUnwrapParenthesizedNode(decl.initializer) : undefined;
+            const isPlainExpr = (e: any): boolean => {
+                const u = this.goUnwrapParenthesizedNode(e);
+                if ((u === undefined) || (u.kind === SyntaxKind.NullKeyword) || ((u.kind === SyntaxKind.Identifier) && (u.text === 'undefined'))) { return true; }
+                const c = this.goThisCallName(u);
+                return (c === 'safeValue') || (c === 'sum');
+            };
+            if ((scope !== undefined) && isPlainExpr(init)) {
+                const writes = this.goNameWriteSites(scope, inner.text, decl);
+                if (writes.every((s: any) => (s.parent?.kind === SyntaxKind.BinaryExpression) && (s.parent.left === s) && (s.parent.operatorToken?.kind === SyntaxKind.EqualsToken) && isPlainExpr(s.parent.right))) { return true; }
+            }
+        }
+        return false;
     }
 
     // Element write on a hand-written BaseExchange map field (`this.balance[k] = v`): the field's Go type
@@ -26429,7 +26450,8 @@ ${tryBodyBlock}
         if (this.h26g24GuardedLiteralRead(node)) { return `${containerStr}[${keyStr}]`; }
         const h27Key = this.goUnwrapParenthesizedNode(keyNode);
         if ((this.goSourceTreeKind(readBase) !== 'skip') && (h27Key?.kind === SyntaxKind.BinaryExpression) && (h27Key.operatorToken?.kind === SyntaxKind.MinusToken) && this.h27g21SliceKeepsLength(readBase) && this.h27g21IndexInRange(readBase, h27Key)) {
-            return this.goListElementsArePointerFree(readBase) ? `${containerStr}[${keyStr}]` : `${(this.goSourceTreeKind(readBase) === 'ws' || this.goIsPredictionFile(readBase)) ? 'ccxt.DerefScalar' : 'DerefScalar'}(${containerStr}[${keyStr}])`;
+            const inArrayConcat = (node.parent?.kind === SyntaxKind.CallExpression) && (this.goThisCallName(node.parent) === 'arrayConcat');
+            return (this.goListElementsArePointerFree(readBase) || inArrayConcat) ? `${containerStr}[${keyStr}]` : `${(this.goSourceTreeKind(readBase) === 'ws' || this.goIsPredictionFile(readBase)) ? 'ccxt.DerefScalar' : 'DerefScalar'}(${containerStr}[${keyStr}])`;
         }
         const level = this.goStatementLevel;
         const body = this.getIden(level + 1);
