@@ -1,0 +1,26 @@
+import { Transpiler, installCcxtGoLocalTypes } from '../src/transpiler';
+
+const squash = (s: string) => s.replace(/\s+/g, ' ').trim();
+
+describe('H71 Go Add removal', () => {
+    const transpiler = new Transpiler({ 'verbose': false, 'go': { 'parser': { 'NUM_LINES_END_FILE': 0 } } });
+    installCcxtGoLocalTypes(transpiler.goTranspiler);
+
+    test('optional Str parameter consumed by this.inArray uses GetArgStringPtr', () => {
+        const input =
+        'type Str = string | undefined;\n' +
+        'class Exchange {\n' +
+        '    inArray (elem: any, array: any[]): boolean { return false; }\n' +
+        '    check (code: Str = undefined): void {\n' +
+        '        if (code !== undefined) {\n' +
+        '            const list = [\'XRP\'];\n' +
+        '            if (this.inArray (code, list)) {\n' +
+        '                throw new Error (\'need tag for \' + code);\n' +
+        '            }\n' +
+        '        }\n' +
+        '    }\n' +
+        '}\n';
+        const output = squash(transpiler.transpileGo(input).content);
+        expect(output).toContain('var code *string = GetArgStringPtr(optionalArgs, 0, nil)');
+    });
+});

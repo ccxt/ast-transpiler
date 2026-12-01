@@ -2163,7 +2163,7 @@ function aliasExchangeReceiver (goTranspiler, printedValue) {
 
 // `a + b` with two provably non-nil Go string operands prints `var x string = a + b` instead of
 const GO_STRING_EXCHANGE_FIELDS = [ 'this.Id', 'this.Version', 'this.Name', 'this.Url', 'this.Hostname', 'this.UserAgent',
-    'this.ApiKey', 'this.Secret', 'this.Uid', 'this.Password', 'this.AccountId', 'this.WalletAddress', 'this.PrivateKey' ];
+    'this.ApiKey', 'this.Secret', 'this.Uid', 'this.Password', 'this.AccountId', 'this.Token', 'this.WalletAddress', 'this.PrivateKey' ];
 
 // the `+` nodes whose declaration print is in flight. The hook answers `string`
 const TYPED_CONCAT_IN_FLIGHT = new WeakSet ();
@@ -4276,7 +4276,7 @@ const h21g06IsNegation = (node: any): boolean => (node?.kind === SyntaxKind.Pref
 // `container` ones decide on nil-ness (container locals only), `*` accepts any typed local.
 export const CCXT_GO_GETARG_SAFE_CONSUMERS = {
     // deref-aware helpers (value and key/dict arguments)
-    'GetValue': '*', 'InOp': '*', 'IsEqual': '*', 'IsDictionary': '*', 'EvalTruthy': '*',
+    'GetValue': '*', 'InOp': '*', 'InArray': '*', 'IsEqual': '*', 'IsDictionary': '*', 'EvalTruthy': '*',
     'GetArrayLength': '*', 'Add': '*', 'Multiply': '*', 'Divide': '*', 'Subtract': '*',
     'PlusEqual': '*', 'MathMin': '*', 'MathMax': '*', 'MathFloor': '*', 'MathCeil': '*',
     'MathRound': '*', 'MathAbs': '*', 'Ternary': '*', 'IsString': '*', 'IsNumber': '*',
@@ -12642,7 +12642,7 @@ const ORDERED_COMPARISON_OPERATORS: { [kind: number]: string } = {
 };
 
 // hand-written BaseExchange fields (go/v4/exchange.go) declared `string`: their Go
-const GO_STRING_FIELD_NAMES = [ 'Id', 'Name', 'Version', 'Url', 'Hostname', 'UserAgent', 'ApiKey', 'Secret', 'Uid', 'Password', 'AccountId', 'PrivateKey', 'WalletAddress', 'Login', 'Twofa' ];
+const GO_STRING_FIELD_NAMES = [ 'Id', 'Name', 'Version', 'Url', 'Hostname', 'UserAgent', 'ApiKey', 'Secret', 'Uid', 'Password', 'AccountId', 'Token', 'PrivateKey', 'WalletAddress', 'Login', 'Twofa' ];
 
 // the hand-written SafeString-family methods (go/v4/exchange_safe.go) return a fresh
 const GO_DEFAULTED_SAFE_STRING_ARITY: { [name: string]: number } = {
