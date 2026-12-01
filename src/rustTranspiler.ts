@@ -1930,6 +1930,7 @@ export class RustTranspiler extends BaseTranspiler {
         const head = row === undefined ? undefined : /^(\s*let (?:mut )?\w+: crate::value::Dict = )self\.safeDict\((?:&\w+|Value::Arr\(\w+(?:\.clone\(\))?\)), Value::Int\(\w+\), &\[/.exec(text);
         if (head !== null && head !== undefined) return head[1] + row;
         if (only !== undefined && isIdentifier(only.name)) { const t = /^\s*let (?:mut )?\w+: (crate::value::List|Option<crate::value::List>) = /.exec(text); if (t !== null) (this as any).rustPrintedListKind.set(only, t[1].startsWith('Option') ? 'opt' : 'list'); }
+        if (only !== undefined && isIdentifier(only.name) && /^\s*let (?:mut )?\w+: Vec<Value> = /.test(text)) (this as any).rustPrintedVecLocals.add(only);
         return only?.initializer === undefined ? text : this.rustNativeListTake(only.initializer, this.rustOwnContainerUnwrap(only.initializer, text));
     }
     printVariableDeclarationListInner(node, identation) {
@@ -22950,7 +22951,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (listDict !== undefined) return listDict;
         const row = /^\(match (\w+\.get\([\w ]+\)) \{ Some\(__row\) if matches!\(__row\.raw, Value::Dict\(_\)\) => crate::Value::from\(__row\), _ => Value::Null \}\)$/.exec(printed);
         if (row !== null && isCallExpression(init)) return `(match ${row[1]} { Some(__row) => match &__row.raw { Value::Dict(__m) => Some(std::sync::Arc::clone(__m)), _ => None }, None => None })`;
-        return undefined;
+        return (this as any).rustListParamSafeDictRow(init, printed);
     }
     // `this.safeDict (xs, i)` (no default) where `xs` is a const local printed as a typed `List` and `i` a literal or an i64 `for` counter: the element's map, `None` out of range or f...
     rustTypedListRowDict(init: any, printed: string): string | undefined {
@@ -36032,7 +36033,7 @@ export class RustTranspiler extends BaseTranspiler {
         const typedMap = isIdentifier(recv) && this.rustP22TypedMapLocal(recv);
         if (field === undefined && !typedMap && (!isIdentifier(recv) || !this.rustNeverNullDictLocalArg(recv))) return undefined;
         const key: any = this.rustSkipWrappers(call.arguments[1]);
-        const k = (this as any).rustP22StrKeyText(key);
+        const k = (this as any).rustP22StrKeyText(key) ?? (this as any).rustP22FixedKeyText(key);
         if (k === undefined) return undefined;
         const m = `std::sync::Arc::clone(__m)`;
         const r = field !== undefined ? `self.${field}` : super.transformIdentifier(recv, this.ReservedKeywordsReplacements[recv.text] ?? recv.text);
@@ -36491,5 +36492,35 @@ export class RustTranspiler extends BaseTranspiler {
     }
     // a local printed `String` from `x.toLowerCase ()` / `x.toUpperCase ()`
     rustP22CaseStringLocal(d: any, key: any): boolean { return d?.kind === SyntaxKind.VariableDeclaration && d.name !== key && isIdentifier(d.name) && this.rustStringMethodLocalInit(d) !== undefined; }
+    // a map key that is a typed market local's `id` (an `Option<String>` field, `None` reads "null") or an integer literal (read by its text)
+    rustP22FixedKeyText(key: any): string | undefined {
+        if (key === undefined) return undefined;
+        if (isNumericLiteral(key)) return /^\d+$/.test(String(key.text)) ? JSON.stringify(String(Number(key.text))) : undefined;
+        const local: any = isElementAccessExpression(key) ? this.rustTypedMarketLocalOf(key.expression) : undefined;
+        if (local === undefined || this.rustMarketLocalKind(local) === 'opt') return undefined;
+        const at: any = this.rustSkipWrappers(key.argumentExpression);
+        if (at === undefined || !isStringLiteral(at) || String(at.text) !== 'id') return undefined;
+        return `(${super.printIdentifier(key.expression)}).id.as_deref().unwrap_or("null")`;
+    }
+    // `this.safeDict (xs, i)` (no default) taken as an optional map, `xs` a list parameter bound as a slice of boxed rows and `i` a literal or an i64 counter
+    rustListParamSafeDictRow(init: any, printed: string): string | undefined {
+        const call: any = this.rustSkipWrappers(init);
+        // eslint-disable-next-line no-control-regex
+        const m = /^self\.safe(?:_d|D)ict\((&|\u0004?)(\w+), Value::Int\((\w+)\), &\[\]\)$/.exec(printed);
+        if (m === null || call === undefined || !isCallExpression(call) || call.arguments.length !== 2 || !isPropertyAccessExpression(call.expression)) return undefined;
+        if (call.expression.expression.kind !== SyntaxKind.ThisKeyword || String(call.expression.name.text) !== 'safeDict' || this.rustTestTierSource(call)) return undefined;
+        const key: any = this.rustSkipWrappers(call.arguments[1]);
+        const recv: any = this.rustSkipWrappers(call.arguments[0]);
+        const d: any = recv !== undefined && isIdentifier(recv) ? this.rustDeclarationOfIdentifier(recv) : undefined;
+        // a local declared `Vec<Value>` is the same slice of boxed rows
+        const vec = m[1] === '&' && d?.kind === SyntaxKind.VariableDeclaration && d.name !== recv && this.rustPrintedVecLocals.has(d) && super.transformIdentifier(recv, this.ReservedKeywordsReplacements[recv.text] ?? recv.text) === m[2];
+        const shadow = vec || m[1] === '&' ? undefined : this.rustParamShadowOf(call.arguments[0]);
+        if (!vec && (shadow === undefined || shadow.kind !== RUST_PARAM_SHADOWS.LIST || shadow.name !== m[2])) return undefined;
+        if (shadow !== undefined && (this.rustVenueStrListParam(shadow.declaration) || this.rustListGroupParam(shadow.declaration) || (this as any).rustP21DictRowsLocal(shadow.declaration))) return undefined;
+        if (!isNumericLiteral(key) && !(isIdentifier(key) && this.rustI64CounterUse(key))) return undefined;
+        const index = isNumericLiteral(key) ? String(Number(key.text)) : `${m[3]} as usize`;
+        return `(match ${m[2]}.get(${index}) { Some(Value::Dict(__m)) => Some(std::sync::Arc::clone(__m)), _ => None })`;
+    }
+    rustPrintedVecLocals = new WeakSet<any>();
 }
 (RustTranspiler as any).RUST_BY_REF_GENERATED_READERS = new RegExp((RustTranspiler as any).RUST_BY_REF_GENERATED_READERS.source + '|^safeStringList$');
