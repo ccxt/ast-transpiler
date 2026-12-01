@@ -15477,7 +15477,7 @@ function ccxtGoSafeCollectionUseReads(goTranspiler, node, family, defaulted) {
       return true;
     }
     if (above.kind === SyntaxKind5.BinaryExpression && above.left === parent) {
-      if (!dictLike && defaulted && above.operatorToken?.kind === SyntaxKind5.EqualsToken && above.parent?.kind === SyntaxKind5.ExpressionStatement && typeof goTranspiler.h27g21SliceKeepsLength === "function" && goTranspiler.h27g21SliceKeepsLength(node) && goTranspiler.h27g21IndexInRange(node, goTranspiler.goUnwrapParenthesizedNode(parent.argumentExpression)) && goTranspiler.h27g21StoreValueIsPlain(above.right, node)) {
+      if (!dictLike && defaulted && above.operatorToken?.kind === SyntaxKind5.EqualsToken && above.parent?.kind === SyntaxKind5.ExpressionStatement && goTranspiler.goThisCallName?.(goTranspiler.goUnwrapParenthesizedNode?.(above.right)) === "arrayConcat" && typeof goTranspiler.h27g21SliceKeepsLength === "function" && goTranspiler.h27g21SliceKeepsLength(node) && goTranspiler.h27g21IndexInRange(node, goTranspiler.goUnwrapParenthesizedNode(parent.argumentExpression))) {
         return true;
       }
       return false;
@@ -37784,9 +37784,13 @@ ${iden}}`;
     }
     if (this.goIsBaseMapResultLocal(containerNode) && !this.goMapWriteValueIsNotPointer(valueNode)) {
       const vInner = this.goUnwrapParenthesizedNode(valueNode);
-      if (!compound && this.goFieldContainerTypeNative(containerNode) === void 0 && this.goElementAssignmentContainerType(containerNode, containerStr) === "map[string]any" && this.goIsStringKeyExpression(keyNode) && vInner?.kind === SyntaxKind5.ElementAccessExpression && this.goElementAssignmentContainerType(vInner.expression, this.printNode(vInner.expression, 0).trim()) === "map[string]any") {
-        const derefFn = this.goSourceTreeKind(containerNode) === "ws" || this.goIsPredictionFile(containerNode) ? "ccxt.DerefScalar" : "DerefScalar";
-        return `${containerStr}[${keyStr}] = ${derefFn}(${valueStr})`;
+      if (!compound && this.goFieldContainerTypeNative(containerNode) === void 0 && this.goElementAssignmentContainerType(containerNode, containerStr) === "map[string]any" && this.goIsStringKeyExpression(keyNode) && vInner?.kind === SyntaxKind5.ElementAccessExpression && vInner.expression?.kind === SyntaxKind5.Identifier && this.goElementAssignmentContainerType(vInner.expression, this.printNode(vInner.expression, 0).trim()) === "map[string]any") {
+        const srcDecl = this.goValueDecl(vInner.expression);
+        const srcInit = srcDecl?.kind === SyntaxKind5.VariableDeclaration ? this.goUnwrapParenthesizedNode(srcDecl.initializer) : void 0;
+        const srcCall = this.goThisCallName(srcInit);
+        if (srcCall === "parseBalance" || srcCall === "parseWsBalance" || srcCall === "safeBalance") {
+          return `${containerStr}[${keyStr}] = ${valueStr}`;
+        }
       }
       return void 0;
     }
@@ -38088,13 +38092,35 @@ ${iden}}`;
 ${iden}	${containerStr}[${pointerKey ? "*" : ""}${keyStr}] = ${value}
 ${iden}}`;
   }
-  // the helper stores derefScalar(value): a numeric literal is already the value it stores
+  // the helper stores derefScalar(value): a numeric literal or a local whose every write is nil/safeValue/sum is already deref'd
   goMapWriteValueIsNotPointer(valueNode) {
     const inner = this.goUnwrapParenthesizedNode(valueNode);
     if (inner?.kind === SyntaxKind5.NumericLiteral || inner?.kind === SyntaxKind5.BigIntLiteral) {
       return true;
     }
-    return this.goIsNonPointerValue(valueNode);
+    if (this.goIsNonPointerValue(valueNode)) {
+      return true;
+    }
+    if (inner?.kind === SyntaxKind5.Identifier) {
+      const decl = this.goValueDecl(inner);
+      const scope = decl?.kind === SyntaxKind5.VariableDeclaration ? this.goEnclosingFunction(decl) : void 0;
+      const init = decl?.kind === SyntaxKind5.VariableDeclaration ? this.goUnwrapParenthesizedNode(decl.initializer) : void 0;
+      const isPlainExpr = (e) => {
+        const u = this.goUnwrapParenthesizedNode(e);
+        if (u === void 0 || u.kind === SyntaxKind5.NullKeyword || u.kind === SyntaxKind5.Identifier && u.text === "undefined") {
+          return true;
+        }
+        const c = this.goThisCallName(u);
+        return c === "safeValue" || c === "sum";
+      };
+      if (scope !== void 0 && isPlainExpr(init)) {
+        const writes = this.goNameWriteSites(scope, inner.text, decl);
+        if (writes.every((s) => s.parent?.kind === SyntaxKind5.BinaryExpression && s.parent.left === s && s.parent.operatorToken?.kind === SyntaxKind5.EqualsToken && isPlainExpr(s.parent.right))) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
   goStoreField(containerNode) {
     if (containerNode?.kind !== SyntaxKind5.PropertyAccessExpression || containerNode.expression?.kind !== SyntaxKind5.ThisKeyword) {
@@ -45007,7 +45033,8 @@ ${this.getIden(level)}}()`;
     }
     const h27Key = this.goUnwrapParenthesizedNode(keyNode);
     if (this.goSourceTreeKind(readBase) !== "skip" && h27Key?.kind === SyntaxKind5.BinaryExpression && h27Key.operatorToken?.kind === SyntaxKind5.MinusToken && this.h27g21SliceKeepsLength(readBase) && this.h27g21IndexInRange(readBase, h27Key)) {
-      return this.goListElementsArePointerFree(readBase) ? `${containerStr}[${keyStr}]` : `${this.goSourceTreeKind(readBase) === "ws" || this.goIsPredictionFile(readBase) ? "ccxt.DerefScalar" : "DerefScalar"}(${containerStr}[${keyStr}])`;
+      const inArrayConcat = node.parent?.kind === SyntaxKind5.CallExpression && this.goThisCallName(node.parent) === "arrayConcat";
+      return this.goListElementsArePointerFree(readBase) || inArrayConcat ? `${containerStr}[${keyStr}]` : `${this.goSourceTreeKind(readBase) === "ws" || this.goIsPredictionFile(readBase) ? "ccxt.DerefScalar" : "DerefScalar"}(${containerStr}[${keyStr}])`;
     }
     const level = this.goStatementLevel;
     const body = this.getIden(level + 1);
