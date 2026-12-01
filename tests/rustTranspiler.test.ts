@@ -7316,6 +7316,15 @@ describe('rust catch binding', () => {
         expect(out).not.toContain('is_instance(&e');
     });
 
+    test('h76: a binding stored into a dict slot and stringified via toString() stays CaughtError', () => {
+        const out = rs("        const d: any = {};\n        try { this.foo (); } catch (e) {\n            d['error'] = e;\n            if (e instanceof OperationFailed) { this.bar ('err: ' + e.toString ()); }\n            throw e;\n        }");
+        expect(out).toContain('if let Err(_e) = _try_result { /* CaughtError */');
+        expect(out).toContain('e.names("OperationFailed")');
+        expect(out).toContain('Value::from(&e)');
+        expect(out).toContain('format!("{}", e)');
+        expect(out).not.toContain('is_instance(&e');
+    });
+
     test('ral-44h: any other read of the binding keeps the Value binding', () => {
         const out = rs("        try { this.foo (); } catch (e) {\n            if (e instanceof RateLimitExceeded) { throw e; }\n            this.bar (e);\n        }");
         expect(out).toContain('if let Err(_e) = _try_result {\n');

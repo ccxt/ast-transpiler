@@ -1788,7 +1788,7 @@ export class RustTranspiler extends BaseTranspiler {
             let acc = `&mut ${this.printNode(baseExpr, 0)}`;
             const keyStrs = keys.map((k, at) => (at < keys.length - 1 ? this.rustI64HelperKeyText(k) : undefined) ?? this.printNode(k, 0));
             for (const key of keyStrs.slice(0, -1)) acc = `get_value_mut(${acc}, &${key})`;
-            const rhs = this.printNode(right, 0);
+            const rhs = this.rustIsCaughtErrorIdentifier(right) ? `Value::from(&${this.printNode(right, 0).trim()})` : this.printNode(right, 0);
             // ral-48b: a typed map local (`Dict` / `Option<Dict>`) written through the runtime helper (`impl AddTarget`)
             if (keyStrs.length === 1 && this.rustAeoWrites.has(node)) {
                 return this.rustHelperWriteReadsRoot(baseExpr, right) ? `{ let __be_tmp = ${rhs.trim()}; add_element_to_object(${acc}, &${keyStrs[0]}, \u0004__be_tmp); }`
@@ -1824,7 +1824,7 @@ export class RustTranspiler extends BaseTranspiler {
             const bearerChain = keyStrs.length > 1 ? this.rustBearerChainedWrite(baseExpr, keys, keyStrs, rhs) : undefined;
             if (bearerChain !== undefined) return bearerChain;
             // a bare `let` local or parameter at its last use moves into a typed map insert (owned, never cloned)
-            const ownedRhs = keyStrs.length === 1 && isIdentifier(this.unwrapParens(right)) && (isVariableDeclaration(this.rustDeclarationOfIdentifier(this.unwrapParens(right)) ?? right) || isParameterDeclaration(this.rustDeclarationOfIdentifier(this.unwrapParens(right)) ?? right)) ? this.rustOwnedArgText(right, rhs.trim()) : rhs;
+            const ownedRhs = keyStrs.length === 1 && !this.rustIsCaughtErrorIdentifier(right) && isIdentifier(this.unwrapParens(right)) && (isVariableDeclaration(this.rustDeclarationOfIdentifier(this.unwrapParens(right)) ?? right) || isParameterDeclaration(this.rustDeclarationOfIdentifier(this.unwrapParens(right)) ?? right)) ? this.rustOwnedArgText(right, rhs.trim()) : rhs;
             const nativeInsert = keyStrs.length === 1 ? (this.rustBearerDictInsert(baseExpr, keys[0], keyStrs[0], ownedRhs) ?? this.rustMapParamDictInsert(baseExpr, keys[0], keyStrs[0], ownedRhs) ?? this.printCacheHashmapWrite(baseExpr, keys[0], rhs) ?? this.printClientSubFieldWrite(baseExpr, keys[0], keyStrs[0], rhs) ?? this.printNativeBookMetaWrite(baseExpr, keys[0], keyStrs[0], rhs) ?? this.printNativeDictInsert(baseExpr, keys[0], keyStrs[0], rhs) ?? this.rustNativeDictInsert(baseExpr, keys[0], keyStrs[0], rhs)) : undefined;
             if (nativeInsert === undefined && counterKeyText !== undefined) this.rustI64CounterUse(counterKey);
             return nativeInsert ?? helperWrite;
@@ -17939,12 +17939,23 @@ export class RustTranspiler extends BaseTranspiler {
     rustCaughtErrorSink(n: any): boolean {
         const parent: any = n.parent;
         if (parent?.kind === SyntaxKind.ThrowStatement) return parent.expression === n;
-        if (isBinaryExpression(parent)) return parent.left === n && parent.operatorToken.kind === SyntaxKind.InstanceOfKeyword && this.rustCaughtErrorClassName(parent.right) !== undefined;
+        if (isBinaryExpression(parent)) {
+            if (parent.left === n && parent.operatorToken.kind === SyntaxKind.InstanceOfKeyword && this.rustCaughtErrorClassName(parent.right) !== undefined) return true;
+            if (parent.right === n && parent.operatorToken.kind === SyntaxKind.EqualsToken && isElementAccessExpression(parent.left)) return true;
+            return false;
+        }
+        if (isPropertyAccessExpression(parent) && parent.expression === n && String(parent.name.text) === 'toString' && isCallExpression(parent.parent) && parent.parent.expression === parent && parent.parent.arguments.length === 0) return true;
         if (isCallExpression(parent) && parent.arguments[0] === n && isPropertyAccessExpression(parent.expression)) {
             const callee = String(parent.expression.name.text);
             return callee === 'reject' || (callee === 'exceptionMessage' && parent.expression.expression.kind === SyntaxKind.ThisKeyword);
         }
         return false;
+    }
+    rustIsCaughtErrorIdentifier(node: any): boolean {
+        const n: any = this.unwrapParens(node);
+        if (!isIdentifier(n)) return false;
+        const clause: any = findAncestor(n, (m: any) => m.kind === SyntaxKind.CatchClause && m.variableDeclaration?.name?.text === n.text);
+        return clause !== undefined && this.rustCatchBindingIsRead(clause.block, String(n.text)) && this.rustCaughtErrorBinding(clause);
     }
     rustCaughtErrorClassName(node: any): string | undefined { const name = isIdentifier(node) ? String(node.text) : ''; return RustTranspiler.RUST_NAME_VALUE_IMPORTS.has(name) && /^[A-Z]/.test(name) ? name : undefined; }
     /** `e instanceof K` over a typed caught binding. */
