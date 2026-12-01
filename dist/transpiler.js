@@ -68085,7 +68085,10 @@ function goListSlotReadAliasUncached(go, declaration) {
     if (parent?.kind === SyntaxKind5.ElementAccessExpression && parent.expression === outer) {
       return !go.isGoElementAccessAssignmentTarget(parent);
     }
-    return keyOfMap && goIsThisCall(parent) && parent.arguments[0] === outer && /^sortBy2?$/.test(parent.expression.name?.text ?? "");
+    if (keyOfMap && parent?.kind === SyntaxKind5.PropertyAssignment && parent.initializer === outer) {
+      return true;
+    }
+    return keyOfMap && goIsThisCall(parent) && parent.arguments[0] === outer && /^(?:sortBy2?|safeDict|depositWithdrawFee)$/.test(parent.expression.name?.text ?? "");
   });
   const slot = go.printNode(access, 0).trim();
   if (!typed || lengths === 0 || !new RegExp("^" + map.text + "\\[\\*?\\w+\\]$").test(slot)) {
