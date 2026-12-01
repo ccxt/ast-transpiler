@@ -55708,9 +55708,99 @@ function ccxtGo90g2FilledBefore(goTranspiler, use, name) {
 goChainOr("goInsideNonNilBlock", function(use, name) {
   return ccxtGo90g2State.on && ccxtGo90g2FilledBefore(this, use, name);
 });
+function h91NativeSafeDictNRebind(goTranspiler, write, name) {
+  const statement = write?.parent;
+  const block = statement?.parent;
+  const guard = block?.kind === SyntaxKind5.Block ? block.parent : block;
+  if (write?.kind !== SyntaxKind5.BinaryExpression || write.operatorToken?.kind !== SyntaxKind5.EqualsToken || statement?.kind !== SyntaxKind5.ExpressionStatement || guard?.kind !== SyntaxKind5.IfStatement || guard.elseStatement !== void 0 || guard.thenStatement !== block || block.kind === SyntaxKind5.Block && block.statements.length !== 1 || !ccxtGo90g2TestsNil(goTranspiler, guard.expression, name)) {
+    return void 0;
+  }
+  const call = goUnwrapTypeNonNull(write.right);
+  const callee = call?.expression;
+  if (call?.kind !== SyntaxKind5.CallExpression || callee?.kind !== SyntaxKind5.PropertyAccessExpression || callee.expression?.kind !== SyntaxKind5.ThisKeyword || callee.name?.text !== "safeDictN" || call.arguments?.length !== 2 || call.arguments.some((a) => a.kind === SyntaxKind5.SpreadElement)) {
+    return void 0;
+  }
+  const [container, keysArg] = call.arguments;
+  if (container?.kind !== SyntaxKind5.Identifier || container.text === name || keysArg?.kind !== SyntaxKind5.ArrayLiteralExpression || keysArg.elements.length === 0) {
+    return void 0;
+  }
+  const cDecl = goTranspiler.goDeclarationOfIdentifier(container);
+  const cInit = cDecl?.kind === SyntaxKind5.VariableDeclaration ? goTranspiler.goSafeDictCallArgs(cDecl.initializer) : void 0;
+  const cArg0 = cInit?.call?.arguments?.[0];
+  const isHashmapRow = cInit !== void 0 && cArg0?.kind === SyntaxKind5.PropertyAccessExpression && cArg0.name?.text === "hashmap" && cArg0.expression?.kind === SyntaxKind5.Identifier && (goTranspiler.goSafeDictLocalUnbox(cDecl) === GO_SAFE_DICT_LOCAL_TYPE || goTranspiler.goSafeDictMapLocal(cDecl) === GO_SAFE_DICT_LOCAL_TYPE);
+  const isJsonMap = isHashmapRow || h38h01AwaitedMapReceiver(goTranspiler, container) || goTranspiler.goResolvedLocalGoType(container) === GO_SAFE_DICT_LOCAL_TYPE && (goTranspiler.h27a02JsonOrigin(container, 0) || goTranspiler.h27a02JsonOriginBeforeRead(container, write) || h55g30JsonDictParam(goTranspiler, container));
+  if (!isJsonMap) {
+    return void 0;
+  }
+  let hasPtr = false;
+  let hasStr = false;
+  const keys = [];
+  for (const el of keysArg.elements) {
+    if (el?.kind === SyntaxKind5.StringLiteral && /^[A-Za-z0-9_]+$/.test(el.text)) {
+      hasStr = true;
+      keys.push(`"${el.text}"`);
+    } else if (el?.kind === SyntaxKind5.Identifier && el.text !== name) {
+      const kt = goTranspiler.goDeclaredTypeOfIdentifier(el);
+      if (kt === "string") {
+        hasStr = true;
+        keys.push(el.text);
+      } else if (kt === "*string") {
+        hasPtr = true;
+        keys.push(el.text);
+      } else {
+        return void 0;
+      }
+    } else {
+      return void 0;
+    }
+  }
+  if (hasPtr && hasStr) {
+    return void 0;
+  }
+  return { container, keyMode: hasPtr ? "ptr" : "str", keys };
+}
 goChainOr("goMapLocalUseKeepsMap", function(ref, rebinds, noDefault, ws, name) {
   const write = ref.parent;
-  return ccxtGo90g2State.on && noDefault && write?.kind === SyntaxKind5.BinaryExpression && write.left === ref && write.operatorToken?.kind === SyntaxKind5.EqualsToken && write.parent?.kind === SyntaxKind5.ExpressionStatement && ccxtGo90g2NeverNilMap(this, write.right);
+  return ccxtGo90g2State.on && noDefault && write?.kind === SyntaxKind5.BinaryExpression && write.left === ref && write.operatorToken?.kind === SyntaxKind5.EqualsToken && write.parent?.kind === SyntaxKind5.ExpressionStatement && (ccxtGo90g2NeverNilMap(this, write.right) || h91NativeSafeDictNRebind(this, write, name) !== void 0);
+});
+goChainPre("goSafeDictRebind", function(node, identation) {
+  if (node.operatorToken?.kind !== SyntaxKind5.EqualsToken || node.left?.kind !== SyntaxKind5.Identifier) {
+    return void 0;
+  }
+  const declaration = this.goDeclarationOfIdentifier(node.left);
+  if (declaration === void 0 || this.goSafeDictMapLocal(declaration) !== GO_SAFE_DICT_LOCAL_TYPE) {
+    return void 0;
+  }
+  const name = node.left.text;
+  const native = h91NativeSafeDictNRebind(this, node, name);
+  if (native === void 0) {
+    return void 0;
+  }
+  const c = this.printNode(native.container, 0).trim();
+  const taken = /* @__PURE__ */ new Set([name, c, ...native.keys]);
+  const keyVar = ["k", "dictKey", "safeKey"].find((v) => !taken.has(v)) ?? "safeDictKey";
+  const valVar = ["v", "dictVal", "safeVal"].find((v) => !taken.has(v) && v !== keyVar) ?? "safeDictVal";
+  const okVar = ["ok", "found", "present"].find((v) => !taken.has(v) && v !== keyVar && v !== valVar) ?? "safeDictOk";
+  const i0 = this.getIden(identation);
+  const i1 = this.getIden(identation + 1);
+  const i2 = this.getIden(identation + 2);
+  if (native.keyMode === "ptr") {
+    return `for _, ${keyVar} := range []*string{${native.keys.join(", ")}} {
+${i1}if ${keyVar} == nil {
+${i2}continue
+${i1}}
+${i1}if ${valVar}, ${okVar} := ${c}[*${keyVar}]; ${okVar} && ${valVar} != nil && ${valVar} != "" {
+${i2}${name}, _ = ${valVar}.(map[string]any)
+${i2}break
+${i1}}
+${i0}}`;
+  }
+  return `for _, ${keyVar} := range []string{${native.keys.join(", ")}} {
+${i1}if ${valVar}, ${okVar} := ${c}[${keyVar}]; ${okVar} && ${valVar} != nil && ${valVar} != "" {
+${i2}${name}, _ = ${valVar}.(map[string]any)
+${i2}break
+${i1}}
+${i0}}`;
 });
 function ccxtGo90g2MapVerdictOk(goTranspiler, declaration) {
   const scope = goTranspiler.goTopFunction(declaration);
