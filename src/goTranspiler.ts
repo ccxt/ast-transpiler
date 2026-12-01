@@ -2783,6 +2783,8 @@ function ccxtGoReturnExpressionType (goTranspiler, expression) {
     }
     if (ts.isNumericLiteral (expression)) { return 'float64'; } // an untyped Go constant, assignable to float64
     if (isSafeStringCall (expression)) { return CCXT_GO_FAMILY_RETURN_TYPE; }
+    if ((expression.kind === SyntaxKind.PropertyAccessExpression) && (expression.expression?.kind === SyntaxKind.ThisKeyword)
+        && (GO_STRING_FIELD_NAMES.indexOf (goTranspiler.goAstFieldGoName (expression)) >= 0)) { return 'string'; }
     let printed;
     try { printed = goTranspiler.printNode (expression, 0); } catch (e) { return undefined; }
     return goTranspiler.goTypeOfInitializer (expression, printed);
@@ -16887,7 +16889,13 @@ func New${this.capitalize(this.className)}() *${(this.className)} {
             const op = parent.operatorToken.kind;
             if ([ SyntaxKind.EqualsEqualsToken, SyntaxKind.ExclamationEqualsToken, SyntaxKind.EqualsEqualsEqualsToken,
                 SyntaxKind.ExclamationEqualsEqualsToken ].indexOf(op) >= 0) { return isNilLike(other); }
-            return (op === SyntaxKind.EqualsToken) && (parent.right === n);
+            if ((op === SyntaxKind.EqualsToken) && (parent.right === n)) {
+                if ((parent.left?.kind === SyntaxKind.PropertyAccessExpression) && (parent.left.expression?.kind === SyntaxKind.ThisKeyword)
+                    && (GO_STRING_FIELD_NAMES.indexOf(this.goAstFieldGoName(parent.left)) >= 0)) { return false; }
+                if (parent.left?.kind === SyntaxKind.ElementAccessExpression) { return false; }
+                return true;
+            }
+            return false;
         });
     }
 
