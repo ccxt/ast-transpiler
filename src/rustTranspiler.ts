@@ -22932,7 +22932,8 @@ export class RustTranspiler extends BaseTranspiler {
     rustOptDictNativeInit(init: any, printed: string): string | undefined {
         const tern = /^\(if (.+) \{ Value::Null \} else \{ self\.safe(?:_d|D)ict\(([^{}]+), &\[\]\) \}\)$/.exec(printed) ?? /^\(if (.+) \{ self\.safe(?:_d|D)ict\(([^{}]+), &\[\]\) \} else \{ Value::Null \}\)$/.exec(printed);
         if (tern !== null && isConditionalExpression(init) && this.rustOptMapTernaryInit(init)) {
-            const o = `self.safe_dict_o(${tern[2]})`;
+            const arm: any = this.rustSkipWrappers(printed.includes('{ Value::Null } else') ? init.whenFalse : init.whenTrue);
+            const o = (this as any).rustListLocalSafeDictRow(arm, `self.safe_dict(${tern[2]}, &[])`) ?? (this as any).rustP22KeyedDictRead(arm, true) ?? `self.safe_dict_o(${tern[2]})`;
             return printed.includes('{ Value::Null } else') ? `(if ${tern[1]} { None } else { ${o} })` : `(if ${tern[1]} { ${o} } else { None })`;
         }
         // a keyed row of a typed record-map local (`Tickers`, `FundingRates`, ..): the record's own map, read by the key's text
@@ -22941,11 +22942,11 @@ export class RustTranspiler extends BaseTranspiler {
         if (recordRow !== null && this.rustRecordMapLocalRead(init, recordRow[1])) return `${this.rustTypesPath(init)}::RecordRows::row_dict(&${recordRow[1]}, ${recordRow[2].replace(/^\u0004?(\w+)(?:\.clone\(\))?$/, '&$1')})`;
         // a map row `xs[i]` of a typed list: the base `safe_dict_o` reader (the element's map, `None` out of range / non-map)
         const listRow = /^crate::value::KeyRead::read\(&&(\w+), &Value::Int\((\w+)\)\)$/.exec(printed);
-        if (listRow !== null && isElementAccessExpression(init) && this.rustDictElementSource(init)) return `self.safe_dict_o(&${listRow[1]}, Value::Int(${listRow[2]}))`;
+        if (listRow !== null && isElementAccessExpression(init) && this.rustDictElementSource(init)) return (this as any).rustListLocalRowOptDict(init.expression, listRow[1], listRow[2]) ?? `self.safe_dict_o(&${listRow[1]}, Value::Int(${listRow[2]}))`;
         // a slice element `xs.get(i as usize)`: its map (an Arc handle), `None` out of range or for a non-map (as `into_opt_dict`)
         const sliceRow = /^(.+)\.get\((\w+) as usize\)\.cloned\(\)\.unwrap_or\(Value::Null\)$/.exec(printed);
         if (sliceRow !== null && this.rustBalancedText(sliceRow[1])) return `(match ${sliceRow[1]}.get(${sliceRow[2]} as usize) { Some(Value::Dict(__m)) => Some(std::sync::Arc::clone(__m)), _ => None })`;
-        const listDict = this.rustTypedListRowDict(init, printed);
+        const listDict = this.rustTypedListRowDict(init, printed) ?? (this as any).rustListLocalSafeDictRow(init, printed);
         if (listDict !== undefined) return listDict;
         const row = /^\(match (\w+\.get\([\w ]+\)) \{ Some\(__row\) if matches!\(__row\.raw, Value::Dict\(_\)\) => crate::Value::from\(__row\), _ => Value::Null \}\)$/.exec(printed);
         if (row !== null && isCallExpression(init)) return `(match ${row[1]} { Some(__row) => match &__row.raw { Value::Dict(__m) => Some(std::sync::Arc::clone(__m)), _ => None }, None => None })`;
@@ -22998,7 +22999,7 @@ export class RustTranspiler extends BaseTranspiler {
         const ext = local.kind === 'dict' && isCallExpression(rhs) && this.rustRuntimeExtendCall(rhs) ? this.printNode(right, 0).trim() : '';
         if (ext.startsWith('self.extend(') && ext.endsWith(')') && this.rustBalancedText(ext.slice('self.extend('.length, -1))) return `${name} = Some(self.extend_t(${ext.slice('self.extend('.length)})`;
         if (local.kind === 'dict' && this.rustCacheRowBuiltRewriteDecl(rhs) && isCallExpression(rhs) && String((rhs.expression as any).name?.text) === 'safePosition') return `${name} = Some(${this.printNode(right, 0).trim()}.into_dict())`;
-        return `${name} = ${(local.kind === 'list' ? this.rustOptListLiteralSome(right) : this.rustOdictCallText(right)) ?? `${this.printNode(right, 0).trim()}.into_opt_${local.kind}()`}`;
+        return `${name} = ${(local.kind === 'list' ? this.rustOptListLiteralSome(right) : this.rustOdictCallText(right) ?? (this as any).rustListLocalSafeDictRow(rhs, this.printNode(right, 0).trim())) ?? `${this.printNode(right, 0).trim()}.into_opt_${local.kind}()`}`;
     }
     /** `x.is_some()` / `x.is_none()` for a null test of the optional form. */
     printOptContainerNullTest(left: any, right: any, op: any): string | undefined {
@@ -36436,6 +36437,34 @@ export class RustTranspiler extends BaseTranspiler {
         const access = this.rustClientHandleAccess(field, true);
         if (access === undefined || access.write || access.key !== 'subscriptions') return undefined;
         return `${this.rustClientHandleReceiver(access.plan, false)}.get_subscription(${this.rustWsKeyText(key)})`;
+    }
+    // `xs` a local printed as a typed `List` / `Option<List>`, `key` a literal or i64 index text: the element's map (an Arc handle); `None` out of range, for a non-map or a missing list
+    rustListLocalRowOptDict(receiver: any, name: string, key: string): string | undefined {
+        const recv: any = this.rustSkipWrappers(receiver);
+        if (recv === undefined || !isIdentifier(recv)) return undefined;
+        const d: any = this.rustDeclarationOfIdentifier(recv);
+        const kind = d?.kind === SyntaxKind.VariableDeclaration && d.name !== recv ? this.rustPrintedListKind.get(d) : undefined;
+        if (kind === undefined || super.transformIdentifier(recv, this.ReservedKeywordsReplacements[recv.text] ?? recv.text) !== name) return undefined;
+        const index = /^\d+$/.test(key) ? key : `${key} as usize`;
+        const row = (l: string) => `match ${l}.get(${index}) { Some(Value::Dict(__m)) => Some(std::sync::Arc::clone(__m)), _ => None }`;
+        return kind === 'opt' ? `(match &${name} { Some(__l) => ${row('__l')}, None => None })` : `(${row(name)})`;
+    }
+    // `this.safeDict (xs, i)` (no default) taken as an optional map, `xs` such a list local and `i` an integer literal, i64 local or their sum
+    rustListLocalSafeDictRow(init: any, printed: string): string | undefined {
+        const call: any = this.rustSkipWrappers(init);
+        const m = /^self\.safe(?:_d|D)ict\(&(\w+), Value::Int\((\w+|\(\w+ [+-] \d+\))\), &\[\]\)$/.exec(printed) ?? this.rustListLocalI64KeyRow(call, printed);
+        if (m === null || call === undefined || !isCallExpression(call) || call.arguments.length !== 2 || !isPropertyAccessExpression(call.expression)) return undefined;
+        if (call.expression.expression.kind !== SyntaxKind.ThisKeyword || String(call.expression.name.text) !== 'safeDict' || this.rustTestTierSource(call)) return undefined;
+        // pro and prediction tiers only (the REST venue files keep their own rule)
+        if (!/ts[/]src[/](pro|prediction)[/]/.test(String(call.getSourceFile?.()?.fileName ?? ''))) return undefined;
+        return this.rustListLocalRowOptDict(call.arguments[0], m[1], m[2]);
+    }
+    // the same read keyed by a bare local the printer holds as an `i64`
+    rustListLocalI64KeyRow(call: any, printed: string): RegExpExecArray | null {
+        // eslint-disable-next-line no-control-regex
+        const m = /^self\.safe(?:_d|D)ict\(&(\w+), \u0004?(\w+), &\[\]\)$/.exec(printed);
+        const key: any = m === null || call === undefined || !isCallExpression(call) || call.arguments.length !== 2 ? undefined : this.rustSkipWrappers(call.arguments[1]);
+        return key !== undefined && isIdentifier(key) && this.rustScalarSolving.size === 0 && this.rustScalarIdentifierKind(key) === 'int' && super.printIdentifier(key) === m[2] ? m : null;
     }
 }
 (RustTranspiler as any).RUST_BY_REF_GENERATED_READERS = new RegExp((RustTranspiler as any).RUST_BY_REF_GENERATED_READERS.source + '|^safeStringList$');
