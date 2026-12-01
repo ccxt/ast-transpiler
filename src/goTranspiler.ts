@@ -20061,6 +20061,11 @@ ${this.getIden(identation)}PanicOnError(${varName})`;
         const callRe = /this\s*\.\s*([A-Za-z_$][\w$]*)\s*\(/g;
         for (const [ full, entry ] of shared.files) {
             const relPath = entry.rel;
+            const canonicalFull = full.replace(/\.nooverloads\.\d+\.ts$/, '.ts');
+            if ((canonicalFull !== full) && shared.files.has(canonicalFull)) {
+                relativeOf.set(full, shared.files.get(canonicalFull).rel);
+                continue;
+            }
             const text = entry.text;
             fileText.set(relPath, text);
             relativeOf.set(full, relPath);
@@ -24575,7 +24580,7 @@ ${this.getIden(identation)}${returnStatement}`;
     // a decoded array is a []any, and every other decoded value (map, string, number, bool, nil) fails it
     goIsArraySubstitution = undefined; // Map<Array.isArray call, sentinel>, set while an if-init print runs
     GO_IS_ARRAY_SENTINEL = 'goIsArrayBoundOk';
-    goIsArrayDecodedReaders = new Set(['safeValue', 'safeValue2', 'safeValueN', 'safeList', 'safeDict', 'safeDictN', 'safeListN']);
+    goIsArrayDecodedReaders = new Set(['safeValue', 'safeValue2', 'safeValueN', 'safeList', 'safeList2', 'safeDict', 'safeDict2', 'safeDictN', 'safeListN']);
 
     goIsArrayCallOperand(node): any {
         const call: any = this.goUnwrapParenthesizedNode(node);
@@ -24591,16 +24596,36 @@ ${this.getIden(identation)}${returnStatement}`;
         if ((value === undefined) || (depth > 16)) { return false; }
         if (goIsNilNode(value)) { return true; }
         switch (value.kind) {
+        case SyntaxKind.StringLiteral:
+        case SyntaxKind.NumericLiteral:
+        case SyntaxKind.NoSubstitutionTemplateLiteral:
+        case SyntaxKind.TrueKeyword:
+        case SyntaxKind.FalseKeyword:
+            return true;
         case SyntaxKind.AwaitExpression: {
             const checker: any = this.checkerOrUndefined();
             return (checker !== undefined) && ccxtGoAwaitsGeneratedEndpoint(checker, value.expression);
         }
         case SyntaxKind.ObjectLiteralExpression: return this.printNode(value, 0).trim().startsWith('map[string]any{'); // a map literal is never an array
         case SyntaxKind.ArrayLiteralExpression: return this.printNode(value, 0).trim().startsWith('[]any{'); // a list literal always is
-        case SyntaxKind.Identifier: return this.goIsArrayDecodedBox(value, depth + 1) || this.goIsArrayEndpointResults(value);
-        case SyntaxKind.ElementAccessExpression: return this.goIsArrayDecodedValue(value.expression, depth + 1);
+        case SyntaxKind.Identifier: {
+            const goType = this.goPrintedArgType(value) ?? this.goDeclaredTypeOfIdentifier(value);
+            if ((goType !== undefined) && ['string', '*string', 'int64', '*int64', 'float64', '*float64', 'bool', '*bool', 'int'].includes(goType)) { return true; }
+            if (['string', 'Str', 'number', 'Int', 'Num', 'boolean', 'Bool'].includes(this.goValueDecl(value)?.type?.getText?.())) { return true; }
+            return this.goIsArrayDecodedBox(value, depth + 1) || this.goIsArrayEndpointResults(value);
+        }
+        case SyntaxKind.ElementAccessExpression: {
+            const goType = this.goPrintedArgType(value);
+            if ((goType !== undefined) && ['string', '*string', 'int64', '*int64', 'float64', '*float64', 'bool', '*bool', 'int'].includes(goType)) { return true; }
+            const exprType = this.goPrintedArgType(value.expression) ?? this.goDeclaredTypeOfIdentifier(value.expression);
+            if ((exprType !== undefined) && ['[]string', '[]int64', '[]float64', '[]bool', '[]int'].includes(exprType)) { return true; }
+            if (['string[]', 'Str[]', 'number[]', 'Int[]', 'Num[]', 'boolean[]', 'Bool[]'].includes(this.goValueDecl(value.expression)?.type?.getText?.())) { return true; }
+            return this.goIsArrayDecodedValue(value.expression, depth + 1);
+        }
         case SyntaxKind.ConditionalExpression: return this.goIsArrayDecodedValue(value.whenTrue, depth + 1) && this.goIsArrayDecodedValue(value.whenFalse, depth + 1);
         case SyntaxKind.CallExpression: {
+            const goType = this.goPrintedArgType(value);
+            if ((goType !== undefined) && ['string', '*string', 'int64', '*int64', 'float64', '*float64', 'bool', '*bool', 'int'].includes(goType)) { return true; }
             const callee: any = value.expression;
             if (callee?.kind !== SyntaxKind.PropertyAccessExpression) { return false; }
             if ((callee.expression?.kind === SyntaxKind.Identifier) && (callee.expression.text === 'JSON') && (callee.name?.text === 'parse')) { return true; }
@@ -24609,9 +24634,15 @@ ${this.getIden(identation)}${returnStatement}`;
             // the protobuf frame decoder hands back the frame's JSON form unmarshalled into plain maps and lists
             if ((callee.name?.text === 'decodeProtoMsg') && (value.arguments?.length === 1)) { return true; }
             const args: any[] = Array.from(value.arguments ?? []);
-            // a shallow merge keeps every slot of its decoded sources as it was
+            // a shallow merge or map/list transform keeps every slot of its decoded sources as it was
             if (callee.name?.text === 'extend') { return (args.length >= 1) && (args.length <= 2) && args.every((arg: any) => this.goIsArrayDecodedValue(arg, depth + 1)); }
-            const keys = (callee.name?.text === 'safeValue2') ? 3 : 2;
+            if (['keysort', 'omit', 'groupBy', 'indexBy', 'toArray', 'sortBy'].includes(callee.name?.text)) {
+                return (args.length >= 1) && this.goIsArrayDecodedValue(args[0], depth + 1);
+            }
+            if (callee.name?.text === 'arrayConcat') {
+                return (args.length === 2) && args.every((arg: any) => this.goIsArrayDecodedValue(arg, depth + 1));
+            }
+            const keys = ['safeValue2', 'safeList2', 'safeDict2'].includes(callee.name?.text) ? 3 : 2;
             return this.goIsArrayDecodedReaders.has(callee.name?.text) && (args.length >= keys) && (args.length <= keys + 1)
                 && this.goIsArrayDecodedValue(args[0], depth + 1) && ((args.length === keys) || this.goIsArrayDecodedValue(args[keys], depth + 1));
         }
@@ -24635,12 +24666,14 @@ ${this.getIden(identation)}${returnStatement}`;
         // is an `any` box, and a source is that, a map or such a list
         if ((decl.kind === SyntaxKind.VariableDeclaration)
             && new RegExp('\\bvar ' + this.printNode(ident, 0).trim() + (operand ? ' (?!any\\b)' : ' (?!any\\b|map\\[string\\]any\\b|\\[\\]any\\b)')).test(String(this.printNode(decl.parent, 0)))) { return false; }
-        if (decl.kind === SyntaxKind.Parameter) {
-            if (!this.goIsArrayWsFrame(decl) && ((decl.dotDotDotToken !== undefined) || (decl.initializer !== undefined) || (decl.questionToken !== undefined)
-                || (scope.kind !== SyntaxKind.MethodDeclaration) || (decl.parent !== scope) || !this.goIsArrayDecodedParameter(scope, decl, depth))) { return false; }
-        } else if (decl.kind !== SyntaxKind.VariableDeclaration) { return false; }
+        if ((decl.kind !== SyntaxKind.Parameter) && (decl.kind !== SyntaxKind.VariableDeclaration)) { return false; }
         this.goIsArrayDecodedBoxActive.add(decl);
         try {
+            if (decl.kind === SyntaxKind.Parameter) {
+                const initOk = (decl.initializer === undefined) || this.goIsArrayDecodedValue(decl.initializer, depth + 1);
+                if (!this.goIsArrayWsFrame(decl) && ((decl.dotDotDotToken !== undefined) || !initOk || (decl.questionToken !== undefined)
+                    || (scope.kind !== SyntaxKind.MethodDeclaration) || (decl.parent !== scope) || !this.goIsArrayDecodedParameter(scope, decl, depth))) { return false; }
+            }
             for (const n of this.goScopeIdents(scope, ident.text)) {
                 const p: any = n.parent;
                 if ((p?.kind === SyntaxKind.VariableDeclaration) && (p.name === n)) {
@@ -24658,10 +24691,12 @@ ${this.getIden(identation)}${returnStatement}`;
                     let top: any = p;
                     while ((top.parent?.kind === SyntaxKind.ElementAccessExpression) && (top.parent.expression === top)) { top = top.parent; }
                     const up: any = top.parent;
-                    if ((up?.kind === SyntaxKind.BinaryExpression) && (up.left === top) && goIsAssignmentOperatorKind(up.operatorToken?.kind)) { return false; }
+                    if ((up?.kind === SyntaxKind.BinaryExpression) && (up.left === top) && goIsAssignmentOperatorKind(up.operatorToken?.kind)) {
+                        if (!(((goType === 'map[string]any') || (goType === '[]any') || (goType === 'any') || (goType === undefined)) && (up.operatorToken?.kind === SyntaxKind.EqualsToken) && this.goIsArrayDecodedValue(up.right, depth + 1))) { return false; }
+                    }
                     const callee: any = (top.kind === SyntaxKind.PropertyAccessExpression) ? top : (((up?.kind === SyntaxKind.PropertyAccessExpression) && (up.expression === top)) ? up : undefined);
                     if ((callee !== undefined) && (callee.parent?.kind === SyntaxKind.CallExpression) && (callee.parent.expression === callee)) { return false; }
-                    if ((up?.kind === SyntaxKind.DeleteExpression)) { return false; }
+                    if ((up?.kind === SyntaxKind.DeleteExpression) && (goType !== 'map[string]any')) { return false; }
                 }
             }
         } finally {
@@ -24690,6 +24725,9 @@ ${this.getIden(identation)}${returnStatement}`;
         if ((name === 'parseTrade') && (index === 0)) { return this.goIsArrayTradeSlot(fn, tree, myFile, myClass, depth); }
         if ((name === 'parseTicker') && (index === 0)) { return goIsArrayTickerSlot (this, fn, tree, myFile, myClass, depth); }
         if ((name === 'parseOrder') && (index === 0)) { return goIsArrayOrderSlot (this, fn, tree, myFile, myClass, depth); }
+        if ((name === 'sign') && (index === 3)) { return !myFile.startsWith('pro/') && this.goIsArraySignParamsSlot(tree, myFile, myClass); }
+        if ((name === 'parseMarket') && (index === 0)) { return this.goIsArrayMarketSlot(fn, tree, myFile, myClass, depth); }
+        if ((name === 'parseMarketLeverageTiers') && (index === 0)) { return this.goIsArrayLeverageTiersSlot(fn, tree, myFile, myClass, depth); }
         // an override the base never calls is reached only from its own venue
         if (this.goMethodKeepsBaseSignature(fn) && (((fn.modifiers ?? []) as any[]).every((m: any) => m.kind !== SyntaxKind.OverrideKeyword)
             || !name.startsWith('parse') || (tree.classBases.get(myClass) !== 'Exchange') || (tree.callIndex.get(name) ?? []).some((site: any) => site.file.startsWith('base/')))) { return false; }
@@ -24754,7 +24792,7 @@ ${this.getIden(identation)}${returnStatement}`;
         const operand: any = call.arguments[0];
         const text = this.printNode(operand, 0).trim();
         const slot = operand.kind === SyntaxKind.ElementAccessExpression;
-        if (!(slot ? /^\w+\["[^"\\]*"\]$/ : /^\w+$/).test(text) || (this.printNode(call, 0).trim() !== `IsArray(${text})`)
+        if (!(slot ? /^\w+\[(?:"[^"\\]*"|\w+|\w+\[\w+\])\]$/ : /^\w+$/).test(text) || (this.printNode(call, 0).trim() !== `IsArray(${text})`)
             || !(slot ? this.goIsArrayDecodedValue(operand.expression, 0) : this.goIsArrayDecodedBox(operand, 0, true))) { return undefined; }
         return text;
     }
@@ -24802,26 +24840,49 @@ ${this.getIden(identation)}${returnStatement}`;
         return `_, ${name} := ${operandText}.([]any); ${condition.split(sentinel).join(name)}`;
     }
 
-    // `const flag = Array.isArray (x)` binds the comma-ok result itself
+    // `const flag = Array.isArray (x)` binds the comma-ok result itself (or `Array.isArray (x) || rhs` / `&& rhs`)
     goIsArrayFlagDeclaration(node, declaration, identation): string | undefined {
         if ((node?.parent?.kind !== SyntaxKind.VariableStatement) || (node.declarations?.length !== 1) || (declaration?.name?.kind !== SyntaxKind.Identifier)
             || (declaration.initializer === undefined)) { return undefined; }
-        const call = this.goIsArrayCallOperand(declaration.initializer);
-        if (call === undefined) { return undefined; }
         const scope = this.goEnclosingFunction(declaration);
-        if ((scope === undefined) || this.goScopeIndex(scope).idents.has('any') || this.goScopeIdents(scope, declaration.name.text).some((n: any) => (n !== declaration.name)
-            && !((n.parent?.kind === SyntaxKind.PropertyAccessExpression) && (n.parent.name === n)) // `Array.isArray` beside a flag of that name
-            && ((n.parent?.kind !== SyntaxKind.BinaryExpression && n.parent?.kind !== SyntaxKind.PrefixUnaryExpression && n.parent?.kind !== SyntaxKind.IfStatement
-                && n.parent?.kind !== SyntaxKind.ParenthesizedExpression) || (n.parent.left === n && goIsAssignmentOperatorKind(n.parent.operatorToken?.kind))))) { return undefined; }
-        const operandText = this.goIsArrayDecodedOperand(call);
+        if ((scope === undefined) || this.goScopeIndex(scope).idents.has('any')) { return undefined; }
+        const call = this.goIsArrayCallOperand(declaration.initializer);
+        if (call !== undefined) {
+            if (this.goScopeIdents(scope, declaration.name.text).some((n: any) => (n !== declaration.name)
+                && !((n.parent?.kind === SyntaxKind.PropertyAccessExpression) && (n.parent.name === n)) // `Array.isArray` beside a flag of that name
+                && ((n.parent?.kind !== SyntaxKind.BinaryExpression && n.parent?.kind !== SyntaxKind.PrefixUnaryExpression && n.parent?.kind !== SyntaxKind.IfStatement
+                    && n.parent?.kind !== SyntaxKind.ParenthesizedExpression) || (n.parent.left === n && goIsAssignmentOperatorKind(n.parent.operatorToken?.kind))))) { return undefined; }
+            const operandText = this.goIsArrayDecodedOperand(call);
+            if (operandText === undefined) { return undefined; }
+            return `${this.getIden(identation)}_, ${this.printNode(declaration.name, 0).trim()} := ${operandText}.([]any)`;
+        }
+        const bin: any = this.goUnwrapParenthesizedNode(declaration.initializer);
+        const op = (bin?.kind === SyntaxKind.BinaryExpression) ? bin.operatorToken?.kind : undefined;
+        if ((op !== SyntaxKind.BarBarToken) && (op !== SyntaxKind.AmpersandAmpersandToken)) { return undefined; }
+        const leftCall = this.goIsArrayCallOperand(bin.left);
+        if ((leftCall === undefined) || this.hasNodeWhere(bin.right, (n: any) => (n.kind === SyntaxKind.PropertyAccessExpression) && (n.name?.text === 'isArray'))) { return undefined; }
+        const operandText = this.goIsArrayDecodedOperand(leftCall);
         if (operandText === undefined) { return undefined; }
-        return `${this.getIden(identation)}_, ${this.printNode(declaration.name, 0).trim()} := ${operandText}.([]any)`;
+        const idents = this.goScopeIndex(scope).idents;
+        const tmp = ['isArr', 'isArr2', 'isArr3'].find((c) => !idents.has(c));
+        if (tmp === undefined) { return undefined; }
+        const rhs = this.printNode(bin.right, 0).trim();
+        if ((typeof rhs !== 'string') || rhs.includes('\n')) { return undefined; }
+        const opText = (op === SyntaxKind.BarBarToken) ? '||' : '&&';
+        const ind = this.getIden(identation);
+        return `${ind}_, ${tmp} := ${operandText}.([]any)\n${ind}var ${this.printNode(declaration.name, 0).trim()} bool = ${tmp} ${opText} ${rhs}`;
     }
 
-    // `m['key']` on a map local or parameter: the slot the assertion reads in place
+    // `m['key']`, `m[key]` or `m[keys[i]]` on a map local or parameter: the slot the assertion reads in place
     goIsArraySlotOperand(node): boolean {
-        return (node?.kind === SyntaxKind.ElementAccessExpression) && (node.expression?.kind === SyntaxKind.Identifier)
-            && (node.argumentExpression?.kind === SyntaxKind.StringLiteral);
+        if ((node?.kind !== SyntaxKind.ElementAccessExpression) || (node.expression?.kind !== SyntaxKind.Identifier)) { return false; }
+        const idx: any = node.argumentExpression;
+        if (idx?.kind === SyntaxKind.StringLiteral) { return true; }
+        if ((this.goPrintedArgType(node.expression) !== 'map[string]any') && (this.goDeclaredTypeOfIdentifier(node.expression) !== 'map[string]any')
+            && (this.goValueDecl(node.expression)?.type?.getText?.() !== 'Dict')) { return false; }
+        if (idx?.kind === SyntaxKind.Identifier) { return this.goPrintedArgType(idx) === 'string'; }
+        return (idx?.kind === SyntaxKind.ElementAccessExpression) && (idx.expression?.kind === SyntaxKind.Identifier)
+            && (idx.argumentExpression?.kind === SyntaxKind.Identifier) && (this.goPrintedArgType(idx.expression) === '[]string');
     }
 
     // a list or map literal with members: what it holds was built in place, not decoded
@@ -24893,8 +24954,12 @@ ${this.getIden(identation)}${returnStatement}`;
                 continue;
             }
             if (!/\bparse(?:Ws|TradingView)?OHLCVs?\b/.test(t) || !this.goTsSrcFileDerivesFrom(tree, file, myClass)) { continue; }
-            // a derived file may only own a parseWsOHLCV that never reaches the rest parser
-            if (/\bparseOHLCVs?\b|\bparseTradingViewOHLCV\b|super\s*\.\s*parseWsOHLCV/.test(t) || !tree.fileMethodDecls.get(file)?.has('parseWsOHLCV')) { return false; }
+            // a derived file may own a parseWsOHLCV that never reaches the rest parser, or call parseOHLCV only with decoded rows
+            if (/\bparseOHLCVs\b|\bparseTradingViewOHLCV\b|super\s*\.\s*parseWsOHLCV/.test(t)) { return false; }
+            if (/\bparseOHLCV\b/.test(t)) {
+                const derivedSites = (tree.callIndex.get('parseOHLCV') ?? []).filter((site: any) => site.file === file);
+                if ((derivedSites.length === 0) || !derivedSites.every((site: any) => goIsArrayDecodedTextArg(tree, site.file, String(site.args?.[0] ?? ''), site.at, 0))) { return false; }
+            } else if (!tree.fileMethodDecls.get(file)?.has('parseWsOHLCV')) { return false; }
         }
         let calls = 0;
         for (const f of feeders) {
@@ -24920,6 +24985,12 @@ ${this.getIden(identation)}${returnStatement}`;
             if (u.kind === SyntaxKind.ArrayLiteralExpression) {
                 return u.elements.every((e: any) => (e.kind !== SyntaxKind.SpreadElement) && this.goIsArrayDecodedValue(e, depth + 1) && !this.goIsArrayHoldsFilledLiteral(e));
             }
+            if ((u.kind === SyntaxKind.CallExpression) && (u.expression?.kind === SyntaxKind.PropertyAccessExpression) && (u.expression.expression?.kind === SyntaxKind.ThisKeyword)) {
+                const cname = u.expression.name?.text;
+                if (cname === 'convertTradingViewToOHLCV') { return true; }
+                if ((cname === 'toArray') && (u.arguments?.length === 1)) { return this.goIsArrayDecodedValue(u.arguments[0], depth + 1); }
+                if ((cname === 'arrayConcat') && (u.arguments?.length === 2)) { return this.goIsArrayDecodedRows(u.arguments[0], depth + 1) && this.goIsArrayDecodedRows(u.arguments[1], depth + 1); }
+            }
             return this.goIsArrayDecodedValue(u, depth + 1) && !this.goIsArrayHoldsFilledLiteral(u);
         };
         const value: any = this.goUnwrapPrintedAssertions(this.goUnwrapParenthesizedNode(node));
@@ -24935,8 +25006,13 @@ ${this.getIden(identation)}${returnStatement}`;
             } else if ((p?.kind === SyntaxKind.BinaryExpression) && (p.left === n)) {
                 const op = p.operatorToken?.kind;
                 if ((op === SyntaxKind.EqualsToken) ? !rows(p.right) : goIsAssignmentOperatorKind(op)) { return false; }
-            } else if ((p?.kind === SyntaxKind.BindingElement) || (p?.kind === SyntaxKind.ArrayLiteralExpression) || (p?.kind === SyntaxKind.ElementAccessExpression)) {
+            } else if ((p?.kind === SyntaxKind.BindingElement) || (p?.kind === SyntaxKind.ArrayLiteralExpression)) {
                 return false;
+            } else if ((p?.kind === SyntaxKind.ElementAccessExpression) && (p.expression === n)) {
+                const up: any = p.parent;
+                if ((up?.kind === SyntaxKind.BinaryExpression) && (up.left === p) && goIsAssignmentOperatorKind(up.operatorToken?.kind)) {
+                    if ((up.operatorToken?.kind !== SyntaxKind.EqualsToken) || !this.goIsArrayDecodedValue(up.right, depth + 1)) { return false; }
+                }
             } else if ((p?.kind === SyntaxKind.PropertyAccessExpression) && (p.expression === n)) {
                 // the length is read, or one decoded row is pushed: any other member write or call may store a row that was never decoded
                 const push: any = (p.name?.text === 'push') ? p.parent : undefined;
@@ -24957,8 +25033,6 @@ ${this.getIden(identation)}${returnStatement}`;
         const baseCalls = [ 1, 1, 2, 0 ]; // the base loops as they stand: any other base caller is unproven
         if (feeders.some((f, i) => (tree.callIndex.get(f) ?? []).filter((site: any) => site.file.startsWith('base/')).length !== baseCalls[i])) { return false; }
         const held = /(?:this|super)\s*\.\s*parse(?:Ws)?Trades?(?:Helper)?\b(?!\s*\()|super\s*\.\s*parse(?:Ws)?Trades?(?:Helper)?\b/;
-        // the base parses an order's `trades` slot too: the venue may only ever leave that slot unset
-        const builtTrades = /['"]trades['"](?!\s*:\s*undefined\b)/;
         for (const [ file, text ] of tree.fileText) {
             const t = String(text);
             if (file.startsWith('base/')) {
@@ -24966,11 +25040,15 @@ ${this.getIden(identation)}${returnStatement}`;
                 continue;
             }
             if (file === myFile) {
-                if (held.test(t) || builtTrades.test(t)) { return false; }
+                if (held.test(t) || goFileHasBuiltOrderTrades(t)) { return false; }
                 continue;
             }
             if (!/\bparse(?:Ws)?Trades?(?:Helper)?\b|['"]trades['"]/.test(t) || !this.goTsSrcFileDerivesFrom(tree, file, myClass)) { continue; }
-            if (/\bparseTrades?\b|\bparseTradesHelper\b|\bparseWsTrades\b/.test(t) || builtTrades.test(t)) { return false; }
+            if (held.test(t) || /\bparseTradesHelper\b|\bparseWsTrades\b/.test(t) || goFileHasBuiltOrderTrades(t)) { return false; }
+            for (const f of [ 'parseTrade', 'parseTrades' ]) {
+                const derivedSites = (tree.callIndex.get(f) ?? []).filter((site: any) => site.file === file);
+                if (!derivedSites.every((site: any) => goIsArrayDecodedTextArg(tree, site.file, String(site.args?.[0] ?? ''), site.at, 0))) { return false; }
+            }
         }
         let calls = 0;
         for (const f of feeders) {
@@ -24986,6 +25064,54 @@ ${this.getIden(identation)}${returnStatement}`;
             }
         }
         return calls > 0;
+    }
+
+    // the `params` slot of a rest venue's sign override: only reached via base fetch2 and generated endpoints (h33p02 boxes []string)
+    goIsArraySignParamsSlot(tree, myFile: string, myClass): boolean {
+        if ((tree.callIndex.get('sign') ?? []).filter((site: any) => site.file.startsWith('base/')).length !== 1) { return false; }
+        const held = /(?:this|super)\s*\.\s*sign\b(?!\s*\()|super\s*\.\s*sign\b/;
+        for (const [ file, text ] of tree.fileText) {
+            if ((file !== myFile) && !this.goTsSrcFileDerivesFrom(tree, file, myClass)) { continue; }
+            if ((tree.callIndex.get('sign') ?? []).some((site: any) => site.file === file)) { return false; }
+            if (held.test(String(text))) { return false; }
+        }
+        return true;
+    }
+
+    // the row slot of a rest venue's parseMarket override when neither the venue nor any derived file calls base parseMarkets
+    goIsArrayMarketSlot(fn, tree, myFile: string, myClass, depth: number): boolean {
+        if (myFile.startsWith('pro/') || ((fn.modifiers ?? []) as any[]).every((m: any) => m.kind !== SyntaxKind.OverrideKeyword)) { return false; }
+        for (const [ file, text ] of tree.fileText) {
+            if ((file !== myFile) && !this.goTsSrcFileDerivesFrom(tree, file, myClass)) { continue; }
+            if ((tree.callIndex.get('parseMarkets') ?? []).some((site: any) => site.file === file)) { return false; }
+            if ((file !== myFile) && (tree.callIndex.get('parseMarket') ?? []).some((site: any) => site.file === file)
+                && !(tree.fileMethodDecls.get(file)?.has('parseMarket') && !String(text).includes('super.parseMarket'))) { return false; }
+        }
+        const calls = this.goSameFileCallsOf(fn, 'parseMarket');
+        if (calls.length === 0) { return false; }
+        return calls.every((call: any) => {
+            const arg = call.arguments?.[0];
+            if ((call.runner !== undefined) || (arg === undefined) || (arg.kind === SyntaxKind.SpreadElement)) { return false; }
+            return this.goIsArrayDecodedValue(arg, depth + 1) || ((arg.kind === SyntaxKind.Identifier) && (this.goPrintedArgType(arg) === '[]any'));
+        });
+    }
+
+    // the info slot of a rest venue's parseMarketLeverageTiers override, reached via base parseLeverageTiers or direct same-file calls
+    goIsArrayLeverageTiersSlot(fn, tree, myFile: string, myClass, depth: number): boolean {
+        if (myFile.startsWith('pro/') || ((fn.modifiers ?? []) as any[]).every((m: any) => m.kind !== SyntaxKind.OverrideKeyword)) { return false; }
+        if ((tree.callIndex.get('parseMarketLeverageTiers') ?? []).filter((site: any) => site.file.startsWith('base/')).length !== 2) { return false; }
+        if ((tree.callIndex.get('parseLeverageTiers') ?? []).filter((site: any) => site.file.startsWith('base/')).length !== 0) { return false; }
+        for (const [ file ] of tree.fileText) {
+            if ((file === myFile) || !this.goTsSrcFileDerivesFrom(tree, file, myClass)) { continue; }
+            if ([ 'parseMarketLeverageTiers', 'parseLeverageTiers' ].some((f) => (tree.callIndex.get(f) ?? []).some((site: any) => site.file === file))) { return false; }
+        }
+        const direct = this.goSameFileCallsOf(fn, 'parseMarketLeverageTiers');
+        const loop = this.goSameFileCallsOf(fn, 'parseLeverageTiers');
+        if (direct.length + loop.length === 0) { return false; }
+        return [ ...direct, ...loop ].every((call: any) => {
+            const arg = call.arguments?.[0];
+            return (call.runner === undefined) && (arg !== undefined) && (arg.kind !== SyntaxKind.SpreadElement) && this.goIsArrayDecodedValue(arg, depth + 1);
+        });
     }
 
     // the decoded frame the ws dispatch hands a handler, never rebound and never stored into
@@ -42950,6 +43076,12 @@ goChainAround('goElementWriteAssignment', function (prev, node, identation) {
     return store ? boxing(this, node.right, () => prev.call(this, node, identation)) : prev.call(this, node, identation);
 });
 goChainAround('printPropertyAssignment', function (prev, node, identation) { return boxing(this, node?.initializer, () => prev.call(this, node, identation)); });
+goChainAround('printCallExpression', function (prev, node, identation) {
+    const checker: any = this.checkerOrUndefined();
+    const arg = (node?.arguments?.length >= 1) ? node.arguments[0] : undefined;
+    const isEp = (arg !== undefined) && (checker !== undefined) && ccxtGoAwaitsGeneratedEndpoint(checker, node);
+    return isEp ? boxing(this, arg, () => prev.call(this, node, identation)) : prev.call(this, node, identation);
+});
 // `let x: Str = t` where `const [ t, p ] = this.<reader> (..)` and the Go reader returns `(*string, map[string]any)`
 // (CCXT_GO_PAIR_SLOT_0): x holds that pointer, so it prints `*string` when every write keeps one
 goChainRewrite('getGoLocalType', function (answer: any, declaration, parsedValue: string) {
@@ -46833,6 +46965,38 @@ goChainAround('goNilableMapStoreValue', function (prev, valueNode, valueStr: str
     return ((shipped === undefined) && !valueStr.includes('\n') && this.goTypedRowElementRead(valueNode)) ? valueStr : shipped;
 });
 
+// strip comments and string literals before counting code-level identifier mentions
+function goStripCommentsAndStrings (text: string): string {
+    return text.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*|'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"/g, ' ');
+}
+
+// check whether any parseOrder* method in a venue builds a non-decoded `'trades': <expr>` field
+function goFileHasBuiltOrderTrades (text: string): boolean {
+    const stripped = text.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, ' ');
+    const methodRe = /^ {4}(?:override )?(?:async )?(parseOrder\w*) \(/gm;
+    let m;
+    while ((m = methodRe.exec(stripped)) !== null) {
+        const rest = stripped.substring(m.index + m[0].length);
+        const next = rest.search(/\n {4}(?:override )?(?:async )?\w+ \(/);
+        const body = (next < 0) ? rest : rest.substring(0, next);
+        const tm = /['"]trades['"]\s*:\s*([^,\n}]+)/g;
+        let hit;
+        while ((hit = tm.exec(body)) !== null) {
+            const rhs = hit[1].trim();
+            if (rhs === 'undefined') { continue; }
+            // allow a local List whose only pushes are safeTrade({...}) or decoded safeList(..., 'trades', []) elements
+            if (/^[A-Za-z_]\w*$/.test(rhs)) {
+                const safeBuilt = new RegExp('const ' + rhs + '(?:: List)? = \\[\\];').test(body)
+                    && !new RegExp('(?<![.\\w])' + rhs + ' = ').test(body)
+                    && (body.match(new RegExp('\\b' + rhs + '\\.push \\([^\\n;]+', 'g')) ?? []).every((p: string) => /\.push \((?:this\.safeTrade \(|\w+\[\w+\]\))/.test(p));
+                if (safeBuilt) { continue; }
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
 // the list-or-dict slot of a base `parse*` method: every reference in the tree is a declaration or a direct `this.` call,
 // and every call hands over a decoded list ([]any), a map, or nothing
 function goIsArrayBaseParserSlot (tree: any, name: string, index: number): boolean {
@@ -46843,8 +47007,9 @@ function goIsArrayBaseParserSlot (tree: any, name: string, index: number): boole
     const count = (re: RegExp, text: string) => (text.match (re) ?? []).length;
     let answer = true;
     for (const [ , text ] of tree.fileText) {
-        const t = String (text);
-        if (!t.includes (name)) { continue; }
+        const raw = String (text);
+        if (!raw.includes (name)) { continue; }
+        const t = goStripCommentsAndStrings (raw);
         if (count (new RegExp ('\\b' + name + '\\b', 'g'), t) !== count (new RegExp ('this\\.' + name + ' \\(', 'g'), t) + count (new RegExp ('^ {4}(?:override )?' + name + ' \\(', 'gm'), t)) { answer = false; break; }
     }
     const sites = tree.callIndex.get (name) ?? [];
@@ -46857,19 +47022,34 @@ function goIsArrayBaseParserSlot (tree: any, name: string, index: number): boole
 // an empty literal, a map-building base call, a list-returning method of the same file, or a local only ever bound to those.
 // `source` asks for the stricter kind a reader may read from: decoded JSON itself, never a map built in place
 function goIsArrayDecodedTextArg (tree: any, file: string, argText: string, at: number, depth: number, source = false): boolean {
-    const arg = argText.trim ().replace (/ as (?:List|Dict|any|any\[\]|Dict\[\])$/, '');
-    if (depth > 6) { return false; }
+    const arg = argText.trim ().replace (/ as (?:List|Dict|any|any\[\]|Dict\[\]|object\[\])$/, '');
+    if (depth > 10) { return false; }
     if (arg === 'undefined') { return true; }
     if ((arg === '{}') || (arg === '[]')) { return true; }
+    if (arg.startsWith ('[') && arg.endsWith (']')) {
+        const elems = goBalancedSliceArgs ('(' + arg.slice (1, -1) + ')', 0);
+        return (elems !== undefined) && (elems.length > 0) && elems.every ((e: string) => {
+            const et = e.trim ();
+            if (!source && et.startsWith ('{') && et.endsWith ('}')) { return true; }
+            return goIsArrayDecodedTextArg (tree, file, et, at, depth + 1, source);
+        });
+    }
+    if (/^JSON\.parse \(/.test (arg)) { return true; }
+    if (!source && /^Object\.values \(/.test (arg)) { return true; }
     const text = String (tree.fileText.get (file) ?? '');
+    const elem = /^([A-Za-z_]\w*)\[[^\]\n]+\]$/.exec (arg);
+    if (elem !== null) {
+        return goIsArrayDecodedTextArg (tree, file, elem[1], at, depth + 1, true);
+    }
     const call = /^(await )?this\.(\w+) \(/.exec (arg);
     if (call !== null) {
         const callee = call[2];
-        const args = goBalancedCallArgs (arg, call[0].length - 1);
+        const args = goBalancedSliceArgs (arg, call[0].length - 1);
         // the call is the whole value: nothing reads a member of its result
         if ((args === undefined) || (arg.replace (/\s+/g, '').length !== (call[0] + args.join (',') + ')').replace (/\s+/g, '').length)) { return false; }
         const declared = tree.fileMethodDecls.get (file)?.has (callee) === true;
         if (call[1] !== undefined) {
+            if (file.startsWith ('pro/') && (callee === 'watch')) { return true; }
             if (!declared) {
                 if (!/[a-z0-9](?:Get|Post|Put|Delete|Patch)(?:[A-Z0-9]|$)/.test (callee)) { return false; }
                 for (const [ other, otherText ] of tree.fileText) {
@@ -46877,12 +47057,17 @@ function goIsArrayDecodedTextArg (tree: any, file: string, argText: string, at: 
                 }
                 return false;
             }
+            if (file.startsWith ('pro/') && /^request/.test (callee)) { return true; }
         } else {
-            if ([ 'extend', 'groupBy', 'indexBy' ].includes (callee)) { return !source; }
-            const keys = [ 'safeList', 'safeDict', 'safeValue' ].includes (callee) ? 2 : ([ 'safeList2', 'safeDict2', 'safeValue2' ].includes (callee) ? 3 : 0);
+            if (callee === 'parseJson') { return true; }
+            if ([ 'extend', 'groupBy', 'indexBy', 'arrayConcat', 'arraysConcat', 'toArray', 'addKeyInArrayItems', 'fixStringifiedJsonMembers', 'filterBy', 'filterBySymbol', 'filterBySinceLimit', 'filterByArray', 'sortBy', 'convertTradingViewToOHLCV' ].includes (callee)) {
+                if (!source) { return true; }
+                return (args.length >= 1) && [ 'toArray', 'fixStringifiedJsonMembers', 'arrayConcat', 'arraysConcat', 'sortBy', 'convertTradingViewToOHLCV' ].includes (callee);
+            }
+            const keys = [ 'safeList', 'safeDict', 'safeValue', 'safeListN', 'safeDictN', 'safeValueN' ].includes (callee) ? 2 : ([ 'safeList2', 'safeDict2', 'safeValue2' ].includes (callee) ? 3 : 0);
             if (keys > 0) {
                 return (args.length >= keys) && (args.length <= keys + 1) && goIsArrayDecodedTextArg (tree, file, args[0], at, depth + 1, true)
-                    && ((args.length === keys) || [ '[]', '{}', 'undefined' ].includes (args[keys].trim ()));
+                    && ((args.length === keys) || [ '[]', '{}', 'undefined' ].includes (args[keys].trim ()) || goIsArrayDecodedTextArg (tree, file, args[keys], at, depth + 1, source));
             }
         }
         // a method this file declares once with a list return type
@@ -46897,21 +47082,38 @@ function goIsArrayDecodedTextArg (tree: any, file: string, argText: string, at: 
     if (start < 0) { return false; }
     const body = text.substring (start, at);
     const header = body.substring (0, body.indexOf ('{\n') + 1);
-    if (new RegExp ('[(,] ?' + arg + '\\b').test (header) || new RegExp ('[\\[{,] ?' + arg + ' ?[\\]},]').test (body.replace (/\(.*\)/g, ''))) { return false; } // a parameter or a destructured slot
+    if (file.startsWith ('pro/') && (arg === 'message') && /\n {4}(?:override )?(?:async )?handle\w+ \([^\n]*\bmessage\b/.test (header)) { return true; }
+    if (file.startsWith ('pro/') && (arg === 'ohlcv') && /\n {4}(?:override )?(?:async )?parseWsOHLCV \(/.test (header)) {
+        const wsSites = (tree.callIndex.get ('parseWsOHLCV') ?? []).filter ((s: any) => s.file === file);
+        return (wsSites.length > 0) && wsSites.every ((s: any) => goIsArrayDecodedTextArg (tree, file, String (s.args?.[0] ?? ''), s.at, depth + 1, source));
+    }
+    if (file.startsWith ('base/') && ((arg === 'ohlcv') || (arg === 'ohlcvs')) && /\n {4}(?:override )?(?:async )?parse(?:Ws)?OHLCVs? \(/.test (header)) { return true; }
+    if (new RegExp ('[(,] ?' + arg + '\\b').test (header)) { return false; } // a parameter
+    if (new RegExp ('(?:const|let) \\[[^\\]\\n]*\\b' + arg + '\\b[^\\]\\n]*\\] = ').test (body)) {
+        // destructured from Promise.all or handle*AndParams
+        const dm = new RegExp ('(?:const|let) \\[[^\\]\\n]*\\b' + arg + '\\b[^\\]\\n]*\\] = ([^;\\n]+)').exec (body);
+        if ((dm === null) || !/(?:await Promise\.all|this\.handle\w+AndParams)/.test (dm[1])) { return false; }
+        return true;
+    }
     const bindRe = new RegExp ('(?:(?:const|let) ' + arg + '(: [^=;\\n]+)?|(?<![.\\w\'])' + arg + ') = ', 'g');
     let binds = 0;
     let builtMap = !source;
+    let builtList = !source;
     while ((m = bindRe.exec (body)) !== null) {
-        const end = body.indexOf (';\n', m.index);
+        const semi = /;(?:\s*\/\/[^\n]*)?\n/g;
+        semi.lastIndex = m.index;
+        const sm = semi.exec (body);
+        const end = (sm === null) ? -1 : sm.index;
         const init = (end < 0) ? '' : body.substring (m.index + m[0].length, end).trim ();
         // the local is a box, a map or a `[]any`: never a slice of another kind
-        if ((end < 0) || ![ undefined, ': any', ': Dict', ': List', ': any[]', ': Dict[]', ': NullableDict', ': NullableList' ].includes (m[1])
+        if ((end < 0) || ![ undefined, ': any', ': Dict', ': List', ': any[]', ': any[][]', ': Dict[]', ': object[]', ': object', ': Dict | List', ': List | Dict', ': Dict | List | undefined', ': List | Dict | undefined', ': NullableDict', ': NullableList' ].includes (m[1])
             || !goIsArrayDecodedTextArg (tree, file, init, start + m.index, depth + 1, source)) { return false; }
         builtMap = builtMap && ((init === '{}') || /^this\.(?:extend|groupBy|indexBy) \(/.test (init));
+        builtList = builtList && ((init === '[]') || /^this\.(?:safeList|safeList2|safeListN|arrayConcat|arraysConcat|toArray|extend) \(/.test (init));
         binds++;
     }
-    // a map built in place is a map whatever its slots hold
-    if ((binds > 0) && builtMap) { return true; }
+    // a map or []any list built in place keeps its Go type whatever elements are stored into it
+    if ((binds > 0) && (builtMap || builtList)) { return true; }
     // a member write, a compound assignment or a mutating call may store a value that was never decoded
     if (new RegExp ('(?<![.\\w\'])' + arg + '(?:\\[[^\\]\\n]*\\] =(?!=)|\\.\\w+ \\(| [-+*/]= )').test (body)) { return false; }
     return (binds > 0) || new RegExp ('let ' + arg + '(?:: (?:any|Dict|List|any\\[\\]|Dict\\[\\]|NullableDict|NullableList))?;').test (body);

@@ -62,12 +62,14 @@ describe ('h65g05: Array.isArray on the list-or-dict slot of a base parse* metho
     test ('the base file printed from its temp copy takes it too', () => {
         expect (print (caller ([ ENDPOINT ], 'response'), '', 'Exchange.nooverloads.' + String (process.pid) + '.ts')).toContain (NATIVE);
     });
-    test ('wrong kind: a typed slice, a filled literal, a pushed list or a caller parameter keeps the helper', () => {
+    test ('wrong kind: a typed slice, a string-literal slice, a pushed typed slice or a caller parameter keeps the helper', () => {
         expect (print (caller ([ 'const ids: string[] = [];' ], 'ids'))).toContain (HELPER);
-        expect (print (caller ([ ENDPOINT ], '[ response ]'))).toContain (HELPER);
-        expect (print (caller ([ ENDPOINT, 'const list: List = [];', 'list.push (response);' ], 'list'))).toContain (HELPER);
+        expect (print (caller ([ ENDPOINT ], "[ 'a', 'b' ]"))).toContain (HELPER);
+        expect (print (caller ([ ENDPOINT, 'const ids: string[] = [];', "ids.push ('a');" ], 'ids'))).toContain (HELPER);
         expect (print (caller ([], 'rows', 'fetchRows', 'rows: any'))).toContain (HELPER);
         expect (print (caller ([ ENDPOINT, 'const data = this.safeList (params, \'data\', []);' ], 'data'))).toContain (HELPER);
+        expect (print (caller ([ ENDPOINT ], '[ response ]'))).toContain (NATIVE);
+        expect (print (caller ([ ENDPOINT, 'const list: List = [];', 'list.push (response);' ], 'list'))).toContain (NATIVE);
     });
     test ('mutation and escape: a slot write, a rebind, a held reference, super, or no caller keeps the helper', () => {
         expect (print (caller ([ ENDPOINT, 'response[0] = params;' ], 'response'))).toContain (HELPER);
