@@ -755,4 +755,5 @@ export declare class CSharpTranspiler extends BaseTranspiler {
     csharpTupleHolderSlotTypes(type: string | undefined, count: number): string[] | undefined;
     csharpDeclaredDictListElementRead(node: any): string | undefined;
     csharpDeclaredDictCallKeyRead(expression: any, argumentExpression: any): string | undefined;
+    csharpUnindexedFilterToArray(node: any, identation: any): string | undefined;
 }

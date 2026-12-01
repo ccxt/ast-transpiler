@@ -4557,6 +4557,10 @@ export declare class RustTranspiler extends BaseTranspiler {
     rustTypedListRowDictText(initializer: any): string | undefined;
     rustPrintedListKind: WeakMap<any, "list" | "opt">;
     rustNativeListTake(init: any, text: string): string;
+    /** `xs[i]` where `xs` is a parameter annotated as a list of lists (`T[][]`). */
+    rustListOfListsRow(source: any): boolean;
+    /** `xs[N]` where `xs` is a never-reassigned local holding `await Promise.all (..)`. */
+    rustPromiseAllAnswerSlot(source: any): boolean;
     rustP28OrderRowsParamUncached(param: any): boolean;
     printWsCacheRowRead(node: any): string | undefined;
     /** The `i64` text of a cache row index: a literal, a registered `i64` counter, or an expression printed as `Value::Int(..)`. */
@@ -4570,5 +4574,8 @@ export declare class RustTranspiler extends BaseTranspiler {
     rustListBearerCallerLocal(declaration: any): boolean;
     printKeysElemKeyRead(node: any): string | undefined;
     printClientHandleSafeDictEntry(node: any): string | undefined;
+    rustListLocalRowOptDict(receiver: any, name: string, key: string): string | undefined;
+    rustListLocalSafeDictRow(init: any, printed: string): string | undefined;
+    rustListLocalI64KeyRow(call: any, printed: string): RegExpExecArray | null;
 }
 export {};

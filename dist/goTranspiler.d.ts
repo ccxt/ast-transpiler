@@ -321,6 +321,7 @@ export declare const CCXT_GO_GETARG_SAFE_CONSUMERS: {
     FilterBySymbolsSinceLimit: string;
     FilterByValueSinceLimit: string;
     FilterByCurrencySinceLimit: string;
+    ValueIsDefined: string;
     ParseTrades: string;
     ParseOrders: string;
     ParseOHLCVs: string;
