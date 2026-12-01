@@ -232,6 +232,7 @@ export declare const CCXT_GO_GETARG_DECLARED_TYPES: {
 export declare const CCXT_GO_GETARG_SAFE_CONSUMERS: {
     GetValue: string;
     InOp: string;
+    InArray: string;
     IsEqual: string;
     IsDictionary: string;
     EvalTruthy: string;

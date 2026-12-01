@@ -15929,6 +15929,7 @@ var GO_STRING_EXCHANGE_FIELDS = [
   "this.Uid",
   "this.Password",
   "this.AccountId",
+  "this.Token",
   "this.WalletAddress",
   "this.PrivateKey"
 ];
@@ -18419,6 +18420,7 @@ var CCXT_GO_GETARG_SAFE_CONSUMERS = {
   // deref-aware helpers (value and key/dict arguments)
   "GetValue": "*",
   "InOp": "*",
+  "InArray": "*",
   "IsEqual": "*",
   "IsDictionary": "*",
   "EvalTruthy": "*",
@@ -28274,7 +28276,7 @@ var ORDERED_COMPARISON_OPERATORS = {
   [SyntaxKind5.LessThanToken]: "<",
   [SyntaxKind5.LessThanEqualsToken]: "<="
 };
-var GO_STRING_FIELD_NAMES = ["Id", "Name", "Version", "Url", "Hostname", "UserAgent", "ApiKey", "Secret", "Uid", "Password", "AccountId", "PrivateKey", "WalletAddress", "Login", "Twofa"];
+var GO_STRING_FIELD_NAMES = ["Id", "Name", "Version", "Url", "Hostname", "UserAgent", "ApiKey", "Secret", "Uid", "Password", "AccountId", "Token", "PrivateKey", "WalletAddress", "Login", "Twofa"];
 var GO_DEFAULTED_SAFE_STRING_ARITY = {
   "safeString": 3,
   "safeStringLower": 3,
