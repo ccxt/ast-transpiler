@@ -2065,7 +2065,12 @@ export class RustTranspiler extends BaseTranspiler {
     }
     // ral-57e: `const lvl = side[i]` off an order-book side handle (`Side::level` hands out the stored level, an `Arr` built by `storeArray` / `store`, or `Null` out of range), read o...
     printRust57eSideLevel(declaration: any, parsedValue: string, indent: string, varName: string): string | undefined {
-        if (this.rust57eSideLevelLocal(declaration)) return `${indent}let ${varName}: crate::value::List = ${parsedValue}.into_list()`;
+        if (this.rust57eSideLevelLocal(declaration)) {
+            // an i64 index reads the level through the typed accessor (no level, or a non-list one, is the empty list)
+            const at = /^(\w+)\.level\(&Value::Int\((\w+)\)\)$/.exec(String(parsedValue).trim());
+            if (at !== null) return `${indent}let ${varName}: crate::value::List = ${at[1]}.level_at(${at[2]}).unwrap_or_default()`;
+            return `${indent}let ${varName}: crate::value::List = ${parsedValue}.into_list()`;
+        }
         if (!this.rust57eSidePartLocal(declaration)) return undefined;
         const init: any = this.rustSkipWrappers(declaration.initializer);
         const key: any = this.rustSkipWrappers(init.argumentExpression);
@@ -5354,7 +5359,7 @@ export class RustTranspiler extends BaseTranspiler {
         return name === 'ethAbiEncode' && !this.rustTestTierSource(node) && this.rustCalleeIsRuntimeBase(node);
     }
     rustBytesBareText(node, identation = 0): string {
-        if (this.rustBoxedBytesProducer(node)) return `crate::value::Bytes(${this.printNode(node, identation).trim()}.into_list())`;
+        if (this.rustBoxedBytesProducer(node)) return `${this.printNode(node, identation).trim()}.unwrap_or_default()`;
         const sliced: Node = this.rustBytesSliceSource(node);
         if (sliced !== undefined) {
             const [ start, end ] = [ Number(node.arguments[1].getText()), Number(node.arguments[2].getText()) ];
@@ -5366,6 +5371,14 @@ export class RustTranspiler extends BaseTranspiler {
     }
     /** Call hook: a producer call is the `Bytes` itself in a byte slot, boxed once anywhere else. */
     printRustBytesCall(node, identation): string | undefined {
+        if (!this.rustBytesBare.has(node) && this.rustBoxedBytesProducer(node)) {
+            // a `Value` local keeps the answer boxed (`Null` on an unsupported type)
+            const up: any = this.rustSkipWrappersUp(node.parent);
+            if (up !== undefined && isVariableDeclaration(up) && !this.rustBytesLocal(up)) {
+                this.rustBytesBare.add(node);
+                try { return `Value::from(${this.printNode(node, identation).trim()})`; } finally { this.rustBytesBare.delete(node); }
+            }
+        }
         if (this.rustBytesBare.has(node) || !this.rustBytesProducer(node)) return undefined;
         const text = this.rustBytesBareText(node, identation);
         return this.rustBytesSlot(node) ? text : `Value::from(${text})`;
@@ -36272,6 +36285,11 @@ export class RustTranspiler extends BaseTranspiler {
         if (picked !== null && !picked[1].includes(' } else { ')) return `${head[1]}(if ${picked[1]} { ${picked[2]}.unwrap_or_default() } else { Default::default() })`;
         const copy = /^Value::from\(&(\w+)\)$/.exec(rhs);
         const source: any = this.rustSkipWrappers(init);
+        // a row of a declared list of lists (`T[][]` parameter) or a fixed slot of an awaited `Promise.all` answer is matched in place
+        const row = /^(\w+\.as_array\(\)\.map\(Vec::as_slice\)\.unwrap_or_default\(\)\.get\(\w+ as usize\))\.cloned\(\)\.unwrap_or\(Value::Null\)$/.exec(rhs);
+        if (row !== null && this.rustListOfListsRow(source)) return `${head[1]}(if let Some(Value::Arr(__l)) = ${row[1]} { std::sync::Arc::clone(__l) } else { Default::default() })`;
+        const slot = /^(\w+\.get\(\d+\))\.cloned\(\)\.unwrap_or\(Value::Null\)$/.exec(rhs);
+        if (slot !== null && this.rustPromiseAllAnswerSlot(source)) return `${head[1]}(if let Some(Value::Arr(__l)) = ${slot[1]} { std::sync::Arc::clone(__l) } else { Default::default() })`;
         // `xs[i]` on a list local with a counter index: the element is matched in place (a non-list element or an index out of range reads the empty list)
         const keyed = /^crate::value::KeyRead::read\(&&(\w+), &Value::Int\((\w+)\)\)$/.exec(rhs);
         if (keyed !== null && source !== undefined && isElementAccessExpression(source) && isIdentifier(source.expression)) {
@@ -36284,6 +36302,22 @@ export class RustTranspiler extends BaseTranspiler {
         const d: any = copy !== null && source !== undefined && isIdentifier(source) ? this.rustDeclarationOfIdentifier(source) : undefined;
         if (d !== undefined && d.kind === SyntaxKind.VariableDeclaration && d.name !== source && this.rustPrintedListKind.get(d) === 'list') return `${head[1]}std::sync::Arc::clone(&${copy[1]})`;
         return text;
+    }
+    /** `xs[i]` where `xs` is a parameter annotated as a list of lists (`T[][]`). */
+    rustListOfListsRow(source: any): boolean {
+        if (source === undefined || !isElementAccessExpression(source) || !isIdentifier(source.expression)) return false;
+        const d: any = this.rustDeclarationOfIdentifier(source.expression);
+        return d !== undefined && isParameterDeclaration(d) && d.type !== undefined && isArrayTypeNode(d.type) && isArrayTypeNode(d.type.elementType);
+    }
+    /** `xs[N]` where `xs` is a never-reassigned local holding `await Promise.all (..)`. */
+    rustPromiseAllAnswerSlot(source: any): boolean {
+        if (source === undefined || !isElementAccessExpression(source) || !isIdentifier(source.expression)) return false;
+        const d: any = this.rustDeclarationOfIdentifier(source.expression);
+        if (d === undefined || !isVariableDeclaration(d) || d.name === source.expression || this.rustLocalIsReassigned(d, String(source.expression.text))) return false;
+        const awaited: any = this.rustSkipWrappers(d.initializer);
+        const call: any = awaited?.kind === SyntaxKind.AwaitExpression ? this.rustSkipWrappers(awaited.expression) : undefined;
+        if (call === undefined || !isCallExpression(call) || !isPropertyAccessExpression(call.expression) || !isIdentifier(call.expression.expression)) return false;
+        return String(call.expression.expression.text) === 'Promise' && String(call.expression.name.text) === 'all';
     }
     rustP28OrderRowsParamUncached(param: any): boolean { return this.rustP28OrderRowsParamCore(param) || this.rustR24OrderRowsWithHandOn(param); }
     // `c[i]` on a typed cache (a cache field, or a cache local whose uses are all proven) with an `i64` index: the row of

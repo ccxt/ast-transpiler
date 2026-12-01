@@ -23,7 +23,7 @@ describe('a side level part read by safeString at a literal index borrows', () =
     };
     test('safeString (parts, 0, \'\') keeps bidLevel a List and bidParts a borrow', () => {
         const out = build ('a', "                payload.push (this.safeString (bidParts, 0, ''));\n                payload.push (this.safeString (bidParts, 1, ''));\n");
-        expect (out).toContain ('let bidLevel: crate::value::List = storedBids.level(&Value::Int(i)).into_list();');
+        expect (out).toContain ('let bidLevel: crate::value::List = storedBids.level_at(i).unwrap_or_default();');
         expect (out).toContain ('let bidParts: &Value = bidLevel.get(2).unwrap_or(&Value::Null);');
         expect (out).not.toContain ('get_value(&bidLevel');
         // the borrowed part is `Copy`: each read lends it, none clones it

@@ -20144,7 +20144,7 @@ describe('ral-57e: a side level read only for a literal-key part holds the list;
     };
     test('bidLevel is a List and bidParts a borrowed &Value', () => {
         const out = build ('a', "                payload.push (bidParts[0]);\n                payload.push (bidParts[1]);\n");
-        expect(out).toContain('let bidLevel: crate::value::List = storedBids.level(&Value::Int(i)).into_list();');
+        expect(out).toContain('let bidLevel: crate::value::List = storedBids.level_at(i).unwrap_or_default();');
         expect(out).toContain('let bidParts: &Value = bidLevel.get(2).unwrap_or(&Value::Null);');
     });
     test('a part handed on whole keeps both Value', () => {
@@ -26802,10 +26802,10 @@ describe('rust boxed byte producers', () => {
     test('a packb local takes the byte handle; an ethAbiEncode local unboxes once and lends it', () => {
         expect(out).toContain('let mut dataBinary: crate::value::Bytes = self.packb(action, &[]);');
         expect(out).toContain('self.binaryToBase16(&dataBinary');
-        expect(out).toMatch(/let mut data: crate::value::Bytes = crate::value::Bytes\(self\.ethAbiEncode\([^;]*\)\.into_list\(\)\);\n[^\n]*self\.hash\(&data, /);
+        expect(out).toMatch(/let mut data: crate::value::Bytes = self\.ethAbiEncode\([^;]*\)\.unwrap_or_default\(\);\n[^\n]*self\.hash\(&data, /);
     });
     test('an ethAbiEncode local handed on as a Value keeps its Null', () => {
-        expect(out).toMatch(/let mut data: Value = self\.ethAbiEncode\([^;]*\);\n[^\n]*self\.hold\(data\)/);
+        expect(out).toMatch(/let mut data: Value = Value::from\(self\.ethAbiEncode\([^;]*\)\);\n[^\n]*self\.hold\(data\)/);
     });
 });
 
