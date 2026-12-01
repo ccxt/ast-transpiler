@@ -556,8 +556,9 @@ export class CSharpTranspiler extends BaseTranspiler {
     csharpMemberKeyCounters = new WeakMap<object, number>();
     // source file -> next `inOpDict<N>` pattern variable of csharpDictOrNullInExpression
     csharpInOpDictCounters = new WeakMap<object, number>();
-    // source file -> next `__parsedInt<N>` out variable of csharpNativeParseCall
+    // source file -> next `__parsedInt<N>` / `__parsedFloat<N>` out variable of csharpNativeParseCall
     csharpParseIntCounters = new WeakMap<object, number>();
+    csharpParseFloatCounters = new WeakMap<object, number>();
     // set while csharpIsJsonBox walks a local's writes: the request pipeline's own parameters count there
     csharpJsonBoxProof = false;
     // the subset fixed by a base-tier declaration: printed `IList<object> x = null`, the spelling every override shares
@@ -4943,7 +4944,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         scope.forEachChild(visit);
         return written;
     }
-    csharpParseIntStringOperand(arg): any {
+    csharpParseStringOperand(arg): any {
         let inner = arg;
         while (inner?.kind === SyntaxKind.ParenthesizedExpression) { inner = inner.expression; }
         if ((inner?.kind === SyntaxKind.AsExpression) && (inner.type?.kind === SyntaxKind.StringKeyword)) { inner = inner.expression; }
@@ -4951,6 +4952,16 @@ export class CSharpTranspiler extends BaseTranspiler {
         if (!isIdentifier(inner)) { return undefined; }
         const known = this.csharpPrintedParamType(inner) ?? this.csharpResolvedReadType(inner) ?? this.csharpDeclaredLocalResolverType(inner) ?? this.csharpSourceLocalType(inner);
         return ((known === 'string') || (known === 'string?')) ? inner : undefined;
+    }
+    csharpParseIntDoubleNullableOperand(arg): any {
+        let inner = arg;
+        while (inner?.kind === SyntaxKind.ParenthesizedExpression) { inner = inner.expression; }
+        if ((inner?.kind !== SyntaxKind.AsExpression) || (inner.type?.kind !== SyntaxKind.AnyKeyword)) { return undefined; }
+        inner = inner.expression;
+        while (inner?.kind === SyntaxKind.ParenthesizedExpression) { inner = inner.expression; }
+        if (!isIdentifier(inner)) { return undefined; }
+        const known = this.csharpPrintedParamType(inner) ?? this.csharpResolvedReadType(inner) ?? this.csharpDeclaredLocalResolverType(inner) ?? this.csharpSourceLocalType(inner);
+        return (known === 'double?') ? inner : undefined;
     }
     csharpNativeParseCall(node) {
         if (node?.kind !== SyntaxKind.CallExpression || !isIdentifier(node.expression)) { return undefined; }
@@ -4963,13 +4974,23 @@ export class CSharpTranspiler extends BaseTranspiler {
         }
         const literal = (callee === 'parseInt') ? csharpParseIntLiteralArgument(args[0]) : csharpParseFloatLiteralArgument(args[0]);
         if (literal !== undefined) { return literal; }
-        if (callee === 'parseInt') {
-            const strArg = this.csharpParseIntStringOperand(args[0]);
-            if (strArg !== undefined) {
-                const file: any = node.getSourceFile?.();
+        const strArg = this.csharpParseStringOperand(args[0]);
+        if (strArg !== undefined) {
+            const file: any = node.getSourceFile?.();
+            if (callee === 'parseInt') {
                 const next = (file !== undefined) ? (this.csharpParseIntCounters.get(file) ?? 0) : 0;
                 if (file !== undefined) { this.csharpParseIntCounters.set(file, next + 1); }
                 return `(Int64.TryParse(${this.printNode(strArg, 0).trim()}, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out Int64 __parsedInt${next}) ? (Int64?)__parsedInt${next} : null)`;
+            }
+            const next = (file !== undefined) ? (this.csharpParseFloatCounters.get(file) ?? 0) : 0;
+            if (file !== undefined) { this.csharpParseFloatCounters.set(file, next + 1); }
+            return `(double.TryParse(${this.printNode(strArg, 0).trim()}, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double __parsedFloat${next}) ? (double?)__parsedFloat${next} : null)`;
+        }
+        if (callee === 'parseInt') {
+            const dblArg = this.csharpParseIntDoubleNullableOperand(args[0]);
+            if (dblArg !== undefined) {
+                const name = this.printNode(dblArg, 0).trim();
+                return `((${name} != null && !double.IsNaN(${name}.Value) && !double.IsInfinity(${name}.Value) && ${name}.Value >= (double)Int64.MinValue && ${name}.Value < 9223372036854775808.0) ? (Int64?)Convert.ToInt64(Math.Floor(${name}.Value)) : null)`;
             }
         }
         return undefined;
@@ -7189,10 +7210,14 @@ export class CSharpTranspiler extends BaseTranspiler {
         }
         }
         if ((initializer?.kind === SyntaxKind.CallExpression) && isIdentifier(initializer.expression)
-            && (initializer.expression.text === 'parseInt') && (initializer.arguments?.length === 1)
-            && this.csharpCalleeIsGlobalFunction(initializer.expression)
-            && (this.csharpParseIntStringOperand(initializer.arguments[0]) !== undefined)) {
-            return 'Int64?';
+            && (initializer.arguments?.length === 1) && this.csharpCalleeIsGlobalFunction(initializer.expression)) {
+            const parseName = initializer.expression.text as string;
+            if ((parseName === 'parseInt') && ((this.csharpParseStringOperand(initializer.arguments[0]) !== undefined) || (this.csharpParseIntDoubleNullableOperand(initializer.arguments[0]) !== undefined))) {
+                return 'Int64?';
+            }
+            if ((parseName === 'parseFloat') && (this.csharpParseStringOperand(initializer.arguments[0]) !== undefined)) {
+                return 'double?';
+            }
         }
         return this.csharpCallReturnType(initializer) ?? (this.csharpBoolCallTyped(initializer) ? 'bool' : undefined);
     }

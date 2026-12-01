@@ -4027,6 +4027,22 @@ describe('csharp helper removal: parseInt / parseFloat / mod / prefix `-x`', () 
         expect(output).not.toContain('parseInt(');
         expect(output).not.toContain('JsParse');
     });
+    test('parseFloat of a typed string operand emits native double.TryParse and types the local double?', () => {
+        const input =
+        "class Exchange {\n" +
+        "    main(s: string) {\n" +
+        "        const f = parseFloat(s);\n" +
+        "        const n = parseInt(f as any);\n" +
+        "        return [f, n];\n" +
+        "    }\n" +
+        "}\n";
+        const output = withKinds({ s: 'string?' }, input);
+        expect(output).toContain('double? f = (double.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double __parsedFloat0) ? (double?)__parsedFloat0 : null);');
+        expect(output).toContain('Int64? n = ((f != null && !double.IsNaN(f.Value) && !double.IsInfinity(f.Value) && f.Value >= (double)Int64.MinValue && f.Value < 9223372036854775808.0) ? (Int64?)Convert.ToInt64(Math.Floor(f.Value)) : null);');
+        expect(output).not.toContain('parseFloat(');
+        expect(output).not.toContain('parseInt(');
+        expect(output).not.toContain('JsParse');
+    });
     test('a declared function named parseInt is not the runtime helper', () => {
         const input =
         "function parseInt(s) {\n" +
