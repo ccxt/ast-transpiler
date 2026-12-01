@@ -427,6 +427,10 @@ export declare class RustTranspiler extends BaseTranspiler {
         name: string;
     } | undefined;
     rust65pSelfMinOperand(n: any): boolean;
+    /** h84: the numeric kind (`oint`|`onum`) of `Math.min|max (x, y)` written directly to nil-declared local x. */
+    rustH84SelfMinMaxKind(rhs: any, declaration: any): string | undefined;
+    /** h84: `n` is x's own operand in a statement `x = Math.min|max (x, y)` typed `oint`|`onum`. */
+    rustH84SelfMinMaxOperand(n: any, kind: string): boolean;
     rust64pConstArithKind(node: any): string | undefined;
     rust67bBoolLogicalWrite(expr: any): boolean;
     /** ral-47d: `rhs` names another nil-declared (`let y: Str = undefined`) string local of the same function. */
@@ -1228,6 +1232,8 @@ export declare class RustTranspiler extends BaseTranspiler {
     /** ral-65b: `n` is the receiver of a no-argument `.toString()` reached through a parenthesised `as string` cast. */
     rust65bCastToStringRecv(n: any): boolean;
     rustScalarInNestedWrite(n: any, boxUse?: boolean): boolean;
+    /** h84: `n` is on the RHS of a grow-only row-slot write printed natively by `h28r04GrowOnlyRowSlotWrite`. */
+    h28r04GrowOnlyRowSlotRhs(n: any, write: BinaryExpression): boolean;
     rustNestedWriteFreeLocal(n: any): boolean;
     /** `this.balance|options[..][..]` with at least one hop below the field (the r05 receiver chain). */
     rustNestedFieldChain(access: any): boolean;
@@ -1441,6 +1447,10 @@ export declare class RustTranspiler extends BaseTranspiler {
     rustArithTypedIntSide(node: any): boolean;
     /** zb: the numeric kind of an unwritten typed-signature parameter read (`oint` / `onum` / `int` / `num`), else undefined. */
     rustArithParamKind(node: any): string | undefined;
+    /** h84: true when ternary `t` is an argument of a typed `Math.min|max` or `this.sum` combinator. */
+    rustH84ArithTernaryArm(t: any): boolean;
+    /** h84: true when an arithmetic combinator argument holds a typed local, typed numeric parameter, or nested combinator over one. */
+    rustArithHasTypedArg(node: any): boolean;
     /** A combinator over a typed operand prints native and boxes its result once. */
     printRustArithCall(node: any): string | undefined;
     rustInlineIfMatchInit(declaration: any): boolean;
@@ -4448,6 +4458,10 @@ export declare class RustTranspiler extends BaseTranspiler {
     /** The box at such an append: moved at the last use, else the Arc bump; `None` is `Value::Null`. */
     rustH27r08CacheAppendBox(node: any, text: string): string | undefined;
     h27r10SubscriptionRowKey(n: any): boolean;
+    h28r04GrowOnlyRowSlotTarget(left: any): {
+        list: any;
+        slot: number;
+    } | undefined;
     h28r04GrowOnlyRowSlotWrite(left: any, keyText: string, valueText: string): string | undefined;
     /** `c` is `xs.length - 1` (directly, or through `const` locals): on a grow-only list it is in range or -1. */
     h28r04LastRowIndex(node: any, list: any): boolean;
