@@ -2388,6 +2388,7 @@ export declare class RustTranspiler extends BaseTranspiler {
     rustCaughtErrorBinding(catchClause: any): boolean;
     rustCaughtErrorBindingProof(catchClause: any): boolean;
     rustCaughtErrorSink(n: any): boolean;
+    rustIsCaughtErrorIdentifier(node: any): boolean;
     rustCaughtErrorClassName(node: any): string | undefined;
     /** `e instanceof K` over a typed caught binding. */
     printCaughtErrorInstanceOf(node: any): string | undefined;

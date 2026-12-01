@@ -83320,7 +83320,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
       const keyStrs = keys.map((k, at) => (at < keys.length - 1 ? this.rustI64HelperKeyText(k) : void 0) ?? this.printNode(k, 0));
       for (const key of keyStrs.slice(0, -1))
         acc = `get_value_mut(${acc}, &${key})`;
-      const rhs = this.printNode(right, 0);
+      const rhs = this.rustIsCaughtErrorIdentifier(right) ? `Value::from(&${this.printNode(right, 0).trim()})` : this.printNode(right, 0);
       if (keyStrs.length === 1 && this.rustAeoWrites.has(node)) {
         return this.rustHelperWriteReadsRoot(baseExpr, right) ? `{ let __be_tmp = ${rhs.trim()}; add_element_to_object(${acc}, &${keyStrs[0]}, __be_tmp); }` : `add_element_to_object(${acc}, &${keyStrs[0]}, ${_RustTranspiler.cloneIfBareLocal(rhs.trim())})`;
       }
@@ -83367,7 +83367,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
       const bearerChain = keyStrs.length > 1 ? this.rustBearerChainedWrite(baseExpr, keys, keyStrs, rhs) : void 0;
       if (bearerChain !== void 0)
         return bearerChain;
-      const ownedRhs = keyStrs.length === 1 && isIdentifier4(this.unwrapParens(right)) && (isVariableDeclaration3(this.rustDeclarationOfIdentifier(this.unwrapParens(right)) ?? right) || isParameterDeclaration3(this.rustDeclarationOfIdentifier(this.unwrapParens(right)) ?? right)) ? this.rustOwnedArgText(right, rhs.trim()) : rhs;
+      const ownedRhs = keyStrs.length === 1 && !this.rustIsCaughtErrorIdentifier(right) && isIdentifier4(this.unwrapParens(right)) && (isVariableDeclaration3(this.rustDeclarationOfIdentifier(this.unwrapParens(right)) ?? right) || isParameterDeclaration3(this.rustDeclarationOfIdentifier(this.unwrapParens(right)) ?? right)) ? this.rustOwnedArgText(right, rhs.trim()) : rhs;
       const nativeInsert = keyStrs.length === 1 ? this.rustBearerDictInsert(baseExpr, keys[0], keyStrs[0], ownedRhs) ?? this.rustMapParamDictInsert(baseExpr, keys[0], keyStrs[0], ownedRhs) ?? this.printCacheHashmapWrite(baseExpr, keys[0], rhs) ?? this.printClientSubFieldWrite(baseExpr, keys[0], keyStrs[0], rhs) ?? this.printNativeBookMetaWrite(baseExpr, keys[0], keyStrs[0], rhs) ?? this.printNativeDictInsert(baseExpr, keys[0], keyStrs[0], rhs) ?? this.rustNativeDictInsert(baseExpr, keys[0], keyStrs[0], rhs) : void 0;
       if (nativeInsert === void 0 && counterKeyText !== void 0)
         this.rustI64CounterUse(counterKey);
@@ -103284,13 +103284,27 @@ ${this.getIden(identation)}}`;
     const parent = n.parent;
     if (parent?.kind === SyntaxKind7.ThrowStatement)
       return parent.expression === n;
-    if (isBinaryExpression5(parent))
-      return parent.left === n && parent.operatorToken.kind === SyntaxKind7.InstanceOfKeyword && this.rustCaughtErrorClassName(parent.right) !== void 0;
+    if (isBinaryExpression5(parent)) {
+      if (parent.left === n && parent.operatorToken.kind === SyntaxKind7.InstanceOfKeyword && this.rustCaughtErrorClassName(parent.right) !== void 0)
+        return true;
+      if (parent.right === n && parent.operatorToken.kind === SyntaxKind7.EqualsToken && isElementAccessExpression5(parent.left))
+        return true;
+      return false;
+    }
+    if (isPropertyAccessExpression4(parent) && parent.expression === n && String(parent.name.text) === "toString" && isCallExpression7(parent.parent) && parent.parent.expression === parent && parent.parent.arguments.length === 0)
+      return true;
     if (isCallExpression7(parent) && parent.arguments[0] === n && isPropertyAccessExpression4(parent.expression)) {
       const callee = String(parent.expression.name.text);
       return callee === "reject" || callee === "exceptionMessage" && parent.expression.expression.kind === SyntaxKind7.ThisKeyword;
     }
     return false;
+  }
+  rustIsCaughtErrorIdentifier(node) {
+    const n = this.unwrapParens(node);
+    if (!isIdentifier4(n))
+      return false;
+    const clause = findAncestor(n, (m) => m.kind === SyntaxKind7.CatchClause && m.variableDeclaration?.name?.text === n.text);
+    return clause !== void 0 && this.rustCatchBindingIsRead(clause.block, String(n.text)) && this.rustCaughtErrorBinding(clause);
   }
   rustCaughtErrorClassName(node) {
     const name = isIdentifier4(node) ? String(node.text) : "";
