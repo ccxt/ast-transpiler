@@ -27845,3 +27845,88 @@ describe('rust venue initializeClient Promise<boolean> prints -> bool', () => {
         expect(out).not.toContain('return Value::Null;');
     });
 });
+
+describe('h77: native pushes eliminate remaining append_to_array sites', () => {
+    const run = (src: string, ws = false) => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'astfx-h77-'));
+        fs.mkdirSync(path.join(root, 'ts/src/base'), { recursive: true });
+        if (ws) fs.mkdirSync(path.join(root, 'ts/src/pro'), { recursive: true });
+        fs.writeFileSync(path.join(root, 'ts/src/base/Exchange.ts'),
+            'export type Dict = { [key: string]: any };\nexport type Num = number | undefined;\nexport default class Exchange {\n'
+            + '    safeDict (o: any, k: any, d: any = undefined): any { return o[k] ?? d; }\n'
+            + '    safeString (o: any, k: any, d: any = undefined): any { return o[k] ?? d; }\n'
+            + '    parseOrderBookBidAsk (bidask: any, priceKey: any = 0, amountKey: any = 1): Num[] { return [ bidask ]; }\n'
+            + '    parseSearchQueries (params: Dict = {}): string[] { const out: string[] = []; out.push ("a"); return out; }\n'
+            + '    handleDelta (bookside: any, delta: any) {}\n'
+            + '}\n');
+        const rel = ws ? 'ts/src/pro/venue.ts' : 'ts/src/venue.ts';
+        const imp = ws ? '../base/Exchange.js' : './base/Exchange.js';
+        fs.writeFileSync(path.join(root, rel), `import Exchange from '${imp}';\nimport type { Dict } from '${imp}';\n${src}`);
+        const t = new Transpiler({ 'verbose': false, 'rust': { 'parser': { 'NUM_LINES_END_FILE': 0 } } });
+        try { return t.transpileRustByPath(path.join(root, rel)).content; } finally { fs.rmSync(root, { recursive: true, force: true }); }
+    };
+
+    test('mutable Vec<Value> list parameter pushes natively and returns owned list', () => {
+        const out = run('export default class venue extends Exchange {\n'
+            + '    parseOpenOrders (orders: Dict[], market: Dict, result: Dict[]): Dict[] {\n'
+            + '        for (let i = 0; i < orders.length; i++) { result.push (orders[i]); }\n'
+            + '        return result;\n'
+            + '    }\n'
+            + '}\n');
+        expect(out).toMatch(/fn parseOpenOrders\([^)]*mut result: Vec<Value>\) -> crate::value::List/);
+        expect(out).toContain('result.push(');
+        expect(out).toContain('return std::sync::Arc::new(result);');
+        expect(out).not.toContain('append_to_array');
+    });
+
+    test('own-container List return and parseOrderBookBidAsk pushed locals stay crate::value::List', () => {
+        const out = run('export default class venue extends Exchange {\n'
+            + '    matches (item: any, queries: string[]): boolean { return queries.length > 0; }\n'
+            + '    fetchItems (params: Dict) {\n'
+            + '        const queries = this.parseSearchQueries (params);\n'
+            + '        queries.push ("b");\n'
+            + '        return this.matches (params, queries);\n'
+            + '    }\n'
+            + '}\n');
+        expect(out).toContain('let mut queries: crate::value::List = self.parseSearchQueries(');
+        expect(out).toContain('std::sync::Arc::make_mut(&mut queries).push(');
+        expect(out).toContain('self.matches(params, &queries)');
+        expect(out).not.toContain('append_to_array');
+
+        const wsOut = run('export default class venue extends Exchange {\n'
+            + '    override handleDelta (bookside: any, delta: any) {\n'
+            + '        const bidAsk = this.parseOrderBookBidAsk (delta, 0, 1);\n'
+            + '        bidAsk.push (delta);\n'
+            + '        bookside.storeArray (bidAsk);\n'
+            + '    }\n'
+            + '}\n', true);
+        expect(wsOut).toContain('let mut bidAsk: crate::value::List = self.parseOrderBookBidAsk(');
+        expect(wsOut).toContain('std::sync::Arc::make_mut(&mut bidAsk).push(delta);');
+        expect(wsOut).toContain('bookside.storeArray(Value::Arr(bidAsk));');
+        expect(wsOut).not.toContain('append_to_array');
+    });
+
+    test('safeDict default-list slot pushed onto and written back stays crate::value::List', () => {
+        const out = run('export default class venue extends Exchange {\n'
+            + '    group (items: Dict[]) {\n'
+            + '        const groups: Dict = {};\n'
+            + '        for (let i = 0; i < items.length; i++) {\n'
+            + '            const raw = items[i];\n'
+            + '            const key = this.safeString (raw, "k", "");\n'
+            + '            if (key !== "") {\n'
+            + '                const g: Dict = this.safeDict (groups, key, { "markets": [] });\n'
+            + '                const gm = g["markets"];\n'
+            + '                gm.push (raw);\n'
+            + '                g["markets"] = gm;\n'
+            + '                groups[key] = g;\n'
+            + '            }\n'
+            + '        }\n'
+            + '        return groups;\n'
+            + '    }\n'
+            + '}\n');
+        expect(out).toContain('let mut gm: crate::value::List = (if let Some(Value::Arr(__l)) = g.get("markets") { std::sync::Arc::clone(__l) } else { Default::default() });');
+        expect(out).toContain('std::sync::Arc::make_mut(&mut gm).push(');
+        expect(out).toContain('Value::Arr(gm)');
+        expect(out).not.toContain('append_to_array');
+    });
+});

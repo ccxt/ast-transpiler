@@ -113,7 +113,7 @@ function rustScopePropAccessTable(index: RustScopeIndex): Map<string, PropertyAc
 }
 // A by-name dispatch parameter kind (one conversion each) and return kind, from the printer's type decisions.
 export type RustDispatchParamKind = 'value' | 'slice' | 'map' | 'strvec' | 'flag' | 'str' | 'optstr' | 'f64' | 'optf64'
-    | 'opti64' | 'i64' | 'optstrvec' | 'strvecvec' | 'params' | 'orderreqs' | 'dict' | 'list' | 'optdict' | 'optlist' | 'optmarket' | 'optcurrency' | 'side' | 'book' | 'vlist' | 'mapref' | 'optmapref' | 'dictrows' | 'client' | 'dictref' | 'mutclient' | 'other';
+    | 'opti64' | 'i64' | 'optstrvec' | 'strvecvec' | 'params' | 'orderreqs' | 'dict' | 'list' | 'optdict' | 'optlist' | 'optmarket' | 'optcurrency' | 'side' | 'book' | 'vlist' | 'mutvec' | 'mapref' | 'optmapref' | 'dictrows' | 'client' | 'dictref' | 'mutclient' | 'other';
 // `ostr` .. `struct` are the native returns of sync methods; each boxes back to `Value` once, inside the arm
 export type RustDispatchReturnKind = 'optlist' | 'value' | 'void' | 'typed' | 'ostr' | 'oint' | 'keptostr' | 'keptint' | 'keptstr' | 'keptbool' | 'keptobool' | 'keptstruct' | 'int' | 'string' | 'bool' | 'dict' | 'list' | 'optdict' | 'struct' | 'dictpair' | 'other';
 export interface RustMethodSignature {
@@ -125,7 +125,7 @@ export interface RustMethodSignature {
 }
 // The typed parameter kinds a dispatch arm decodes from `args[i]` and a forwarder from its `Value` slot. keys a map read routes through the shared order-book store (value.rs `get_...
 const RUST_BOOK_META_KEYS = new Set<string>([ 'timestamp', 'datetime', 'nonce', 'symbol', 'checksum', 'cache' ]);
-const RUST_DISPATCH_TYPED_KINDS = new Set<string>([ 'str', 'optstr', 'f64', 'optf64', 'opti64', 'i64', 'optstrvec', 'strvecvec', 'orderreqs', 'params', 'flag', 'dict', 'list', 'optdict', 'optlist', 'optmarket', 'optcurrency', 'mapref', 'dictref', 'optmapref' ]);
+const RUST_DISPATCH_TYPED_KINDS = new Set<string>([ 'str', 'optstr', 'f64', 'optf64', 'opti64', 'i64', 'optstrvec', 'strvecvec', 'orderreqs', 'params', 'flag', 'dict', 'list', 'optdict', 'optlist', 'optmarket', 'optcurrency', 'mutvec', 'mapref', 'dictref', 'optmapref' ]);
 // a native return a by-name arm boxes back to `Value`
 const RUST_DISPATCH_NATIVE_RETURNS = new Set<string>([ 'optlist', 'oint', 'keptostr', 'keptint', 'keptstr', 'keptbool', 'keptobool', 'keptstruct', 'int', 'string', 'bool', 'dict', 'list', 'optdict', 'struct', 'dictpair' ]);
 // the native returns of the typed-return base methods, boxed back with `Value::from` in each arm they had as `-> Value`
@@ -183,6 +183,7 @@ export const rustDispatch = {
         case 'book': return `&mut <Option<crate::pro::order_book::Book>>::from(args.get(${i}).cloned().unwrap_or(crate::Value::Null))`;
         // a lent string-list slot: a non-list argument reads as the empty list, as the shadow did
         case 'vlist': return `args.get(${i}).and_then(crate::Value::as_array).map(Vec::as_slice).unwrap_or_default()`;
+        case 'mutvec': return `args.get(${i}).and_then(crate::Value::as_array).cloned().unwrap_or_default()`;
         // a list-of-maps slot: bound once (a non-list is the empty list, a non-map row the empty map)
         case 'dictrows': return `crate::value::dict_rows(std::sync::Arc::new(args.get(${i}).and_then(crate::Value::as_array).cloned().unwrap_or_default()))`;
         // a ws client handle slot: the arm builds the handle from the boxed client once
@@ -232,6 +233,7 @@ export const rustDispatch = {
         case 'mapref': return `${v}.as_map().unwrap_or(&Default::default())`;
         case 'dictref': return `&match &${v} { crate::Value::Dict(__d) => std::sync::Arc::clone(__d), _ => Default::default() }`;
         case 'optmapref': return `${v}.as_map()`;
+        case 'mutvec': return `${v}.as_array().cloned().unwrap_or_default()`;
         default: return v;
         }
     },
@@ -3414,6 +3416,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (this.rustParamPrintsBool(param)) return 'bool';
         if (this.rustParamIsLentDict(param) || this.rustParamIsLentList(param)) return 'impl Into<crate::Value>';
         if (this.rustParamPrintsMap(param)) return '&mut indexmap::IndexMap<String, Value>';
+        if (this.rustParamPrintsMutVec(param)) return 'Vec<Value>';
         if (this.rustParamPrintsStrVec(param)) return 'Vec<String>';
         if (this.rustParamReadsByReference(param)) return 'impl KeyRead';
         if (this.rustVenueDictParam(param)) return this.rustVenueDictValueParam(param) ? '&crate::value::Dict' : '&indexmap::IndexMap<String, Value>';
@@ -3585,6 +3588,46 @@ export class RustTranspiler extends BaseTranspiler {
     }
     // ── owned map parameters ────────────────────────────────────────────────── A `Dict`-annotated parameter whose body only takes map operations and whose every call site passes a t...
     private rustMapParamDecisions = new WeakMap<any, boolean>();
+    private rustMutVecParamDecisions = new WeakMap<any, boolean>();
+    rustParamPrintsMutVec(param: any): boolean { if (param?.kind !== SyntaxKind.Parameter) return false; return this.rustCachedBool(this.rustMutVecParamDecisions, param, () => this.rustMutVecParamIsTypedUncached(param)); }
+    rustMutVecParamIsTypedUncached(param: any): boolean {
+        const method: any = param.parent;
+        if (!isMethodDeclaration(method) || method.body === undefined || param.name?.kind !== SyntaxKind.Identifier || param.dotDotDotToken !== undefined) return false;
+        if (param.initializer !== undefined || param.questionToken !== undefined || param.type === undefined) return false;
+        if ((method.modifiers ?? []).some((m: any) => m.kind === SyntaxKind.StaticKeyword)) return false;
+        const baseFile = RustTranspiler.RUST_BASE_TIER_FILE;
+        if (baseFile.test(param.getSourceFile().fileName)) return false;
+        const hidden: any = this.getMethodOverride(method);
+        if (hidden !== undefined && baseFile.test(hidden.getSourceFile().fileName)) return false;
+        const type = this.getCheckedTypeOf(param.type);
+        if (type === undefined || !this.getChecker().isArrayType(type) || this.rustMethodReferencedAsValue(method)) return false;
+        let pushes = 0;
+        const safe = this.rustLocalUsesAll(param, String(param.name.text), true, (n: any) => {
+            const up: any = n.parent;
+            if (isReturnStatement(up) && up.expression === n) return true;
+            if (isPropertyAccessExpression(up) && up.expression === n && String(up.name.text) === 'push'
+                && isCallExpression(up.parent) && up.parent.expression === up && up.parent.arguments.length === 1
+                && up.parent.arguments[0].kind !== SyntaxKind.SpreadElement && up.parent.parent?.kind === SyntaxKind.ExpressionStatement) { pushes++; return true; }
+            return false;
+        });
+        if (!safe || pushes === 0) return false;
+        const name = String((method.name as any)?.text ?? '');
+        if (name === '') return false;
+        const key = this.rustDeclarationKey(method);
+        for (const call of this.rustCallSitesForName(name) as any[]) {
+            let declaration: any;
+            try { declaration = signatureDeclaration((this.getChecker() as any).getResolvedSignature(call)); } catch (e) { return false; }
+            declaration = declaration?.resolve?.() ?? declaration;
+            if (declaration !== undefined && declaration !== null && this.rustDeclarationKey(declaration) === key) return false;
+        }
+        return true;
+    }
+    rustMutVecParamDeclaration(node: any): any | undefined {
+        if (!isIdentifier(node)) return undefined;
+        const declaration: any = this.rustDeclarationOfIdentifier(node);
+        if (declaration === undefined || !isParameterDeclaration(declaration)) return undefined;
+        return this.rustParamPrintsMutVec(declaration) ? declaration : undefined;
+    }
     // ── native `Vec<String>` parameters ─────────────────────────────────────── A required `string[]` parameter of a non-base method whose every body use is `p.join('lit')` prints `V...
     private rustStrVecParamDecisions = new WeakMap<any, boolean>();
     rustParamPrintsStrVec(param): boolean { if (param?.kind !== SyntaxKind.Parameter) return false; return this.rustCachedBool(this.rustStrVecParamDecisions, param, () => this.rustStrVecParamUncached(param)); }
@@ -12359,7 +12402,7 @@ export class RustTranspiler extends BaseTranspiler {
         }
         const params = this.rustPrintedParams(node);
         const requiredParams = params.filter(p => (!p.initializer && !p.questionToken) || this.rustVenuePositional(p));
-        const printedParams = requiredParams.map(p => ({ name: (this.rustBookSideParam(p) ? 'mut ' : '') + this.printNode(p.name, 0), rustType: this.rustParamType(p) }));
+        const printedParams = requiredParams.map(p => ({ name: (this.rustBookSideParam(p) || this.rustParamPrintsMutVec(p) ? 'mut ' : '') + this.printNode(p.name, 0), rustType: this.rustParamType(p) }));
         if (requiredParams.length < params.length) printedParams.push({ name: 'optional_args', rustType: '&[Value]' });
         const returnType = this.printRustFunctionType(node);
         this.rustRecordSignature(node, name, printedParams, returnType);
@@ -12373,7 +12416,7 @@ export class RustTranspiler extends BaseTranspiler {
         'Value': 'value', 'impl Into<crate::Value>': 'value', 'impl Rows': 'value', '&[Value]': 'slice', '&mut indexmap::IndexMap<String, Value>': 'map', 'Vec<String>': 'strvec', 'bool': 'flag', '&str': 'str',
         'Option<&str>': 'optstr', 'f64': 'f64', 'Option<f64>': 'optf64', 'Option<i64>': 'opti64', 'i64': 'i64', 'Option<Vec<String>>': 'optstrvec', 'Vec<Vec<String>>': 'strvecvec', 'impl Into<crate::Params> + Send': 'params',
         'crate::value::Dict': 'dict', 'crate::value::List': 'list', 'Option<crate::value::Dict>': 'optdict', 'Option<crate::value::List>': 'optlist', 'Option<&crate::types::Market>': 'optmarket',
-        'Option<&crate::types::Currency>': 'optcurrency', 'crate::pro::order_book::Side': 'side', 'ccxt::pro::order_book::Side': 'side', '&[crate::Value]': 'vlist', 'Vec<crate::value::Dict>': 'dictrows',
+        'Option<&crate::types::Currency>': 'optcurrency', 'crate::pro::order_book::Side': 'side', 'ccxt::pro::order_book::Side': 'side', '&[crate::Value]': 'vlist', 'Vec<Value>': 'mutvec', 'Vec<crate::value::Dict>': 'dictrows',
         'impl crate::value::ExtendHead': 'value', '&indexmap::IndexMap<String, Value>': 'mapref', 'Option<&indexmap::IndexMap<String, Value>>': 'optmapref', '&crate::pro::ws_client::ClientHandle': 'client',
         '&crate::value::Dict': 'dictref', '&mut crate::pro::ws_client::ClientHandle': 'mutclient', '&mut Option<crate::pro::order_book::Book>': 'book', '&mut Option<ccxt::pro::order_book::Book>': 'book',
     };
@@ -18889,7 +18932,7 @@ export class RustTranspiler extends BaseTranspiler {
     }
     printRustVecPush(node, name: string | undefined, parsedArg: string | undefined): string | undefined {
         const receiver = node?.expression?.expression;
-        if (name === undefined || parsedArg === undefined || this.rustVecLocalDeclarationOf(receiver) === undefined) return undefined;
+        if (name === undefined || parsedArg === undefined || (this.rustVecLocalDeclarationOf(receiver) === undefined && this.rustMutVecParamDeclaration(receiver) === undefined)) return undefined;
         const arg = parsedArg.trim();
         // `append_to_array` takes the value by move; ccxt's post-pass cloned a bare local there.
         const value = RustTranspiler.cloneIfBareLocal(arg);
@@ -18920,6 +18963,7 @@ export class RustTranspiler extends BaseTranspiler {
         }
         // A native-map parameter is a bare map too; every non-key use moves a clone into a `Value`.
         if (this.rustMapParamDeclaration(node) !== undefined && this.rustMapParamBoxes(node)) { return `Value::Map(${text}.clone())`; }
+        if (this.rustMutVecParamDeclaration(node) !== undefined && parent !== undefined && isReturnStatement(parent) && parent.expression === node) { return `Value::from(${text})`; }
         // A typed dict bearer is boxed only at the single final move its declaration proof admitted (`return x` / an argument of a `this.` call / the value of a parent object literal).
         const bearer = this.rustDictBearerDeclaration(node);
         if (bearer !== undefined && this.rustLiteralMoves.has(node)) return `Value::Map(${text})`;
@@ -23976,7 +24020,7 @@ export class RustTranspiler extends BaseTranspiler {
     // ── lent string lists ──────────────────────────────────────────────────── A string-list local from a never-empty `marketSymbols (.., false, ..)`, `Object.keys/values`, or `marke...
     private rustLentListKinds = new WeakMap<any, boolean>();
     private rustLentListBoxes = new WeakMap<any, 'clone' | 'move' | 'lend'>();
-    rustLentListLocal(declaration: any): boolean { if (declaration?.kind !== SyntaxKind.VariableDeclaration) return false; return this.rustCachedBool(this.rustLentListKinds, declaration, () => this.rustLentListLocalUncached(declaration)); }
+    rustLentListLocal(declaration: any): boolean { if (declaration?.kind !== SyntaxKind.VariableDeclaration || this.rustSafeDictListSlotPending(declaration)) return false; return this.rustCachedBool(this.rustLentListKinds, declaration, () => this.rustLentListLocalUncached(declaration)); }
     /** A call that yields a string list on every path (never `undefined`). */
     rustLentListSource(init: any): boolean {
         if (this.rustTypedListField(init) || this.rust90rgLentListAliasSource(init) !== undefined || this.rust66cBookCacheRead(init) !== undefined) return true;
@@ -24170,8 +24214,10 @@ export class RustTranspiler extends BaseTranspiler {
         if (isArrayLiteralExpression(init)) return this.rustBuiltListLocal(declaration);
         // ral-ra: a reassigned `[]`-defaulted `safeList*` read whose every write is a list producer is a built list too
         if (this.rustDefaultedListRead(init) && isIdentifier(declaration.name) && this.rustLocalIsReassigned(declaration, String(declaration.name.text))) return this.rustBuiltListLocal(declaration);
-        // ral-87rd R1: a `[]`-defaulted `safeList*` read pushed onto (`xs.push (v)` statement): a `Value::Arr` on every path, so it is the built list too (native `Arc::make_mut(&mut xs).p...
+        // ral-87rd R1: a `[]`-defaulted `safeList*` read pushed onto (`xs.push (v)` statement): a `Value::Arr` on every path, so it is the built list too (native `Arc::make_mut(&mut xs).push(..)`, zero helper)
         if (this.rustDefaultedListRead(init) && isIdentifier(declaration.name) && this.rust87rdPushedLocal(declaration, String(declaration.name.text))) return this.rustBuiltListLocal(declaration);
+        // h77: an own-container `List`-returning call, `parseOrderBookBidAsk`, or a `safeDict` default-list slot pushed onto is a built list too
+        if ((this.rustPushedListCallInit(init) || this.rustSafeDictListSlotInit(init) !== undefined) && isIdentifier(declaration.name) && this.rust87rdPushedLocal(declaration, String(declaration.name.text))) return this.rustBuiltListLocal(declaration);
         // ral-56s: a reassigned base `arrayConcat (a, b)` initializer whose every write is a list producer is a built list too
         if (this.rustBuiltListConcatInit(init) && isIdentifier(declaration.name) && this.rustLocalIsReassigned(declaration, String(declaration.name.text))) return this.rustBuiltListLocal(declaration);
         // ral-65i: a reassigned base `filterBy (..)` initializer (the runtime table's list answer) whose every write is a list producer
@@ -26951,11 +26997,13 @@ export class RustTranspiler extends BaseTranspiler {
         const nilAssigned = this.rustNilListAssignedFirst(declaration);
         // ral-56s: a base `arrayConcat (a, b)` initializer answers a `Value::Arr` on every path, like a `[]`-defaulted read
         const read = init !== undefined && (this.rustDefaultedListRead(this.rustSkipWrappers(init)) || this.rustBuiltListConcatInit(this.rustSkipWrappers(init)) || this.rust65iFilterByCall(this.rustSkipWrappers(init)));
+        // h77: an own-container `List`-returning call, `parseOrderBookBidAsk`, or `safeDict` default-list slot pushed onto
+        const pushedOwn = init !== undefined && (this.rustPushedListCallInit(init) || this.rustSafeDictListSlotInit(init) !== undefined) && this.rust87rdPushedLocal(declaration, String(declaration.name.text));
         // ral-87rd R3: the Array.isArray-guarded ternary of a list read (a list on every path, as its write form already proves)
         const guardedInit = init !== undefined && this.rustArrayGuardedTernary(init);
-        if (!nilAssigned && !guardedInit && (init === undefined || !read && (!isArrayLiteralExpression(init) || init.elements.some((e: any) => e.kind === SyntaxKind.SpreadElement)))) return false;
-        const type: any = nilAssigned || guardedInit ? undefined : this.typeOfNodeIfAny(read ? init : declaration.name);
-        if (!nilAssigned && !guardedInit && (type === undefined || !this.getChecker().isArrayType(type))) return false;
+        if (!nilAssigned && !guardedInit && !pushedOwn && (init === undefined || !read && (!isArrayLiteralExpression(init) || init.elements.some((e: any) => e.kind === SyntaxKind.SpreadElement)))) return false;
+        const type: any = nilAssigned || guardedInit || pushedOwn ? undefined : this.typeOfNodeIfAny(read ? init : declaration.name);
+        if (!nilAssigned && !guardedInit && !pushedOwn && (type === undefined || !this.getChecker().isArrayType(type))) return false;
         const name = String(declaration.name.text);
         const fn: any = this.rustEnclosingFunction(declaration);
         if (fn === undefined || isSourceFile(fn)) return false;
@@ -26965,7 +27013,7 @@ export class RustTranspiler extends BaseTranspiler {
         this.rustBuiltListCopiedElement = false;
         // ral-90rb R3: a literal of string literals only (no element read, no copy) keeps the read-initializer budget: its native `Arc::new(vec![..])` is the boxed `Value::from(vec![..])`...
         const strLiteralList = init !== undefined && isArrayLiteralExpression(init) && init.elements.length > 0 && init.elements.every((e: Node) => isStringLiteral(e));
-        if (!nilAssigned && (String(init.getText()).split('\n')[0].length > (read || guardedInit || strLiteralList ? 240 : 120) || !(guardedInit || this.rustBuiltListWriteSource(init)))) return false;
+        if (!nilAssigned && (String(init.getText()).split('\n')[0].length > (read || guardedInit || pushedOwn || strLiteralList ? 240 : 120) || !(guardedInit || pushedOwn || this.rustBuiltListWriteSource(init)))) return false;
         const boxes: [any, 'clone' | 'move' | 'lend'][] = [];
         let natives = 0;
         let handOffs = 0;
@@ -27036,7 +27084,9 @@ export class RustTranspiler extends BaseTranspiler {
                 // `Promise.all(x)` reads its operand once: the list moves into the box at its last use
                 if (this.rustBuiltListPromiseAllOperand(up, n)) { if (!this.rustLocalLastUse(n, declaration) || !short(n)) return false; boxes.push([n, 'move']); handOffs++; return true; }
                 // ral-sf: a plural `parse*` response slot or a per-venue list / map slot takes `impl Into<crate::Value>`: the shared list is lent there (`&x`, an Arc bump), never copied
-                if (isCallExpression(up) && up.expression !== n && !this.rustTestTierSource(up) && (this.rustLentListSlot(up, n) || this.rustLentVenueSlot(up, n) !== undefined)) { boxes.push([n, 'lend']); handOffs++; return true; }
+                if (isCallExpression(up) && up.expression !== n && !this.rustTestTierSource(up) && (this.rustLentListSlot(up, n) || this.rustLentVenueSlot(up, n) !== undefined || this.rustVenueStrListSlotOf(up, n))) { boxes.push([n, 'lend']); handOffs++; return true; }
+                // h77: `bookside.storeArray(x)` at the list's last use moves the list whole into `Value::Arr(x)`
+                if (isCallExpression(up) && up.arguments.length === 1 && up.arguments[0] === n && isPropertyAccessExpression(up.expression) && String(up.expression.name.text) === 'storeArray' && isIdentifier(up.expression.expression) && this.rustBookSideLocalOf(up.expression.expression) && this.rustLocalLastUse(n, declaration)) { boxes.push([n, 'move']); handOffs++; return true; }
                 // ral-sf: an object-literal value at the list's proven last use (no later read or push, not in a loop or closure) takes the list whole: `Value::Arr(x)` moves it, so a push accumul...
                 if (up?.kind === SyntaxKind.PropertyAssignment && up.initializer === n && this.rustLocalLastUse(n, declaration) && short(n)) { boxes.push([n, 'move']); handOffs++; return true; }
                 // ral-vf: stored whole at a literal key of another local map (`m['k'] = x`, statement) at the list's provable last use: JS stores the reference and nothing reads or pushes `x` aft...
@@ -27686,11 +27736,50 @@ export class RustTranspiler extends BaseTranspiler {
         const native = this.rustVecNativeLiteral({ initializer: node });
         return `std::sync::Arc::new(${native ?? 'Vec::new()'})`;
     }
+    rustPushedListCallInit(init: any): boolean {
+        const call: any = this.rustSkipWrappers(init);
+        if (call === undefined) return false;
+        if (this.rustOwnContainerCallKind(call) === 'list') return true;
+        if (!isCallExpression(call) || this.rustTestTierSource(call) || !isPropertyAccessExpression(call.expression) || call.expression.expression.kind !== SyntaxKind.ThisKeyword) return false;
+        const method = String(call.expression.name.text);
+        if (method !== 'parseOrderBookBidAsk') return false;
+        const decl: any = this.rustScalarCallee(call);
+        return decl?.kind === SyntaxKind.MethodDeclaration && decl.type?.kind === SyntaxKind.ArrayType
+            && (this.rustListPassthroughCallee(call, method) || this.rustBaseParserFamilyFree(call, decl, method) || !String(decl.getSourceFile?.()?.fileName ?? '').includes('/ts/src/'));
+    }
+    rustSafeDictListSlotPending(declaration: any): boolean {
+        const access: any = this.rustSkipWrappers(declaration?.initializer);
+        if (access === undefined || !isElementAccessExpression(access) || !isIdentifier(access.expression)) return false;
+        const dictDecl: any = this.rustDeclarationOfIdentifier(access.expression);
+        return dictDecl !== undefined && this.rustBorrowedPending.has(dictDecl);
+    }
+    rustSafeDictListSlotInit(node: any): { dict: any; key: string } | undefined {
+        const access: any = this.rustSkipWrappers(node);
+        if (access === undefined || !isElementAccessExpression(access) || !isIdentifier(access.expression)) return undefined;
+        const arg: any = this.rustSkipWrappers(access.argumentExpression);
+        if (arg === undefined || !isStringLiteralLikeNode(arg)) return undefined;
+        const key = String(arg.text);
+        if (key in this.StringLiteralReplacements) return undefined;
+        const dictDecl: any = this.rustDeclarationOfIdentifier(access.expression);
+        if (dictDecl === undefined || !isVariableDeclaration(dictDecl) || dictDecl.initializer === undefined || this.rustBorrowedPending.has(dictDecl)) return undefined;
+        if (this.rustEnclosingFunction(dictDecl) !== this.rustEnclosingFunction(access)) return undefined;
+        const init: any = this.rustSkipWrappers(dictDecl.initializer);
+        if (!isCallExpression(init) || init.arguments.length !== 3 || !isPropertyAccessExpression(init.expression) || init.expression.expression.kind !== SyntaxKind.ThisKeyword || String(init.expression.name.text) !== 'safeDict') return undefined;
+        const dflt: any = this.rustSkipWrappers(init.arguments[2]);
+        if (dflt === undefined || !isObjectLiteralExpression(dflt)) return undefined;
+        const hasListProp = Array.from(dflt.properties ?? []).some((p: any) => p.kind === SyntaxKind.PropertyAssignment
+            && (isStringLiteralLikeNode(p.name) || isIdentifier(p.name)) && String(p.name.text) === key && isArrayLiteralExpression(this.rustSkipWrappers(p.initializer)));
+        if (!hasListProp) return undefined;
+        if (!this.rustBorrowedDictLocal(dictDecl) || this.rustBorrowedLocalKind(dictDecl) !== 'dict' || this.rustOptContainerLocals.has(dictDecl)) return undefined;
+        return { dict: access.expression, key };
+    }
     printBuiltListDeclaration(declaration: any, indent: string, varName: string): string | undefined {
         if (!this.rustLentListLocal(declaration) || !this.rustBuiltLists.has(declaration)) return undefined;
         const init: any = this.rustSkipWrappers(declaration.initializer);
         // ral-59i: assigned before any read, so the empty list is never observed
         if (this.rustNilListAssignedFirst(declaration)) return `${indent}let mut ${varName}: crate::value::List = std::sync::Arc::new(Vec::new())`;
+        const dictSlot = this.rustSafeDictListSlotInit(init);
+        if (dictSlot !== undefined) return `${indent}let mut ${varName}: crate::value::List = (if let Some(Value::Arr(__l)) = ${super.printIdentifier(dictSlot.dict)}.get(${this.quotedStringLiteral(dictSlot.key)}) { std::sync::Arc::clone(__l) } else { Default::default() })`;
         if (!isArrayLiteralExpression(init)) return `${indent}let mut ${varName}: crate::value::List = ${this.printNode(declaration.initializer, 0).trim()}.into_list()`;
         return `${indent}let mut ${varName}: crate::value::List = ${this.printBuiltListLiteral(declaration.initializer)}`;
     }
@@ -33408,6 +33497,7 @@ export class RustTranspiler extends BaseTranspiler {
         const text = this.printNode(arg, 0).trim();
         const literal = isArrayLiteralExpression(inner) ? /^Value::from\(vec!\[(.*)\]\)$/s.exec(text) : null;
         if (literal !== null) return `&[${literal[1]}]`;
+        if (/^&\w+$/.test(text)) return text;
         const arr = /^Value::Arr\((\w+)(?:\.clone\(\))?\)$/.exec(text);
         if (arr !== null) return `&${arr[1]}`;
         // an `Option<List>` local: viewed in place, None reads as the empty list
