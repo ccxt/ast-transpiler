@@ -1326,6 +1326,7 @@ export declare class GoTranspiler extends BaseTranspiler {
     goAnnotatedSliceParameterType(param: any): string | undefined;
     goBodyReadsElement(body: any, name: string): boolean;
     goIsPredictionFile(node: any): boolean;
+    goUnifiedStringSlots(node: any, methodName: string): number[] | undefined;
     goIsUnifiedStringParameter(methodName: string, index: number, node?: any): boolean;
     goIsUnifiedSliceParameter(methodName: string, index: number): boolean;
     goUnifiedSliceParameterType(fn: any, param: any): string | undefined;

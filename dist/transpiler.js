@@ -18877,6 +18877,9 @@ function ccxtGoAsyncReceiveReadsTheValue(goTranspiler, node, goType) {
         return false;
       }
       const name = callee.replace(/\s+/g, "");
+      if (goType === "map[string]any" && /^(?:this\.)?Extend$/.test(name.replace(/\(.*$/, ""))) {
+        return true;
+      }
       return CCXT_GO_ASYNC_READ_HELPERS.test(name.replace(/\(.*$/, ""));
     }
     default:
@@ -19897,7 +19900,7 @@ function installCcxtGoLocalTypes(goTranspiler, unifiedInt64Params = void 0, unif
     goTranspiler.goUnifiedStringCallArgs = function(node, identation, flat = false) {
       const callee = node.expression;
       const name = callee?.kind === SyntaxKind5.PropertyAccessExpression ? callee.name?.text : void 0;
-      const hasUnified = typeof name === "string" && (Object.prototype.hasOwnProperty.call(this.unifiedStringParams, name) || this.goIsPredictionFile(node) && Object.prototype.hasOwnProperty.call(this.predictionUnifiedStringParams ?? {}, name));
+      const hasUnified = typeof name === "string" && Array.isArray(this.goUnifiedStringSlots(node, name));
       if (!hasUnified) {
         return void 0;
       }
@@ -25579,7 +25582,7 @@ var TupleSlots = class {
     return count === 1;
   }
   // rewrite the slot reads of one printed destructuring statement
-  rewrite(printed, holder, call, statement) {
+  rewrite(printed, holder, call, statement, plainStringSlots) {
     if (!/GetValue/.test(printed) || call?.kind !== SK.CallExpression) {
       return printed;
     }
@@ -25617,6 +25620,18 @@ var TupleSlots = class {
         }
         return line;
       }
+      if (plainStringSlots !== void 0 && plainStringSlots.size > 0) {
+        m = new RegExp("^(\\s*)var (\\w+) \\*string = (?:ccxt\\.)?SafeStringPtr\\((?:ccxt\\.)?GetValue\\(" + h + ", (\\d+)\\)\\)$").exec(line);
+        if (m !== null && plainStringSlots.has(Number(m[3])) && slotClass(m[3]) === "plain:string") {
+          changed = true;
+          return m[1] + "var " + m[2] + " string = " + holder + "[" + m[3] + "].(string)";
+        }
+        m = new RegExp("^(\\s*)(\\w+) := (?:ccxt\\.)?GetValue\\(" + h + ", (\\d+)\\)$").exec(line);
+        if (m !== null && plainStringSlots.has(Number(m[3])) && slotClass(m[3]) === "plain:string") {
+          changed = true;
+          return m[1] + "var " + m[2] + " string = " + holder + "[" + m[3] + "].(string)";
+        }
+      }
       m = new RegExp("^(.*?\\b(?:ccxt\\.)?(?:SafeStringPtr|SafeBoolPtr|SafeIntegerPtr)\\()(?:ccxt\\.)?GetValue\\(" + h + ", (\\d+)\\)(\\))$").exec(line);
       if (m !== null && slotClass(m[2]) !== void 0) {
         changed = true;
@@ -25648,6 +25663,54 @@ function installCcxtGoTupleSlotReads(goTranspiler) {
     return;
   }
   const slots = new TupleSlots(goTranspiler);
+  const plainStringCache = /* @__PURE__ */ new WeakMap();
+  const plainStringElement = (go, element) => {
+    if (element?.kind !== SK.BindingElement || element.name === void 0 || !ts.isIdentifier(element.name) || element.dotDotDotToken !== void 0 || element.initializer !== void 0 || element.propertyName !== void 0) {
+      return false;
+    }
+    if (plainStringCache.has(element)) {
+      return plainStringCache.get(element) === true;
+    }
+    plainStringCache.set(element, false);
+    const pattern = element.parent;
+    const holder = pattern?.parent;
+    if (pattern?.kind !== SK.ArrayBindingPattern || holder?.kind !== SK.VariableDeclaration || holder.name !== pattern || holder.parent?.parent?.kind !== SK.VariableStatement || ((holder.parent?.flags ?? 0) & ts.NodeFlags.Const) === 0 || holder.initializer?.kind !== SK.CallExpression || typeof go.goDeclaredLocalTypeIfSafe !== "function") {
+      return false;
+    }
+    const index = pattern.elements.indexOf(element);
+    const info = slots.producerInfo(holder.initializer);
+    if (info === void 0 || info.pair === true || info.slots[index] !== "plain:string") {
+      return false;
+    }
+    const method = slots.producerDeclaration(holder.initializer);
+    const calleeName = holder.initializer.expression?.name?.text;
+    if (method === void 0 || method.type?.elements?.[index]?.kind !== SK.StringKeyword || typeof calleeName !== "string" || !ccxtGoTupleOverridesAgree(method, calleeName, index, "*string")) {
+      return false;
+    }
+    const scope = go.goEnclosingFunction(element);
+    if (scope === void 0 || ccxtGoBindingElementIsRebound(scope, element, element.name.text, (n) => isDestructuringTarget(n))) {
+      return false;
+    }
+    const safe = go.goDeclaredLocalTypeIfSafe(element, "string", (n) => !ccxtGoProducerUseRebinds(n) && !(n.parent?.kind === SK.BinaryExpression && COMPARISON_TOKENS.indexOf(n.parent.operatorToken.kind) >= 0 && isUndefinedLiteral(n.parent.left === n ? n.parent.right : n.parent.left))) === "string";
+    plainStringCache.set(element, safe);
+    return safe;
+  };
+  goInstAround(goTranspiler, "goDeclaredTypeOfIdentifier", function(shippedDeclared, node) {
+    const known = shippedDeclared.call(this, node);
+    if (known !== void 0 && known !== "*string") {
+      return known;
+    }
+    if (node?.kind !== SK.Identifier) {
+      return known;
+    }
+    const decl = ccxtGoParamDeclarationOf(this, node);
+    return plainStringElement(this, decl) ? "string" : known;
+  });
+  if (typeof goTranspiler.goAnyLocalHoldsPointer === "function") {
+    goInstAround(goTranspiler, "goAnyLocalHoldsPointer", function(shippedHolds, decl) {
+      return !plainStringElement(this, decl) && shippedHolds.call(this, decl);
+    });
+  }
   goInstAround(goTranspiler, "printVariableDeclarationList", function(printDeclaration, node, identation) {
     const printed = printDeclaration.call(this, node, identation);
     const declaration = node?.declarations?.[0];
@@ -25658,7 +25721,13 @@ function installCcxtGoTupleSlotReads(goTranspiler) {
     if (!slots.holderIsUnique(node.parent ?? node, holder)) {
       return printed;
     }
-    return slots.rewrite(printed, holder, declaration.initializer, node);
+    const plainStrings = /* @__PURE__ */ new Set();
+    declaration.name.elements.forEach((e, i) => {
+      if (plainStringElement(this, e)) {
+        plainStrings.add(i);
+      }
+    });
+    return slots.rewrite(printed, holder, declaration.initializer, node, plainStrings);
   });
   const printBinary = goTranspiler.printCustomBinaryExpressionIfAny;
   if (typeof printBinary === "function") {
@@ -35973,16 +36042,43 @@ ${iden}}`;
     const fileName = String(node?.getSourceFile?.()?.fileName ?? "").replaceAll("\\", "/");
     return /(?:^|\/)(?:base\/PredictionExchange|prediction\/[^/]+)\.ts$/.test(fileName);
   }
-  goIsUnifiedStringParameter(methodName, index, node) {
-    const indexes = Object.prototype.hasOwnProperty.call(this.unifiedStringParams, methodName) ? this.unifiedStringParams[methodName] : void 0;
-    if (Array.isArray(indexes) && indexes.includes(index)) {
-      return true;
+  goUnifiedStringSlots(node, methodName) {
+    const table = this.unifiedStringParams;
+    if (table !== void 0 && typeof methodName === "string") {
+      if (Object.prototype.hasOwnProperty.call(table, methodName)) {
+        return table[methodName];
+      }
+      if (node !== void 0) {
+        const cls = this.goEnclosingClassName(node);
+        if (typeof cls === "string") {
+          const key = `${cls}.${methodName}`;
+          if (Object.prototype.hasOwnProperty.call(table, key)) {
+            return table[key];
+          }
+          const tree = this.goTsSrcTree(node?.getSourceFile?.());
+          const file = tree?.relativeOf.get(path2.resolve(String(node?.getSourceFile?.()?.fileName ?? "")));
+          if (tree !== void 0 && file !== void 0) {
+            for (const k of Object.keys(table)) {
+              const dot = k.indexOf(".");
+              if (dot > 0 && k.slice(dot + 1) === methodName && this.goTsSrcFileDerivesFrom(tree, file, k.slice(0, dot))) {
+                return table[k];
+              }
+            }
+          }
+        }
+      }
     }
     if (node !== void 0 && this.goIsPredictionFile(node)) {
-      const predIndexes = Object.prototype.hasOwnProperty.call(this.predictionUnifiedStringParams ?? {}, methodName) ? this.predictionUnifiedStringParams[methodName] : void 0;
-      return Array.isArray(predIndexes) && predIndexes.includes(index);
+      const pred = this.predictionUnifiedStringParams ?? {};
+      if (Object.prototype.hasOwnProperty.call(pred, methodName)) {
+        return pred[methodName];
+      }
     }
-    return false;
+    return void 0;
+  }
+  goIsUnifiedStringParameter(methodName, index, node) {
+    const indexes = this.goUnifiedStringSlots(node, methodName);
+    return Array.isArray(indexes) && indexes.includes(index);
   }
   // ---- the slice mirror of the string table --------------------------------------
   goIsUnifiedSliceParameter(methodName, index) {
@@ -36573,7 +36669,7 @@ ${iden}}`;
   goUnifiedStringCallArgs(node, identation, flat = false) {
     const callee = node.expression;
     const name = callee?.kind === SyntaxKind5.PropertyAccessExpression ? callee.name?.text : void 0;
-    const hasUnified = typeof name === "string" && (Object.prototype.hasOwnProperty.call(this.unifiedStringParams, name) || this.goIsPredictionFile(node) && Object.prototype.hasOwnProperty.call(this.predictionUnifiedStringParams ?? {}, name));
+    const hasUnified = typeof name === "string" && Array.isArray(this.goUnifiedStringSlots(node, name));
     if (!hasUnified) {
       return void 0;
     }
