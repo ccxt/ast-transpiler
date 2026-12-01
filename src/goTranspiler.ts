@@ -35081,10 +35081,77 @@ function ccxtGo90g2FilledBefore (goTranspiler, use, name: string): boolean {
     return false;
 }
 goChainOr('goInsideNonNilBlock', function (use, name: string) { return (ccxtGo90g2State.on && ccxtGo90g2FilledBefore(this, use, name)); });
+// `if (x === undefined) { x = this.safeDictN (m, [ k1, k2 ]) }` over a typed hashmap/JSON map with typed string/*string keys.
+function h91NativeSafeDictNRebind (goTranspiler, write, name: string): { container: any, keyMode: 'str' | 'ptr', keys: string[] } | undefined {
+    const statement = write?.parent;
+    const block = statement?.parent;
+    const guard = (block?.kind === SyntaxKind.Block) ? block.parent : block;
+    if ((write?.kind !== SyntaxKind.BinaryExpression) || (write.operatorToken?.kind !== SyntaxKind.EqualsToken)
+        || (statement?.kind !== SyntaxKind.ExpressionStatement) || (guard?.kind !== SyntaxKind.IfStatement)
+        || (guard.elseStatement !== undefined) || (guard.thenStatement !== block)
+        || ((block.kind === SyntaxKind.Block) && (block.statements.length !== 1))
+        || !ccxtGo90g2TestsNil(goTranspiler, guard.expression, name)) { return undefined; }
+    const call = goUnwrapTypeNonNull(write.right);
+    const callee = call?.expression;
+    if ((call?.kind !== SyntaxKind.CallExpression) || (callee?.kind !== SyntaxKind.PropertyAccessExpression)
+        || (callee.expression?.kind !== SyntaxKind.ThisKeyword) || (callee.name?.text !== 'safeDictN')
+        || (call.arguments?.length !== 2) || call.arguments.some((a) => a.kind === SyntaxKind.SpreadElement)) { return undefined; }
+    const [ container, keysArg ] = call.arguments;
+    if ((container?.kind !== SyntaxKind.Identifier) || (container.text === name)
+        || (keysArg?.kind !== SyntaxKind.ArrayLiteralExpression) || (keysArg.elements.length === 0)) { return undefined; }
+    const cDecl = goTranspiler.goDeclarationOfIdentifier(container);
+    const cInit = (cDecl?.kind === SyntaxKind.VariableDeclaration) ? goTranspiler.goSafeDictCallArgs(cDecl.initializer) : undefined;
+    const cArg0 = cInit?.call?.arguments?.[0];
+    const isHashmapRow = (cInit !== undefined) && (cArg0?.kind === SyntaxKind.PropertyAccessExpression)
+        && (cArg0.name?.text === 'hashmap') && (cArg0.expression?.kind === SyntaxKind.Identifier)
+        && ((goTranspiler.goSafeDictLocalUnbox(cDecl) === GO_SAFE_DICT_LOCAL_TYPE) || (goTranspiler.goSafeDictMapLocal(cDecl) === GO_SAFE_DICT_LOCAL_TYPE));
+    const isJsonMap = isHashmapRow || h38h01AwaitedMapReceiver(goTranspiler, container)
+        || ((goTranspiler.goResolvedLocalGoType(container) === GO_SAFE_DICT_LOCAL_TYPE)
+            && (goTranspiler.h27a02JsonOrigin(container, 0) || goTranspiler.h27a02JsonOriginBeforeRead(container, write)
+                || h55g30JsonDictParam(goTranspiler, container)));
+    if (!isJsonMap) { return undefined; }
+    let hasPtr = false;
+    let hasStr = false;
+    const keys: string[] = [];
+    for (const el of keysArg.elements) {
+        if ((el?.kind === SyntaxKind.StringLiteral) && /^[A-Za-z0-9_]+$/.test(el.text)) {
+            hasStr = true;
+            keys.push(`"${el.text}"`);
+        } else if ((el?.kind === SyntaxKind.Identifier) && (el.text !== name)) {
+            const kt = goTranspiler.goDeclaredTypeOfIdentifier(el);
+            if (kt === 'string') { hasStr = true; keys.push(el.text); } else if (kt === '*string') { hasPtr = true; keys.push(el.text); } else { return undefined; }
+        } else {
+            return undefined;
+        }
+    }
+    if (hasPtr && hasStr) { return undefined; }
+    return { container, keyMode: hasPtr ? 'ptr' : 'str', keys };
+}
 goChainOr('goMapLocalUseKeepsMap', function (ref, rebinds: Set<Node>, noDefault: boolean, ws: boolean, name: string) {
     const write = ref.parent;
     return ccxtGo90g2State.on && noDefault && (write?.kind === SyntaxKind.BinaryExpression) && (write.left === ref) && (write.operatorToken?.kind === SyntaxKind.EqualsToken)
-        && (write.parent?.kind === SyntaxKind.ExpressionStatement) && ccxtGo90g2NeverNilMap(this, write.right);
+        && (write.parent?.kind === SyntaxKind.ExpressionStatement)
+        && (ccxtGo90g2NeverNilMap(this, write.right) || (h91NativeSafeDictNRebind(this, write, name) !== undefined));
+});
+goChainPre('goSafeDictRebind', function (node, identation: number) {
+    if ((node.operatorToken?.kind !== SyntaxKind.EqualsToken) || (node.left?.kind !== SyntaxKind.Identifier)) { return undefined; }
+    const declaration = this.goDeclarationOfIdentifier(node.left);
+    if ((declaration === undefined) || (this.goSafeDictMapLocal(declaration) !== GO_SAFE_DICT_LOCAL_TYPE)) { return undefined; }
+    const name = node.left.text;
+    const native = h91NativeSafeDictNRebind(this, node, name);
+    if (native === undefined) { return undefined; }
+    const c = this.printNode(native.container, 0).trim();
+    const taken = new Set([ name, c, ...native.keys ]);
+    const keyVar = [ 'k', 'dictKey', 'safeKey' ].find((v) => !taken.has(v)) ?? 'safeDictKey';
+    const valVar = [ 'v', 'dictVal', 'safeVal' ].find((v) => !taken.has(v) && (v !== keyVar)) ?? 'safeDictVal';
+    const okVar = [ 'ok', 'found', 'present' ].find((v) => !taken.has(v) && (v !== keyVar) && (v !== valVar)) ?? 'safeDictOk';
+    const i0 = this.getIden(identation);
+    const i1 = this.getIden(identation + 1);
+    const i2 = this.getIden(identation + 2);
+    if (native.keyMode === 'ptr') {
+        return `for _, ${keyVar} := range []*string{${native.keys.join(', ')}} {\n${i1}if ${keyVar} == nil {\n${i2}continue\n${i1}}\n${i1}if ${valVar}, ${okVar} := ${c}[*${keyVar}]; ${okVar} && ${valVar} != nil && ${valVar} != "" {\n${i2}${name}, _ = ${valVar}.(map[string]any)\n${i2}break\n${i1}}\n${i0}}`;
+    }
+    return `for _, ${keyVar} := range []string{${native.keys.join(', ')}} {\n${i1}if ${valVar}, ${okVar} := ${c}[${keyVar}]; ${okVar} && ${valVar} != nil && ${valVar} != "" {\n${i2}${name}, _ = ${valVar}.(map[string]any)\n${i2}break\n${i1}}\n${i0}}`;
 });
 // J/K verdict: the extensions above answer only for a declaration the shipped rule leaves boxed, and such a local is
 function ccxtGo90g2MapVerdictOk (goTranspiler, declaration): boolean {

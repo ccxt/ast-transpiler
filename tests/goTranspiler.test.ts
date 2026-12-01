@@ -21938,3 +21938,81 @@ describe ('go parseTicker row parameter from the base dict-param table', () => {
         expect(out).toContain('SafeDictMap(m, "data", map[string]any{})');
     });
 });
+
+describe('h91: native safeDictN nil-guard rebind over typed hashmap/JSON map', () => {
+    const runWs = (body: string): string => {
+        const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'h91-go-'));
+        try {
+            const root = path.join(tmp, 'ts', 'src');
+            fs.mkdirSync(path.join(root, 'base'), { recursive: true });
+            fs.mkdirSync(path.join(root, 'pro'), { recursive: true });
+            fs.writeFileSync(path.join(root, 'base', 'Exchange.ts'), [
+                'export type Dict = Record<string, any>;',
+                'export type Str = string | undefined;',
+                'export class ArrayCache { hashmap: Dict = {}; append (x: any): void {} }',
+                'export class Exchange {',
+                '    orders: ArrayCache = new ArrayCache ();',
+                '    safeDict (d: any, k: any, def?: any): any { return def; }',
+                '    safeDictN (d: any, ks: any[], def?: any): any { return def; }',
+                '    safeString (d: any, k: any, def?: any): Str { return def; }',
+                '}',
+                '',
+            ].join('\n'));
+            fs.writeFileSync(path.join(root, 'pro', 'v.ts'), [
+                'import { Exchange, Dict } from "../base/Exchange.js";',
+                'export default class v extends Exchange {',
+                '    handleOrder (message: Dict) {',
+                body,
+                '    }',
+                '}',
+                '',
+            ].join('\n'));
+            const t = new Transpiler({ verbose: false, go: { parser: { NUM_LINES_END_FILE: 0 } } });
+            installCcxtGoHooks(t.goTranspiler);
+            return t.transpileGoByPath(path.join(root, 'pro', 'v.ts')).content;
+        } finally {
+            fs.rmSync(tmp, { recursive: true, force: true });
+        }
+    };
+    test('hashmap safeDictN nil-guard rebind with *string keys lowers to native loop without SafeDictNMap', () => {
+        const out = runWs([
+            '        const symbol = this.safeString (message, "s");',
+            '        const orderId = this.safeString (message, "id");',
+            '        const makerOrderId = this.safeString (message, "maker_id");',
+            '        const takerOrderId = this.safeString (message, "taker_id");',
+            '        const orders = this.orders;',
+            '        const previousOrders = this.safeDict (orders.hashmap, symbol, {});',
+            '        let previousOrder = this.safeDict (previousOrders, orderId);',
+            '        if (previousOrder === undefined) {',
+            '            previousOrder = this.safeDictN (previousOrders, [ makerOrderId, takerOrderId ]);',
+            '        }',
+            '        if (previousOrder === undefined) {',
+            '            orders.append (message);',
+            '        } else {',
+            '            previousOrder["status"] = "open";',
+            '            orders.append (previousOrder);',
+            '        }',
+        ].join('\n'));
+        expect(out).not.toContain('SafeDictNMap');
+        expect(out).not.toContain('SafeDictN(');
+        expect(out).toContain('for _, k := range []*string{makerOrderId, takerOrderId} {');
+        expect(out).toContain('if k == nil {');
+        expect(out).toContain('if v, ok := previousOrders[*k]; ok && v != nil && v != "" {');
+        expect(out).toContain('previousOrder, _ = v.(map[string]any)');
+    });
+    test('negative: untyped container keeps boxed SafeDictN without lowering', () => {
+        const out = runWs([
+            '        const orderId = this.safeString (message, "id");',
+            '        const makerOrderId = this.safeString (message, "maker_id");',
+            '        let previousOrder = this.safeDict (message, orderId);',
+            '        if (previousOrder === undefined) {',
+            '            previousOrder = this.safeDictN (message, [ makerOrderId ]);',
+            '        }',
+            '        if (previousOrder !== undefined) {',
+            '            previousOrder["status"] = "open";',
+            '        }',
+        ].join('\n'));
+        expect(out).not.toContain('for _, k := range');
+        expect(out).toContain('this.SafeDictN(');
+    });
+});
