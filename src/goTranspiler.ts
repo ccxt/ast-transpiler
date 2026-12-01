@@ -36028,6 +36028,22 @@ function go92g2LoopIndexOver (goTranspiler: GoTranspiler, index, declaration, us
     }
     return false;
 }
+function h90NativeSafeListNJsonArgs (goTranspiler: GoTranspiler, declaration): { container: any, keys: string[] } | undefined {
+    const call = declaration?.initializer;
+    const callee = call?.expression;
+    if ((call?.kind !== SyntaxKind.CallExpression) || (callee?.kind !== SyntaxKind.PropertyAccessExpression)
+        || (callee.expression?.kind !== SyntaxKind.ThisKeyword) || (callee.name?.text !== 'safeListN')
+        || (call.arguments?.length !== 2) || call.arguments.some((a) => a.kind === SyntaxKind.SpreadElement)) { return undefined; }
+    const [ container, keysArg ] = call.arguments;
+    if ((container?.kind !== SyntaxKind.Identifier) || (keysArg?.kind !== SyntaxKind.ArrayLiteralExpression)
+        || (keysArg.elements.length === 0)
+        || !keysArg.elements.every((el) => (el?.kind === SyntaxKind.StringLiteral) && /^[A-Za-z0-9_]+$/.test(el.text))) { return undefined; }
+    const isJsonMap = h38h01AwaitedMapReceiver(goTranspiler, container)
+        || ((goTranspiler.goResolvedLocalGoType(container) === GO_SAFE_DICT_LOCAL_TYPE)
+            && (goTranspiler.h27a02JsonOrigin(container, 0) || goTranspiler.h27a02JsonOriginBeforeRead(container, declaration)
+                || h55g30JsonDictParam(goTranspiler, container)));
+    return isJsonMap ? { container, keys: keysArg.elements.map((el) => el.text) } : undefined;
+}
 const go92g2LoopListVerdicts = new WeakMap<object, boolean>();
 function go92g2LoopListLocal (goTranspiler: GoTranspiler, declaration): boolean {
     if ((declaration?.kind !== SyntaxKind.VariableDeclaration) || (declaration.name?.kind !== SyntaxKind.Identifier)
@@ -36036,10 +36052,9 @@ function go92g2LoopListLocal (goTranspiler: GoTranspiler, declaration): boolean 
     go92g2LoopListVerdicts.set(declaration, false);
     const call = declaration.initializer;
     const callee = call?.expression;
-    // a 3-arg safeList with an expression default (no nil test: SafeListSlice is nil for a non-list default), or a
-    // no-default safeListN (nil tests allowed: SafeListNSlice is nil exactly where SafeListN is)
+    // a 3-arg safeList with an expression default, or a no-default safeListN over a JSON-origin map[string]any with literal keys
     const method = String(callee?.name?.text ?? '');
-    const nilExact = (method === 'safeListN') && (call?.arguments?.length === 2);
+    const nilExact = (h90NativeSafeListNJsonArgs(goTranspiler, declaration) !== undefined);
     if ((call?.kind !== SyntaxKind.CallExpression) || (callee?.kind !== SyntaxKind.PropertyAccessExpression) || (callee.expression?.kind !== SyntaxKind.ThisKeyword)
         || call.arguments.some((a) => a.kind === SyntaxKind.SpreadElement)
         || !(nilExact || ((method === 'safeList') && (call.arguments.length === 3)
@@ -36067,11 +36082,30 @@ function go92g2LoopListLocal (goTranspiler: GoTranspiler, declaration): boolean 
     GoTranspiler.prototype.goSafeListLocalUnbox = function (declaration) { return listType.call(this, declaration) ?? (go92g2LoopListLocal(this, declaration) ? GO_SAFE_LIST_LOCAL_TYPE : undefined); };
     goChainPre('goSafeListUnboxValue', function (declaration, identation: number) {
         if ((listType.call(this, declaration) === undefined) && go92g2LoopListLocal(this, declaration)) {
+            if (h90NativeSafeListNJsonArgs(this, declaration) !== undefined) { return this.printNode(declaration.initializer, identation).trimStart(); }
             const args = declaration.initializer.arguments.map((a, i) => this.printNode(a, i === 0 ? identation : 0).trim());
-            const reader = GO93G2_LOOP_LIST_READERS[declaration.initializer.expression.name.text] ?? 'SafeListSlice';
-            return `this.${reader}(${args.join(', ')})`;
+            return `this.SafeListSlice(${args.join(', ')})`;
         }
         return undefined;
+    });
+    // native map-membership lookup for no-default safeListN over a JSON-origin map[string]any with literal keys
+    goChainRewrite('printVariableDeclarationList', function (printed: any, node, identation) {
+        const declaration: any = (node?.declarations?.length === 1) ? node.declarations[0] : undefined;
+        if ((typeof printed !== 'string') || (declaration === undefined) || (listType.call(this, declaration) !== undefined) || !go92g2LoopListLocal(this, declaration)) { return printed; }
+        const native = h90NativeSafeListNJsonArgs(this, declaration);
+        if (native === undefined) { return printed; }
+        const name = this.printNode(declaration.name, 0).trim();
+        const c = this.printNode(native.container, 0).trim();
+        const iden = this.getIden(identation);
+        const lead = /^\n*/.exec(printed)[0];
+        if (!printed.substring(lead.length).startsWith(`${iden}var ${name} []any = this.SafeListN(${c}, `)) { return printed; }
+        const keyVar = [ 'k', 'listKey', 'safeKey' ].find((v) => (v !== c) && (v !== name)) ?? 'safeListKey';
+        const valVar = [ 'v', 'listVal', 'safeVal' ].find((v) => (v !== c) && (v !== name) && (v !== keyVar)) ?? 'safeListVal';
+        const okVar = [ 'ok', 'found', 'present' ].find((v) => (v !== c) && (v !== name) && (v !== keyVar) && (v !== valVar)) ?? 'safeListOk';
+        const keyList = native.keys.map((k) => `"${k}"`).join(', ');
+        const i1 = this.getIden(identation + 1);
+        const i2 = this.getIden(identation + 2);
+        return `${lead}${iden}var ${name} []any\n${iden}for _, ${keyVar} := range []string{${keyList}} {\n${i1}if ${valVar}, ${okVar} := ${c}[${keyVar}]; ${okVar} && ${valVar} != nil && ${valVar} != "" {\n${i2}${name}, _ = ${valVar}.([]any)\n${i2}break\n${i1}}\n${iden}}`;
     });
 }
 
@@ -36635,8 +36669,6 @@ function go93g2StringListElementRead (n, parent): boolean {
         && (reader.expression?.kind === SyntaxKind.ThisKeyword) && (reader.name?.text === 'safeString');
 }
 
-// no-default loop-list readers returning []any so `xs.length` prints len(xs)
-const GO93G2_LOOP_LIST_READERS: { [name: string]: string } = { 'safeListN': 'SafeListNSlice' };
 
 // `const xs = this.safeList (c, k)` read only as `xs.length` and as the loop-bounded `const e = xs[i]`, where every
 const GO_MAP_ROW_LIST_TYPE = '[]map[string]any';

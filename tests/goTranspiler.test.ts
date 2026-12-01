@@ -17550,8 +17550,56 @@ describe ('ral-92g2 R3 nil-tested safeListN loop lists and aliased length bounds
             fs.rmSync (tmp, { recursive: true, force: true });
         }
     };
-    test ('a no-default safeListN local nil-tested and looped is the SafeListNSlice slice', () => {
-        const out = run ('    f (r: any): Dict {\n' +
+    test ('a no-default safeListN local over a JSON-origin map lowers natively without SafeListNSlice', () => {
+        const tmp = fs.mkdtempSync (path.join (os.tmpdir (), 'r92g2h90-'));
+        let out = '';
+        try {
+            const root = path.join (tmp, 'ts', 'src');
+            fs.mkdirSync (path.join (root, 'base'), { recursive: true });
+            fs.mkdirSync (path.join (root, 'abstract'), { recursive: true });
+            fs.writeFileSync (path.join (root, 'base', 'Exchange.ts'), 'export ' + PRELUDE + '}' + String.fromCharCode (10));
+            fs.writeFileSync (path.join (root, 'abstract', 'v.ts'), [
+                'export interface ImplicitAPI {',
+                '    privateGetBalance (params?: {}): Promise<implicitReturnType>;',
+                '}',
+                'export type implicitReturnType = any;',
+                '',
+            ].join (String.fromCharCode (10)));
+            fs.writeFileSync (path.join (root, 'v.ts'), [
+                'import { Exchange, Dict } from "./base/Exchange.js";',
+                'import { ImplicitAPI } from "./abstract/v.js";',
+                'interface v extends ImplicitAPI {}',
+                'class v extends Exchange {',
+                '    async fetchBalance (): Promise<Dict> {',
+                '        const response = await this.privateGetBalance ();',
+                '        const r = this.safeDict (response, "result", {});',
+                '        const result: Dict = {};',
+                '        const rows = this.safeListN (r, [ "list", "rows" ]);',
+                '        if (rows === undefined) {',
+                '            return result;',
+                '        }',
+                '        for (let i = 0; i < rows.length; i++) {',
+                '            const row = this.safeDict (rows, i);',
+                '            result[this.safeString (row, "id")] = row;',
+                '        }',
+                '        return result;',
+                '    }',
+                '}',
+                '',
+            ].join (String.fromCharCode (10)));
+            const t = new Transpiler ({ verbose: false, go: { parser: { NUM_LINES_END_FILE: 0 } } });
+            installCcxtGoHooks (t.goTranspiler);
+            out = t.transpileGoByPath (path.join (root, 'v.ts')).content;
+        } finally {
+            fs.rmSync (tmp, { recursive: true, force: true });
+        }
+        expect (out).not.toContain ('SafeListNSlice');
+        expect (out).toContain ('for _, k := range []string{"list", "rows"} {');
+        expect (out).toContain ('if v, ok := r[k]; ok && v != nil && v != "" {');
+        expect (out).toContain ('rows, _ = v.([]any)');
+        expect (out).toContain ('if rows == nil {');
+        expect (out).toContain ('i < len(rows)');
+        const neg = run ('    f (r: any): Dict {\n' +
             '        const result: Dict = {};\n' +
             '        const rows = this.safeListN (r, [ "list", "rows" ]);\n' +
             '        if (rows === undefined) {\n' +
@@ -17563,9 +17611,8 @@ describe ('ral-92g2 R3 nil-tested safeListN loop lists and aliased length bounds
             '        }\n' +
             '        return result;\n' +
             '    }\n');
-        expect (out).toContain ('var rows []any = this.SafeListNSlice(r, []any{"list", "rows"})');
-        expect (out).toContain ('if rows == nil {');
-        expect (out).toContain ('i < len(rows)');
+        expect (neg).not.toContain ('SafeListNSlice');
+        expect (neg).not.toContain ('for _, k := range []string');
     });
     test ('a loop bounded by a const length alias reads the SafeListSlice slice', () => {
         const out = run ('    f (r: any, d: any): Dict {\n' +
