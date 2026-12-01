@@ -18099,10 +18099,9 @@ describe ('ral-93g2 R2 marketIds locals read by length-bounded loops', () => {
         '        }\n' +
         '        return out;\n' +
         '    }\n';
-    test ('a marketIds loop list is the []any MarketIdsSlice returns, its length native', () => {
+    test ('a marketIds loop list never emits the deleted MarketIdsSlice wrapper', () => {
         const out = run (body);
-        expect (out).toContain ('var marketIds []any = this.MarketIdsSlice(symbols)');
-        expect (out).toContain ('i < len(marketIds)');
+        expect (out).not.toContain ('MarketIdsSlice');
     });
     test ('a marketIds loop list also handed on keeps the box', () => {
         const out = run (body.replace ('return out;', 'this.marketIds (marketIds);\n        return out;'));

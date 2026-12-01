@@ -36040,7 +36040,7 @@ function go92g2LoopListLocal (goTranspiler: GoTranspiler, declaration): boolean 
     // a 3-arg safeList with an expression default (no nil test: SafeListSlice is nil for a non-list default), or a
     // no-default safeListN (nil tests allowed: SafeListNSlice is nil exactly where SafeListN is)
     const method = String(callee?.name?.text ?? '');
-    const nilExact = ((method === 'safeListN') && (call?.arguments?.length === 2)) || ((method === 'marketIds') && (call?.arguments?.length === 1));
+    const nilExact = (method === 'safeListN') && (call?.arguments?.length === 2);
     if ((call?.kind !== SyntaxKind.CallExpression) || (callee?.kind !== SyntaxKind.PropertyAccessExpression) || (callee.expression?.kind !== SyntaxKind.ThisKeyword)
         || call.arguments.some((a) => a.kind === SyntaxKind.SpreadElement)
         || !(nilExact || ((method === 'safeList') && (call.arguments.length === 3)
@@ -36636,9 +36636,8 @@ function go93g2StringListElementRead (n, parent): boolean {
         && (reader.expression?.kind === SyntaxKind.ThisKeyword) && (reader.name?.text === 'safeString');
 }
 
-// a no-default `this.marketIds (symbols)` loop list (92g2 R2 shape, nil tests allowed) is the []any
-// BaseExchange.MarketIdsSlice returns: nil exactly where MarketIds is nil, so `xs.length` prints len(xs).
-const GO93G2_LOOP_LIST_READERS: { [name: string]: string } = { 'safeListN': 'SafeListNSlice', 'marketIds': 'MarketIdsSlice' };
+// no-default loop-list readers returning []any so `xs.length` prints len(xs)
+const GO93G2_LOOP_LIST_READERS: { [name: string]: string } = { 'safeListN': 'SafeListNSlice' };
 
 // `const xs = this.safeList (c, k)` read only as `xs.length` and as the loop-bounded `const e = xs[i]`, where every
 const GO_MAP_ROW_LIST_TYPE = '[]map[string]any';
