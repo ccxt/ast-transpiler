@@ -26543,6 +26543,7 @@ ${tryBodyBlock}
                         && (unwrap(site.parent.right)?.kind === SyntaxKind.AwaitExpression) && listValue(site.parent.right, hops + 1));
                 }
             }
+            if (goOwnedDictListSlot(this, value, depth)) { return true; }
             try { return listObjects(checker.getTypeAtLocation(value)); } catch (err) { return false; }
         };
         const declaration: any = this.goSymbolValueDecl(list);
@@ -48160,3 +48161,82 @@ function ccxtGoTupleStringComparesConstPointer (goTranspiler: any, parent: any, 
         || !/^safeString(?:2|N|Lower|Upper|Lower2|Upper2)?$/.test (init.expression.name?.text ?? '')) { return false; }
     return goTranspiler.goDeclaredTypeOfIdentifier (other) === '*string';
 }
+// `x[i]` in `if (Array.isArray (x)) { for (let i = 0; i < x.length; i++) { .. } }` whose head binds the asserted slice:
+// the loop bounds the read and a decoded array holds no scalar pointer, so the element is the plain slice index
+function goIsArrayBoundElementRead (go: any, node: any): string | undefined {
+    const base: any = node?.expression;
+    const key: any = node?.argumentExpression;
+    if ((node?.kind !== SyntaxKind.ElementAccessExpression) || (base?.kind !== SyntaxKind.Identifier) || (key?.kind !== SyntaxKind.Identifier) || (base.text === key.text)
+        || go.isGoElementAccessAssignmentTarget (node)) { return undefined; }
+    let decl: any = undefined;
+    for (let child: any = node, parent: any = node.parent; parent !== undefined; child = parent, parent = parent.parent) {
+        if (isFunctionLike (parent)) { break; }
+        if ((parent.kind !== SyntaxKind.IfStatement) || (parent.thenStatement !== child)) { continue; }
+        const bound = goIsArrayBoundList (go, parent);
+        if (bound === undefined) { continue; }
+        decl = decl ?? go.goSymbolValueDecl (base);
+        if ((bound.decl !== decl) || (go.goLoopBoundedIndexRead (node, base, key, base.text, key.text) === undefined)) { continue; }
+        // an element stored inside the block may box a scalar pointer the helper read would dereference
+        const stored = go.hasNodeWhere (parent.thenStatement, (n: any) => (n.kind === SyntaxKind.ElementAccessExpression) && (n.expression?.kind === SyntaxKind.Identifier)
+            && (n.expression.text === base.text) && go.isGoElementAccessAssignmentTarget (n));
+        return stored ? undefined : `${bound.name}[${key.text}]`;
+    }
+    return undefined;
+}
+goChainAround('printElementAccessExpression', function (prev, node: any, identation: number) { return goIsArrayBoundElementRead(this, node) ?? prev.call(this, node, identation); });
+// the element is decoded JSON, a plain value exactly like the dereferenced helper read it replaces
+goChainAround('goTypeofStringPlainValue', function (prev, node: any) {
+    return prev.call(this, node) || (goIsArrayBoundElementRead(this, this.goUnwrapPrintedAssertions(this.goUnwrapParenthesizedNode(node))) !== undefined);
+});
+// `m[k]` of a `const m: Dict = {}` local that never leaves its method: a slot holds only what the method stores, so it is a
+// pointer-free list when every store is an empty literal or a local list this proof admits, and every read binds such a local
+const goOwnedDictListSlotActive = new Set<any>();
+function goOwnedDictListSlot (go: any, value: any, depth: number): boolean {
+    const dict: any = (value?.kind === SyntaxKind.ElementAccessExpression) ? value.expression : undefined;
+    const declaration: any = (dict?.kind === SyntaxKind.Identifier) ? go.goSymbolValueDecl (dict) : undefined;
+    const scope: any = go.goEnclosingFunction (value);
+    if ((declaration?.kind !== SyntaxKind.VariableDeclaration) || (depth > 2) || (scope === undefined) || (go.goEnclosingFunction (declaration) !== scope)
+        || (((declaration.parent?.flags ?? 0) & NodeFlags.Const) === 0) || (declaration.initializer?.kind !== SyntaxKind.ObjectLiteralExpression)
+        || (declaration.initializer.properties.length !== 0)) { return false; }
+    if (goOwnedDictListSlotActive.has (declaration)) { return true; } // the slot's own earlier value is covered by the other stores
+    goOwnedDictListSlotActive.add (declaration);
+    try {
+        // a local list: no element store (the slot shares its backing array) and elements this proof admits
+        const admitted = (local: any): boolean => (local?.kind === SyntaxKind.Identifier)
+            && !go.hasNodeWhere (scope, (n: any) => (n.kind === SyntaxKind.ElementAccessExpression) && (n.expression?.kind === SyntaxKind.Identifier)
+                && (n.expression.text === local.text) && go.isGoElementAccessAssignmentTarget (n))
+            && go.goListElementsArePointerFree (local, depth + 1);
+        let sound = true;
+        const visit = (n: any): void => {
+            if (!sound) { return; }
+            if ((n.kind === SyntaxKind.Identifier) && (n.text === dict.text) && (n !== declaration.name) && (go.goSymbolValueDecl (n) === declaration)) {
+                const use: any = n.parent;
+                if ((use?.kind === SyntaxKind.BinaryExpression) && (use.operatorToken?.kind === SyntaxKind.InKeyword) && (use.right === n)) { return; }
+                if ((use?.kind !== SyntaxKind.ElementAccessExpression) || (use.expression !== n)) { sound = false; return; }
+                let outer: any = use;
+                while ((outer.parent?.kind === SyntaxKind.AsExpression) || (outer.parent?.kind === SyntaxKind.ParenthesizedExpression)) { outer = outer.parent; }
+                const holder: any = outer.parent;
+                if ((holder?.kind === SyntaxKind.BinaryExpression) && (holder.left === use)) {
+                    const stored: any = go.goUnwrapParenthesizedNode (holder.right);
+                    const empty = (stored?.kind === SyntaxKind.ArrayLiteralExpression) && (stored.elements.length === 0);
+                    sound = (holder.operatorToken.kind === SyntaxKind.EqualsToken) && (empty || admitted (stored));
+                } else {
+                    sound = (holder?.kind === SyntaxKind.VariableDeclaration) && (holder.initializer === outer) && admitted (holder.name);
+                }
+                return;
+            }
+            n.forEachChild (visit);
+        };
+        scope.forEachChild (visit);
+        return sound;
+    } finally { goOwnedDictListSlotActive.delete (declaration); }
+}
+// a slot-read local (`const xs = m[k]`) proven pointer-free reads its loop-bounded element as the plain index
+goChainAround('goNativeListElementRead', function (prev, node: any, containerStr: string, keyNode: any, keyStr: string) {
+    const shipped = prev.call(this, node, containerStr, keyNode, keyStr);
+    const base: any = goUnwrapTypeNonNull(node?.expression);
+    if ((shipped !== undefined) || (base?.kind !== SyntaxKind.Identifier) || containerStr.includes('\n') || keyStr.includes('\n') || this.isGoElementAccessAssignmentTarget(node)
+        || !this.goIntIndexExpression(keyNode) || (goListSlotReadAlias(this, this.goDeclarationOfIdentifier(base)) === undefined)) { return shipped; }
+    const bounded = (this.goGb08BoundedListRead(node, keyNode) !== undefined) || this.goBoundedLoopListRead(node);
+    return (bounded && this.goListElementsArePointerFree(base)) ? `${containerStr}[${keyStr}]` : shipped;
+});
