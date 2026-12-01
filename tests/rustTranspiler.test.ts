@@ -27937,3 +27937,79 @@ describe('h77: native pushes eliminate remaining append_to_array sites', () => {
         expect(out).not.toContain('append_to_array');
     });
 });
+
+describe('h84: native Math.max lowering eliminates runtime Math::max sites', () => {
+    const run = (body: string) => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'astfx-h84-'));
+        fs.mkdirSync(path.join(root, 'ts/src/base'), { recursive: true });
+        fs.writeFileSync(path.join(root, 'ts/src/base/Exchange.ts'),
+            'export interface Dict { [key: string]: any }\n'
+            + 'export interface Trade { id: string }\n'
+            + 'export type Int = number | undefined;\n'
+            + 'export type Num = number | undefined;\n'
+            + 'export default class Exchange {\n'
+            + '    safeInteger (o: any, k: any, d: any = undefined): Int { return o[k] ?? d; }\n'
+            + '    safeIntegerProduct (o: any, k: any, f: any, d: any = undefined): Int { return o[k] ?? d; }\n'
+            + '    safeNumber (o: any, k: any, d: any = undefined): Num { return o[k] ?? d; }\n'
+            + '    safeList (o: any, k: any, d: any = undefined): any[] | undefined { return o[k] ?? d; }\n'
+            + '    parseToInt (n: any): Int { return n; }\n'
+            + '    async fetchTrades (symbol: string, since: Int = undefined, limit: Int = undefined, params: Dict = {}): Promise<Trade[]> { return []; }\n'
+            + '}\n');
+        fs.writeFileSync(path.join(root, 'ts/src/venue.ts'),
+            "import Exchange from './base/Exchange.js';\nimport type { Dict, Int, Num, Trade } from './base/Exchange.js';\nexport default class venue extends Exchange {\n" + body + '}\n');
+        const t = new Transpiler({ 'verbose': false, 'rust': { 'typedUnified': [ 'fetchTrades' ], 'parser': { 'NUM_LINES_END_FILE': 0 } } });
+        try { return t.transpileRustByPath(path.join(root, 'ts/src/venue.ts')).content; } finally { fs.rmSync(root, { recursive: true, force: true }); }
+    };
+
+    test('Math.max over typed params, nested Math.min, nil accumulator, and grow-only row slot lowers natively', () => {
+        const out = run(
+            '    async fetchTrades (symbol: string, since: Int = undefined, limit: Int = undefined, params: Dict = {}): Promise<Trade[]> {\n'
+            + '        const request: Dict = {};\n'
+            + '        if (since !== undefined) {\n'
+            + "            request['startTime'] = Math.max (since - 1, 0);\n"
+            + '        }\n'
+            + '        if (limit !== undefined) {\n'
+            + "            request['limit'] = Math.max (limit, 2000);\n"
+            + '        }\n'
+            + "        const requestedLimit = this.safeInteger (params, 'limit', 100);\n"
+            + '        const clamped = this.parseToInt (Math.max (1, Math.min (requestedLimit, 100)));\n'
+            + '        return [ request, clamped ];\n'
+            + '    }\n'
+            + '    parseSwapBalance (balances: Dict[]) {\n'
+            + '        let timestamp = undefined;\n'
+            + '        for (let i = 0; i < balances.length; i++) {\n'
+            + "            const lastUpdateTimeNs = this.safeIntegerProduct (balances[i], 'ts', 0.000001);\n"
+            + '            if ((timestamp === undefined) || (lastUpdateTimeNs === undefined)) {\n'
+            + '                timestamp = lastUpdateTimeNs;\n'
+            + '            } else {\n'
+            + '                timestamp = Math.max (timestamp, lastUpdateTimeNs);\n'
+            + '            }\n'
+            + '        }\n'
+            + '        return timestamp;\n'
+            + '    }\n'
+            + '    buildRows (trades: Dict[]) {\n'
+            + '        const rows = [];\n'
+            + '        for (let i = 0; i < trades.length; i++) {\n'
+            + "            const price = this.safeNumber (trades[i], 'price');\n"
+            + '            const c = rows.length - 1;\n'
+            + '            if (c < 0) {\n'
+            + '                rows.push ([ 0, price, price, price ]);\n'
+            + '            } else {\n'
+            + '                const prev = this.safeList (rows, c);\n'
+            + '                const prevHigh = this.safeNumber (prev, 2);\n'
+            + '                rows[c][2] = Math.max ((prevHigh === undefined) ? price : prevHigh, price);\n'
+            + '            }\n'
+            + '        }\n'
+            + '        return rows;\n'
+            + '    }\n'
+        );
+        expect(out).toContain('Some(i64::max(__m0, 0))');
+        expect(out).toContain('Some(i64::max(__m0, 2000))');
+        expect(out).toContain('i64::max(1, (i64::min(requestedLimit, 100)))');
+        expect(out).toContain('let mut timestamp: Option<i64> = None;');
+        expect(out).toContain('Some(i64::max(__m0, __m1))');
+        expect(out).toContain('let mut prevHigh: Option<f64> =');
+        expect(out).toContain('Some(f64::max(__m0, __m1))');
+        expect(out).not.toContain('Math::max');
+    });
+});

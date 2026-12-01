@@ -2591,8 +2591,10 @@ export class RustTranspiler extends BaseTranspiler {
             if (write === undefined && this.rust67bBoolLogicalWrite(rhs)) { joined = this.rustScalarJoinKinds(joined, 'bool', true); if (joined === undefined) return undefined; continue; }
             // ral-47d: `x = y` between two nil-declared string locals of the function (bybit sellLeverage / buyLeverage): neither seeds before the other, so while the solver seeds assume the ...
             if (write === undefined && this.rustScalarSeeding && this.rustNilStrPartner(rhs, declaration, scope)) write = 'ostr';
-            // ral-64p: `x = (x === undefined) ? y : Math.min|max (x, y)` (okx handleTradingStatisticsWindow `end`): x's own kind is not seeded yet, so while the solver seeds assume the other ...
+            // ral-64p: `x = (x === undefined) ? y : Math.min|max (x, y)` (okx handleTradingStatisticsWindow `end`): x's own kind is not seeded yet, so while the solver seeds assume the other arm's kind
             if (write === undefined) write = this.rust64pSelfMinTernaryKind(rhs, declaration);
+            // h84: `x = Math.min|max (x, y)` statement write into a nil-declared numeric local (phemex `timestamp`)
+            if (write === undefined) write = this.rustH84SelfMinMaxKind(rhs, declaration);
             // ral-55x O1: `x = Precise.stringEq|..(a, b)` into a nil-declared local: a `Bool` each time, so the local is an `Option<bool>`
             joined = this.rustScalarJoinKinds(joined, write, write === 'bool' && this.rustPreciseCompareCall(rhs));
             if (joined === undefined) return undefined;
@@ -2668,6 +2670,32 @@ export class RustTranspiler extends BaseTranspiler {
         const left: any = this.unwrapParens(write.left);
         const declaration: any = isIdentifier(left) ? this.rustDeclaredNode(left) : undefined;
         return declaration !== undefined && this.rustDeclaredNode(n) === declaration && this.rust64pSelfMinTernaryKind(tern, declaration) === 'oint';
+    }
+    /** h84: the numeric kind (`oint`|`onum`) of `Math.min|max (x, y)` written directly to nil-declared local x. */
+    rustH84SelfMinMaxKind(rhs: any, declaration: any): string | undefined {
+        const call: any = this.unwrapParens(rhs);
+        if (call === undefined || !isCallExpression(call) || !isPropertyAccessExpression(call.expression) || !isIdentifier(call.expression.expression) || call.expression.expression.text !== 'Math') return undefined;
+        const fn = String(call.expression.name.text);
+        if ((fn !== 'min' && fn !== 'max') || call.arguments.length !== 2) return undefined;
+        const self = (a: any) => { const u: any = this.unwrapParens(a); return u !== undefined && isIdentifier(u) && this.rustDeclaredNode(u) === declaration; };
+        const a: any = call.arguments[0];
+        const b: any = call.arguments[1];
+        const other: any = self(a) ? b : (self(b) ? a : undefined);
+        if (other === undefined || self(other)) return undefined;
+        const o = this.rustArithOperandKind(other) ?? (this.rustScalarSeeding ? this.rust64pConstArithKind(other) : undefined);
+        if (o === 'int' || o === 'oint') return 'oint';
+        if (o === 'num' || o === 'onum') return 'onum';
+        return undefined;
+    }
+    /** h84: `n` is x's own operand in a statement `x = Math.min|max (x, y)` typed `oint`|`onum`. */
+    rustH84SelfMinMaxOperand(n: any, kind: string): boolean {
+        const call: any = n.parent;
+        if (!isIdentifier(n) || call === undefined || !isCallExpression(call) || call.expression === n) return false;
+        const write: any = this.rustSkipWrappersUp(call.parent);
+        if (write === undefined || !isBinaryExpression(write) || write.operatorToken.kind !== SyntaxKind.EqualsToken || write.parent?.kind !== SyntaxKind.ExpressionStatement || this.unwrapParens(write.right) !== call) return false;
+        const left: any = this.unwrapParens(write.left);
+        const declaration: any = isIdentifier(left) ? this.rustDeclaredNode(left) : undefined;
+        return declaration !== undefined && this.rustDeclaredNode(n) === declaration && this.rustH84SelfMinMaxKind(call, declaration) === kind;
     }
     // ral-64p: while seeding, a `const y = this.sum (..)` / `Math.min|max (..)` local's kind is its initializer's combinator kind (rustArithCallKind), before y's own decision is seeded.
     rust64pConstArithKind(node: any): string | undefined {
@@ -7169,6 +7197,7 @@ export class RustTranspiler extends BaseTranspiler {
             if (parent.parent?.kind !== SyntaxKind.ExpressionStatement) return undefined;
             // ral-65p: `x = (x === undefined) ? y : Math.min|max (x, y)` into an `Option<i64>` x: y's own integer kind, x's arm is x itself (the solver's settled kind), so the write is exact
             if (kind === 'oint' && this.rust64pSelfMinTernaryKind(this.unwrapParens(parent.right), this.rustDeclaredNode(n)) === 'oint') return 'write';
+            if ((kind === 'oint' || kind === 'onum') && this.rustH84SelfMinMaxKind(this.unwrapParens(parent.right), this.rustDeclaredNode(n)) === kind) return 'write';
             return this.rustScalarWriteOk(kind, parent.right, 0) ? (this.rustLimitCall(parent.right) ? 'lwrite' : 'write') : undefined;
         }
         if (isBinaryExpression(parent) && this.isEqualityOp(parent.operatorToken.kind)) {
@@ -7294,8 +7323,9 @@ export class RustTranspiler extends BaseTranspiler {
         // qf: the key of any other `k in obj` test boxes once (`in_op` reads a `Str` key or misses on `Null`, as the `Value` local did) td: also through a `(k as string)` cast of the key ...
         if ((kind === 'str' || kind === 'ostr') && this.rustInKeyTop(n) !== undefined && !this.rustTestTierSource(n) && this.rustInKeyInitialised(n) && !this.rust80bClientStateInKey(n)) return 'inbox';
         if (isCallExpression(parent) && parent.expression !== n && this.rustArithCombinator(parent) && this.rustArithCallKind(parent) !== undefined) return 'native';
-        // ral-65p: x's own operand in `x = (x === undefined) ? y : Math.min|max (x, y)` (rust64pSelfMinTernaryKind): the call's kind reads x's decision, which the solver is deciding right...
+        // ral-65p: x's own operand in `x = (x === undefined) ? y : Math.min|max (x, y)` (rust64pSelfMinTernaryKind): the call's kind reads x's decision, which the solver is deciding right now
         if (kind === 'oint' && this.rust65pSelfMinOperand(n)) return 'native';
+        if ((kind === 'oint' || kind === 'onum') && this.rustH84SelfMinMaxOperand(n, kind)) return 'native';
         // ral-65p: the operand of `-x` (rust65pNegatedIntLocal prints the negation itself, natively or boxed)
         if ((kind === 'int' || kind === 'oint' || kind === 'num' || kind === 'onum') && n.parent?.kind === SyntaxKind.PrefixUnaryExpression && this.rust65pNegatedIntLocal(n.parent) !== undefined) return 'native';
         // qb: a numeric local as an operand of `Math.min|max` over a `Value` operand boxes once (`&Value::from(x)`: the Int / Float / Null the `Value` local held; `Copy`, so no clone)
@@ -7341,6 +7371,7 @@ export class RustTranspiler extends BaseTranspiler {
         }
         // ral-65n: an `Option<String>` arm of a ternary that initializes a local decided `Option<String>` too: the arm prints through rustScalarNativeText (`x.clone()`, the copy the `Valu...
         if (kind === 'ostr' && isConditionalExpression(parent) && parent.condition !== n && this.rust65nOstrTernaryArmOfOstrLocal(parent)) return 'native';
+        if ((kind === 'int' || kind === 'oint' || kind === 'num' || kind === 'onum') && isConditionalExpression(parent) && parent.condition !== n && this.rustH84ArithTernaryArm(parent)) return 'native';
         if (isConditionalExpression(parent) && parent.condition !== n) return 'box';
         return this.rustScalarExpressionUseForm(n, kind);
     }
@@ -8482,8 +8513,12 @@ export class RustTranspiler extends BaseTranspiler {
         if (this.rustThisFieldTarget(write.left.expression) && this.rustInsideCallArgument(n, write.right)) return false;
         // ral-40f: a box use (not a scalar use form) inside a nested write no ccxt pass decides on: the untagged `this.balance|options[..]` stores (the r05 insert copies the value text ve...
         if (boxUse === true && (this.rustBalanceOptionsPlace(write.left) || this.rustPrintedSlotNestedWrite(write.left))) return false;
-        // 40d: the size of `this.<cache>[k] (|[k2]) = new ArrayCache*(n)`: the printer's own `CacheStore::put` / `CacheShelves::put2` prints that write (no ccxt text pass reads it) and th...
-        return !this.rustWsCacheCtorSizeWrite(n, write) && !this.rustNestedWriteFreeLocal(n);
+        // 40d: the size of `this.<cache>[k] (|[k2]) = new ArrayCache*(n)`: the printer's own `CacheStore::put` / `CacheShelves::put2` prints that write (no ccxt text pass reads it) and the size local is an `i64`
+        return !this.rustWsCacheCtorSizeWrite(n, write) && !this.rustNestedWriteFreeLocal(n) && !this.h28r04GrowOnlyRowSlotRhs(n, write);
+    }
+    /** h84: `n` is on the RHS of a grow-only row-slot write printed natively by `h28r04GrowOnlyRowSlotWrite`. */
+    h28r04GrowOnlyRowSlotRhs(n: any, write: BinaryExpression): boolean {
+        return !this.rust70fInWriteTarget(n) && this.h28r04GrowOnlyRowSlotTarget(write.left) !== undefined;
     }
     // ral-41f: a local whose kind the nested-write text passes never decide: declared with an initializer that is not a safe* reader call, not `undefined` / another identifier (nil-de...
     rustNestedWriteFreeLocal(n: any): boolean {
@@ -10018,9 +10053,25 @@ export class RustTranspiler extends BaseTranspiler {
         const kind = this.rustScalarParamRead(inner)?.kind;
         return kind === 'oint' || kind === 'onum' || kind === 'int' || kind === 'num' ? kind : undefined;
     }
+    /** h84: true when ternary `t` is an argument of a typed `Math.min|max` or `this.sum` combinator. */
+    rustH84ArithTernaryArm(t: any): boolean {
+        const top: any = this.rust65nClimbParens(t);
+        const call: any = top?.parent;
+        return call !== undefined && isCallExpression(call) && call.expression !== top && this.rustArithCombinator(call) && this.rustArithCallKind(call) !== undefined;
+    }
+    /** h84: true when an arithmetic combinator argument holds a typed local, typed numeric parameter, or nested combinator over one. */
+    rustArithHasTypedArg(node): boolean {
+        const inner: any = this.unwrapParens(node);
+        if (inner === undefined) return false;
+        if (this.rustScalarHasTypedOperand(inner) || this.rustArithParamKind(inner) !== undefined) return true;
+        if (isBinaryExpression(inner)) return this.rustArithHasTypedArg(inner.left) || this.rustArithHasTypedArg(inner.right);
+        if (isConditionalExpression(inner)) return this.rustArithHasTypedArg(inner.whenTrue) || this.rustArithHasTypedArg(inner.whenFalse);
+        if (this.rustArithCombinator(inner)) return Array.from(inner.arguments ?? []).some((a) => this.rustArithHasTypedArg(a));
+        return false;
+    }
     /** A combinator over a typed operand prints native and boxes its result once. */
     printRustArithCall(node): string | undefined {
-        if (!this.rustArithCombinator(node) || !Array.from(node.arguments).some((a) => this.rustScalarHasTypedOperand(a))) return undefined;
+        if (!this.rustArithCombinator(node) || !Array.from(node.arguments).some((a) => this.rustArithHasTypedArg(a))) return undefined;
         const kind = this.rustArithCallKind(node);
         const text = kind === undefined ? undefined : this.rustArithCallText(kind, node);
         return text === undefined ? undefined : this.rustScalarBoxText(kind, text, node);
@@ -35060,7 +35111,7 @@ export class RustTranspiler extends BaseTranspiler {
         return (this.rustBearerDictInsert(base, n, key, 'x') ?? this.rustMapParamDictInsert(base, n, key, 'x') ?? this.printNativeDictInsert(base, n, key, 'x') ?? this.rustNativeDictInsert(base, n, key, 'x')) === undefined;
     }
     // `xs[c][k] = v` on a boxed local bound once to `[]` that only grows by `xs.push ([..])` of fixed-length array literals and is otherwise only read: every row is a `Value::Arr` lon...
-    h28r04GrowOnlyRowSlotWrite(left: any, keyText: string, valueText: string): string | undefined {
+    h28r04GrowOnlyRowSlotTarget(left: any): { list: any, slot: number } | undefined {
         const row: any = left.expression;
         if (!isElementAccessExpression(row)) return undefined;
         const list: any = this.rustSkipWrappers(row.expression);
@@ -35107,10 +35158,14 @@ export class RustTranspiler extends BaseTranspiler {
             n.forEachChild(visit);
         };
         visit(fn);
-        if (!sound) return undefined;
-        const name = this.printNode(list, 0).trim();
+        return sound ? { list, slot } : undefined;
+    }
+    h28r04GrowOnlyRowSlotWrite(left: any, keyText: string, valueText: string): string | undefined {
+        const target = this.h28r04GrowOnlyRowSlotTarget(left);
+        if (target === undefined) return undefined;
+        const name = this.printNode(target.list, 0).trim();
         const value = valueText.startsWith('Value::') ? valueText : `Value::from(${valueText})`;
-        const out = `if let (Value::Arr(__a), Value::Int(__c)) = (&mut ${name}, &${keyText}) { if let Some(Value::Arr(__r)) = std::sync::Arc::make_mut(__a).get_mut(*__c as usize) { std::sync::Arc::make_mut(__r)[${slot}] = ${value}; } }`;
+        const out = `if let (Value::Arr(__a), Value::Int(__c)) = (&mut ${name}, &${keyText}) { if let Some(Value::Arr(__r)) = std::sync::Arc::make_mut(__a).get_mut(*__c as usize) { std::sync::Arc::make_mut(__r)[${target.slot}] = ${value}; } }`;
         return out.length + 40 > 400 ? undefined : out;
     }
     /** `c` is `xs.length - 1` (directly, or through `const` locals): on a grow-only list it is in range or -1. */
