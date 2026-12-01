@@ -5720,6 +5720,8 @@ export function installCcxtGoLocalTypes (goTranspiler, unifiedInt64Params = unde
                 // a `[]`-defaulted safeList of a decoded JSON map: the comma-ok read plus the empty default is already a []any
                 const native = (conversion === 'ArrayTyped') ? h53g49JsonListRebind (this, node, identation) : undefined;
                 if (native !== undefined) { return native; }
+                const typedList = (conversion === 'ArrayTyped') ? goNativeListWrite (this, node, identation) : undefined;
+                if (typedList !== undefined) { return typedList; }
                 if (conversion !== undefined) { return this.printNode (node.left, 0) + ' = ' + conversion + '(' + this.printNode (node.right, 0).trim () + ')'; }
             }
             return shippedBinary.call (this, node, identation);
@@ -47710,3 +47712,191 @@ goChainRewriteDefined('printVariableDeclarationList', function (printed: any, no
     return shape[1] + iden + 'var ' + name + ' any\n' + iden + 'if ' + cache.text + ' != nil {\n' + iden + '\tif ' + rows + ' := ' + cache.text + '.ToArray(); ' + holds.replace('ROWS', rows) + ' {\n'
         + iden + '\t\t' + name + ' = ' + rows + '[' + index + ']\n' + iden + '\t}\n' + iden + '}';
 });
+// a map local or parameter holding a decoded JSON object nothing stores into: an endpoint answer, a ws frame,
+// a dict parameter every caller hands such a map, or a keyed safeDict / safeDict2 read of one that is only read
+function goListWriteJsonMap (go: any, recv: any, node: any, read: any, depth = 0): boolean {
+    if ((recv?.kind !== SyntaxKind.Identifier) || (depth > 3)) { return false; }
+    const declaration: any = go.goAnyBoxLocalDeclaration(recv);
+    if (declaration?.kind === SyntaxKind.Parameter) {
+        return (go.goNativeParameterType(declaration) === GO_SAFE_DICT_LOCAL_TYPE) && ((go.h27a11FrameParam(declaration) === true) || h55g30JsonDictParam(go, recv));
+    }
+    if ((declaration?.kind !== SyntaxKind.VariableDeclaration) || (declaration.name?.kind !== SyntaxKind.Identifier)
+        || ((go.h27a01ReceiverType(recv) ?? go.goDeclaredTypeOfIdentifier(recv)) !== GO_SAFE_DICT_LOCAL_TYPE)) { return false; }
+    if (go.h27a02JsonOrigin(recv, 0) || (go.h27a02JsonOriginBeforeRead(recv, { kind: node.kind, parent: node.parent, end: node.end, initializer: read }, declaration.parent?.parent?.parent)
+        && !h53g49HandedToCall(go, recv))) { return true; }
+    const init: any = goUnwrapTypeNonNull(declaration.initializer);
+    const reader: string = goIsThisCall(init) ? String(init.expression.name?.text) : '';
+    if ((((declaration.parent?.flags ?? 0) & ts.NodeFlags.Const) === 0) || ((reader !== 'safeDict') && (reader !== 'safeDict2'))) { return false; }
+    const keys: any[] = init.arguments.slice(1, (reader === 'safeDict2') ? 3 : 2);
+    if ((keys.length === 0) || !keys.every((k: any) => k?.kind === SyntaxKind.StringLiteral)) { return false; }
+    const onlyRead = go.goJsonOriginBindingIsReadOnly(declaration, (n: any, name: string) => go.h27a09SafeReaderArg(n, name)
+        || ((n.parent?.kind === SyntaxKind.BinaryExpression) && (n.parent.right === n) && (n.parent.operatorToken?.kind === SyntaxKind.InKeyword)));
+    return onlyRead && goListWriteJsonMap(go, goUnwrapTypeNonNull(init.arguments[0]), node, read, depth + 1);
+}
+const goListWriteTemps = new WeakMap<object, Map<any, string>>();
+// an untyped local holding only raw endpoint answers (decoded JSON) that nothing stores into or hands to another method
+function goListWriteJsonRaw (go: any, ident: any): boolean {
+    const declaration: any = go.goAnyBoxLocalDeclaration(ident);
+    const scope: any = go.goEnclosingFunction(ident);
+    const declared = go.goDeclaredTypeOfIdentifier(ident);
+    if ((declaration?.kind !== SyntaxKind.VariableDeclaration) || (declaration.name?.kind !== SyntaxKind.Identifier) || (scope === undefined)
+        || (declaration.parent?.parent?.kind !== SyntaxKind.FirstStatement) || ((declared !== undefined) && (declared !== 'any'))) { return false; }
+    const answer = (value: any): boolean => {
+        const init: any = goUnwrapParens(value);
+        return (init?.kind === SyntaxKind.AwaitExpression) && (go.goAwaitedCallIsImplicitEndpoint(init.expression) || go.goAwaitedCallIsRequestStub(init.expression));
+    };
+    const seed: any = goUnwrapParens(declaration.initializer);
+    if ((seed !== undefined) && !answer(seed) && !((seed.kind === SyntaxKind.Identifier) && (seed.text === 'undefined'))) { return false; }
+    return go.goJsonOriginBindingIsReadOnly(declaration, (n: any, name: string) => {
+        const parent: any = n.parent;
+        if ((parent?.kind === SyntaxKind.BinaryExpression) && (parent.left === n)) {
+            return (parent.operatorToken?.kind !== SyntaxKind.EqualsToken) ? !goIsAssignmentOperatorKind(parent.operatorToken?.kind) : answer(parent.right);
+        }
+        if (go.goWritesOrRebindsName(n, name, [])) { return false; }
+        if (parent?.kind === SyntaxKind.BinaryExpression) {
+            // compared, or copied into a list local (a list answer has no members to store into)
+            const op = parent.operatorToken?.kind;
+            return [ SyntaxKind.EqualsEqualsEqualsToken, SyntaxKind.ExclamationEqualsEqualsToken ].includes(op)
+                || ((op === SyntaxKind.EqualsToken) && (parent.right === n) && (parent.left?.kind === SyntaxKind.Identifier) && (go.goDeclaredTypeOfIdentifier(parent.left) === '[]any'));
+        }
+        if (parent?.kind === SyntaxKind.CallExpression) {
+            return (parent.arguments[0] === n) && (go.h27a09SafeReaderArg(n, name) || (go.goIsArrayCallOperand(parent) !== undefined));
+        }
+        return (parent?.kind === SyntaxKind.ConditionalExpression) && (parent.whenTrue === n);
+    });
+}
+// `const rs = await Promise.all (T)` declared `[]any` and only read, every task of T an endpoint stub (its answer is decoded
+// JSON) or a call whose awaited TS type is a list or a scalar (never a map)
+function goListWriteJsonTaskResults (go: any, results: any): boolean {
+    const declaration: any = go.goAnyBoxLocalDeclaration(results);
+    const init: any = goUnwrapParens(declaration?.initializer);
+    const call: any = (init?.kind === SyntaxKind.AwaitExpression) ? goUnwrapParens(init.expression) : undefined;
+    if ((declaration?.kind !== SyntaxKind.VariableDeclaration) || (declaration.name?.kind !== SyntaxKind.Identifier) || (((declaration.parent?.flags ?? 0) & ts.NodeFlags.Const) === 0)
+        || ((go.h27a01ReceiverType(results) ?? go.goDeclaredTypeOfIdentifier(results)) !== '[]any') || (call?.kind !== SyntaxKind.CallExpression) || (call.arguments.length !== 1)
+        || (call.expression?.kind !== SyntaxKind.PropertyAccessExpression) || (call.expression.expression?.text !== 'Promise') || (call.expression.name?.text !== 'all')) { return false; }
+    const length = (n: any): boolean => (n.parent?.kind === SyntaxKind.PropertyAccessExpression) && (n.parent.expression === n) && (n.parent.name?.text === 'length');
+    if (!go.goJsonOriginBindingIsReadOnly(declaration, (n: any, name: string) => go.h27a09SafeReaderArg(n, name) || length(n))) { return false; }
+    const tasks: any[] = [];
+    const list: any = goUnwrapParens(call.arguments[0]);
+    if (list?.kind === SyntaxKind.ArrayLiteralExpression) {
+        tasks.push(...list.elements);
+    } else {
+        const holder: any = go.goStatementBoxLocal(list);
+        const seed: any = goUnwrapParens(holder?.initializer);
+        if ((holder === undefined) || (((holder.parent?.flags ?? 0) & ts.NodeFlags.Const) === 0) || (seed?.kind !== SyntaxKind.ArrayLiteralExpression) || (seed.elements.length !== 0)) { return false; }
+        const pushesOnly = go.goJsonOriginBindingIsReadOnly(holder, (n: any) => {
+            const push: any = n.parent?.parent;
+            if ((n === list) || length(n)) { return true; }
+            if ((n.parent?.kind !== SyntaxKind.PropertyAccessExpression) || (n.parent.expression !== n) || (n.parent.name?.text !== 'push') || (push?.kind !== SyntaxKind.CallExpression)
+                || (push.expression !== n.parent) || (push.arguments.length !== 1) || (push.parent?.kind !== SyntaxKind.ExpressionStatement)) { return false; }
+            tasks.push(push.arguments[0]);
+            return true;
+        });
+        if (!pushesOnly) { return false; }
+    }
+    const checker: any = go.checkerOrUndefined();
+    return (checker !== undefined) && (tasks.length > 0) && tasks.every((t: any) => {
+        const task: any = goUnwrapParens(t);
+        if (!goIsThisCall(task)) { return false; }
+        if (go.goAwaitedCallIsImplicitEndpoint(task) || go.goAwaitedCallIsRequestStub(task)) { return true; }
+        const answer: any = checker.getAwaitedType(checker.getTypeAtLocation(task));
+        return (answer !== undefined) && (checker.isArrayType(answer) || ((answer.flags & (ts.TypeFlags.BooleanLike | ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike)) !== 0));
+    });
+}
+// a fresh name for the map read on the line before `node`, one per statement of the function
+function goListWriteTemp (go: any, node: any, stem: string): string | undefined {
+    const scope: any = go.goEnclosingFunction(node);
+    if (scope === undefined) { return undefined; }
+    const temps = goListWriteTemps.get(scope) ?? new Map<any, string>();
+    goListWriteTemps.set(scope, temps);
+    if (!temps.has(node)) {
+        const idents = go.goScopeIndex(scope).idents;
+        const taken = new Set(temps.values());
+        const fresh = [ 'Dict', 'Map', 'Object', 'Dict2', 'Map2', 'Object2' ].map((suffix) => stem + suffix).find((candidate) => !idents.has(candidate) && !taken.has(candidate));
+        if (fresh === undefined) { return undefined; }
+        temps.set(node, fresh);
+    }
+    return temps.get(node);
+}
+// `const xs: Dict[] = Array.isArray (r) ? r : this.safeList (r, 'k', [])` on a raw endpoint answer r: the other arm
+// reads the member of the object the answer holds
+goChainRewriteDefined('printVariableDeclarationList', function (printed: any, node) {
+    const declaration: any = (node?.declarations?.length === 1) ? node.declarations[0] : undefined;
+    const ternary: any = goUnwrapParens(declaration?.initializer);
+    if ((typeof printed !== 'string') || (ternary?.kind !== SyntaxKind.ConditionalExpression) || (declaration.name?.kind !== SyntaxKind.Identifier) || !printed.includes('ArrayTyped(this.SafeList(')) { return undefined; }
+    const read: any = goUnwrapTypeNonNull(ternary.whenFalse);
+    const recv: any = goUnwrapTypeNonNull(read?.arguments?.[0]);
+    const key: any = read?.arguments?.[1];
+    const arm: any = goUnwrapParens(ternary.whenTrue);
+    if (!h24n04EmptyDefaultSafeList(read) || (read.expression.name.text !== 'safeList') || (recv?.kind !== SyntaxKind.Identifier) || (arm?.kind !== SyntaxKind.Identifier) || (arm.text !== recv.text)
+        || (key?.kind !== SyntaxKind.StringLiteral) || !/^\w+$/.test(key.text) || (this.goIsArrayCallOperand(ternary.condition)?.arguments?.[0]?.text !== recv.text) || !goListWriteJsonRaw(this, recv)) { return undefined; }
+    const name: string = declaration.name.text;
+    const map = goListWriteTemp(this, node, recv.text);
+    const shape = new RegExp('^([\\s\\S]*\\n)([ \\t]*)' + name + ' = ArrayTyped\\(this\\.SafeList\\(' + recv.text + ', "' + key.text + '", \\[\\]any\\{\\}\\)\\)(\\n[ \\t]*\\}\\s*)$').exec(printed);
+    if ((map === undefined) || (shape === null) || !new RegExp('\\bvar ' + name + ' \\[\\]any\\n').test(shape[1])) { return undefined; }
+    const iden = shape[2];
+    return `${shape[1]}${iden}${map}, _ := ${recv.text}.(map[string]any)\n${iden}${name}, _ = ${map}["${key.text}"].([]any)\n${iden}if ${name} == nil {\n${iden}\t${name} = []any{}\n${iden}}${shape[3]}`;
+});
+// `xs = <list read>` into a `[]`-seeded []any local whose source is statically a decoded JSON value or a promiseAll
+// slot of a map-row channel: the member is a []any or not a list at all, so the comma-ok read answers the same slice
+function goNativeListWrite (go: any, node: any, identation: number): string | undefined {
+    if (node.parent?.kind !== SyntaxKind.ExpressionStatement) { return undefined; }
+    const right: any = goUnwrapTypeNonNull(node.right);
+    const name = go.printNode(node.left, 0).trim();
+    const iden = go.getIden(identation);
+    const text = (n: any): string => go.printNode(n, 0).trim();
+    const isConst = (d: any): boolean => (d?.kind === SyntaxKind.VariableDeclaration) && ((((d.parent?.flags ?? 0) & ts.NodeFlags.Const)) !== 0);
+    const orEmpty = (read: string): string => `${name}, _ = ${read}.([]any)\n${iden}if ${name} == nil {\n${go.getIden(identation + 1)}${name} = []any{}\n${iden}}`;
+    if (right?.kind === SyntaxKind.Identifier) {
+        // a raw endpoint answer: a list is the []any itself, any other JSON value read as the nil slice
+        const declaration: any = go.goAnyBoxLocalDeclaration(right);
+        const init: any = goUnwrapParens(declaration?.initializer);
+        const declared = go.goDeclaredTypeOfIdentifier(right);
+        // an `Array.isArray (x)` guard already binds the asserted list for its own branch
+        let guard: any = node.parent.parent;
+        if (guard?.kind === SyntaxKind.Block) { guard = guard.parent; }
+        if ((guard?.kind === SyntaxKind.IfStatement) && (go.goIsArrayCallOperand(guard.expression) !== undefined)) { return undefined; }
+        return (isConst(declaration) && (init?.kind === SyntaxKind.AwaitExpression) && goListWriteJsonRaw(go, right)
+            && ((declared === undefined) || (declared === 'any'))) ? `${name}, _ = ${text(right)}.([]any)` : undefined;
+    }
+    if (!h24n04EmptyDefaultSafeList(right) || (right.expression.name.text !== 'safeList')) { return undefined; }
+    const recv: any = goUnwrapTypeNonNull(right.arguments[0]);
+    const key: any = right.arguments[1];
+    if ((recv?.kind === SyntaxKind.Identifier) && (key?.kind === SyntaxKind.NumericLiteral) && /^\d+$/.test(key.text)) {
+        // slot N of `await Promise.all ([..])`: the boxed rows of a `[]map[string]any` channel, nil when it sent none
+        const declaration: any = go.goAnyBoxLocalDeclaration(recv);
+        const init: any = goUnwrapParens(declaration?.initializer);
+        const call: any = (init?.kind === SyntaxKind.AwaitExpression) ? goUnwrapParens(init.expression) : undefined;
+        const tasks: any = call?.arguments?.[0];
+        const task: any = (tasks?.kind === SyntaxKind.ArrayLiteralExpression) ? goUnwrapParens(tasks.elements[Number(key.text)]) : undefined;
+        if (!isConst(declaration) || (call?.kind !== SyntaxKind.CallExpression) || (call.arguments.length !== 1) || (call.expression?.kind !== SyntaxKind.PropertyAccessExpression)
+            || (call.expression.expression?.text !== 'Promise') || (call.expression.name?.text !== 'all') || !goIsThisCall(task)) { return undefined; }
+        const callee = String(task.expression.name?.text);
+        return go.asyncMapRowListCallees.has(callee.charAt(0).toUpperCase() + callee.slice(1)) ? orEmpty(`${text(recv)}[${key.text}]`) : undefined;
+    }
+    const plainKey = (k: any): boolean => (k?.kind === SyntaxKind.StringLiteral) && /^\w+$/.test(k.text);
+    if (!plainKey(key)) { return undefined; }
+    if ((recv?.kind === SyntaxKind.Identifier) && goListWriteJsonRaw(go, recv)) {
+        // a raw answer that is not a list: its object member, read through the map the answer holds (a nil map otherwise)
+        const map = goListWriteTemp(go, node, recv.text);
+        return (map === undefined) ? undefined : `${map}, _ := ${text(recv)}.(map[string]any)\n${iden}` + orEmpty(`${map}["${key.text}"]`);
+    }
+    if (recv?.kind === SyntaxKind.Identifier) { return goListWriteJsonMap(go, recv, node, right) ? orEmpty(`${text(recv)}["${key.text}"]`) : undefined; }
+    // `this.safeDict (R, 'a', {})` as the receiver: the member map (a nil map when absent or another kind) read on the line before
+    const outer: any = goIsThisCall(recv, 'safeDict') ? goUnwrapTypeNonNull(recv.arguments[0]) : undefined;
+    const fallback: any = recv?.arguments?.[2];
+    const slot: any = (outer?.kind === SyntaxKind.Identifier) ? recv.arguments[1] : undefined;
+    if ((slot?.kind === SyntaxKind.NumericLiteral) && /^\d+$/.test(slot.text) && (recv.arguments.length === 3) && (fallback?.kind === SyntaxKind.ObjectLiteralExpression)
+        && (fallback.properties.length === 0) && goListWriteJsonTaskResults(go, outer)) {
+        // slot N of a promiseAll result whose only map answers are decoded endpoint objects: the object when the slot holds one
+        const held = goListWriteTemp(go, node, outer.text);
+        if (held === undefined) { return undefined; }
+        return `var ${held} map[string]any\n${iden}if len(${outer.text}) > ${slot.text} {\n${go.getIden(identation + 1)}${held}, _ = ${outer.text}[${slot.text}].(map[string]any)\n${iden}}\n${iden}`
+            + orEmpty(`${held}["${key.text}"]`);
+    }
+    if ((outer === undefined) || (recv.arguments.length !== 3) || !plainKey(recv.arguments[1]) || (fallback?.kind !== SyntaxKind.ObjectLiteralExpression)
+        || (fallback.properties.length !== 0) || !goListWriteJsonMap(go, outer, node, recv)) { return undefined; }
+    const temp = goListWriteTemp(go, node, recv.arguments[1].text);
+    if (temp === undefined) { return undefined; }
+    return `${temp}, _ := ${text(outer)}["${recv.arguments[1].text}"].(map[string]any)\n${iden}` + orEmpty(`${temp}["${key.text}"]`);
+}
