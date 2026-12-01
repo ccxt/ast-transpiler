@@ -45555,7 +45555,8 @@ function goListSlotReadAliasUncached (go: any, declaration: any): string | undef
         if ((parent?.kind === SyntaxKind.PropertyAccessExpression) && (parent.expression === outer) && (parent.name?.text === 'length')) { lengths++; return true; }
         if ((parent?.kind === SyntaxKind.ElementAccessExpression) && (parent.expression === outer)) { return !go.isGoElementAccessAssignmentTarget (parent); }
         // BaseExchange.SortBy / SortBy2 copy the []any they are handed; a present slot is never the nil slice
-        return keyOfMap && goIsThisCall (parent) && (parent.arguments[0] === outer) && /^sortBy2?$/.test (parent.expression.name?.text ?? '');
+        if (keyOfMap && (parent?.kind === SyntaxKind.PropertyAssignment) && (parent.initializer === outer)) { return true; }
+        return keyOfMap && goIsThisCall (parent) && (parent.arguments[0] === outer) && /^(?:sortBy2?|safeDict|depositWithdrawFee)$/.test (parent.expression.name?.text ?? '');
     });
     const slot = go.printNode (access, 0).trim ();
     if (!typed || (lengths === 0) || !new RegExp ('^' + map.text + '\\[\\*?\\w+\\]$').test (slot)) { return undefined; }
