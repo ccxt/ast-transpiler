@@ -56914,7 +56914,7 @@ function go92g2LoopListLocal(goTranspiler, declaration) {
   const call = declaration.initializer;
   const callee = call?.expression;
   const method = String(callee?.name?.text ?? "");
-  const nilExact = method === "safeListN" && call?.arguments?.length === 2 || method === "marketIds" && call?.arguments?.length === 1;
+  const nilExact = method === "safeListN" && call?.arguments?.length === 2;
   if (call?.kind !== SyntaxKind5.CallExpression || callee?.kind !== SyntaxKind5.PropertyAccessExpression || callee.expression?.kind !== SyntaxKind5.ThisKeyword || call.arguments.some((a) => a.kind === SyntaxKind5.SpreadElement) || !(nilExact || method === "safeList" && call.arguments.length === 3 && ![SyntaxKind5.ArrayLiteralExpression, SyntaxKind5.ObjectLiteralExpression].includes(call.arguments[2].kind))) {
     return false;
   }
@@ -57611,7 +57611,7 @@ function go93g2StringListElementRead(n, parent) {
   const reader = parent?.expression;
   return parent?.kind === SyntaxKind5.CallExpression && parent.arguments[0] === n && parent.arguments.length >= 2 && parent.arguments.length <= 3 && reader?.kind === SyntaxKind5.PropertyAccessExpression && reader.expression?.kind === SyntaxKind5.ThisKeyword && reader.name?.text === "safeString";
 }
-var GO93G2_LOOP_LIST_READERS = { "safeListN": "SafeListNSlice", "marketIds": "MarketIdsSlice" };
+var GO93G2_LOOP_LIST_READERS = { "safeListN": "SafeListNSlice" };
 var GO_MAP_ROW_LIST_TYPE = "[]map[string]any";
 var goMapRowListVerdicts = /* @__PURE__ */ new WeakMap();
 function goMapRowSafeReaderUse(goTranspiler, n) {
