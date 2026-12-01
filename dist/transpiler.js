@@ -56899,6 +56899,19 @@ function go92g2LoopIndexOver(goTranspiler, index, declaration, use) {
   }
   return false;
 }
+function h90NativeSafeListNJsonArgs(goTranspiler, declaration) {
+  const call = declaration?.initializer;
+  const callee = call?.expression;
+  if (call?.kind !== SyntaxKind5.CallExpression || callee?.kind !== SyntaxKind5.PropertyAccessExpression || callee.expression?.kind !== SyntaxKind5.ThisKeyword || callee.name?.text !== "safeListN" || call.arguments?.length !== 2 || call.arguments.some((a) => a.kind === SyntaxKind5.SpreadElement)) {
+    return void 0;
+  }
+  const [container, keysArg] = call.arguments;
+  if (container?.kind !== SyntaxKind5.Identifier || keysArg?.kind !== SyntaxKind5.ArrayLiteralExpression || keysArg.elements.length === 0 || !keysArg.elements.every((el) => el?.kind === SyntaxKind5.StringLiteral && /^[A-Za-z0-9_]+$/.test(el.text))) {
+    return void 0;
+  }
+  const isJsonMap = h38h01AwaitedMapReceiver(goTranspiler, container) || goTranspiler.goResolvedLocalGoType(container) === GO_SAFE_DICT_LOCAL_TYPE && (goTranspiler.h27a02JsonOrigin(container, 0) || goTranspiler.h27a02JsonOriginBeforeRead(container, declaration) || h55g30JsonDictParam(goTranspiler, container));
+  return isJsonMap ? { container, keys: keysArg.elements.map((el) => el.text) } : void 0;
+}
 var go92g2LoopListVerdicts = /* @__PURE__ */ new WeakMap();
 function go92g2LoopListLocal(goTranspiler, declaration) {
   if (declaration?.kind !== SyntaxKind5.VariableDeclaration || declaration.name?.kind !== SyntaxKind5.Identifier || declaration.parent?.parent?.kind !== SyntaxKind5.FirstStatement || declaration.parent.declarations.length !== 1) {
@@ -56911,7 +56924,7 @@ function go92g2LoopListLocal(goTranspiler, declaration) {
   const call = declaration.initializer;
   const callee = call?.expression;
   const method = String(callee?.name?.text ?? "");
-  const nilExact = method === "safeListN" && call?.arguments?.length === 2;
+  const nilExact = h90NativeSafeListNJsonArgs(goTranspiler, declaration) !== void 0;
   if (call?.kind !== SyntaxKind5.CallExpression || callee?.kind !== SyntaxKind5.PropertyAccessExpression || callee.expression?.kind !== SyntaxKind5.ThisKeyword || call.arguments.some((a) => a.kind === SyntaxKind5.SpreadElement) || !(nilExact || method === "safeList" && call.arguments.length === 3 && ![SyntaxKind5.ArrayLiteralExpression, SyntaxKind5.ObjectLiteralExpression].includes(call.arguments[2].kind))) {
     return false;
   }
@@ -56946,11 +56959,43 @@ function go92g2LoopListLocal(goTranspiler, declaration) {
   };
   goChainPre("goSafeListUnboxValue", function(declaration, identation) {
     if (listType.call(this, declaration) === void 0 && go92g2LoopListLocal(this, declaration)) {
+      if (h90NativeSafeListNJsonArgs(this, declaration) !== void 0) {
+        return this.printNode(declaration.initializer, identation).trimStart();
+      }
       const args = declaration.initializer.arguments.map((a, i) => this.printNode(a, i === 0 ? identation : 0).trim());
-      const reader = GO93G2_LOOP_LIST_READERS[declaration.initializer.expression.name.text] ?? "SafeListSlice";
-      return `this.${reader}(${args.join(", ")})`;
+      return `this.SafeListSlice(${args.join(", ")})`;
     }
     return void 0;
+  });
+  goChainRewrite("printVariableDeclarationList", function(printed, node, identation) {
+    const declaration = node?.declarations?.length === 1 ? node.declarations[0] : void 0;
+    if (typeof printed !== "string" || declaration === void 0 || listType.call(this, declaration) !== void 0 || !go92g2LoopListLocal(this, declaration)) {
+      return printed;
+    }
+    const native = h90NativeSafeListNJsonArgs(this, declaration);
+    if (native === void 0) {
+      return printed;
+    }
+    const name = this.printNode(declaration.name, 0).trim();
+    const c = this.printNode(native.container, 0).trim();
+    const iden = this.getIden(identation);
+    const lead = /^\n*/.exec(printed)[0];
+    if (!printed.substring(lead.length).startsWith(`${iden}var ${name} []any = this.SafeListN(${c}, `)) {
+      return printed;
+    }
+    const keyVar = ["k", "listKey", "safeKey"].find((v) => v !== c && v !== name) ?? "safeListKey";
+    const valVar = ["v", "listVal", "safeVal"].find((v) => v !== c && v !== name && v !== keyVar) ?? "safeListVal";
+    const okVar = ["ok", "found", "present"].find((v) => v !== c && v !== name && v !== keyVar && v !== valVar) ?? "safeListOk";
+    const keyList = native.keys.map((k) => `"${k}"`).join(", ");
+    const i1 = this.getIden(identation + 1);
+    const i2 = this.getIden(identation + 2);
+    return `${lead}${iden}var ${name} []any
+${iden}for _, ${keyVar} := range []string{${keyList}} {
+${i1}if ${valVar}, ${okVar} := ${c}[${keyVar}]; ${okVar} && ${valVar} != nil && ${valVar} != "" {
+${i2}${name}, _ = ${valVar}.([]any)
+${i2}break
+${i1}}
+${iden}}`;
   });
 }
 var strPtrFamilyVerdicts = /* @__PURE__ */ new WeakMap();
@@ -57608,7 +57653,6 @@ function go93g2StringListElementRead(n, parent) {
   const reader = parent?.expression;
   return parent?.kind === SyntaxKind5.CallExpression && parent.arguments[0] === n && parent.arguments.length >= 2 && parent.arguments.length <= 3 && reader?.kind === SyntaxKind5.PropertyAccessExpression && reader.expression?.kind === SyntaxKind5.ThisKeyword && reader.name?.text === "safeString";
 }
-var GO93G2_LOOP_LIST_READERS = { "safeListN": "SafeListNSlice" };
 var GO_MAP_ROW_LIST_TYPE = "[]map[string]any";
 var goMapRowListVerdicts = /* @__PURE__ */ new WeakMap();
 function goMapRowSafeReaderUse(goTranspiler, n) {
