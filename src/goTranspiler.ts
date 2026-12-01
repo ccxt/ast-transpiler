@@ -46333,6 +46333,7 @@ function goListSlotReadAliasUncached (go: any, declaration: any): string | undef
         if ((parent?.kind === SyntaxKind.ElementAccessExpression) && (parent.expression === outer)) { return !go.isGoElementAccessAssignmentTarget (parent); }
         // BaseExchange.SortBy / SortBy2 copy the []any they are handed; a present slot is never the nil slice
         if (keyOfMap && (parent?.kind === SyntaxKind.PropertyAssignment) && (parent.initializer === outer)) { return true; }
+        if (goListSlotRowReadInOwnLoop (go, parent, outer, declaration)) { return true; }
         return keyOfMap && goIsThisCall (parent) && (parent.arguments[0] === outer) && /^(?:sortBy2?|safeDict|depositWithdrawFee)$/.test (parent.expression.name?.text ?? '');
     });
     const slot = go.printNode (access, 0).trim ();
@@ -47970,3 +47971,136 @@ function goStringFieldConstAlias (goTranspiler, e): string | undefined {
             && (goTranspiler.goAstFieldGoName(goUnwrapParens(n.left)) === name))) { return undefined; }
     return '&this.' + name;
 }
+// `this.safeDict (xs, i)` inside `for (..; i < xs.length; ..)` over the same list local: the row read runs only
+// while the list holds index i, so a nil slice (an absent slot) never reaches the reader
+function goListSlotRowReadInOwnLoop (go: any, call: any, arg: any, declaration: any): boolean {
+    if (!goIsThisCall (call, 'safeDict') || (call.arguments.length !== 2) || (call.arguments[0] !== arg) || (call.arguments[1].kind !== SyntaxKind.Identifier)) { return false; }
+    const index: string = call.arguments[1].text;
+    for (let node: any = call.parent; (node !== undefined) && (node.kind !== SyntaxKind.MethodDeclaration) && (node.kind !== SyntaxKind.ArrowFunction) && (node.kind !== SyntaxKind.FunctionExpression); node = node.parent) {
+        const bound: any = (node.kind === SyntaxKind.ForStatement) ? goUnwrapParens (node.condition) : undefined;
+        const length: any = goUnwrapParens (bound?.right);
+        const list: any = goUnwrapTypeNonNull (length?.expression);
+        if ((bound?.kind === SyntaxKind.BinaryExpression) && (bound.operatorToken?.kind === SyntaxKind.LessThanToken) && (bound.left?.kind === SyntaxKind.Identifier) && (bound.left.text === index)
+            && (length?.kind === SyntaxKind.PropertyAccessExpression) && (length.name?.text === 'length') && (list?.kind === SyntaxKind.Identifier) && go.goIdentifierRefersToDeclaration (list, declaration)) {
+            // the counter is written only by the loop header and the list is a const: the bound holds at the read
+            return go.goNameWriteSites (node.statement, index).length === 0;
+        }
+    }
+    return false;
+}
+// `if (Array.isArray (x)) { .. this.m (x, ..) .. }` where slot 0 of m is a tabled `[]any`: the comma-ok head binds the
+// asserted slice under a fresh name and the call hands that slice over; a rebound x keeps the box
+goChainRewriteDefined('printIfStatement', function (printed: any, node) {
+    const operand: any = this.goIsArrayCallOperand(node?.expression)?.arguments?.[0];
+    const scope: any = this.goEnclosingFunction(node);
+    const then: any = node?.thenStatement;
+    if ((typeof printed !== 'string') || (operand?.kind !== SyntaxKind.Identifier) || (scope === undefined) || (then?.kind !== SyntaxKind.Block)) { return undefined; }
+    const name: string = operand.text;
+    const head = new RegExp('^((?:[ \\t]*//[^\\n]*\\n)*[ \\t]*if )_(, (isArr\\d?) := ' + name + '\\.\\(\\[\\]any\\); \\3 \\{\\n)').exec(printed);
+    const decl: any = this.goSymbolValueDecl(operand);
+    if ((head === null) || (decl === undefined) || (this.goNameWriteSites(then, name, decl).length > 0)) { return undefined; }
+    const callees: string[] = [];
+    goSubtreeSome(then, (n: any) => {
+        const arg: any = goIsThisCall(n) ? n.arguments[0] : undefined;
+        const callee: string = (arg?.kind === SyntaxKind.Identifier) ? `${n.expression.name?.text ?? ''}` : '';
+        if ((callee !== '') && (arg.text === name) && this.goIdentifierRefersToDeclaration(arg, decl)
+            && Object.prototype.hasOwnProperty.call(this.unifiedSliceParams, callee) && (this.unifiedSliceParams[callee][0] === '[]any')) {
+            callees.push(callee.charAt(0).toUpperCase() + callee.slice(1));
+        }
+        return false;
+    });
+    const idents = this.goScopeIndex(scope).idents;
+    const list = [ name + 'List', name + 'Rows', name + 'Items' ].find((candidate) => !idents.has(candidate));
+    if ((callees.length === 0) || (list === undefined)) { return undefined; }
+    const handed = new RegExp('(this\\.(?:' + callees.join('|') + ')\\()' + name + '(?=[,)])', 'g');
+    const body = printed.slice(head[0].length);
+    // the bound slice is nil in an else branch: a hand-over printed there keeps the box
+    if ((node.elseStatement !== undefined) && new RegExp(handed.source).test(String(this.printNode(node.elseStatement, 0)))) { return undefined; }
+    if (!handed.test(body)) { return undefined; }
+    return head[1] + list + head[2] + body.replace(new RegExp(handed.source, 'g'), '$1' + list);
+});
+// `const flag = Array.isArray (x); .. if (flag) { .. x.length .. }` on a never-written x: the comma-ok flag binds
+// the asserted []any under a fresh name and a `.length` of x inside the flag's then-block is its `len`
+const goIsArrayFlagLengthLists = new WeakMap<object, string | undefined>();
+function goIsArrayFlagLengthReads(go: any, flagDeclaration: any): any[] {
+    const operand: any = go.goIsArrayCallOperand(flagDeclaration?.initializer)?.arguments?.[0];
+    const scope: any = go.goEnclosingFunction(flagDeclaration);
+    const source: any = (operand?.kind === SyntaxKind.Identifier) ? go.goSymbolValueDecl(operand) : undefined;
+    if (!goIsConstLocal(flagDeclaration) || (scope === undefined) || (source === undefined) || (go.goNameWriteSites(scope, operand.text, source).length > 0)) { return []; }
+    return go.goScopeIdents(scope, operand.text).filter((n: any) => {
+        let outer: any = n;
+        while ((outer.parent?.kind === SyntaxKind.AsExpression) || (outer.parent?.kind === SyntaxKind.ParenthesizedExpression) || (outer.parent?.kind === SyntaxKind.NonNullExpression)) { outer = outer.parent; }
+        const access: any = outer.parent;
+        if ((access?.kind !== SyntaxKind.PropertyAccessExpression) || (access.expression !== outer) || (access.name?.text !== 'length') || !go.goIdentifierRefersToDeclaration(n, source)) { return false; }
+        return goIsArrayFlagGuard(go, access) === flagDeclaration;
+    });
+}
+// the flag declaration whose `if (flag)` then-block holds the node
+function goIsArrayFlagGuard(go: any, node: any): any {
+    for (let child: any = node, parent: any = node?.parent; parent !== undefined; child = parent, parent = parent.parent) {
+        if ((parent.kind === SyntaxKind.MethodDeclaration) || (parent.kind === SyntaxKind.FunctionDeclaration) || (parent.kind === SyntaxKind.ArrowFunction) || (parent.kind === SyntaxKind.FunctionExpression)) { return undefined; }
+        const condition: any = ((parent.kind === SyntaxKind.IfStatement) && (parent.thenStatement === child)) ? goUnwrapParens(parent.expression) : undefined;
+        const flag: any = (condition?.kind === SyntaxKind.Identifier) ? go.goSymbolValueDecl(condition) : undefined;
+        if ((flag?.kind === SyntaxKind.VariableDeclaration) && (go.goIsArrayCallOperand(flag.initializer) !== undefined)) { return flag; }
+    }
+    return undefined;
+}
+goChainRewriteDefined('printVariableDeclarationList', function (printed: any, node) {
+    const declaration: any = (node?.declarations?.length === 1) ? node.declarations[0] : undefined;
+    if ((typeof printed !== 'string') || (declaration?.name?.kind !== SyntaxKind.Identifier) || (this.goIsArrayCallOperand(declaration.initializer) === undefined)) { return undefined; }
+    const bound = /^([\s\S]*?)_(, (\w+) := (\w+)\.\(\[\]any\))$/.exec(printed);
+    const scope: any = this.goEnclosingFunction(declaration);
+    if ((bound === null) || (bound[3] !== declaration.name.text) || (scope === undefined)) { return undefined; }
+    const named = goIsArrayFlagLengthLists.get(declaration);
+    if (named !== undefined) { return bound[1] + named + bound[2]; }
+    const reads = goIsArrayFlagLengthReads(this, declaration);
+    const idents = this.goScopeIndex(scope).idents;
+    const list = [ bound[4] + 'List', bound[4] + 'Rows', bound[4] + 'Items' ].find((candidate) => !idents.has(candidate));
+    if ((reads.length === 0) || (list === undefined)) { return undefined; }
+    // the candidate answers while each read prints once: it stays only when every length really printed through it
+    goIsArrayFlagLengthLists.set(declaration, list);
+    const through = reads.every((n: any) => {
+        let access: any = n.parent;
+        while (access.kind !== SyntaxKind.PropertyAccessExpression) { access = access.parent; }
+        return String(this.printNode(access, 0)).trim() === 'len(' + list + ')';
+    });
+    if (!through) { goIsArrayFlagLengthLists.delete(declaration); return undefined; }
+    return bound[1] + list + bound[2];
+});
+goChainAround('printInlineArrayLength', function (prev, expression, printedText: string, lengthNode) {
+    const operand: any = goUnwrapTypeNonNull(expression);
+    const flag: any = ((operand?.kind === SyntaxKind.Identifier) && (`${printedText}`.trim() === operand.text)) ? goIsArrayFlagGuard(this, operand) : undefined;
+    const list = (flag !== undefined) ? goIsArrayFlagLengthLists.get(flag) : undefined;
+    if ((list !== undefined) && goIsArrayFlagLengthReads(this, flag).includes(operand)) { return `len(${list})`; }
+    return prev.call(this, expression, printedText, lengthNode);
+});
+// `if (Array.isArray (x)) { const xs = x as any[]; .. xs.length .. }`: the alias is the []any the comma-ok head
+// asserted when x is unwritten in the block and the alias is only ever measured
+goChainRewriteDefined('printIfStatement', function (printed: any, node) {
+    const operand: any = this.goIsArrayCallOperand(node?.expression)?.arguments?.[0];
+    const scope: any = this.goEnclosingFunction(node);
+    const then: any = node?.thenStatement;
+    if ((typeof printed !== 'string') || (operand?.kind !== SyntaxKind.Identifier) || (scope === undefined) || (then?.kind !== SyntaxKind.Block)) { return undefined; }
+    const name: string = operand.text;
+    const head = new RegExp('^((?:[ \\t]*//[^\\n]*\\n)*[ \\t]*if )(\\w+)(, (isArr\\d?) := ' + name + '\\.\\(\\[\\]any\\); \\4 \\{\\n)').exec(printed);
+    const source: any = this.goSymbolValueDecl(operand);
+    if ((head === null) || (source === undefined) || (node.elseStatement !== undefined) || (this.goNameWriteSites(then, name, source).length > 0)) { return undefined; }
+    const alias: any = then.statements.map((st: any) => ((st.kind === SyntaxKind.FirstStatement) && (st.declarationList?.declarations?.length === 1)) ? st.declarationList.declarations[0] : undefined)
+        .find((d: any) => goIsConstLocal(d) && (goUnwrapTypeNonNull(d.initializer)?.kind === SyntaxKind.Identifier) && (goUnwrapTypeNonNull(d.initializer).text === name)
+            && this.goIdentifierRefersToDeclaration(goUnwrapTypeNonNull(d.initializer), source));
+    if (alias === undefined) { return undefined; }
+    const local: string = alias.name.text;
+    const measured = this.goScopeIdents(scope, local).every((n: any) => {
+        if ((n === alias.name) || !this.goIdentifierRefersToDeclaration(n, alias)) { return true; }
+        const access: any = n.parent;
+        return (access?.kind === SyntaxKind.PropertyAccessExpression) && (access.expression === n) && (access.name?.text === 'length')
+            && !((access.parent?.kind === SyntaxKind.BinaryExpression) && (access.parent.left === access) && goIsAssignmentOperatorKind(access.parent.operatorToken?.kind));
+    });
+    const idents = this.goScopeIndex(scope).idents;
+    const list = (head[2] !== '_') ? head[2] : [ name + 'List', name + 'Rows', name + 'Items' ].find((candidate) => !idents.has(candidate));
+    const body = printed.slice(head[0].length);
+    const declared = new RegExp('(\\n?[ \\t]*var ' + local + ' )any = ' + name + '(?=\\n)');
+    if (!measured || (list === undefined) || !declared.test(body)) { return undefined; }
+    const lengths = new RegExp('(?<![\\w.])GetArrayLength\\(' + local + '\\)', 'g');
+    return head[1] + list + head[3] + body.replace(declared, '$1[]any = ' + list).replace(lengths, 'len(' + local + ')');
+});
