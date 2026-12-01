@@ -2881,6 +2881,8 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
     this.csharpMemberKeyCounters = /* @__PURE__ */ new WeakMap();
     // source file -> next `inOpDict<N>` pattern variable of csharpDictOrNullInExpression
     this.csharpInOpDictCounters = /* @__PURE__ */ new WeakMap();
+    // source file -> next `__parsedInt<N>` out variable of csharpNativeParseCall
+    this.csharpParseIntCounters = /* @__PURE__ */ new WeakMap();
     // set while csharpIsJsonBox walks a local's writes: the request pipeline's own parameters count there
     this.csharpJsonBoxProof = false;
     // the subset fixed by a base-tier declaration: printed `IList<object> x = null`, the spelling every override shares
@@ -8955,6 +8957,23 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
     scope.forEachChild(visit);
     return written;
   }
+  csharpParseIntStringOperand(arg) {
+    let inner = arg;
+    while (inner?.kind === SyntaxKind4.ParenthesizedExpression) {
+      inner = inner.expression;
+    }
+    if (inner?.kind === SyntaxKind4.AsExpression && inner.type?.kind === SyntaxKind4.StringKeyword) {
+      inner = inner.expression;
+    }
+    while (inner?.kind === SyntaxKind4.ParenthesizedExpression) {
+      inner = inner.expression;
+    }
+    if (!isIdentifier2(inner)) {
+      return void 0;
+    }
+    const known = this.csharpPrintedParamType(inner) ?? this.csharpResolvedReadType(inner) ?? this.csharpDeclaredLocalResolverType(inner) ?? this.csharpSourceLocalType(inner);
+    return known === "string" || known === "string?" ? inner : void 0;
+  }
   csharpNativeParseCall(node) {
     if (node?.kind !== SyntaxKind4.CallExpression || !isIdentifier2(node.expression)) {
       return void 0;
@@ -8970,7 +8989,22 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
     if (!this.csharpCalleeIsGlobalFunction(node.expression)) {
       return void 0;
     }
-    return callee === "parseInt" ? csharpParseIntLiteralArgument(args[0]) : csharpParseFloatLiteralArgument(args[0]);
+    const literal2 = callee === "parseInt" ? csharpParseIntLiteralArgument(args[0]) : csharpParseFloatLiteralArgument(args[0]);
+    if (literal2 !== void 0) {
+      return literal2;
+    }
+    if (callee === "parseInt") {
+      const strArg = this.csharpParseIntStringOperand(args[0]);
+      if (strArg !== void 0) {
+        const file = node.getSourceFile?.();
+        const next = file !== void 0 ? this.csharpParseIntCounters.get(file) ?? 0 : 0;
+        if (file !== void 0) {
+          this.csharpParseIntCounters.set(file, next + 1);
+        }
+        return `(Int64.TryParse(${this.printNode(strArg, 0).trim()}, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out Int64 __parsedInt${next}) ? (Int64?)__parsedInt${next} : null)`;
+      }
+    }
+    return void 0;
   }
   // `multiply(N, M)` over two unsigned numeric literals: two integers box the Int64 product (`NL * ML`, the same value while it is a safe integer); otherwise the helper multiplies t...
   csharpNativeLiteralProduct(left, right) {
@@ -11944,6 +11978,9 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
         }
         return void 0;
       }
+    }
+    if (initializer?.kind === SyntaxKind4.CallExpression && isIdentifier2(initializer.expression) && initializer.expression.text === "parseInt" && initializer.arguments?.length === 1 && this.csharpCalleeIsGlobalFunction(initializer.expression) && this.csharpParseIntStringOperand(initializer.arguments[0]) !== void 0) {
+      return "Int64?";
     }
     return this.csharpCallReturnType(initializer) ?? (this.csharpBoolCallTyped(initializer) ? "bool" : void 0);
   }

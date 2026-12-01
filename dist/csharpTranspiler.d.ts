@@ -41,6 +41,7 @@ export declare class CSharpTranspiler extends BaseTranspiler {
     csharpMemberWriteCache: WeakMap<object, Map<string, boolean>>;
     csharpMemberKeyCounters: WeakMap<object, number>;
     csharpInOpDictCounters: WeakMap<object, number>;
+    csharpParseIntCounters: WeakMap<object, number>;
     csharpJsonBoxProof: boolean;
     csharpBaseListParamDeclarations: WeakSet<Node>;
     csharpPromiseAllSites: WeakMap<Node, any>;
@@ -502,6 +503,7 @@ export declare class CSharpTranspiler extends BaseTranspiler {
     csharpSelfMinMaxWriteIsNative(right: any): boolean;
     csharpGuardedMinMaxWriteIsNative(right: any): boolean;
     csharpIntegralBindingIsRewritten(symbol: any, allowSelfMinMax?: boolean): boolean;
+    csharpParseIntStringOperand(arg: any): any;
     csharpNativeParseCall(node: any): string;
     csharpNativeLiteralProduct(left: any, right: any): string | undefined;
     csharpNativeModExpression(left: any, right: any, leftText: any): string;
