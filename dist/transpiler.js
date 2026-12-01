@@ -81123,6 +81123,8 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
     this.rustWgKeyReadInValue = /* @__PURE__ */ new WeakSet();
     this.rust41bWsKeyMemo = /* @__PURE__ */ new WeakMap();
     this.rust60pWsKeyMemo = /* @__PURE__ */ new WeakMap();
+    /** Native `Option<i64>` / `Option<f64>` binding for an unwritten `optional_args` numeric parameter used in combinators. */
+    this.rustOptArgScalarDecisions = /* @__PURE__ */ new WeakMap();
     this.rustScalarPending = /* @__PURE__ */ new Set();
     // ── native `Option<String>` returns (`: Str` methods) ───────────────────── An internal, non-override, non-async method declared `: Str`
     this.rustNativeStrReturnDecisions = /* @__PURE__ */ new WeakMap();
@@ -81725,7 +81727,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
       return `Value::from(${name})`;
     if (this.rustListGroupParamBoxedUse(node))
       return `Value::from(&${name})`;
-    return this.rustOwnedUseMark(node, this.printRustBytesLocalRead(node) ?? this.printWsBookLocalUse(node) ?? this.printWsCacheLocalUse(node) ?? this.printClientHandleUse(node) ?? this.printTypedFilterParamRead(node) ?? this.printRustNilLocalRead(node) ?? this.printRustScalarLocalRead(node) ?? this.printRustStrSlotConcat(node) ?? this.printRustStrSlotBox(node) ?? super.printIdentifier(node));
+    return this.rustOwnedUseMark(node, this.printRustBytesLocalRead(node) ?? this.printWsBookLocalUse(node) ?? this.printWsCacheLocalUse(node) ?? this.printClientHandleUse(node) ?? this.printTypedFilterParamRead(node) ?? this.printOptArgScalarParamRead(node) ?? this.printRustNilLocalRead(node) ?? this.printRustScalarLocalRead(node) ?? this.printRustStrSlotConcat(node) ?? this.printRustStrSlotBox(node) ?? super.printIdentifier(node));
   }
   rustOwnedUseMark(node, text) {
     if (!_RustTranspiler.isBareLocal(text))
@@ -81792,7 +81794,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
     if (scalar !== void 0)
       return _RustTranspiler.RUST_COPY_SCALAR_KINDS.has(scalar);
     const nil = this.rustNilLocalOfIdentifier(node)?.kind;
-    if (nil === "int" || nil === "bool" || this.rustMarketSlotParamOf(node) !== void 0 || this.rustCurrencySlotParamOf(node) !== void 0)
+    if (nil === "int" || nil === "bool" || this.rustMarketSlotParamOf(node) !== void 0 || this.rustCurrencySlotParamOf(node) !== void 0 || this.rustOptArgScalarOf(node) !== void 0)
       return true;
     const symbol = this.rustSymbolOf(node);
     if (symbol !== void 0 && this.rustI64Counters.get(String(node.text)) === symbol)
@@ -89332,6 +89334,8 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
       return `(${name} as f64) ${operator} ${super.printIdentifier(bound)}`;
     if (boundKind === "oint" && (this.rustTbCounterBound(cond, bound, "oint") !== void 0 || this.rustDecidedOintBound(cond, bound)))
       return `matches!(${super.printIdentifier(bound)}, Some(__b) if (${name} as f64) ${operator} (__b as f64))`;
+    if (boundKind === "onum" && this.rustH85OnumCounterBound(cond, bound))
+      return `matches!(${super.printIdentifier(bound)}, Some(__b) if (${name} as f64) ${operator} __b)`;
     const shifted = this.rust90rhOintShiftBound(bound);
     if (shifted !== void 0)
       return `matches!(${shifted.name}, Some(__b) if (${name} as f64) ${operator} ((${shifted.text}) as f64))`;
@@ -92334,8 +92338,8 @@ ${binding(plan.indent)}` : ""), head: "" };
   }
   /** Equality hook: `x.is_none()`, `x.as_deref() == Some("lit")`, `n == 5`. */
   printRustScalarLocalEquality(left, right, op) {
-    const leftLocal = this.rustScalarLocalOf(this.unwrapParens(left));
-    const rightLocal = leftLocal === void 0 ? this.rustScalarLocalOf(this.unwrapParens(right)) : void 0;
+    const leftLocal = this.rustScalarLocalOf(this.unwrapParens(left)) ?? this.rustOptArgScalarOf(this.unwrapParens(left));
+    const rightLocal = leftLocal === void 0 ? this.rustScalarLocalOf(this.unwrapParens(right)) ?? this.rustOptArgScalarOf(this.unwrapParens(right)) : void 0;
     const local = leftLocal ?? rightLocal;
     if (local === void 0)
       return this.rustScalarOwnsOperand(left) || this.rustScalarOwnsOperand(right) ? this.rustScalarPairEquality(left, right, op) : void 0;
@@ -93185,6 +93189,9 @@ ${indent}let mut ${varName}: ${_RustTranspiler.RUST_SCALAR_TYPES[kind]} = ${spli
       return scalar;
     if (this.rustStringLocalIdentifierIsTyped(node))
       return "ostr";
+    const optArg = this.rustOptArgScalarOf(node)?.kind;
+    if (optArg !== void 0)
+      return optArg;
     const nil = this.rustNilLocalOfIdentifier(node)?.kind;
     return nil === "str" ? "ostr" : nil === "int" ? "oint" : void 0;
   }
@@ -94119,11 +94126,11 @@ ${indent}let mut ${varName}: ${_RustTranspiler.RUST_SCALAR_TYPES[kind]} = ${spli
     const [present, fallback] = positive ? [node.whenTrue, node.whenFalse] : [node.whenFalse, node.whenTrue];
     const param = this.unwrapParens(tested);
     const ownParam = this.rustOptParamKind(param);
-    const ownLocal = ownParam === void 0 && isIdentifier4(param) ? this.rustScalarLocalOf(param)?.kind : void 0;
+    const ownLocal = ownParam === void 0 && isIdentifier4(param) ? this.rustScalarLocalOf(param)?.kind ?? this.rustOptArgScalarOf(param)?.kind : void 0;
     const own = ownParam ?? (ownLocal === "oint" || ownLocal === "onum" ? ownLocal : void 0);
     const kind = own === "oint" || own === "onum" ? own : void 0;
     const d = this.unwrapParens(fallback);
-    const capped = kind === "oint" ? this.rustOptParamCapped(kind, param, present, d) : void 0;
+    const capped = kind === "oint" ? this.rustOptParamCapped(kind, param, present, d, ownParam === void 0) : void 0;
     if (capped !== void 0)
       return capped;
     const same = this.unwrapParens(present);
@@ -94137,7 +94144,7 @@ ${indent}let mut ${varName}: ${_RustTranspiler.RUST_SCALAR_TYPES[kind]} = ${spli
       return { kind: base, text: `${super.printIdentifier(param)}.unwrap_or(${this.rustScalarOperandText(base, d)})` };
     return { kind: base, text: `${super.printIdentifier(param)}.${kind === "oint" ? "as_i64" : "as_f64"}().unwrap_or(${this.rustScalarOperandText(base, d)})` };
   }
-  rustOptParamCapped(kind, param, present, d) {
+  rustOptParamCapped(kind, param, present, d, nativeOption = false) {
     const call = this.unwrapParens(present);
     if (!isCallExpression7(call) || !this.rustArithCombinator(call) || call.arguments.length !== 2)
       return void 0;
@@ -94156,7 +94163,96 @@ ${indent}let mut ${varName}: ${_RustTranspiler.RUST_SCALAR_TYPES[kind]} = ${spli
       return void 0;
     const ty = base === "int" ? "i64" : "f64";
     const reader = base === "int" ? "as_i64" : "as_f64";
-    return { kind: base, text: `${ty}::${name}(${super.printIdentifier(param)}.${reader}().unwrap_or(${this.rustScalarOperandText(base, d)}), ${this.rustScalarOperandText(base, cap)})` };
+    const read = nativeOption ? super.printIdentifier(param) : `${super.printIdentifier(param)}.${reader}()`;
+    return { kind: base, text: `${ty}::${name}(${read}.unwrap_or(${this.rustScalarOperandText(base, d)}), ${this.rustScalarOperandText(base, cap)})` };
+  }
+  rustOptArgScalarKind(param) {
+    if (param?.kind !== SyntaxKind7.Parameter)
+      return void 0;
+    let decision = this.rustOptArgScalarDecisions.get(param);
+    if (decision === void 0) {
+      this.rustOptArgScalarDecisions.set(param, null);
+      try {
+        decision = this.rustOptArgScalarKindUncached(param) ?? null;
+      } catch (e) {
+        decision = null;
+      }
+      this.rustOptArgScalarDecisions.set(param, decision);
+    }
+    return decision ?? void 0;
+  }
+  rustOptArgScalarKindUncached(param) {
+    const method = param.parent;
+    if (!isMethodDeclaration5(method) || method.body === void 0 || !isIdentifier4(method.name) || !isIdentifier4(param.name))
+      return void 0;
+    if (param.dotDotDotToken !== void 0 || param.type === void 0 || this.rustTestTierSource(param))
+      return void 0;
+    if ((method.modifiers ?? []).some((m) => m.kind === SyntaxKind7.StaticKeyword))
+      return void 0;
+    if (param.initializer === void 0 && param.questionToken === void 0)
+      return void 0;
+    if (this.rustTypedSignature(method) !== void 0 || this.rustTypedFilterPositional(param) || this.rustVenuePositional(param) || this.rustParamPrintsBool(param) || this.rustParamsDictSlot(param))
+      return void 0;
+    const init = param.initializer === void 0 ? void 0 : this.unwrapParens(param.initializer);
+    const isNullInit = init === void 0 || this.literalKindOfNode(init) === "null";
+    const alias = param.type.kind === SyntaxKind7.TypeReference && isIdentifier4(param.type.typeName) ? String(param.type.typeName.text) : "";
+    let kind;
+    if (alias === "Int" && isNullInit) {
+      const at = Array.from(method.parameters).indexOf(param);
+      for (const call of this.rustVenueStrCallSites(method)) {
+        const args = Array.from(call.arguments);
+        if (args.some((a) => a.kind === SyntaxKind7.SpreadElement))
+          return void 0;
+        if (args[at] !== void 0 && !this.rustVenueScalarArgExact(args[at], "Option<i64>"))
+          return void 0;
+      }
+      kind = "oint";
+    } else if ((param.type.kind === SyntaxKind7.NumberKeyword || alias === "Num") && (isNullInit || this.rustScalarIntLiteral(init) !== void 0 || this.rustScalarFloatLiteral(init) !== void 0)) {
+      kind = "onum";
+    } else {
+      return void 0;
+    }
+    let hasCombinator = false;
+    const ok = this.rustLocalUsesAll(param, String(param.name.text), true, (n) => {
+      if (this.rustEnclosingFunction(n) !== method || this.rustIdentifierIsWritten(n) || this.isNativeWriteTargetBase(n))
+        return false;
+      if (n.parent?.kind === SyntaxKind7.ShorthandPropertyAssignment)
+        return false;
+      const top = this.rust65nClimbParens(n);
+      const up = top.parent;
+      if (isBinaryExpression5(up) && this.isEqualityOp(up.operatorToken.kind) && this.literalKindOfNode(this.unwrapParens(up.left === top ? up.right : up.left)) === "null")
+        return true;
+      if (isCallExpression7(up) && up.expression !== top && this.rustArithCombinator(up)) {
+        hasCombinator = true;
+        return true;
+      }
+      if (isBinaryExpression5(up) && up.operatorToken.kind === SyntaxKind7.EqualsToken && up.right === top && isElementAccessExpression5(up.left))
+        return true;
+      return false;
+    });
+    return ok && hasCombinator ? kind : void 0;
+  }
+  rustOptArgScalarOf(node) {
+    if (node === void 0 || !isIdentifier4(node))
+      return void 0;
+    const param = this.rustDeclaredNode(node);
+    if (param === void 0 || !isParameterDeclaration3(param) || param.name === node)
+      return void 0;
+    const kind = this.rustOptArgScalarKind(param);
+    return kind === void 0 ? void 0 : { param, kind };
+  }
+  printOptArgScalarParamRead(node) {
+    return this.rustOptArgScalarOf(node) === void 0 ? void 0 : `Value::from(${super.printIdentifier(node)})`;
+  }
+  /** Ordered `for`-header comparison `i OP bound` where `i` is an int counter and `bound` is an `Option<f64>` local. */
+  rustH85OnumCounterBound(cond, n) {
+    if (!isBinaryExpression5(cond) || this.isEqualityOp(cond.operatorToken.kind) || _RustTranspiler.NATIVE_COMPARISON_OPERATORS[cond.operatorToken.kind] === void 0)
+      return false;
+    if (this.unwrapParens(cond.right) !== n || !isIdentifier4(n) || !isIdentifier4(cond.left))
+      return false;
+    const cd = this.rustDeclaredNode(cond.left);
+    const loop = cd?.parent?.parent;
+    return cd !== void 0 && isVariableDeclaration3(cd) && loop?.kind === SyntaxKind7.ForStatement && loop.condition === cond && this.rustValueIntCounter(cond.left);
   }
   rustOptParamWriteOk(kind, node) {
     if (isConditionalExpression4(node)) {
@@ -96174,12 +96270,13 @@ ${ind}];`;
     if (!isBinaryExpression5(node) || !isIdentifier4(node.right))
       return void 0;
     const kind = this.rustScalarLocalOf(node.right)?.kind;
-    if (kind !== "int" && kind !== "oint" || this.rustTbCounterBound(node, node.right, kind) === void 0 || this.rustI64CounterOf(node.left) !== void 0)
+    const isOnum = kind === "onum" && this.rustH85OnumCounterBound(node, node.right);
+    if (!isOnum && (kind !== "int" && kind !== "oint" || this.rustTbCounterBound(node, node.right, kind) === void 0) || this.rustI64CounterOf(node.left) !== void 0)
       return void 0;
     const op = _RustTranspiler.NATIVE_COMPARISON_OPERATORS[node.operatorToken.kind];
     const i = `${super.printIdentifier(node.left)}.as_f64().unwrap_or(f64::NAN)`;
     const b = super.printIdentifier(node.right);
-    const text = kind === "int" ? `${i} ${op} (${b} as f64)` : `matches!(${b}, Some(__b) if ${i} ${op} (__b as f64))`;
+    const text = kind === "int" ? `${i} ${op} (${b} as f64)` : isOnum ? `matches!(${b}, Some(__b) if ${i} ${op} __b)` : `matches!(${b}, Some(__b) if ${i} ${op} (__b as f64))`;
     return this.isBooleanPosition(node) ? text : `Value::Bool(${text})`;
   }
   rustScalarExprHasForCounter(node) {
@@ -96238,7 +96335,7 @@ ${ind}];`;
         return "native";
       if (kind === "int" && this.rust56nTernaryCounterBound(parent, n))
         return "native";
-      if (kind === "onum" && this.rust56nCeilCounterCompare(parent) !== void 0)
+      if (kind === "onum" && (this.rust56nCeilCounterCompare(parent) !== void 0 || this.rustH85OnumCounterBound(parent, n)))
         return "native";
       if (kind === "int" && !this.isEqualityOp(op) && _RustTranspiler.NATIVE_COMPARISON_OPERATORS[op] !== void 0 && this.rust76eCounterStep(parent.left === n ? parent.right : parent.left) && this.rustIntReaderLitDefault(this.rustDeclaredNode(n)))
         return "native";
@@ -98780,6 +98877,10 @@ ${i1}}`;
       }
       if (this.rustParamsDictSlot(p))
         return `${this.getIden(identation + 2)}let ${name}: crate::value::Dict = get_arg_dict(optional_args, ${idx});
+`;
+      const optScalar = this.rustOptArgScalarKind(p);
+      if (optScalar !== void 0)
+        return `${this.getIden(identation + 2)}let ${name}: ${optScalar === "oint" ? "Option<i64>" : "Option<f64>"} = get_arg(optional_args, ${idx}, ${defaultVal}).${optScalar === "oint" ? "as_i64()" : "as_f64()"};
 `;
       return `${this.getIden(identation + 2)}let ${name} = get_arg(optional_args, ${idx}, ${defaultVal});
 `;

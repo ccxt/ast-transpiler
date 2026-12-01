@@ -1482,10 +1482,21 @@ export declare class RustTranspiler extends BaseTranspiler {
         kind: string;
         text: string;
     } | undefined;
-    rustOptParamCapped(kind: string, param: any, present: any, d: any): {
+    rustOptParamCapped(kind: string, param: any, present: any, d: any, nativeOption?: boolean): {
         kind: string;
         text: string;
     } | undefined;
+    /** Native `Option<i64>` / `Option<f64>` binding for an unwritten `optional_args` numeric parameter used in combinators. */
+    private rustOptArgScalarDecisions;
+    rustOptArgScalarKind(param: any): 'oint' | 'onum' | undefined;
+    rustOptArgScalarKindUncached(param: any): 'oint' | 'onum' | undefined;
+    rustOptArgScalarOf(node: any): {
+        param: any;
+        kind: 'oint' | 'onum';
+    } | undefined;
+    printOptArgScalarParamRead(node: any): string | undefined;
+    /** Ordered `for`-header comparison `i OP bound` where `i` is an int counter and `bound` is an `Option<f64>` local. */
+    rustH85OnumCounterBound(cond: any, n: any): boolean;
     rustOptParamWriteOk(kind: string, node: any): boolean;
     rustValueNotOfBoolLocal(node: any): string | undefined;
     rustScalarBoolLogicalText(expr: any): string | undefined;
