@@ -19378,10 +19378,6 @@ function ccxtGoEndpointListLocalIsTyped(goTranspiler, arg, init, inFlight2) {
     inFlight2.delete(arg);
   }
 }
-function ccxtGoParentPastParens(node) {
-  const parent = goOuterParent(node);
-  return parent;
-}
 function ccxtGoPromiseAllUseIsSafe(n) {
   const parent = n.parent;
   if (parent === void 0) {
@@ -20290,13 +20286,6 @@ function installCcxtGoLocalTypes(goTranspiler, unifiedInt64Params = void 0, unif
       throw new Error("go endpoint receive printed as " + printed.slice(0, 80));
     }
     return printed + ".Raw";
-  });
-  goInstRewrite(goTranspiler, "", "printCallExpression", function(printed, node, identation) {
-    if (ccxtGoParentPastParens(node)?.kind === SyntaxKind5.AwaitExpression || ccxtGoEndpointElement(this, node) === void 0) {
-      return printed;
-    }
-    const lead = /^\s*/.exec(printed)[0];
-    return lead + "EndpointRaw(" + printed.slice(lead.length) + ")";
   });
   {
     const shipped2 = goTranspiler.goIsSafeContainerIsArray;
