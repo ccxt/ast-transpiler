@@ -13766,14 +13766,14 @@ describe ('goTypeKeyedMapLocals', () => {
                 '    }\n');
             expect(out).toContain('var d map[string]any = this.SafeDictMap(p, "data", map[string]any{})');
         });
-        test('safeDict2 and a nested never-nil default', () => {
+        test('safeDict2 on arbitrary param stays boxed (no SafeDict2Map) and nested never-nil safeDict stays SafeDictMap', () => {
             const out = run(
                 '    f (p: Dict): any {\n' +
                 '        const a = this.safeDict2 (p, "a", "b", {});\n' +
                 '        const b = this.safeDict (p, "data", this.safeDict (p, 0, {}));\n' +
                 '        return [ a, b ];\n' +
                 '    }\n');
-            expect(out).toContain('var a map[string]any = this.SafeDict2Map(p, "a", "b", map[string]any{})');
+            expect(out).not.toContain('SafeDict2Map');
             expect(out).toContain('var b map[string]any = this.SafeDictMap(p, "data", this.SafeDict(p, 0, map[string]any{}))');
         });
         test('a rebinding to another never-nil safeDict keeps one map type', () => {
@@ -22014,5 +22014,132 @@ describe('h91: native safeDictN nil-guard rebind over typed hashmap/JSON map', (
         ].join('\n'));
         expect(out).not.toContain('for _, k := range');
         expect(out).toContain('this.SafeDictN(');
+    });
+});
+
+describe('h93: native safeDict2 lowering eliminates BaseExchange.SafeDict2Map', () => {
+    const runExchange = (rest: boolean, methods: string): string => {
+        const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'h93-go-'));
+        try {
+            const root = path.join(tmp, 'ts', 'src');
+            fs.mkdirSync(path.join(root, 'base'), { recursive: true });
+            fs.mkdirSync(path.join(root, 'pro'), { recursive: true });
+            fs.writeFileSync(path.join(root, 'base', 'Exchange.ts'), [
+                'export type Dict = Record<string, any>;',
+                'export type NullableDict = Dict | undefined;',
+                'export type Str = string | undefined;',
+                'export class ArrayCache { hashmap: Dict = {}; append (x: any): void {} }',
+                'export class Exchange {',
+                '    fees: Dict = {};',
+                '    orders: ArrayCache = new ArrayCache ();',
+                '    safeDict (d: any, k: any, def?: any): any { return def; }',
+                '    safeDict2 (d: any, k1: any, k2: any, def?: any): any { return def; }',
+                '    safeList (d: any, k: any, def?: any): any[] { return def; }',
+                '    safeString (d: any, k: any, def?: any): Str { return def; }',
+                '    parseOrder (order: Dict, market: any = undefined): Dict { return order; }',
+                '    parseMarket (market: Dict): Dict { return market; }',
+                '    parseTrades (trades: any[]): any[] { return trades; }',
+                '}',
+                '',
+            ].join('\n'));
+            const rel = rest ? path.join(root, 'v.ts') : path.join(root, 'pro', 'v.ts');
+            const imp = rest ? './base/Exchange.js' : '../base/Exchange.js';
+            fs.writeFileSync(rel, [
+                `import { Exchange, Dict, NullableDict, Str } from "${imp}";`,
+                'export default class v extends Exchange {',
+                methods,
+                '}',
+                '',
+            ].join('\n'));
+            const t = new Transpiler({ verbose: false, go: { parser: { NUM_LINES_END_FILE: 0 } } });
+            installCcxtGoHooks(t.goTranspiler);
+            return t.transpileGoByPath(rel).content;
+        } finally {
+            fs.rmSync(tmp, { recursive: true, force: true });
+        }
+    };
+    test('this.fees with *string and string keys + {} default lowers natively without SafeDict2Map', () => {
+        const out = runExchange(true, [
+            '    parseMarket (market: Dict): Dict {',
+            '        const type = this.safeString (market, "instType");',
+            '        const fees = this.safeDict2 (this.fees, type, "trading", {}) as Dict;',
+            '        fees["seen"] = true;',
+            '        const feesType = (type === undefined) ? "" : type;',
+            '        const fees2 = this.safeDict2 (this.fees, feesType, "trading", {});',
+            '        fees2["seen"] = true;',
+            '        return { "a": this.safeString (fees, "maker"), "b": this.safeString (fees2, "taker") };',
+            '    }',
+        ].join('\n'));
+        expect(out).not.toContain('SafeDict2Map');
+        expect(out).toContain('if typeVar != nil {');
+        expect(out).toContain('fees, _ = this.Fees[*typeVar].(map[string]any)');
+        expect(out).toContain('fees, _ = this.Fees["trading"].(map[string]any)');
+        expect(out).toContain('fees = map[string]any{}');
+        expect(out).toContain('fees2, _ = this.Fees[feesType].(map[string]any)');
+    });
+    test('Dict[] loop row and nil-joined safeDict2 assignments lower natively without SafeDict2Map', () => {
+        const out = runExchange(true, [
+            '    parseOrder (order: Dict, market: any = undefined): Dict {',
+            '        const newOrder = this.safeDict2 (order, "newOrderResponse", "orderOpenResponse");',
+            '        const orderData = (newOrder !== undefined) ? newOrder : order;',
+            '        const orderEvents: Dict[] = this.safeList (order, "orderEvents", []);',
+            '        let details: NullableDict = undefined;',
+            '        const executions: Dict[] = [];',
+            '        for (let i = 0; i < orderEvents.length; i++) {',
+            '            const item = orderEvents[i];',
+            '            if (this.safeString (item, "type") === "EXECUTION") {',
+            '                executions.push (item);',
+            '            }',
+            '            const orderTrigger = this.safeDict (item, "orderTrigger");',
+            '            if (details === undefined) {',
+            '                details = this.safeDict2 (item, "new", "order", orderTrigger);',
+            '                if (details === undefined) {',
+            '                    details = this.safeDict2 (item, "orderPriorExecution", "orderPriorEdit");',
+            '                }',
+            '            }',
+            '        }',
+            '        return { "orderData": orderData, "details": details, "trades": this.parseTrades (executions) };',
+            '    }',
+        ].join('\n'));
+        expect(out).not.toContain('SafeDict2Map');
+        expect(out).not.toContain('MapTyped(this.SafeDict2');
+        expect(out).toContain('var newOrder map[string]any');
+        expect(out).toContain('newOrder, _ = order["newOrderResponse"].(map[string]any)');
+        expect(out).toContain('var item, _ = orderEvents[i].(map[string]any)');
+        expect(out).toContain('details, _ = item["new"].(map[string]any)');
+        expect(out).toContain('details = orderTrigger');
+        expect(out).toContain('details, _ = item["orderPriorExecution"].(map[string]any)');
+    });
+    test('ws hashmap row with *string and string keys lowers natively without SafeDict2Map', () => {
+        const out = runExchange(false, [
+            '    handleOrder (message: Dict) {',
+            '        const symbol = this.safeString (message, "s");',
+            '        const orderId = this.safeString (message, "id");',
+            '        const clientOrderId = (orderId === undefined) ? "" : orderId;',
+            '        const orders = this.orders;',
+            '        const previousOrders = this.safeDict (orders.hashmap, symbol, {});',
+            '        const previousOrder = this.safeDict2 (previousOrders, orderId, clientOrderId);',
+            '        if (previousOrder !== undefined) {',
+            '            previousOrder["status"] = "open";',
+            '        }',
+            '    }',
+        ].join('\n'));
+        expect(out).not.toContain('SafeDict2Map');
+        expect(out).toContain('previousOrder, _ = previousOrders[*orderId].(map[string]any)');
+        expect(out).toContain('previousOrder, _ = previousOrders[clientOrderId].(map[string]any)');
+    });
+    test('negative: untyped container keeps boxed SafeDict2 and never emits SafeDict2Map', () => {
+        const out = runExchange(true, [
+            '    helper (raw: any): any {',
+            '        let x: NullableDict = undefined;',
+            '        if (x === undefined) {',
+            '            x = this.safeDict2 (raw, "a", "b", {});',
+            '        }',
+            '        return x;',
+            '    }',
+        ].join('\n'));
+        expect(out).not.toContain('SafeDict2Map');
+        expect(out).not.toContain('.(map[string]any)');
+        expect(out).toContain('this.SafeDict2(raw, "a", "b", map[string]any{})');
     });
 });
