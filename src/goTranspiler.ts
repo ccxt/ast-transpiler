@@ -10010,7 +10010,9 @@ const GO_TUPLE_PAIR_PLAIN_PRODUCERS = [ 'handleOptionAndParams', 'handleOptionAn
 const GO_TUPLE_BASE_VALUE_SLOT_PRODUCERS = [ 'handleOptionAndParams', 'handleOptionAndParams2' ];
 
 // base tuple helpers the Go base declares with a `[]any` return (the rest of the base prints `any`)
-const GO_TUPLE_BASE_SLICE_PRODUCERS = ['handleOptionAndParams', 'handleOptionAndParams2', 'handleTriggerPricesAndParams', 'handleTriggerDirectionAndParams',];
+const GO_TUPLE_BASE_SLICE_PRODUCERS = ['handleOptionAndParams', 'handleOptionAndParams2', 'handleTriggerPricesAndParams', 'handleTriggerDirectionAndParams',
+    'parsedFeeAndFees',
+];
 // base readers that read a map argument synchronously and keep no reference to it
 const GO_BASE_MAP_READER_CALLS = new Set([ 'safeValue', 'safeValue2', 'safeValueN', 'safeString', 'safeString2', 'safeStringN', 'safeStringLower',
     'safeStringUpper', 'safeDict', 'safeDict2', 'safeDictN', 'safeList', 'safeList2', 'safeListN', 'safeInteger', 'safeInteger2', 'safeIntegerN',
