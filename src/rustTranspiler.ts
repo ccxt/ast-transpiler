@@ -539,7 +539,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (RustTranspiler.RUST_NUMBER_CONSTANT_IMPORTS.has(name) && this.rustIsImportedValueName(node)) { return `Value::Int(crate::runtime::${name})`; }
         if (this.rustGroupIntParamUnboundRead(node)) return `Value::from(${name})`;
         if (this.rustListGroupParamBoxedUse(node)) return `Value::from(&${name})`;
-        return this.rustOwnedUseMark(node, this.printRustBytesLocalRead(node) ?? this.printWsBookLocalUse(node) ?? this.printWsCacheLocalUse(node) ?? this.printClientHandleUse(node) ?? this.printTypedFilterParamRead(node) ?? this.printRustNilLocalRead(node) ?? this.printRustScalarLocalRead(node) ?? this.printRustStrSlotConcat(node) ?? this.printRustStrSlotBox(node) ?? super.printIdentifier(node));
+        return this.rustOwnedUseMark(node, this.printRustBytesLocalRead(node) ?? this.printWsBookLocalUse(node) ?? this.printWsCacheLocalUse(node) ?? this.printClientHandleUse(node) ?? this.printTypedFilterParamRead(node) ?? this.printOptArgScalarParamRead(node) ?? this.printRustNilLocalRead(node) ?? this.printRustScalarLocalRead(node) ?? this.printRustStrSlotConcat(node) ?? this.printRustStrSlotBox(node) ?? super.printIdentifier(node));
     }
     // ── owned uses (rustOwnedUseMark / rustOwnedUseIsFree) ── A by-value call argument or an alias source (`x = y`, `let x = y`) hands its local over. The hand-off needs no `.clone()...
     private static readonly RUST_COPY_SCALAR_KINDS = new Set([ 'int', 'num', 'bool', 'oint', 'onum', 'obool' ]);
@@ -593,7 +593,7 @@ export class RustTranspiler extends BaseTranspiler {
         const scalar = this.rustScalarLocalOf(node)?.kind;
         if (scalar !== undefined) return RustTranspiler.RUST_COPY_SCALAR_KINDS.has(scalar);
         const nil = this.rustNilLocalOfIdentifier(node)?.kind;
-        if (nil === 'int' || nil === 'bool' || this.rustMarketSlotParamOf(node) !== undefined || this.rustCurrencySlotParamOf(node) !== undefined) return true;
+        if (nil === 'int' || nil === 'bool' || this.rustMarketSlotParamOf(node) !== undefined || this.rustCurrencySlotParamOf(node) !== undefined || this.rustOptArgScalarOf(node) !== undefined) return true;
         const symbol = this.rustSymbolOf(node);
         if (symbol !== undefined && this.rustI64Counters.get(String(node.text)) === symbol) return true;
         const declaration: any = this.rustDeclarationOfIdentifier(node);
@@ -6476,6 +6476,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (boundKind === 'num') return `(${name} as f64) ${operator} ${super.printIdentifier(bound)}`;
         // tb: an `Option<i64>` parseToInt bound: `is_less_than(Int, Null)` is false, `Some` orders as f64 like the helper; ral-55e / ral-56n: or a parseToInt bound whose `Option<i64>` kin...
         if (boundKind === 'oint' && (this.rustTbCounterBound(cond, bound, 'oint') !== undefined || this.rustDecidedOintBound(cond, bound))) return `matches!(${super.printIdentifier(bound)}, Some(__b) if (${name} as f64) ${operator} (__b as f64))`;
+        if (boundKind === 'onum' && this.rustH85OnumCounterBound(cond, bound)) return `matches!(${super.printIdentifier(bound)}, Some(__b) if (${name} as f64) ${operator} __b)`;
         // ral-90rh R1: `i < n - k` / `i < k - n` over a parseInt `Option<i64>` local `n` and an int literal `k`: the boxed bound was `Int` arithmetic or `Null` (NaN, false), so `Some` com...
         const shifted = this.rust90rhOintShiftBound(bound);
         if (shifted !== undefined) return `matches!(${shifted.name}, Some(__b) if (${name} as f64) ${operator} ((${shifted.text}) as f64))`;
@@ -8837,8 +8838,8 @@ export class RustTranspiler extends BaseTranspiler {
     }
     /** Equality hook: `x.is_none()`, `x.as_deref() == Some("lit")`, `n == 5`. */
     printRustScalarLocalEquality(left, right, op): string | undefined {
-        const leftLocal = this.rustScalarLocalOf(this.unwrapParens(left));
-        const rightLocal = leftLocal === undefined ? this.rustScalarLocalOf(this.unwrapParens(right)) : undefined;
+        const leftLocal = this.rustScalarLocalOf(this.unwrapParens(left)) ?? this.rustOptArgScalarOf(this.unwrapParens(left));
+        const rightLocal = leftLocal === undefined ? (this.rustScalarLocalOf(this.unwrapParens(right)) ?? this.rustOptArgScalarOf(this.unwrapParens(right))) : undefined;
         const local = leftLocal ?? rightLocal;
         if (local === undefined) return this.rustScalarOwnsOperand(left) || this.rustScalarOwnsOperand(right) ? this.rustScalarPairEquality(left, right, op) : undefined;
         const [ self, other ] = leftLocal !== undefined ? [ this.unwrapParens(left), right ] : [ this.unwrapParens(right), left ];
@@ -9523,6 +9524,8 @@ export class RustTranspiler extends BaseTranspiler {
         const scalar = this.rustScalarLocalOf(node)?.kind;
         if (scalar !== undefined) return scalar;
         if (this.rustStringLocalIdentifierIsTyped(node)) return 'ostr';
+        const optArg = this.rustOptArgScalarOf(node)?.kind;
+        if (optArg !== undefined) return optArg;
         const nil = this.rustNilLocalOfIdentifier(node)?.kind;
         return nil === 'str' ? 'ostr' : (nil === 'int' ? 'oint' : undefined);
     }
@@ -10278,12 +10281,12 @@ export class RustTranspiler extends BaseTranspiler {
         const param: any = this.unwrapParens(tested);
         const ownParam = this.rustOptParamKind(param);
         // 51k: an `Option<i64>` / `Option<f64>` LOCAL (`limitParam = this.safeInteger (..)`) defaulted by an int literal / int local: `x.unwrap_or(D)`
-        const ownLocal = ownParam === undefined && isIdentifier(param) ? this.rustScalarLocalOf(param)?.kind : undefined;
+        const ownLocal = ownParam === undefined && isIdentifier(param) ? (this.rustScalarLocalOf(param)?.kind ?? this.rustOptArgScalarOf(param)?.kind) : undefined;
         const own = ownParam ?? (ownLocal === 'oint' || ownLocal === 'onum' ? ownLocal : undefined);
         const kind = own === 'oint' || own === 'onum' ? own : undefined;
         const d: any = this.unwrapParens(fallback);
         // `p === undefined ? D : Math.min (p, M)` with literal D <= M (`max`: D >= M) is `min (p ?? D, M)` exactly
-        const capped = kind === 'oint' ? this.rustOptParamCapped(kind, param, present, d) : undefined;
+        const capped = kind === 'oint' ? this.rustOptParamCapped(kind, param, present, d, ownParam === undefined) : undefined;
         if (capped !== undefined) return capped;
         const same: any = this.unwrapParens(present);
         if (kind === undefined || !isIdentifier(same) || this.rustDeclaredNode(same) !== this.rustDeclaredNode(param)) return undefined;
@@ -10293,7 +10296,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (ownParam === undefined) return { kind: base, text: `${super.printIdentifier(param)}.unwrap_or(${this.rustScalarOperandText(base, d)})` };
         return { kind: base, text: `${super.printIdentifier(param)}.${kind === 'oint' ? 'as_i64' : 'as_f64'}().unwrap_or(${this.rustScalarOperandText(base, d)})` };
     }
-    rustOptParamCapped(kind: string, param, present, d): { kind: string, text: string } | undefined {
+    rustOptParamCapped(kind: string, param, present, d, nativeOption = false): { kind: string, text: string } | undefined {
         const call: any = this.unwrapParens(present);
         if (!isCallExpression(call) || !this.rustArithCombinator(call) || call.arguments.length !== 2) return undefined;
         const callee: any = call.expression;
@@ -10309,7 +10312,75 @@ export class RustTranspiler extends BaseTranspiler {
         if (capText === undefined || dText === undefined || (name === 'min' ? Number(dText) > Number(capText) : Number(dText) < Number(capText))) return undefined;
         const ty = base === 'int' ? 'i64' : 'f64';
         const reader = base === 'int' ? 'as_i64' : 'as_f64';
-        return { kind: base, text: `${ty}::${name}(${super.printIdentifier(param)}.${reader}().unwrap_or(${this.rustScalarOperandText(base, d)}), ${this.rustScalarOperandText(base, cap)})` };
+        const read = nativeOption ? super.printIdentifier(param) : `${super.printIdentifier(param)}.${reader}()`;
+        return { kind: base, text: `${ty}::${name}(${read}.unwrap_or(${this.rustScalarOperandText(base, d)}), ${this.rustScalarOperandText(base, cap)})` };
+    }
+    /** Native `Option<i64>` / `Option<f64>` binding for an unwritten `optional_args` numeric parameter used in combinators. */
+    private rustOptArgScalarDecisions = new WeakMap<any, string | null>();
+    rustOptArgScalarKind(param: any): 'oint' | 'onum' | undefined {
+        if (param?.kind !== SyntaxKind.Parameter) return undefined;
+        let decision = this.rustOptArgScalarDecisions.get(param);
+        if (decision === undefined) {
+            this.rustOptArgScalarDecisions.set(param, null);
+            try { decision = this.rustOptArgScalarKindUncached(param) ?? null; } catch (e) { decision = null; }
+            this.rustOptArgScalarDecisions.set(param, decision);
+        }
+        return (decision ?? undefined) as 'oint' | 'onum' | undefined;
+    }
+    rustOptArgScalarKindUncached(param: any): 'oint' | 'onum' | undefined {
+        const method: any = param.parent;
+        if (!isMethodDeclaration(method) || method.body === undefined || !isIdentifier(method.name) || !isIdentifier(param.name)) return undefined;
+        if (param.dotDotDotToken !== undefined || param.type === undefined || this.rustTestTierSource(param)) return undefined;
+        if ((method.modifiers ?? []).some((m: any) => m.kind === SyntaxKind.StaticKeyword)) return undefined;
+        if (param.initializer === undefined && param.questionToken === undefined) return undefined;
+        if (this.rustTypedSignature(method) !== undefined || this.rustTypedFilterPositional(param) || this.rustVenuePositional(param) || this.rustParamPrintsBool(param) || this.rustParamsDictSlot(param)) return undefined;
+        const init: any = param.initializer === undefined ? undefined : this.unwrapParens(param.initializer);
+        const isNullInit = init === undefined || this.literalKindOfNode(init) === 'null';
+        const alias = param.type.kind === SyntaxKind.TypeReference && isIdentifier(param.type.typeName) ? String(param.type.typeName.text) : '';
+        let kind: 'oint' | 'onum' | undefined;
+        if (alias === 'Int' && isNullInit) {
+            const at = Array.from(method.parameters).indexOf(param);
+            for (const call of this.rustVenueStrCallSites(method)) {
+                const args: any[] = Array.from(call.arguments);
+                if (args.some((a: any) => a.kind === SyntaxKind.SpreadElement)) return undefined;
+                if (args[at] !== undefined && !this.rustVenueScalarArgExact(args[at], 'Option<i64>')) return undefined;
+            }
+            kind = 'oint';
+        } else if ((param.type.kind === SyntaxKind.NumberKeyword || alias === 'Num') && (isNullInit || this.rustScalarIntLiteral(init) !== undefined || this.rustScalarFloatLiteral(init) !== undefined)) {
+            kind = 'onum';
+        } else {
+            return undefined;
+        }
+        let hasCombinator = false;
+        const ok = this.rustLocalUsesAll(param, String(param.name.text), true, (n: any) => {
+            if (this.rustEnclosingFunction(n) !== method || this.rustIdentifierIsWritten(n) || this.isNativeWriteTargetBase(n)) return false;
+            if (n.parent?.kind === SyntaxKind.ShorthandPropertyAssignment) return false;
+            const top: any = this.rust65nClimbParens(n);
+            const up: any = top.parent;
+            if (isBinaryExpression(up) && this.isEqualityOp(up.operatorToken.kind) && this.literalKindOfNode(this.unwrapParens(up.left === top ? up.right : up.left)) === 'null') return true;
+            if (isCallExpression(up) && up.expression !== top && this.rustArithCombinator(up)) { hasCombinator = true; return true; }
+            if (isBinaryExpression(up) && up.operatorToken.kind === SyntaxKind.EqualsToken && up.right === top && isElementAccessExpression(up.left)) return true;
+            return false;
+        });
+        return ok && hasCombinator ? kind : undefined;
+    }
+    rustOptArgScalarOf(node: any): { param: any, kind: 'oint' | 'onum' } | undefined {
+        if (node === undefined || !isIdentifier(node)) return undefined;
+        const param: any = this.rustDeclaredNode(node);
+        if (param === undefined || !isParameterDeclaration(param) || param.name === node) return undefined;
+        const kind = this.rustOptArgScalarKind(param);
+        return kind === undefined ? undefined : { param, kind };
+    }
+    printOptArgScalarParamRead(node: any): string | undefined {
+        return this.rustOptArgScalarOf(node) === undefined ? undefined : `Value::from(${super.printIdentifier(node)})`;
+    }
+    /** Ordered `for`-header comparison `i OP bound` where `i` is an int counter and `bound` is an `Option<f64>` local. */
+    rustH85OnumCounterBound(cond: any, n: any): boolean {
+        if (!isBinaryExpression(cond) || this.isEqualityOp(cond.operatorToken.kind) || RustTranspiler.NATIVE_COMPARISON_OPERATORS[cond.operatorToken.kind] === undefined) return false;
+        if (this.unwrapParens(cond.right) !== n || !isIdentifier(n) || !isIdentifier(cond.left)) return false;
+        const cd: any = this.rustDeclaredNode(cond.left);
+        const loop: any = cd?.parent?.parent;
+        return cd !== undefined && isVariableDeclaration(cd) && loop?.kind === SyntaxKind.ForStatement && loop.condition === cond && this.rustValueIntCounter(cond.left);
     }
     rustOptParamWriteOk(kind: string, node): boolean {
         if (isConditionalExpression(node)) { const narrowed = this.rustOptParamDefault(node)?.kind; if (narrowed !== undefined) return narrowed === kind || `o${narrowed}` === kind; }
@@ -11904,11 +11975,12 @@ export class RustTranspiler extends BaseTranspiler {
     printTbCounterBound(node: any): string | undefined {
         if (!isBinaryExpression(node) || !isIdentifier(node.right)) return undefined;
         const kind = this.rustScalarLocalOf(node.right)?.kind;
-        if ((kind !== 'int' && kind !== 'oint') || this.rustTbCounterBound(node, node.right, kind) === undefined || this.rustI64CounterOf(node.left) !== undefined) return undefined;
+        const isOnum = kind === 'onum' && this.rustH85OnumCounterBound(node, node.right);
+        if (!isOnum && ((kind !== 'int' && kind !== 'oint') || this.rustTbCounterBound(node, node.right, kind) === undefined) || this.rustI64CounterOf(node.left) !== undefined) return undefined;
         const op = RustTranspiler.NATIVE_COMPARISON_OPERATORS[node.operatorToken.kind];
         const i = `${super.printIdentifier(node.left)}.as_f64().unwrap_or(f64::NAN)`;
         const b = super.printIdentifier(node.right);
-        const text = kind === 'int' ? `${i} ${op} (${b} as f64)` : `matches!(${b}, Some(__b) if ${i} ${op} (__b as f64))`;
+        const text = kind === 'int' ? `${i} ${op} (${b} as f64)` : (isOnum ? `matches!(${b}, Some(__b) if ${i} ${op} __b)` : `matches!(${b}, Some(__b) if ${i} ${op} (__b as f64))`);
         return this.isBooleanPosition(node) ? text : `Value::Bool(${text})`;
     }
     rustScalarExprHasForCounter(node): boolean {
@@ -11958,7 +12030,7 @@ export class RustTranspiler extends BaseTranspiler {
             // ral-56n: a ternary of two `i64` locals as the right bound of its own `for` counter's ordered test (prediction hyperliquid `zi < cappedDecimals`): rustScalarCounterCond prints `z...
             if (kind === 'int' && this.rust56nTernaryCounterBound(parent, n)) return 'native';
             // ral-56n: a `Math.ceil (a / b)` `Option<f64>` const ordered against a `for` counter (print56nCeilCompare)
-            if (kind === 'onum' && this.rust56nCeilCounterCompare(parent) !== undefined) return 'native';
+            if (kind === 'onum' && (this.rust56nCeilCounterCompare(parent) !== undefined || this.rustH85OnumCounterBound(parent, n))) return 'native';
             // ral-76e: a literal-defaulted `i64` reader ordered against its loop counter plus or minus a literal (rustScalarCompareText)
             if (kind === 'int' && !this.isEqualityOp(op) && RustTranspiler.NATIVE_COMPARISON_OPERATORS[op] !== undefined && this.rust76eCounterStep(parent.left === n ? parent.right : parent.left)
                 && this.rustIntReaderLitDefault(this.rustDeclaredNode(n))) return 'native';
@@ -14281,6 +14353,8 @@ export class RustTranspiler extends BaseTranspiler {
             // A native-`bool` optional keeps the truthiness the use sites applied.
             if (this.rustParamPrintsBool(p)) { return `${this.getIden(identation + 2)}let ${name}: bool = get_arg(optional_args, ${idx}, ${defaultVal}).is_truthy();\n`; }
             if (this.rustParamsDictSlot(p)) return `${this.getIden(identation + 2)}let ${name}: crate::value::Dict = get_arg_dict(optional_args, ${idx});\n`;
+            const optScalar = this.rustOptArgScalarKind(p);
+            if (optScalar !== undefined) return `${this.getIden(identation + 2)}let ${name}: ${optScalar === 'oint' ? 'Option<i64>' : 'Option<f64>'} = get_arg(optional_args, ${idx}, ${defaultVal}).${optScalar === 'oint' ? 'as_i64()' : 'as_f64()'};\n`;
             return `${this.getIden(identation + 2)}let ${name} = get_arg(optional_args, ${idx}, ${defaultVal});\n`;
         }).join('');
         const blockOpen = this.getBlockOpen(identation);

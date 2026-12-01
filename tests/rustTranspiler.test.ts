@@ -28013,3 +28013,62 @@ describe('h84: native Math.max lowering eliminates runtime Math::max sites', () 
         expect(out).not.toContain('Math::max');
     });
 });
+
+describe('h85: native optional_args numeric params eliminate runtime Math::min sites', () => {
+    const run = (body: string) => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'astfx-h85-'));
+        fs.mkdirSync(path.join(root, 'ts/src/base'), { recursive: true });
+        fs.writeFileSync(path.join(root, 'ts/src/base/Exchange.ts'),
+            'export interface Dict { [key: string]: any }\n'
+            + 'export type Str = string | undefined;\n'
+            + 'export type Int = number | undefined;\n'
+            + 'export default class Exchange {\n'
+            + '    parseTimeframe (timeframe: any): number { return 60; }\n'
+            + '    sum (a: any, b: any): any { return a + b; }\n'
+            + '    async fetchOHLCV (symbol: string, timeframe: string = \'1m\', since: Int = undefined, limit: Int = undefined, params: Dict = {}): Promise<any[]> { return []; }\n'
+            + '}\n');
+        fs.writeFileSync(path.join(root, 'ts/src/venue.ts'),
+            "import Exchange from './base/Exchange.js';\nimport type { Dict, Int, Str } from './base/Exchange.js';\nexport default class venue extends Exchange {\n" + body + '}\n');
+        const t = new Transpiler({ 'verbose': false, 'rust': { 'typedUnified': [ 'fetchOHLCV' ], 'parser': { 'NUM_LINES_END_FILE': 0 } } });
+        try { return t.transpileRustByPath(path.join(root, 'ts/src/venue.ts')).content; } finally { fs.rmSync(root, { recursive: true, force: true }); }
+    };
+
+    test('optional_args Int and number params lower Math.min, capped ternary, and Option<f64> loop bound natively', () => {
+        const out = run(
+            '    fetchOHLCVRequest (symbol: Str, timeframe: string = \'1m\', since: Int = undefined, limit: Int = undefined, params: Dict = {}): Dict {\n'
+            + '        const request: Dict = {};\n'
+            + '        if (since !== undefined) {\n'
+            + '            const duration = this.parseTimeframe (timeframe);\n'
+            + "            request['start'] = since;\n"
+            + '            const sinceLimit: Int = (limit === undefined) ? 1440 : Math.min (limit, 1440);\n'
+            + "            request['end'] = this.sum (since, sinceLimit * duration * 1000);\n"
+            + '        }\n'
+            + '        if (limit !== undefined) {\n'
+            + "            request['limit'] = Math.min (limit, 1440);\n"
+            + '        }\n'
+            + '        return request;\n'
+            + '    }\n'
+            + '    async fetchOHLCV (symbol: string, timeframe: string = \'1m\', since: Int = undefined, limit: Int = undefined, params: Dict = {}): Promise<any[]> {\n'
+            + '        const req = this.fetchOHLCVRequest (symbol, timeframe, since, limit, params);\n'
+            + '        return [ req ];\n'
+            + '    }\n'
+            + '    buildRows (trades: any[], timeframe: string = \'1m\', since: number = 0, limit: number = 2147483647): any[] {\n'
+            + '        const tradesLength = trades.length;\n'
+            + '        const oldest = Math.min (tradesLength, limit);\n'
+            + '        const out = [];\n'
+            + '        for (let i = 0; i < oldest; i++) {\n'
+            + '            out.push (trades[i]);\n'
+            + '        }\n'
+            + '        return out;\n'
+            + '    }\n'
+        );
+        expect(out).toContain('let since: Option<i64> = get_arg(optional_args, 1, Value::Null).as_i64();');
+        expect(out).toContain('let limit: Option<i64> = get_arg(optional_args, 2, Value::Null).as_i64();');
+        expect(out).toContain('let mut sinceLimit: i64 = i64::min(limit.unwrap_or(1440), 1440);');
+        expect(out).toContain('Some(i64::min(__m0, 1440))');
+        expect(out).toContain('let limit: Option<f64> = get_arg(optional_args, 2, Value::Int(2147483647)).as_f64();');
+        expect(out).toContain('Some(f64::min((tradesLength as f64), __m1))');
+        expect(out).toContain('matches!(oldest, Some(__b) if (i as f64) < __b)');
+        expect(out).not.toContain('Math::min');
+    });
+});
