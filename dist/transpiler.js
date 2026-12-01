@@ -83380,6 +83380,8 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
     }
     if (isAssign && isIdentifier4(left) && this.rustDictBearerDeclaration(left) !== void 0 && this.rustBearerPlainLiteral(right))
       return `${this.printNode(left, 0)} = (${this.rustObjectLiteralBlock(this.rustSkipWrappers(right), identation)})`;
+    if (isAssign && isIdentifier4(left) && this.rustIsCaughtErrorIdentifier(right) && this.rustPlainValueBinding(left))
+      return `${this.printNode(left, 0)} = Value::from(&${this.printNode(right, 0).trim()})`;
     if (isAssign && isIdentifier4(left) && this.rustDictBearerDeclaration(left) !== void 0 && this.rustDictProducer(right)) {
       return `${this.printNode(left, 0)} = ${this.printNode(right, 0)}.as_map().cloned().unwrap_or_default()`;
     }
@@ -98734,7 +98736,7 @@ ${this.getIden(identation + 1)}let mut ${this.printNode(p.name, 0)}: Value = get
       const arg = this.unwrapParens(node.arguments[at]);
       return isIdentifier4(arg) && node.arguments.slice(0, at).some((e) => isIdentifier4(e) && e.text === arg.text);
     };
-    const cloned = args.map((a, at) => at >= node.arguments.length || this.rustVenueStrSlot(params, at) !== void 0 || this.rustGroupMapSlot(params, at) !== void 0 || this.rustMarketSlot(params, at) || this.rustCurrencySlot(params, at) ? a : this.rustStrListSliceLent(node.arguments[at]) ? _RustTranspiler.rustLentMark(a) : this.rustWsWatchSlot(node, at) ? this.rustWsWatchSlotText(node.arguments[at], a) : at === 0 && this.printExtendHeadArg(node.arguments[0], a) !== void 0 ? a : (at < fixed || readEarlier(at)) && this.rustOwnedArgText(node.arguments[at], a) !== a ? `${a}` : this.rustSliceArgText(a));
+    const cloned = args.map((a, at) => at >= node.arguments.length || this.rustVenueStrSlot(params, at) !== void 0 || this.rustGroupMapSlot(params, at) !== void 0 || this.rustMarketSlot(params, at) || this.rustCurrencySlot(params, at) ? a : at >= fixed && this.rustIsCaughtErrorIdentifier(node.arguments[at]) ? `Value::from(&${a})` : this.rustStrListSliceLent(node.arguments[at]) ? _RustTranspiler.rustLentMark(a) : this.rustWsWatchSlot(node, at) ? this.rustWsWatchSlotText(node.arguments[at], a) : at === 0 && this.printExtendHeadArg(node.arguments[0], a) !== void 0 ? a : (at < fixed || readEarlier(at)) && this.rustOwnedArgText(node.arguments[at], a) !== a ? `${a}` : this.rustSliceArgText(a));
     this.h28t01ReturnedSliceMoves(node, cloned);
     if (optName !== void 0) {
       this.rustOptReaderPrinted.add(node);
@@ -103354,15 +103356,18 @@ ${this.getIden(identation)}}`;
     if (isBinaryExpression5(parent)) {
       if (parent.left === n && parent.operatorToken.kind === SyntaxKind7.InstanceOfKeyword && this.rustCaughtErrorClassName(parent.right) !== void 0)
         return true;
-      if (parent.right === n && parent.operatorToken.kind === SyntaxKind7.EqualsToken && isElementAccessExpression5(parent.left))
+      if (parent.right === n && parent.operatorToken.kind === SyntaxKind7.EqualsToken && (isElementAccessExpression5(parent.left) || isIdentifier4(parent.left) && this.rustPlainValueBinding(parent.left)))
         return true;
       return false;
     }
     if (isPropertyAccessExpression4(parent) && parent.expression === n && String(parent.name.text) === "toString" && isCallExpression7(parent.parent) && parent.parent.expression === parent && parent.parent.arguments.length === 0)
       return true;
-    if (isCallExpression7(parent) && parent.arguments[0] === n && isPropertyAccessExpression4(parent.expression)) {
+    if (isCallExpression7(parent) && isPropertyAccessExpression4(parent.expression)) {
       const callee = String(parent.expression.name.text);
-      return callee === "reject" || callee === "exceptionMessage" && parent.expression.expression.kind === SyntaxKind7.ThisKeyword;
+      if (parent.arguments[0] === n)
+        return callee === "reject" || callee === "exceptionMessage" && parent.expression.expression.kind === SyntaxKind7.ThisKeyword;
+      if (parent.arguments[1] === n)
+        return callee === "onError" && parent.expression.expression.kind === SyntaxKind7.ThisKeyword && this.rustCalleeIsRuntimeBase(parent);
     }
     return false;
   }

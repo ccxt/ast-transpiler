@@ -83379,6 +83379,8 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
     }
     if (isAssign && _is.isIdentifier.call(void 0, left) && this.rustDictBearerDeclaration(left) !== void 0 && this.rustBearerPlainLiteral(right))
       return `${this.printNode(left, 0)} = (${this.rustObjectLiteralBlock(this.rustSkipWrappers(right), identation)})`;
+    if (isAssign && _is.isIdentifier.call(void 0, left) && this.rustIsCaughtErrorIdentifier(right) && this.rustPlainValueBinding(left))
+      return `${this.printNode(left, 0)} = Value::from(&${this.printNode(right, 0).trim()})`;
     if (isAssign && _is.isIdentifier.call(void 0, left) && this.rustDictBearerDeclaration(left) !== void 0 && this.rustDictProducer(right)) {
       return `${this.printNode(left, 0)} = ${this.printNode(right, 0)}.as_map().cloned().unwrap_or_default()`;
     }
@@ -98733,7 +98735,7 @@ ${this.getIden(identation + 1)}let mut ${this.printNode(p.name, 0)}: Value = get
       const arg = this.unwrapParens(node.arguments[at]);
       return _is.isIdentifier.call(void 0, arg) && node.arguments.slice(0, at).some((e) => _is.isIdentifier.call(void 0, e) && e.text === arg.text);
     };
-    const cloned = args.map((a, at) => at >= node.arguments.length || this.rustVenueStrSlot(params, at) !== void 0 || this.rustGroupMapSlot(params, at) !== void 0 || this.rustMarketSlot(params, at) || this.rustCurrencySlot(params, at) ? a : this.rustStrListSliceLent(node.arguments[at]) ? _RustTranspiler.rustLentMark(a) : this.rustWsWatchSlot(node, at) ? this.rustWsWatchSlotText(node.arguments[at], a) : at === 0 && this.printExtendHeadArg(node.arguments[0], a) !== void 0 ? a : (at < fixed || readEarlier(at)) && this.rustOwnedArgText(node.arguments[at], a) !== a ? `${a}` : this.rustSliceArgText(a));
+    const cloned = args.map((a, at) => at >= node.arguments.length || this.rustVenueStrSlot(params, at) !== void 0 || this.rustGroupMapSlot(params, at) !== void 0 || this.rustMarketSlot(params, at) || this.rustCurrencySlot(params, at) ? a : at >= fixed && this.rustIsCaughtErrorIdentifier(node.arguments[at]) ? `Value::from(&${a})` : this.rustStrListSliceLent(node.arguments[at]) ? _RustTranspiler.rustLentMark(a) : this.rustWsWatchSlot(node, at) ? this.rustWsWatchSlotText(node.arguments[at], a) : at === 0 && this.printExtendHeadArg(node.arguments[0], a) !== void 0 ? a : (at < fixed || readEarlier(at)) && this.rustOwnedArgText(node.arguments[at], a) !== a ? `${a}` : this.rustSliceArgText(a));
     this.h28t01ReturnedSliceMoves(node, cloned);
     if (optName !== void 0) {
       this.rustOptReaderPrinted.add(node);
@@ -103353,15 +103355,18 @@ ${this.getIden(identation)}}`;
     if (_is.isBinaryExpression.call(void 0, parent)) {
       if (parent.left === n && parent.operatorToken.kind === _ast.SyntaxKind.InstanceOfKeyword && this.rustCaughtErrorClassName(parent.right) !== void 0)
         return true;
-      if (parent.right === n && parent.operatorToken.kind === _ast.SyntaxKind.EqualsToken && _is.isElementAccessExpression.call(void 0, parent.left))
+      if (parent.right === n && parent.operatorToken.kind === _ast.SyntaxKind.EqualsToken && (_is.isElementAccessExpression.call(void 0, parent.left) || _is.isIdentifier.call(void 0, parent.left) && this.rustPlainValueBinding(parent.left)))
         return true;
       return false;
     }
     if (_is.isPropertyAccessExpression.call(void 0, parent) && parent.expression === n && String(parent.name.text) === "toString" && _is.isCallExpression.call(void 0, parent.parent) && parent.parent.expression === parent && parent.parent.arguments.length === 0)
       return true;
-    if (_is.isCallExpression.call(void 0, parent) && parent.arguments[0] === n && _is.isPropertyAccessExpression.call(void 0, parent.expression)) {
+    if (_is.isCallExpression.call(void 0, parent) && _is.isPropertyAccessExpression.call(void 0, parent.expression)) {
       const callee = String(parent.expression.name.text);
-      return callee === "reject" || callee === "exceptionMessage" && parent.expression.expression.kind === _ast.SyntaxKind.ThisKeyword;
+      if (parent.arguments[0] === n)
+        return callee === "reject" || callee === "exceptionMessage" && parent.expression.expression.kind === _ast.SyntaxKind.ThisKeyword;
+      if (parent.arguments[1] === n)
+        return callee === "onError" && parent.expression.expression.kind === _ast.SyntaxKind.ThisKeyword && this.rustCalleeIsRuntimeBase(parent);
     }
     return false;
   }
