@@ -57972,7 +57972,7 @@ function ccxtGo93OtherBinding(goTranspiler, n, declaration) {
   const bound = ccxtGoParamDeclarationOf(goTranspiler, n);
   return bound !== void 0 && bound !== declaration && (bound.kind === _ast.SyntaxKind.VariableDeclaration || bound.kind === _ast.SyntaxKind.Parameter);
 }
-GO92G2_STRING_LIST_READERS["marketIds"] = ["MarketIdsStrings", 1];
+GO92G2_STRING_LIST_READERS["marketIds"] = ["MarketIds", 1];
 GO92G2_STRING_LIST_READERS["currencyIds"] = ["CurrencyIds", 1];
 function go93g2StringListElementRead(n, parent) {
   const reader = _optionalChain([parent, 'optionalAccess', _14640 => _14640.expression]);
