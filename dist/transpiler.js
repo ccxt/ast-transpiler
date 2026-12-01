@@ -100387,7 +100387,7 @@ ${ind}let ${view}: &${map} = &${arc};
     const key = this.rustDictKeyText(keyNode);
     if (key === void 0)
       return void 0;
-    if (proof !== "plain" && !nestedPlainDict && !(proof === "dicty" && nonWs && this.rustKeyIsProvenString(keyNode) && !this.rustNodeIsKeyUnsafePlace(key)))
+    if (proof !== "plain" && !nestedPlainDict && !(proof === "dicty" && nonWs && !isElementAccessExpression5(keyNode) && this.rustKeyIsProvenString(keyNode) && !this.rustNodeIsKeyUnsafePlace(key)))
       return void 0;
     return this.rustDictRead(receiverText, key, receiverNode, true);
   }
@@ -100641,7 +100641,7 @@ ${ind}let ${view}: &${map} = &${arc};
         read = this.rustDictRead(acc, keyText2, receiver, true);
       }
     }
-    if (read !== void 0 && !writesNatively)
+    if (read !== void 0 && !writesNatively && !this.rustHelperWriteReadsRoot(base, host.right))
       this.rustDictHoistHosts.add(host);
     return read;
   }
