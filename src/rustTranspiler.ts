@@ -1833,6 +1833,8 @@ export class RustTranspiler extends BaseTranspiler {
         }
         // Rebuilding a typed dict bearer from a plain literal (`x = { .. }`)
         if (isAssign && isIdentifier(left) && this.rustDictBearerDeclaration(left) !== undefined && this.rustBearerPlainLiteral(right)) return `${this.printNode(left, 0)} = (${this.rustObjectLiteralBlock(this.rustSkipWrappers(right), identation)})`;
+        // A typed CaughtError binding stored into a plain `Value` local (`exception = e`)
+        if (isAssign && isIdentifier(left) && this.rustIsCaughtErrorIdentifier(right) && this.rustPlainValueBinding(left)) return `${this.printNode(left, 0)} = Value::from(&${this.printNode(right, 0).trim()})`;
         // A bearer rebuilt from a fresh-map producer (`x = this.extend(..)`)
         if (isAssign && isIdentifier(left) && this.rustDictBearerDeclaration(left) !== undefined && this.rustDictProducer(right)) { return `${this.printNode(left, 0)} = ${this.printNode(right, 0)}.as_map().cloned().unwrap_or_default()`; }
         // typeof comparisons
@@ -14390,7 +14392,7 @@ export class RustTranspiler extends BaseTranspiler {
         const optName = this.rustOptReaderPrint.has(node) ? this.rustOptReaderName(node) : undefined;
         // the same local is also a bare earlier argument (`f(x, k, x)`): the later one is its last read
         const readEarlier = (at: number): boolean => { const arg: any = this.unwrapParens(node.arguments[at]); return isIdentifier(arg) && node.arguments.slice(0, at).some((e: any) => isIdentifier(e) && e.text === arg.text); };
-        const cloned = args.map((a, at) => at >= node.arguments.length || this.rustVenueStrSlot(params, at) !== undefined || this.rustGroupMapSlot(params, at) !== undefined || this.rustMarketSlot(params, at) || this.rustCurrencySlot(params, at) ? a : this.rustStrListSliceLent(node.arguments[at]) ? RustTranspiler.rustLentMark(a) : this.rustWsWatchSlot(node, at) ? this.rustWsWatchSlotText(node.arguments[at], a) : (at === 0 && this.printExtendHeadArg(node.arguments[0], a) !== undefined ? a : ((at < fixed || readEarlier(at)) && this.rustOwnedArgText(node.arguments[at], a) !== a ? `\u0004${a}` : this.rustSliceArgText(a))));
+        const cloned = args.map((a, at) => at >= node.arguments.length || this.rustVenueStrSlot(params, at) !== undefined || this.rustGroupMapSlot(params, at) !== undefined || this.rustMarketSlot(params, at) || this.rustCurrencySlot(params, at) ? a : at >= fixed && this.rustIsCaughtErrorIdentifier(node.arguments[at]) ? `Value::from(&${a})` : this.rustStrListSliceLent(node.arguments[at]) ? RustTranspiler.rustLentMark(a) : this.rustWsWatchSlot(node, at) ? this.rustWsWatchSlotText(node.arguments[at], a) : (at === 0 && this.printExtendHeadArg(node.arguments[0], a) !== undefined ? a : ((at < fixed || readEarlier(at)) && this.rustOwnedArgText(node.arguments[at], a) !== a ? `\u0004${a}` : this.rustSliceArgText(a))));
         this.h28t01ReturnedSliceMoves(node, cloned);
         if (optName !== undefined) {
             // ral-62o: the `Option<String>` twin of the reader, chosen from the call node (`_k` when the key is a plain literal)
@@ -17984,13 +17986,14 @@ export class RustTranspiler extends BaseTranspiler {
         if (parent?.kind === SyntaxKind.ThrowStatement) return parent.expression === n;
         if (isBinaryExpression(parent)) {
             if (parent.left === n && parent.operatorToken.kind === SyntaxKind.InstanceOfKeyword && this.rustCaughtErrorClassName(parent.right) !== undefined) return true;
-            if (parent.right === n && parent.operatorToken.kind === SyntaxKind.EqualsToken && isElementAccessExpression(parent.left)) return true;
+            if (parent.right === n && parent.operatorToken.kind === SyntaxKind.EqualsToken && (isElementAccessExpression(parent.left) || (isIdentifier(parent.left) && this.rustPlainValueBinding(parent.left)))) return true;
             return false;
         }
         if (isPropertyAccessExpression(parent) && parent.expression === n && String(parent.name.text) === 'toString' && isCallExpression(parent.parent) && parent.parent.expression === parent && parent.parent.arguments.length === 0) return true;
-        if (isCallExpression(parent) && parent.arguments[0] === n && isPropertyAccessExpression(parent.expression)) {
+        if (isCallExpression(parent) && isPropertyAccessExpression(parent.expression)) {
             const callee = String(parent.expression.name.text);
-            return callee === 'reject' || (callee === 'exceptionMessage' && parent.expression.expression.kind === SyntaxKind.ThisKeyword);
+            if (parent.arguments[0] === n) return callee === 'reject' || (callee === 'exceptionMessage' && parent.expression.expression.kind === SyntaxKind.ThisKeyword);
+            if (parent.arguments[1] === n) return callee === 'onError' && parent.expression.expression.kind === SyntaxKind.ThisKeyword && this.rustCalleeIsRuntimeBase(parent);
         }
         return false;
     }

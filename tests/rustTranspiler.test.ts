@@ -7325,6 +7325,13 @@ describe('rust catch binding', () => {
         expect(out).not.toContain('is_instance(&e');
     });
 
+    test('h79: a catch binding assigned to a plain Value local stays CaughtError', () => {
+        const out = rs("        let exception: any = undefined;\n        try { this.foo (); } catch (e) {\n            exception = e;\n        }\n        return exception;");
+        expect(out).toContain('if let Err(_e) = _try_result { /* CaughtError */');
+        expect(out).toContain('exception = Value::from(&e);');
+        expect(out).not.toContain('panic_to_value');
+    });
+
     test('ral-44h: any other read of the binding keeps the Value binding', () => {
         const out = rs("        try { this.foo (); } catch (e) {\n            if (e instanceof RateLimitExceeded) { throw e; }\n            this.bar (e);\n        }");
         expect(out).toContain('if let Err(_e) = _try_result {\n');
