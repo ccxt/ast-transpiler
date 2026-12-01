@@ -1779,6 +1779,9 @@ export declare class GoTranspiler extends BaseTranspiler {
     goIsArrayOhlcvSlot(fn: any, tree: any, myFile: string, myClass: any, depth: number): boolean;
     goIsArrayDecodedRows(node: any, depth: number): boolean;
     goIsArrayTradeSlot(fn: any, tree: any, myFile: string, myClass: any, depth: number): boolean;
+    goIsArraySignParamsSlot(tree: any, myFile: string, myClass: any): boolean;
+    goIsArrayMarketSlot(fn: any, tree: any, myFile: string, myClass: any, depth: number): boolean;
+    goIsArrayLeverageTiersSlot(fn: any, tree: any, myFile: string, myClass: any, depth: number): boolean;
     goIsArrayWsFrame(param: any): boolean;
     goIsArrayEndpointTasks(checker: any, node: any): boolean;
     goIsArrayEndpointResults(ident: any): boolean;
