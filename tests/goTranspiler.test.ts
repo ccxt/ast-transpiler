@@ -17087,7 +17087,7 @@ describe('90g7 R2 Math.min arm over integers', () => {
         const out = x.transpileGo(src).content;
         expect(out).toContain('\tvar requestLimit int64\n\tif limit == nil {\n\t\trequestLimit = 500\n\t} else {\n\t\trequestLimit = min(*limit, int64(maxLimit))\n\t}');
     });
-    test('a local without an arithmetic use keeps the box', () => {
+    test('a ternary Math.min over a guarded *int64 lowers natively without mathMin', () => {
         const x = new Transpiler({ 'verbose': false, 'go': { 'parser': { 'NUM_LINES_END_FILE': 0 } } });
         installCcxtGoLocalTypes(x.goTranspiler);
         const src = 'type Int = number | undefined;\n'
@@ -17098,7 +17098,8 @@ describe('90g7 R2 Math.min arm over integers', () => {
             + '    }\n'
             + '}\n';
         const out = x.transpileGo(src).content;
-        expect(out).not.toContain('var requestLimit int64');
+        expect(out).toContain('min(*limit, 1000)');
+        expect(out).not.toContain('mathMin(');
     });
 });
 
@@ -18346,7 +18347,7 @@ describe('ral-93g4 a native sum declaration keeps int64', () => {
 });
 
 describe('ral-93g4 min in a ternary arm', () => {
-    test('a guarded Math.min arm keeps mathMin', () => {
+    test('a guarded Math.min arm lowers to native min', () => {
         const out = goTranspile87g8('type Int = number | undefined;\n'
             + 'class BaseExchange {\n'
             + '}\n'
@@ -18360,7 +18361,47 @@ describe('ral-93g4 min in a ternary arm', () => {
             + '        return request;\n'
             + '    }\n'
             + '}\n');
-        expect(out).toContain('mathMin(limit, 1000)');
+        expect(out).toContain('min(*limit, 1000)');
+        expect(out).not.toContain('mathMin(');
+    });
+    test('h81: int local, nested min/max, int binary write into int64 local, and *int64 ternary self-min lower natively', () => {
+        const out = goTranspile87g8('type Int = number | undefined;\n'
+            + 'class BaseExchange {\n'
+            + '    parseToInt (n: any): number { return 0; }\n'
+            + '    sum (a: any, b: any): any { return a; }\n'
+            + '    milliseconds (): number { return 0; }\n'
+            + '}\n'
+            + 'export class ex extends BaseExchange {\n'
+            + '    f (limit: Int = undefined, until: Int = undefined) {\n'
+            + '        const maxLimit = 1000;\n'
+            + '        const request: any = {};\n'
+            + '        if (limit !== undefined) {\n'
+            + '            request[\'limit\'] = Math.min (limit, maxLimit);\n'
+            + '        }\n'
+            + '        const days = Math.min (7, Math.max (1, this.parseToInt (5)));\n'
+            + '        let prec = this.parseToInt (0);\n'
+            + '        const a = 1;\n'
+            + '        const b = 2;\n'
+            + '        prec = a + b;\n'
+            + '        const capped = Math.min (this.parseToInt (10), prec);\n'
+            + '        let end: Int = undefined;\n'
+            + '        if (until !== undefined) {\n'
+            + '            end = this.parseToInt (this.sum (until, 1));\n'
+            + '        }\n'
+            + '        const windowEnd = this.parseToInt (this.milliseconds ());\n'
+            + '        end = (end === undefined) ? windowEnd : this.parseToInt (Math.min (end, windowEnd));\n'
+            + '        if (end !== undefined) {\n'
+            + '            request[\'end\'] = end;\n'
+            + '        }\n'
+            + '        return [ request, days, capped ];\n'
+            + '    }\n'
+            + '}\n');
+        expect(out).toContain('min(*limit, int64(maxLimit))');
+        expect(out).toContain('min(7, max(1, this.ParseToInt(5)))');
+        expect(out).toContain('prec = int64(a + b)');
+        expect(out).toContain('min(this.ParseToInt(10), prec)');
+        expect(out).toContain('min(*end, windowEnd)');
+        expect(out).not.toContain('mathMin(');
     });
 });
 

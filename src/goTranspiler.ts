@@ -28345,6 +28345,7 @@ ${tryBodyBlock}
             if (operand.kind === SyntaxKind.Identifier) {
                 const declared = this.goDeclaredTypeOfIdentifier(operand);
                 if (declared === 'int64') { return { 'pointer': false, 'text': printed }; }
+                if ((declared === 'int') && (this.go92g7MinMaxName(call) !== undefined)) { return { 'pointer': false, 'text': 'int64(' + printed + ')' }; }
                 return ((declared === '*int64') && this.goPointerNumberIsNonNil(operand)) ? { 'pointer': true, 'text': '*' + printed } : undefined;
             }
             const h29g03 = this.h29g03NestedInt64Operand(operand, call.arguments.indexOf(operand)); if (h29g03 !== undefined) { return h29g03; }
@@ -35442,6 +35443,16 @@ function ral90g5WriteValueKind(goTranspiler, right, pointee: string): 'const' | 
         return ((pointee === 'float64') || /^[0-9]+$/.test(text)) ? 'const' : undefined;
     }
     if (goTranspiler.hasNodeWhere(value, (n) => n.kind === SyntaxKind.AwaitExpression)) { return undefined; }
+    if ((pointee === 'int64') && (value.kind === SyntaxKind.ConditionalExpression)) {
+        const write = right?.parent;
+        if ((write?.kind === SyntaxKind.BinaryExpression) && (write.operatorToken?.kind === SyntaxKind.EqualsToken) && (write.right === right)
+            && (write.left?.kind === SyntaxKind.Identifier) && (write.parent?.kind === SyntaxKind.ExpressionStatement)
+            && goTranspiler.goNilComparisonOf(goTranspiler.goUnwrapParenthesizedNode(value.condition), write.left, SyntaxKind.EqualsEqualsToken, SyntaxKind.EqualsEqualsEqualsToken)
+            && (ral90g5WriteValueKind(goTranspiler, value.whenTrue, 'int64') !== undefined)
+            && (ral90g5WriteValueKind(goTranspiler, value.whenFalse, 'int64') !== undefined)) {
+            return 'typed';
+        }
+    }
     let printed: string;
     try { printed = goTranspiler.goWithExprDepth(1, () => goTranspiler.printNode(value, 0)); } catch (e) { return undefined; }
     if (printed.includes('\n')) { return undefined; }
@@ -35546,10 +35557,18 @@ goChainNext('goPointerWriteText', function (node, identation) {
     const pointee = RAL90G5_POINTEE[verdict];
     const kind = ral90g5WriteValueKind(this, node.right, pointee);
     if (kind === undefined) { return undefined; }
-    const value = this.goWithExprDepth(1, () => this.printNode(goUnwrapTypeExpr(node.right), 0)).trim();
+    const unwrappedRight = goUnwrapTypeExpr(node.right);
     const name = this.printNode(left, 0);
     const temp = ral90g5WriteTemps.get(node);
     if (temp === undefined) { return undefined; }
+    if ((pointee === 'int64') && (unwrappedRight?.kind === SyntaxKind.ConditionalExpression)) {
+        const cond = this.goStripControlClauseParens(this.goWithExprDepth(1, () => this.printCondition(unwrappedRight.condition, 0)));
+        const wt = this.goWithExprDepth(1, () => this.printNode(goUnwrapTypeExpr(unwrappedRight.whenTrue), 0)).trim();
+        const wf = this.goWithExprDepth(1, () => this.printNode(goUnwrapTypeExpr(unwrappedRight.whenFalse), 0)).trim();
+        const iden = this.getIden(identation);
+        return `var ${temp} int64\n${iden}if ${cond} {\n${iden}\t${temp} = ${wt}\n${iden}} else {\n${iden}\t${temp} = ${wf}\n${iden}}\n${iden}${name} = &${temp}`;
+    }
+    const value = this.goWithExprDepth(1, () => this.printNode(unwrappedRight, 0)).trim();
     const stored = (kind === 'const') && ((pointee === 'int64') || (pointee === 'float64')) ? `${pointee}(${value})` : value;
     return `${temp} := ${stored}\n${this.getIden(identation)}${name} = &${temp}`;
 });
@@ -36749,14 +36768,11 @@ goChainNext('printCallExpression', function (node, identation) {
     const texts = this.go93g4PointerOperands(node);
     if (texts === undefined) { return GO_NEXT; }
     const up = node.parent;
-    // a write into a pointer local keeps the box: the pointer write form wraps a boxed value only
+    // a write into a pointer local keeps the box unless ral90g5 wraps the typed int64 into a temp pointer
     if ((up?.kind === SyntaxKind.BinaryExpression) && (up.operatorToken.kind === SyntaxKind.EqualsToken) && (up.right === node)
-        && (up.left?.kind === SyntaxKind.Identifier) && String(this.goDeclaredTypeOfIdentifier(up.left) ?? '').startsWith('*')) { return GO_NEXT; }
+        && (up.left?.kind === SyntaxKind.Identifier) && String(this.goDeclaredTypeOfIdentifier(up.left) ?? '').startsWith('*')
+        && !ral90g5OwnsWrite(up)) { return GO_NEXT; }
     const minMax = this.go92g7MinMaxName(node);
-    let arm = up;
-    while (arm?.kind === SyntaxKind.ParenthesizedExpression) { arm = arm.parent; }
-    // a ternary arm keeps the box: the joined closure's nil tests key on the boxed arm
-    if ((minMax !== undefined) && (arm?.kind === SyntaxKind.ConditionalExpression)) { return GO_NEXT; }
     if (minMax !== undefined) { return `${minMax}(${texts[0]}, ${texts[1]})`; }
     if ((up?.kind === SyntaxKind.BinaryExpression) && (up.operatorToken.kind === SyntaxKind.EqualsToken) && (up.right === node)
         && (up.left?.kind === SyntaxKind.Identifier) && !['int64', 'int'].includes(this.goDeclaredTypeOfIdentifier(up.left))) { return GO_NEXT; }
@@ -36766,6 +36782,14 @@ goChainNext('printCallExpression', function (node, identation) {
         || ((up?.kind === SyntaxKind.CallExpression) && (up.expression !== node))
         || ((up?.kind === SyntaxKind.BinaryExpression) && (up.operatorToken.kind === SyntaxKind.EqualsToken) && (up.right === node));
     return bare ? text : `(${text})`;
+});
+
+goChainPre('goOperandStaticType', function (node, printedText: string) {
+    if ((this.go92g7MinMaxName(node) !== undefined) && /^(?:min|max)\(/.test((printedText ?? '').trim())
+        && ((this.go92g7Int64Operands(node) !== undefined) || (this.go93g4PointerOperands(node) !== undefined))) {
+        return 'int64';
+    }
+    return undefined;
 });
 
 goChainPre('goTypeOfInitializer', function (initializer, printedValue: string) {
@@ -37177,7 +37201,8 @@ function goIntSeedIntValue (goTranspiler, node, declaration): boolean {
         const op = node.operatorToken.kind;
         if ((op !== SyntaxKind.PlusToken) && (op !== SyntaxKind.MinusToken) && (op !== SyntaxKind.AsteriskToken)) { return false; }
         if (goIntSeedRefersTo (goTranspiler, node, declaration)) { return goIntSeedIntValue (goTranspiler, node.left, declaration) && goIntSeedIntValue (goTranspiler, node.right, declaration); }
-        return goTranspiler.goNativeArithmetic (node)?.goType === 'int64';
+        const kind = goTranspiler.goNativeArithmetic (node)?.goType;
+        return (kind === 'int64') || (kind === 'int');
     }
     if (node?.kind === SyntaxKind.CallExpression) {
         return goIntSeedSumOfInts (goTranspiler, node, declaration)
@@ -37277,10 +37302,17 @@ function goIntSeedInt64Local (goTranspiler, declaration): boolean {
 }
 goChainNext('goTypeOfInitializer', function (initializer, printedValue: string) { return (goIntSeedAdmittedWrites.has (initializer) && !this.goDefaultedSafeIntegerCall (initializer)) ? 'int64' : GO_NEXT; });
 goLocalTypeUpgrade('any', 'int64', goIntSeedInt64Local);
-// an admitted `x = n` write of a Go `int` local converts with Go's own `int64(n)`
+// an admitted `x = n` write of a Go `int` local or int arithmetic converts with Go's own `int64(...)`
 goChainNext('printBinaryExpression', function (node, identation) {
-    if ((node.left?.kind === SyntaxKind.Identifier) && (node.right?.kind === SyntaxKind.Identifier) && goIntSeedIsIntWrite (this, node.right)
-        && (this.goDeclaredTypeOfIdentifier (node.left) === 'int64')) { return this.printNode (node.left, 0).trim () + ' = int64(' + this.printNode (node.right, 0).trim () + ')'; }
+    if ((node.left?.kind === SyntaxKind.Identifier) && (node.operatorToken?.kind === SyntaxKind.EqualsToken)
+        && (this.goDeclaredTypeOfIdentifier (node.left) === 'int64')) {
+        if ((node.right?.kind === SyntaxKind.Identifier) && goIntSeedIsIntWrite (this, node.right)) {
+            return this.printNode (node.left, 0).trim () + ' = int64(' + this.printNode (node.right, 0).trim () + ')';
+        }
+        if ((node.right?.kind === SyntaxKind.BinaryExpression) && (this.goNativeArithmetic (node.right)?.goType === 'int')) {
+            return this.printNode (node.left, 0).trim () + ' = int64(' + this.printNode (node.right, 0).trim () + ')';
+        }
+    }
     const narrowed = h26g02NarrowedPointerWriteText (this, node);
     if (narrowed !== undefined) { return narrowed; }
     return GO_NEXT;
@@ -41803,28 +41835,40 @@ goChainAround('printVariableStatement', function (prev, node, identation) {
 });
 // `x = this.sum (p, n)` / `Math.min|max (p, q)` where `x` is `let x: Int = undefined` and every operand is an int
 function h28g03TargetDeclaration(goTranspiler, call): any {
-    const write = goUnwrapTypeExpr(call)?.parent;
-    if ((write?.kind !== SyntaxKind.BinaryExpression) || (write.operatorToken?.kind !== SyntaxKind.EqualsToken) || (write.right !== call)
+    let cur: any = goUnwrapTypeExpr(call);
+    let write: any = cur?.parent;
+    if ((write?.kind === SyntaxKind.CallExpression) && (write.arguments?.length === 1) && (write.arguments[0] === cur)
+        && (goTranspiler.goThisCallName(write) === 'parseToInt')) {
+        cur = write;
+        write = cur.parent;
+    }
+    if ((write?.kind === SyntaxKind.ConditionalExpression) && (write.whenFalse === cur)) {
+        cur = write;
+        write = cur.parent;
+    }
+    if ((write?.kind !== SyntaxKind.BinaryExpression) || (write.operatorToken?.kind !== SyntaxKind.EqualsToken) || (write.right !== cur)
         || (write.left?.kind !== SyntaxKind.Identifier) || (write.parent?.kind !== SyntaxKind.ExpressionStatement)) { return undefined; }
     const declaration: any = goTranspiler.goValueDecl(write.left);
     if ((declaration?.kind !== SyntaxKind.VariableDeclaration) || (declaration.type?.kind !== SyntaxKind.TypeReference)
         || (declaration.type.typeName?.text !== 'Int') || !goTranspiler.goNilInitInitializer(declaration.initializer)) { return undefined; }
     return declaration;
 }
-// true when `ident` sits inside the `else` branch of `if ((ident === undefined) || ...)`
+// true when `ident` sits inside the `else` branch of `if ((ident === undefined) || ...)` or `whenFalse` of `(ident === undefined) ? ... : ...`
 function h56kInElseOfUndefinedOr(goTranspiler, ident): boolean {
+    const hasUndef = (expr: any): boolean => {
+        const inner = goTranspiler.goUnwrapParenthesizedNode(expr);
+        if (inner === undefined) { return false; }
+        if (goTranspiler.goNilComparisonOf(inner, ident, SyntaxKind.EqualsEqualsToken, SyntaxKind.EqualsEqualsEqualsToken)) { return true; }
+        if ((inner.kind === SyntaxKind.BinaryExpression) && (inner.operatorToken?.kind === SyntaxKind.BarBarToken)) {
+            return hasUndef(inner.left) || hasUndef(inner.right);
+        }
+        return false;
+    };
     for (let child: any = ident, parent: any = ident?.parent; (parent !== undefined) && !isFunctionLike(parent); child = parent, parent = parent.parent) {
+        if ((parent.kind === SyntaxKind.ConditionalExpression) && (parent.whenFalse !== undefined)
+            && (parent.whenFalse.pos === child.pos) && (parent.whenFalse.end === child.end) && hasUndef(parent.condition)) { return true; }
         if ((parent.kind !== SyntaxKind.IfStatement) || (parent.elseStatement === undefined)
             || (parent.elseStatement.pos !== child.pos) || (parent.elseStatement.end !== child.end)) { continue; }
-        const hasUndef = (expr: any): boolean => {
-            const inner = goTranspiler.goUnwrapParenthesizedNode(expr);
-            if (inner === undefined) { return false; }
-            if (goTranspiler.goNilComparisonOf(inner, ident, SyntaxKind.EqualsEqualsToken, SyntaxKind.EqualsEqualsEqualsToken)) { return true; }
-            if ((inner.kind === SyntaxKind.BinaryExpression) && (inner.operatorToken?.kind === SyntaxKind.BarBarToken)) {
-                return hasUndef(inner.left) || hasUndef(inner.right);
-            }
-            return false;
-        };
         if (hasUndef(parent.expression)) { return true; }
     }
     return false;
@@ -41852,17 +41896,22 @@ function h28g03SumTexts(goTranspiler, call): string[] | undefined {
 goChainPre('goOperandStaticType', function (node, printedText: string) { return ((h28g03SumTexts(this, node) !== undefined)) ? ('int64') : undefined; });
 goChainNext('printCallExpression', function (node, identation) {
     const texts = h28g03SumTexts(this, node);
-    if ((texts === undefined) || (this.goDeclaredTypeOfIdentifier(node.parent.left) !== '*int64')) { return GO_NEXT; }
+    const target = (texts !== undefined) ? h28g03TargetDeclaration(this, node) : undefined;
+    if ((texts === undefined) || (target === undefined) || (this.goDeclaredTypeOfIdentifier(target.name) !== '*int64')) { return GO_NEXT; }
     const minMax = this.go92g7MinMaxName(node);
     return (minMax !== undefined) ? `${minMax}(${texts[0]}, ${texts[1]})` : `${texts[0]} + ${texts[1]}`;
 });
-// a nested `+ - *` operand whose every leaf is an int64 local, a non-nil *int64 local or an int literal prints native int64
+// a nested `+ - *` operand whose every leaf is an int64 local, a non-nil *int64 local, an int64 call or an int literal prints native int64
 function h29g03NativeIntTree(goTranspiler, node): boolean {
     if (node?.kind === SyntaxKind.ParenthesizedExpression) { return h29g03NativeIntTree(goTranspiler, node.expression); }
     if (node?.kind === SyntaxKind.NumericLiteral) { return Number.isSafeInteger(Number(node.text)); }
     if (node?.kind === SyntaxKind.Identifier) {
         const declared = goTranspiler.goDeclaredTypeOfIdentifier(node);
         return (declared === 'int64') || ((declared === '*int64') && goTranspiler.goPointerNumberIsNonNil(node));
+    }
+    if (node?.kind === SyntaxKind.CallExpression) {
+        const printed = goTranspiler.goWithExprDepth(goTranspiler.goExprDepth + 1, () => goTranspiler.printNode(node, 0)).trim();
+        return goTranspiler.goOperandStaticType(node, printed) === 'int64';
     }
     return (node?.kind === SyntaxKind.BinaryExpression)
         && [SyntaxKind.PlusToken, SyntaxKind.MinusToken, SyntaxKind.AsteriskToken].includes(node.operatorToken?.kind)
