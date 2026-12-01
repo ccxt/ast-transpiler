@@ -36021,7 +36021,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (nested !== undefined && nested.field === 'options' && file.includes('ts/src/') && !/ts[/]src[/](pro|prediction|test|base)[/]/.test(file) && !this.rustTestTierSource(call)) return (this as any).rustP22NestedRead(call, nested, optional);
         if (nested !== undefined) return !/ts[/]src[/](pro|prediction)[/]/.test(file) || /ts[/]src[/](test|base)[/]/.test(file) || this.rustTestTierSource(call) ? undefined : (this as any).rustP22NestedRead(call, nested, optional);
         // a pro local built by `this.indexBy (..)` is a fresh runtime map (`index_by -> Dict`), never a ws marker map
-        const fresh = isIdentifier(recv) && this.rustP22IndexByLocal(recv);
+        const fresh = isIdentifier(recv) && (this.rustP22IndexByLocal(recv) || (this as any).rustP22CacheBucketLocal(recv));
         const cacheMap = field === undefined && !fresh ? this.rustWsCacheHashmapText(recv) : undefined;
         if (cacheMap !== undefined && !optional && file.includes('ts/src/pro/') && !this.rustTestTierSource(call) && isVariableDeclaration(call.parent) && this.rustReadOnlyCacheBucket(call.parent)) {
             const ck = (this as any).rustP22StrKeyText(this.rustSkipWrappers(call.arguments[1]));
@@ -36080,7 +36080,7 @@ export class RustTranspiler extends BaseTranspiler {
             if (lent !== null) return `${lent[1]}${kind === 'str' ? '' : '.unwrap_or("null")'}`;
             return /^\w+$/.test(name) ? `${name}${kind === 'str' ? '.as_str().unwrap_or_default()' : '.as_str().unwrap_or("null")'}` : undefined;
         }
-        const kind = d?.kind === SyntaxKind.BindingElement && this.rustTupleSlotKind(d) === 'str' ? 'ostr' : this.rustScalarLocalOf(key)?.kind;
+        const kind = d?.kind === SyntaxKind.BindingElement && this.rustTupleSlotKind(d) === 'str' ? 'ostr' : this.rustScalarLocalOf(key)?.kind ?? ((this as any).rustP22CaseStringLocal(d, key) ? 'str' : undefined);
         if (kind !== 'str' && kind !== 'ostr') return undefined;
         return /^\w+$/.test(name) ? `${name}${kind === 'str' ? '.as_str()' : '.as_deref().unwrap_or("null")'}` : undefined;
     }
@@ -36466,5 +36466,30 @@ export class RustTranspiler extends BaseTranspiler {
         const key: any = m === null || call === undefined || !isCallExpression(call) || call.arguments.length !== 2 ? undefined : this.rustSkipWrappers(call.arguments[1]);
         return key !== undefined && isIdentifier(key) && this.rustScalarSolving.size === 0 && this.rustScalarIdentifierKind(key) === 'int' && super.printIdentifier(key) === m[2] ? m : null;
     }
+    // A pro `const` local that can only hold a plain data map: one bucket of a ws cache `hashmap` snapshot, read with the
+    // empty-map default (beside an empty-map ternary arm at most).
+    rustP22CacheBucketLocal(recv: any): boolean {
+        const d: any = this.rustDeclarationOfIdentifier(recv);
+        if (d?.kind !== SyntaxKind.VariableDeclaration || d.name === recv || !isIdentifier(d.name) || ((d.parent?.flags ?? 0) & NodeFlags.Const) === 0) return false;
+        if (this.rustReadOnlyCacheBucket(d)) return true;
+        const empty = (n: any): boolean => n !== undefined && isObjectLiteralExpression(n) && n.properties.length === 0;
+        let init: any = this.rustSkipWrappers(d.initializer);
+        if (init !== undefined && isConditionalExpression(init)) {
+            const yes: any = this.rustSkipWrappers(init.whenTrue);
+            const no: any = this.rustSkipWrappers(init.whenFalse);
+            init = empty(yes) ? no : (empty(no) ? yes : undefined);
+        }
+        if (init === undefined || !isCallExpression(init) || !isPropertyAccessExpression(init.expression) || init.expression.expression.kind !== SyntaxKind.ThisKeyword) return false;
+        if (String(init.expression.name.text) !== 'safeDict' || init.arguments.length !== 3 || !empty(this.rustSkipWrappers(init.arguments[2]))) return false;
+        const src: any = this.rustSkipWrappers(init.arguments[0]);
+        if (src === undefined || !isPropertyAccessExpression(src) || String(src.name.text) !== 'hashmap') return false;
+        let written = false;
+        const visit = (x: any) => { if (written) return; if (isBinaryExpression(x) && rustIsAssignmentOperator(x.operatorToken.kind) && isElementAccessExpression(x.left) && isIdentifier(x.left.expression) && this.rustDeclarationOfIdentifier(x.left.expression) === d) written = true; x.forEachChild?.(visit); };
+        const body: any = d.parent?.parent?.parent;
+        if (body !== undefined) visit(body);
+        return !written;
+    }
+    // a local printed `String` from `x.toLowerCase ()` / `x.toUpperCase ()`
+    rustP22CaseStringLocal(d: any, key: any): boolean { return d?.kind === SyntaxKind.VariableDeclaration && d.name !== key && isIdentifier(d.name) && this.rustStringMethodLocalInit(d) !== undefined; }
 }
 (RustTranspiler as any).RUST_BY_REF_GENERATED_READERS = new RegExp((RustTranspiler as any).RUST_BY_REF_GENERATED_READERS.source + '|^safeStringList$');

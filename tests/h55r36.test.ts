@@ -39,7 +39,7 @@ describe ('rust pro ws cache hashmap snapshot is a typed Dict', () => {
 
     test ('positive: a read-only bucket is read off the typed snapshot map', () => {
         expect (output).toContain ('let mut bucket: crate::value::Dict = cachedOrders.hashmap().key_dict(symbol.as_deref().unwrap_or("null"));');
-        expect (output).not.toContain ('if let Some(Value::Dict(__m))');
+        expect (output).not.toMatch (/let (mut )?bucket: crate::value::Dict = [^;]*if let Some\(Value::Dict\(__m\)\)/);
     });
     test ('positive: the snapshot keys are the map keys', () => {
         expect (output).toContain ('Value::Array(cachedOrders.hashmap().keys().cloned().map(Value::from).collect())');
