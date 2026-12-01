@@ -31423,9 +31423,6 @@ ${iden}}`;
     if (callee === "createSafeDictionary" && args.length <= 1) {
       return `${left} = map[string]any{}`;
     }
-    if (callee === "indexBySafe" && args.length === 2) {
-      return `${left} = this.IndexBy(${args.map((a) => this.printNode(a, 0)).join(", ")})`;
-    }
     const valueNode = callee === "mapToSafeMap" && args.length === 1 ? this.goUnwrapParenthesizedNode(args[0]) : right;
     const text = this.printNode(valueNode, 0).trim();
     const sharesTable = _optionalChain([valueNode, 'optionalAccess', _5747 => _5747.kind]) === _ast.SyntaxKind.PropertyAccessExpression && _optionalChain([valueNode, 'access', _5748 => _5748.name, 'optionalAccess', _5749 => _5749.text]) === _optionalChain([node, 'access', _5750 => _5750.left, 'access', _5751 => _5751.name, 'optionalAccess', _5752 => _5752.text]) && _optionalChain([valueNode, 'access', _5753 => _5753.expression, 'optionalAccess', _5754 => _5754.kind]) === _ast.SyntaxKind.Identifier;
