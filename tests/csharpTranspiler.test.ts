@@ -4012,6 +4012,21 @@ describe('csharp helper removal: parseInt / parseFloat / mod / prefix `-x`', () 
         expect(output).toContain('object c = parseFloat(n64);'); // a null box converts to 0
         expect(output).toContain('object e = parseInt(d);'); // NaN / overflow answer null
     });
+    test('parseInt of a typed string or string? operand emits native Int64.TryParse and types the local Int64?', () => {
+        const input =
+        "class Exchange {\n" +
+        "    main(s: string) {\n" +
+        "        const n = parseInt(s);\n" +
+        "        const m = parseInt(s as string);\n" +
+        "        return [n, m];\n" +
+        "    }\n" +
+        "}\n";
+        const output = withKinds({ s: 'string?' }, input);
+        expect(output).toContain('Int64? n = (Int64.TryParse(s, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out Int64 __parsedInt0) ? (Int64?)__parsedInt0 : null);');
+        expect(output).toContain('Int64? m = (Int64.TryParse(s, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out Int64 __parsedInt1) ? (Int64?)__parsedInt1 : null);');
+        expect(output).not.toContain('parseInt(');
+        expect(output).not.toContain('JsParse');
+    });
     test('a declared function named parseInt is not the runtime helper', () => {
         const input =
         "function parseInt(s) {\n" +
