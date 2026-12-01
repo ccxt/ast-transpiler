@@ -340,7 +340,7 @@ function tupleJoinIsSelfOmit (right) {
     const target = right?.parent;
     const callee = right?.expression;
     return (right?.kind === SyntaxKind.CallExpression) && (right.questionDotToken === undefined)
-        && !tupleJoinReturnedInTuple (target)
+        && (!tupleJoinReturnedInTuple (target) || goSelfOmitFeedsVenuePairMapSlot (target))
         && (target?.kind === SyntaxKind.BinaryExpression) && (target.right === right)
         && (target.operatorToken.kind === SyntaxKind.EqualsToken) && (target.left?.kind === SyntaxKind.Identifier)
         && (callee?.kind === SyntaxKind.PropertyAccessExpression) && (callee.expression?.kind === SyntaxKind.ThisKeyword)
@@ -2954,7 +2954,7 @@ function ccxtGoAnnotatedMethodReturnType (goTranspiler, node) {
     if ((reserved !== undefined) && (reserved.has (name) || reserved.has (name.charAt (0).toUpperCase () + name.slice (1)))) { return undefined; } // the interface files list the emitted (capitalised) Go name
     const allowed = ccxtGoAnnotatedReturnTypes (goTranspiler, node) ?? goArrayAnnotatedReturnTypes (goTranspiler, node, name) ?? goStringArrayAnnotatedReturnTypes (goTranspiler, node, name)
         ?? h40g15IntAllowed (node, name);
-    if (allowed === undefined) { return undefined; }
+    if (allowed === undefined) { return goBalanceDelegateReturn (node); }
     if (CCXT_GO_RETURN_TYPE_CACHE.has (node)) { return CCXT_GO_RETURN_TYPE_CACHE.get (node); }
     CCXT_GO_RETURN_TYPE_IN_PROGRESS.add (node);
     let result;
@@ -48519,3 +48519,77 @@ goChainRewriteDefined ('printVariableDeclarationList', function (printed: any, n
     if ((m === null) || (m[2] !== declaration.name.text) || /\S/.test (m[1].replace (/^[ \t]*\/\/[^\n]*$/gm, ''))) { return undefined; }
     return goExtendLiteralListMember (this, read) ? `${m[1]}var ${m[2]}, _ = ${m[3]}.([]any)` : undefined;
 });
+
+// `const row = m[k]` printed `var row map[string]any = MapTyped(GetValue(m, k))` / `MapTyped(m[k])` with `m` a declared
+// map[string]any local and `k` a string local or an element of a []string local: the comma-ok read of that map
+goChainRewrite('printVariableDeclarationList', function (printed: any, node) {
+    const declaration: any = node?.declarations?.[0];
+    const read: any = this.goUnwrapParenthesizedNode(declaration?.initializer);
+    if ((typeof printed !== 'string') || (node?.declarations?.length !== 1) || (declaration?.name?.kind !== SyntaxKind.Identifier)
+        || (read?.kind !== SyntaxKind.ElementAccessExpression) || (read.questionDotToken !== undefined) || (read.expression?.kind !== SyntaxKind.Identifier)) { return printed; }
+    const m = /^(\s*)var (\w+) map\[string\]any = (?:ccxt\.)?MapTyped\((?:(?:ccxt\.)?GetValue\((\w+), (\w+(?:\[\w+\])?)\)|(\w+)\[(\w+(?:\[\w+\])?)\])\)$/.exec(printed);
+    if ((m === null) || (m[2] !== this.printNode(declaration.name, 0)) || ((m[3] ?? m[5]) !== this.printNode(read.expression, 0))) { return printed; }
+    const goTypeOf = (n: any) => goPrintedConstLocalType(this, n);
+    const key: any = this.goUnwrapParenthesizedNode(read.argumentExpression);
+    const keyList: any = (key?.kind === SyntaxKind.ElementAccessExpression) ? key.expression : undefined;
+    const stringKey = (key?.kind === SyntaxKind.Identifier) ? (goTypeOf(key) === 'string')
+        : ((keyList?.kind === SyntaxKind.Identifier) && (key.argumentExpression?.kind === SyntaxKind.Identifier) && (goTypeOf(keyList) === GO_STRING_LIST_LOCAL_TYPE));
+    if (!stringKey || (goTypeOf(read.expression) !== GO_SAFE_DICT_LOCAL_TYPE) || ((m[4] ?? m[6]) !== this.printNode(key, 0).trim())) { return printed; }
+    return `${m[1]}var ${m[2]}, _ = ${m[3] ?? m[5]}[${m[4] ?? m[6]}].(map[string]any)`;
+});
+
+// the Go type a single-declaration `const` local prints with (`var x <T> = ..`), read off its own printed statement
+const GO_PRINTED_CONST_LOCAL_TYPES = new WeakMap<object, string | undefined>();
+const GO_PRINTED_CONST_LOCAL_ACTIVE = new Set<object>();
+function goPrintedConstLocalType (go: any, node: any): string | undefined {
+    let decl: any;
+    try { decl = go.goSymbolValueDecl(node); } catch (e) { return undefined; }
+    const list: any = decl?.parent;
+    if ((decl?.kind !== SyntaxKind.VariableDeclaration) || (decl.name?.kind !== SyntaxKind.Identifier) || (list?.kind !== SyntaxKind.VariableDeclarationList)
+        || (list.declarations.length !== 1) || ((list.flags & NodeFlags.Const) === 0) || (go.goEnclosingFunction(decl) !== go.goEnclosingFunction(node))) { return undefined; }
+    if (GO_PRINTED_CONST_LOCAL_TYPES.has(decl)) { return GO_PRINTED_CONST_LOCAL_TYPES.get(decl); }
+    if (GO_PRINTED_CONST_LOCAL_ACTIVE.has(decl)) { return undefined; }
+    GO_PRINTED_CONST_LOCAL_ACTIVE.add(decl);
+    let found: string | undefined;
+    try {
+        const m = /^\s*var (\w+) (\S+) = /.exec(String(go.printNode(list, 0)));
+        found = ((m !== null) && (m[1] === go.printNode(decl.name, 0))) ? m[2] : undefined;
+    } catch (e) { found = undefined; } finally { GO_PRINTED_CONST_LOCAL_ACTIVE.delete(decl); }
+    GO_PRINTED_CONST_LOCAL_TYPES.set(decl, found);
+    return found;
+}
+
+// `parseWsBalance (m: Dict): Balances { return this.parseBalance (m); }`: the body is the one call of parseBalance,
+// which the Go base and every override declare `map[string]any`
+function goBalanceDelegateReturn (node: any): string | undefined {
+    const statements: any = node?.body?.statements;
+    const call: any = (statements?.length === 1) ? statements[0].expression : undefined;
+    if ((node?.name?.text !== 'parseWsBalance') || (node.type?.getText() !== 'Balances') || (statements[0].kind !== SyntaxKind.ReturnStatement)
+        || (call?.kind !== SyntaxKind.CallExpression) || (call.expression?.kind !== SyntaxKind.PropertyAccessExpression)
+        || (call.expression.expression?.kind !== SyntaxKind.ThisKeyword) || (call.expression.name?.text !== 'parseBalance')) { return undefined; }
+    return 'map[string]any';
+}
+
+// `x = this.omit (x, ..)` in a venue pair method whose every tuple return carries x as its last (map) slot:
+// the Go pair declares that slot map[string]any, so no caller reads it through a holder
+function goSelfOmitFeedsVenuePairMapSlot (assignment: any): boolean {
+    const name = assignment?.left?.text;
+    let method: any = assignment;
+    while ((method !== undefined) && !ts.isFunctionLike(method)) { method = method.parent; }
+    if ((method?.kind !== SyntaxKind.MethodDeclaration) || (typeof name !== 'string')) { return false; }
+    const pair: any = ccxtGoVenuePairOf(method);
+    if ((pair === undefined) || (pair.slots === 3)) { return false; }
+    let ok = true;
+    const visit = (n: any) => {
+        if (!ok || ((n !== method) && ts.isFunctionLike(n))) { return; }
+        if ((n.kind === SyntaxKind.ReturnStatement) && (n.expression?.kind === SyntaxKind.ArrayLiteralExpression)) {
+            const elements: any[] = n.expression.elements;
+            const at = elements.findIndex((e: any) => (e.kind === SyntaxKind.Identifier) && (e.text === name));
+            if ((at >= 0) && ((elements.length !== 2) || (at !== 1) || (elements[0].kind === SyntaxKind.Identifier && elements[0].text === name))) { ok = false; }
+            return;
+        }
+        n.forEachChild(visit);
+    };
+    method.body?.forEachChild(visit);
+    return ok;
+}
