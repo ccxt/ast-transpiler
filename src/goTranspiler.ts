@@ -48646,3 +48646,45 @@ for (const method of [ 'printVariableStatement', 'printExpressionStatement', 'pr
     const shipped = GoTranspiler.prototype[method];
     GoTranspiler.prototype[method] = function (node, identation) { return goHoistSafeListSliceArg(this, node, shipped.call(this, node, identation), identation); };
 }
+
+// a `*string` join stored into a map element after its own `if (x === undefined) { throw .. }` guard holds a non-nil
+// pointer there, which the box readers deref; its other reads stay nil tests, string comparisons and concatenation
+function goTernaryJoinGuardedStore (go: any, ref: any): boolean {
+    const store = ref.parent;
+    const statement = store?.parent;
+    const block = statement?.parent;
+    if ((store?.kind !== SyntaxKind.BinaryExpression) || (store.operatorToken.kind !== SyntaxKind.EqualsToken) || (store.right !== ref)
+        || (store.left?.kind !== SyntaxKind.ElementAccessExpression) || (statement?.kind !== SyntaxKind.ExpressionStatement) || (block?.kind !== SyntaxKind.Block)) { return false; }
+    const statements = block.statements;
+    for (let i = 0; i < statements.length; i++) {
+        const s = statements[i];
+        if (s === statement) { return false; }
+        const test = (s.kind === SyntaxKind.IfStatement) ? go.goUnwrapParenthesizedNode(s.expression) : undefined;
+        if ((test?.kind !== SyntaxKind.BinaryExpression) || (test.operatorToken.kind !== SyntaxKind.EqualsEqualsEqualsToken)
+            || (test.left?.kind !== SyntaxKind.Identifier) || (test.left.text !== ref.text) || !goIsNilNode(test.right)) { continue; }
+        const body = (s.thenStatement?.kind === SyntaxKind.Block) ? s.thenStatement.statements : [];
+        if ((body.length > 0) && (body[body.length - 1].kind === SyntaxKind.ThrowStatement)) { return true; }
+    }
+    return false;
+}
+goChainOr('goTernaryJoinR87HasNativeRead', function (declaration, kind: string) {
+    const scope = this.goEnclosingFunction(declaration);
+    const checker: Checker | undefined = this.checkerOrUndefined();
+    if ((kind !== 'string') || (scope === undefined) || (checker === undefined) || (((declaration.parent?.flags ?? 0) & NodeFlags.Const) === 0)) { return false; }
+    let stores = 0;
+    const foreign = this.hasNodeWhere(scope, (n) => {
+        if ((n.kind !== SyntaxKind.Identifier) || (n.text !== declaration.name.text) || (n === declaration.name)
+            || (checker.getSymbolAtLocation(n)?.valueDeclaration?.resolve() !== declaration)) { return false; }
+        if (goTernaryJoinGuardedStore(this, n)) { stores += 1; return false; }
+        let current = n;
+        while (current.parent?.kind === SyntaxKind.ParenthesizedExpression) { current = current.parent; }
+        const parent = current.parent;
+        if (parent?.kind !== SyntaxKind.BinaryExpression) { return true; }
+        if (COMPARISON_TOKENS.indexOf(parent.operatorToken.kind) >= 0) {
+            const other = this.goUnwrapParenthesizedNode((parent.left === current) ? parent.right : parent.left);
+            return !(goIsNilNode(other) || (other?.kind === SyntaxKind.StringLiteral));
+        }
+        return parent.operatorToken.kind !== SyntaxKind.PlusToken;
+    });
+    return !foreign && (stores > 0);
+});
