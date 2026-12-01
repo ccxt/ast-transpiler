@@ -6696,6 +6696,7 @@ function ccxtGoTupleStringReadIsSafe (goTranspiler, node) {
         const otherDecl = ts.isIdentifier (other) ? ccxtGoParamDeclarationOf (goTranspiler, other) : undefined;
         if ((otherDecl !== undefined) && (CCXT_GO_TUPLE_STRING_IN_PROGRESS.has (otherDecl) || (ccxtGoTupleStringJoinType (goTranspiler, otherDecl) === '*string'))) { return true; }
     }
+    if ((current === node) && ccxtGoTupleStringComparesConstPointer (goTranspiler, parent, current)) { return true; }
     if ((current === node) && ccxtGoTupleStringFeedsProvenStrParam (goTranspiler, node)) { return true; }
     return (current === node) && goReadRuleAccepts (NIL_DECLARED_READ_RULE, goTranspiler, node);
 }
@@ -48145,3 +48146,17 @@ goChainAround('printInlineEquality', function (prev, left, right, leftText: stri
     const r: any = this.goUnwrapParenthesizedNode(right);
     return goIntLocalAgainstInt64Pointer(this, l, leftText, r, rightText, isEq) ?? goIntLocalAgainstInt64Pointer(this, r, rightText, l, leftText, isEq);
 });
+
+// `x === y` / `x !== y` where y is a `const y = this.safeString* (..)` local the printer declares `*string`:
+// the nil-aware pointer compare answers what IsEqual answered for the two derefed boxes
+function ccxtGoTupleStringComparesConstPointer (goTranspiler: any, parent: any, current: any): boolean {
+    if ((parent?.kind !== SyntaxKind.BinaryExpression) || (COMPARISON_TOKENS.indexOf (parent.operatorToken.kind) < 0)) { return false; }
+    const other = (parent.left === current) ? parent.right : parent.left;
+    if (other?.kind !== SyntaxKind.Identifier) { return false; }
+    const otherDecl = ccxtGoParamDeclarationOf (goTranspiler, other);
+    const init = otherDecl?.initializer;
+    if ((otherDecl?.kind !== SyntaxKind.VariableDeclaration) || ((otherDecl.parent?.flags & ts.NodeFlags.Const) === 0) || (init?.kind !== SyntaxKind.CallExpression)
+        || (init.expression?.kind !== SyntaxKind.PropertyAccessExpression) || (init.expression.expression?.kind !== SyntaxKind.ThisKeyword)
+        || !/^safeString(?:2|N|Lower|Upper|Lower2|Upper2)?$/.test (init.expression.name?.text ?? '')) { return false; }
+    return goTranspiler.goDeclaredTypeOfIdentifier (other) === '*string';
+}
