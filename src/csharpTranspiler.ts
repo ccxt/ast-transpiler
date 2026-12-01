@@ -6672,6 +6672,8 @@ export class CSharpTranspiler extends BaseTranspiler {
         if (feeTier !== undefined) { return feeTier; }
         const dictValues = this.csharpDeclaredDictToArray(node); // toArray of a declared dictionary
         if (dictValues !== undefined) { return dictValues; }
+        const listFilter = this.csharpUnindexedFilterToArray(node, identation); // toArray of a list-returning filterByArray
+        if (listFilter !== undefined) { return listFilter; }
         const declaredMember = this.csharpDeclaredDictMemberCall(node); // declared dictionary member call
         if (declaredMember !== undefined) { return declaredMember; }
         const nativeParse = this.csharpNativeParseCall(node);
@@ -8276,5 +8278,29 @@ export class CSharpTranspiler extends BaseTranspiler {
         const next = this.csharpInOpDictCounters.get(file) ?? 0;
         this.csharpInOpDictCounters.set(file, next + 1);
         return `(${receiver} != null && ${printedKey} is string dictKey${next} && ${receiver}.ContainsKey(dictKey${next}) ? ${receiver}[dictKey${next}] : null)`;
+    }
+    // `return this.toArray (this.filterByArray (a, k, v, false))`: the `false` literal makes filterByArray hand back its list (never the index dictionary), which toArray
+    // returns as the same reference, so the call prints alone where the return slot takes `object` (an object method, or an async core its typed-list helper wraps)
+    csharpUnindexedFilterToArray(node, identation): string | undefined {
+        const callee = node?.expression;
+        if ((callee?.kind !== SyntaxKind.PropertyAccessExpression) || (callee.expression?.kind !== SyntaxKind.ThisKeyword)
+            || (callee.name?.text !== 'toArray') || (node.arguments?.length !== 1)) {
+            return undefined;
+        }
+        // a type assertion or parentheses around the call print nothing
+        let slot = node.parent;
+        while ((slot?.kind === SyntaxKind.AsExpression) || (slot?.kind === SyntaxKind.ParenthesizedExpression)) { slot = slot.parent; }
+        if (slot?.kind !== SyntaxKind.ReturnStatement) { return undefined; }
+        const inner = node.arguments[0];
+        const innerCallee = inner?.expression;
+        if ((inner?.kind !== SyntaxKind.CallExpression) || (innerCallee?.kind !== SyntaxKind.PropertyAccessExpression) || (innerCallee.expression?.kind !== SyntaxKind.ThisKeyword)
+            || (innerCallee.name?.text !== 'filterByArray') || (inner.arguments?.length !== 4) || (inner.arguments[3].kind !== SyntaxKind.FalseKeyword)) {
+            return undefined;
+        }
+        const owner = findAncestor(slot, isFunctionLike);
+        if ((owner === undefined) || (owner.kind !== SyntaxKind.MethodDeclaration)) { return undefined; }
+        const returns = this.csharpPrintedReturnType(owner);
+        if ((returns === undefined) || !/^(?:object|Task<object>|Task<List<(?!object>)[\w.]+>>)$/.test(returns)) { return undefined; }
+        return this.printNode(inner, identation).trim();
     }
 }
