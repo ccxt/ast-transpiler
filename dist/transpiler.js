@@ -16699,6 +16699,9 @@ function ccxtGoReturnExpressionType(goTranspiler, expression) {
   if (isSafeStringCall(expression)) {
     return CCXT_GO_FAMILY_RETURN_TYPE;
   }
+  if (expression.kind === SyntaxKind5.PropertyAccessExpression && expression.expression?.kind === SyntaxKind5.ThisKeyword && GO_STRING_FIELD_NAMES.indexOf(goTranspiler.goAstFieldGoName(expression)) >= 0) {
+    return "string";
+  }
   let printed;
   try {
     printed = goTranspiler.printNode(expression, 0);
@@ -33555,7 +33558,16 @@ ${iden}}`;
       ].indexOf(op) >= 0) {
         return isNilLike(other);
       }
-      return op === SyntaxKind5.EqualsToken && parent.right === n;
+      if (op === SyntaxKind5.EqualsToken && parent.right === n) {
+        if (parent.left?.kind === SyntaxKind5.PropertyAccessExpression && parent.left.expression?.kind === SyntaxKind5.ThisKeyword && GO_STRING_FIELD_NAMES.indexOf(this.goAstFieldGoName(parent.left)) >= 0) {
+          return false;
+        }
+        if (parent.left?.kind === SyntaxKind5.ElementAccessExpression) {
+          return false;
+        }
+        return true;
+      }
+      return false;
     });
   }
   // goDefaultedSafeStringCall, also accepting a default that is an identifier of Go type `string`
