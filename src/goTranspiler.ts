@@ -5839,8 +5839,12 @@ export function installCcxtGoLocalTypes (goTranspiler, unifiedInt64Params = unde
         return cache.get (declaration)[family];
     };
     installGoContainerUnbox (goTranspiler, own,
-        (printer, declaration, identation, family) => ((own (printer, declaration, family) === undefined) ? undefined
-            : ((family === 'map') ? 'MapTyped(' : 'ArrayTyped(') + printer.printNode (declaration.initializer, identation).trimStart () + ')'));
+        (printer, declaration, identation, family) => {
+            if (own (printer, declaration, family) === undefined) { return undefined; }
+            const printed = printer.printNode (declaration.initializer, identation).trimStart ();
+            if ((family === 'list') && goRowListElementRead (printer, declaration, printed)) { return printed; }
+            return ((family === 'map') ? 'MapTyped(' : 'ArrayTyped(') + printed + ')';
+        });
     // string locals grown by `x += s` / `x = x + s`
     goOrLocalIsSafeToType (goTranspiler, (go, scope, declaration, varName, goType) => (goType === 'string') && ccxtGoStringConcatJoinIsSafe (go, scope, declaration, varName));
     goOrLocalIsSafeToType (goTranspiler, (go, scope, declaration, varName, goType) => (goType === '*string') && ccxtGoNarrowedSelfConcatJoinIsSafe (go, scope, declaration, varName));
@@ -7109,7 +7113,6 @@ const CCXT_GO_PRODUCER_DECLARATIONS = {
     'this.ExpandGroupRows': 'list',
     'this.GetOrderChannelAndMessageHash': 'list',
     'this.ParseTradingFee': 'map',
-    'this.BuildOHLCVC': 'list',
     'this.BuildOrderbookOrder': 'map',
     'this.HandleTriggerPricesAndParams': 'list',
     'this.OpinionOrderRawAmounts': 'map',
@@ -48462,3 +48465,57 @@ function goOmitOfVenuePairMapSlot (go: any, init: any): boolean {
     if ((pair === undefined) || (pair.slots === 3)) { return false; }
     return (pattern.elements.indexOf(element) === 1) || (pair.type === 'map[string]any');
 }
+// `this.m (..)` of a proven return family (config `provenReturnFamilies`) typed `[][]any`: the call answers that row list
+function goProvenRowListCall (go: any, node: any): boolean {
+    const call: any = goUnwrapTypeNonNull (node);
+    if (!goIsThisCall (call)) { return false; }
+    const name = go.transformMethodNameIfNeeded (String (call.expression.name?.text ?? ''));
+    return (go.provenReturnFamilies ?? []).some ((f: any) => (f.type === '[][]any') && (f.receivers === undefined) && f.names.includes (name));
+}
+goChainRewrite ('goTypeOfInitializer', function (t: any, initializer) { return ((t === undefined) && goProvenRowListCall (this, initializer)) ? '[][]any' : t; });
+// `const row = rows[i]` printed as the plain index of a `[][]any` local: the element is a []any already
+function goRowListElementRead (go: any, declaration: any, printed: string): boolean {
+    const read: any = goUnwrapTypeNonNull (declaration?.initializer);
+    const rows: any = read?.expression;
+    return (read?.kind === SyntaxKind.ElementAccessExpression) && (rows?.kind === SyntaxKind.Identifier)
+        && (go.goDeclaredTypeOfIdentifier (rows) === '[][]any') && new RegExp ('^' + rows.text + '\\[\\w+\\]$').test (printed);
+}
+// `d['k']` where the const local d holds `this.m (..)` of this class's one sync method m whose every return is
+// `this.extend ({ .., 'k': xs, .. })` with xs a local of m printed `[]any`, and d is only pushed or read by key
+function goExtendLiteralListMember (go: any, read: any): boolean {
+    const holder: any = read.expression;
+    const key: any = read.argumentExpression;
+    const declaration: any = (holder?.kind === SyntaxKind.Identifier) ? go.goSymbolValueDecl (holder) : undefined;
+    const call: any = goUnwrapTypeNonNull (declaration?.initializer);
+    if ((key?.kind !== SyntaxKind.StringLiteral) || (declaration?.kind !== SyntaxKind.VariableDeclaration)
+        || (((declaration.parent?.flags ?? 0) & NodeFlags.Const) === 0) || !goIsThisCall (call)) { return false; }
+    const method: any = ccxtGoAsyncListClassMember (enclosingClassDeclaration (call), String (call.expression.name.text));
+    if ((method === undefined) || go.isAsyncFunction (method)) { return false; }
+    const untouched = go.goScopeIdents (go.goEnclosingFunction (declaration), holder.text).every ((n: any) => {
+        if ((n === declaration.name) || (n === holder)) { return true; }
+        const parent: any = n.parent;
+        if ((parent?.kind === SyntaxKind.ElementAccessExpression) && (parent.expression === n)) { return !go.isGoElementAccessAssignmentTarget (parent); }
+        return (parent?.kind === SyntaxKind.CallExpression) && (parent.arguments.length === 1) && (parent.arguments[0] === n)
+            && (parent.expression?.kind === SyntaxKind.PropertyAccessExpression) && (parent.expression.name?.text === 'push')
+            && (parent.expression.expression?.kind === SyntaxKind.Identifier);
+    });
+    const returns: any[] = untouched ? go.goFunctionLevelReturns (method.body) : [];
+    return (returns.length > 0) && returns.every ((r: any) => {
+        const built: any = goUnwrapTypeNonNull (r.expression);
+        const literal: any = (goIsThisCall (built, 'extend') && (built.arguments.length === 1)) ? goUnwrapTypeNonNull (built.arguments[0]) : undefined;
+        if ((literal?.kind !== SyntaxKind.ObjectLiteralExpression) || !literal.properties.every ((p: any) => p.kind === SyntaxKind.PropertyAssignment)) { return false; }
+        const members: any[] = literal.properties.filter ((p: any) => String (p.name?.text) === key.text);
+        const value: any = (members.length === 1) ? goUnwrapTypeNonNull (members[0].initializer) : undefined;
+        return (value?.kind === SyntaxKind.Identifier) && (go.goEnclosingFunction (go.goSymbolValueDecl (value)) === method)
+            && (go.goDeclaredTypeOfIdentifier (value) === '[]any');
+    });
+}
+goChainRewriteDefined ('printVariableDeclarationList', function (printed: any, node) {
+    const declaration: any = (node?.declarations?.length === 1) ? node.declarations[0] : undefined;
+    const read: any = goUnwrapTypeNonNull (declaration?.initializer);
+    if ((typeof printed !== 'string') || (declaration?.name?.kind !== SyntaxKind.Identifier) || (node.parent?.kind !== SyntaxKind.FirstStatement)
+        || (read?.kind !== SyntaxKind.ElementAccessExpression)) { return undefined; }
+    const m = /^([\s\S]*?)var (\w+) \[\]any = ArrayTyped\((\w+\["\w+"\])\)$/.exec (printed);
+    if ((m === null) || (m[2] !== declaration.name.text) || /\S/.test (m[1].replace (/^[ \t]*\/\/[^\n]*$/gm, ''))) { return undefined; }
+    return goExtendLiteralListMember (this, read) ? `${m[1]}var ${m[2]}, _ = ${m[3]}.([]any)` : undefined;
+});
