@@ -11205,15 +11205,17 @@ export class RustTranspiler extends BaseTranspiler {
     }
     /** 'map' for a typed map receiver, 'value' for a proven-dict `Value` receiver, else undefined. */
     rustOkeyKind(receiver: any, read: any): 'map' | 'value' | undefined {
-        if (this.isTestSource(receiver) || (this.isWriteBackBindRead(read) && !this.rustOwnedWriteBackPushBind(read) && !this.rustH26r12RebindOnlyBind(read))) return undefined;
+        if (this.isTestSource(receiver) || (this.isWriteBackBindRead(read) && !this.rustOwnedWriteBackPushBind(read) && !this.rustH26r12RebindOnlyBind(read) && !this.rust64eNestedOnlyMutationBind(read))) return undefined;
         if (this.rustDictBearerDeclaration(receiver) !== undefined || this.rustMapParamDeclaration(receiver) !== undefined) return 'map';
         // a map-shadowed parameter is already the borrowed map (`&IndexMap` / `&Dict`): read it directly
         if (this.rustParamShadowOf(receiver)?.kind === RUST_PARAM_SHADOWS.MAP) return 'map';
         if (this.rustReadBearerKind(receiver) !== undefined || this.rustParamShadowOf(receiver) !== undefined || this.rustLentListUse(receiver) || this.printOptListElement(receiver, read.argumentExpression) !== undefined) return undefined;
         const field = this.rustDictField(receiver);
+        const baseConfigDict = isIdentifier(receiver) && RustTranspiler.RUST_BASE_TIER_FILE.test(String(receiver.getSourceFile().fileName).replace(/\\/g, '/'))
+            && this.h29r06Binding(this.rustDeclarationOfIdentifier(receiver), new Set());
         if ((field !== undefined && field !== 'accounts') || this.rustProvenDynamicMapReceiver(receiver) !== undefined
             || this.rustProvenDictThisField(receiver) !== undefined || this.rustProvenDictThisFieldElement(receiver)
-            || this.rustDictLocalProof(receiver) === 'plain') return 'value';
+            || this.rustDictLocalProof(receiver) === 'plain' || baseConfigDict) return 'value';
         return undefined;
     }
     // ral-63e: `m[k]` as the inner link of a pure read chain `m[k][j]` / `j in m[k]` (base featureValueByType `parentKey`): the link prints the same native map read a one-level `okey`...
@@ -15443,8 +15445,23 @@ export class RustTranspiler extends BaseTranspiler {
             ?? this.rustLocalDictRead(receiverText, receiverNode, keyNode);
         const h29r06 = dictRead === undefined ? this.h29r06ConfigDictRead(receiverText, receiverNode, keyNode) : undefined; if (h29r06 !== undefined) return h29r06;
         if (dictRead !== undefined) return dictRead;
-        // A non-literal index (the `for (let i = 0; …)` counter) into a checker-proven list reads natively too.
-        return this.printNativeDynamicListIndex(receiverText, receiverNode, keyNode) ?? this.listArithIndex(receiverText, receiverNode, keyNode);
+        // A non-literal index (the `for (let i = 0; …)` counter) into a checker-proven list or string reads natively too.
+        return this.printNativeDynamicListIndex(receiverText, receiverNode, keyNode) ?? this.listArithIndex(receiverText, receiverNode, keyNode)
+            ?? this.printNativeStringCharIndex(receiverText, receiverNode, keyNode);
+    }
+    /** Native char index on a Value-boxed string local keyed by a typed i64 loop counter. */
+    printNativeStringCharIndex(receiverText: string, receiverNode: Node, keyNode: Node): string | undefined {
+        const recv: any = this.rustSkipWrappers(receiverNode);
+        if (recv === undefined || !isIdentifier(recv) || this.isTestSource(recv) || !RUST_PLAIN_PLACE.test(receiverText)) return undefined;
+        if (this.primitiveKindOfType(this.getCheckedTypeOf(recv)) !== 'string' || this.isWriteBackBindRead(keyNode.parent)) return undefined;
+        const decl: any = this.rustDeclarationOfIdentifier(recv);
+        if (decl === undefined || isParameterDeclaration(decl) || this.rustScalarLocalOf(recv) !== undefined
+            || this.rustScalarIdentifierKind(recv) !== undefined || this.rustStringLocalIdentifierIsTyped(recv)) return undefined;
+        const key: any = this.rustSkipWrappers(keyNode);
+        if (key === undefined || !this.rustI64CounterUse(key)) return undefined;
+        const keyText = this.printNode(keyNode, 0).trim();
+        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(keyText)) return undefined;
+        return `(if ${keyText} >= 0 { if let Some(__s) = ${receiverText}.as_str() { if let Some(__c) = __s.chars().nth(${keyText} as usize) { Value::Str(__c.to_string().into()) } else { Value::Null } } else { Value::Null } } else { Value::Null })`;
     }
     // `get_value(&X, &i)` for a checker-proven list `X` and a dynamic integer index local `i`: the runtime's own array branch, spelled natively. `get_value` reaches its array arm for ...
     printNativeDynamicListIndex(receiverText: string, receiverNode: Node, keyNode: Node): string | undefined {
@@ -15590,13 +15607,30 @@ export class RustTranspiler extends BaseTranspiler {
     }
     /** `x[k]` where `x` is a proven-dict parameter and `k` a proven string. */
     printNativeDynamicMapAccess(receiverText: string, receiverNode: Node, keyNode: Node): string | undefined {
-        if (this.rustProvenDynamicMapReceiver(receiverNode) === undefined || !this.rustKeyIsProvenString(keyNode)) return undefined;
-        // The ccxt `writeBackIndexedMutations` pass matches the `let x = get_value(&C, &K)` text to write a mutated `x` back into `C[K]`; the native text is invisible to it, so a bind the...
+        const file = String(receiverNode.getSourceFile().fileName).replace(/\\/g, '/');
+        const nonWs = !this.isTestSource(receiverNode) && !/\/(?:pro|base\/ws)\//.test(file);
+        const receiverDecl: any = this.rustProvenDynamicMapReceiver(receiverNode);
+        const dictListElem = receiverDecl === undefined && nonWs && isElementAccessExpression(receiverNode)
+            && this.isProvenListExpression(receiverNode.expression) && this.isProvenMapExpression(receiverNode);
+        if ((receiverDecl === undefined && !dictListElem) || !this.rustKeyIsProvenString(keyNode)) return undefined;
+        // Write-back binds stay visible to ccxt's writeBackIndexedMutations pass.
         const read = this.rustElementReadOfKey(keyNode);
         if (read !== undefined && this.isWriteBackBindRead(read)) return undefined;
         const keyText = this.printNode(keyNode, 0).trim();
+        // A String-returning `this.symbol(..)` key reads the map directly without boxing.
+        const keyUnwrapped: any = this.rustSkipWrappers(keyNode);
+        if (receiverDecl !== undefined && isCallExpression(keyUnwrapped) && isPropertyAccessExpression(keyUnwrapped.expression)
+            && keyUnwrapped.expression.expression.kind === SyntaxKind.ThisKeyword && String(keyUnwrapped.expression.name.text) === 'symbol'
+            && keyText.startsWith('Value::from(') && keyText.endsWith(')') && RUST_PLAIN_PLACE.test(receiverText) && !this.isTestSource(receiverNode)) {
+            const inner = keyText.slice('Value::from('.length, -1);
+            return `(if let Some(__m) = ${receiverText}.as_map() { __m.get(${inner}.as_str()).cloned().unwrap_or(Value::Null) } else { Value::Null })`;
+        }
+        const init: any = receiverDecl !== undefined && isVariableDeclaration(receiverDecl) ? this.rustSkipWrappers(receiverDecl.initializer) : undefined;
+        const restFetchInit = nonWs && init !== undefined && init.kind === SyntaxKind.AwaitExpression && isCallExpression(init.expression)
+            && isPropertyAccessExpression(init.expression.expression) && init.expression.expression.expression.kind === SyntaxKind.ThisKeyword
+            && /^fetch[A-Z]/.test(String(init.expression.expression.name.text));
         // A plain place keeps the borrow local; a call/temporary text does not.
-        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(keyText) || this.rustNodeIsKeyUnsafePlace(keyText)) return undefined;
+        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(keyText) || (this.rustNodeIsKeyUnsafePlace(keyText) && !restFetchInit)) return undefined;
         return this.rustDictRead(receiverText, keyText, receiverNode);
     }
     // Keys `get_value` serves from the book store / cache bucket / live snapshot instead of the dict itself — a dynamic read cannot prove the key away, so a place named after one stay...
@@ -16172,11 +16206,17 @@ export class RustTranspiler extends BaseTranspiler {
             && RustTranspiler.RUST_DICT_CALLEES.has(String(n.expression.name.text)) && this.rustCalleeIsBase(n)) return 'dicty';
         return undefined;
     }
-    /** `X[k]` on a proven local with a non-literal key. */
+    /** `X[k]` on a proven local (or nested plain-dict entry) with a non-literal key. */
     rustLocalDictRead(receiverText: string, receiverNode: Node, keyNode: Node): string | undefined {
-        if (this.rustDictLocalProof(receiverNode) !== 'plain') return undefined;
+        const file = String(receiverNode.getSourceFile().fileName).replace(/\\/g, '/');
+        const nonWs = !this.isTestSource(receiverNode) && !/\/(?:pro|base\/ws)\//.test(file);
+        const proof = this.rustDictLocalProof(receiverNode);
+        const nestedPlainDict = !this.isTestSource(receiverNode) && isElementAccessExpression(receiverNode)
+            && receiverNode.argumentExpression !== undefined && this.rustPlainDictValuesAreDicts(receiverNode.expression);
         const key = this.rustDictKeyText(keyNode);
         if (key === undefined) return undefined;
+        if (proof !== 'plain' && !nestedPlainDict
+            && !(proof === 'dicty' && nonWs && this.rustKeyIsProvenString(keyNode) && !this.rustNodeIsKeyUnsafePlace(key))) return undefined;
         return this.rustDictRead(receiverText, key, receiverNode, true);
     }
     /** `X['k']` on a proven local, for a key the runtime does not route to a marker store. */
@@ -16380,7 +16420,15 @@ export class RustTranspiler extends BaseTranspiler {
             ?? this.printNativeBookMetaWrite(base, keyNode, keyText, 'x') ?? this.printNativeDictInsert(base, keyNode, keyText, 'x')
             ?? this.rustNativeDictInsert(base, keyNode, keyText, 'x')) !== undefined;
         if (isStringLiteralLikeNode(key)) return undefined;
-        const read = this.rustFieldDynamicRead(acc, receiver, key) ?? this.rustLocalDictRead(acc, receiver, key);
+        let read = this.rustFieldDynamicRead(acc, receiver, key) ?? this.rustLocalDictRead(acc, receiver, key);
+        if (read === undefined && isIdentifier(receiver) && this.rustKeyIsProvenString(key)) {
+            const decl: any = this.rustSingleLocalDeclaration(receiver);
+            const initField = decl !== undefined && isVariableDeclaration(decl) && decl.initializer !== undefined ? this.rustDictField(decl.initializer) : undefined;
+            const keyText = this.rustDictKeyText(key);
+            if (initField !== undefined && RustTranspiler.H29R06_FIELDS.has(initField) && !this.rustLocalIsReassigned(decl, String(receiver.text)) && keyText !== undefined) {
+                read = this.rustDictRead(acc, keyText, receiver, true);
+            }
+        }
         if (read !== undefined && !writesNatively) this.rustDictHoistHosts.add(host);
         return read;
     }
@@ -18570,9 +18618,18 @@ export class RustTranspiler extends BaseTranspiler {
         const parts: Type[] = (fieldType.flags & TypeFlags.Union) ? (typeParts(fieldType) ?? []).filter((p) => !this.rustTypeIsNullish(p)) : [fieldType];
         return parts.length === 1 && this.isProvenMapType(this.getChecker().getIndexTypeOfType(parts[0], IndexKind.String));
     }
+    /** Multi-level literal-keyed chain rooted at a tag-free base config field (`this.urls['api']['ws']`). */
+    rustNestedConfigFieldChain(node: Node): boolean {
+        let cur: any = this.rustSkipWrappers(node);
+        let depth = 0;
+        while (cur !== undefined && isElementAccessExpression(cur) && isStringLiteralLikeNode(cur.argumentExpression)) { cur = this.rustSkipWrappers(cur.expression); depth++; }
+        if (depth < 2 || cur === undefined) return false;
+        const field = this.rustDictField(cur);
+        return field === 'urls' || field === 'features' || field === 'fees' || field === 'has' || field === 'exceptions' || field === 'options';
+    }
     /** `this.<field>[k]` with a proven-dict field and a proven string key place. */
     printNativeThisFieldDynamicMapAccess(receiverText: string, receiverNode: Node, keyNode: Node): string | undefined {
-        if (this.rustProvenDictThisField(receiverNode) === undefined && !this.rustProvenDictThisFieldElement(receiverNode) || !this.rustKeyIsProvenString(keyNode)) return undefined;
+        if (this.rustProvenDictThisField(receiverNode) === undefined && !this.rustProvenDictThisFieldElement(receiverNode) && !this.rustNestedConfigFieldChain(receiverNode) || !this.rustKeyIsProvenString(keyNode)) return undefined;
         const keyText = this.printNode(keyNode, 0).trim();
         if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(keyText)) return undefined;
         return this.rustDictRead(receiverText, keyText, receiverNode);
@@ -35946,7 +36003,8 @@ export class RustTranspiler extends BaseTranspiler {
         const up: any = node.parent;
         if (up === undefined || (isElementAccessExpression(up) && up.expression === node) || up.kind === SyntaxKind.DeleteExpression || isPrefixUnaryExpression(up) || up.kind === SyntaxKind.PostfixUnaryExpression) return undefined;
         if ((isBinaryExpression(up) && up.left === node && rustIsAssignmentOperator(up.operatorToken.kind)) || !this.isNativeAccessPositionSafe(node) || this.isNativeWriteTargetBase(node)) return undefined;
-        if (this.rustOkeyKind(node.expression, node) !== 'value') return undefined;
+        const nonWs = !/\/(?:pro|base\/ws)\//.test(String(node.getSourceFile().fileName).replace(/\\/g, '/'));
+        if (this.rustOkeyKind(node.expression, node) !== 'value' && !(nonWs && this.rustDictLocalProof(node.expression) === 'dicty')) return undefined;
         const recv = this.printNode(node.expression, 0).trim();
         const keyText = this.printNode(key, 0).trim();
         const boxed = '.cloned().unwrap_or(Value::Null)';
