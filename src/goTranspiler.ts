@@ -48858,3 +48858,52 @@ goChainAround('goNativeMapLocalRead', function (prev, access, baseExpr, keyNode,
     const declaration: any = this.goValueDecl(baseExpr);
     return (declaration?.kind === SyntaxKind.VariableDeclaration) && ((this.goResolvedLocalGoType(baseExpr) === 'map[string]any') || (this.goPrintedArgType(baseExpr) === 'map[string]any')) && goFrameMapLocalCached(this, declaration);
 });
+// `const row = side[i]` on an order-book side, read only as `const x = row[K]` (K a literal) where x only feeds the object slot of
+// this.safeX readers (they dereference it): the row is the side's own []any and x its bounds-checked element, nil when out of range
+const goSideRowLocalVerdicts = new WeakMap<object, boolean>();
+function goSideRowCellLocal (go: any, cell: any, scope: any): boolean {
+    if ((cell?.kind !== SyntaxKind.VariableDeclaration) || (cell.name?.kind !== SyntaxKind.Identifier) || (((cell.parent?.flags ?? 0) & NodeFlags.Const) === 0)
+        || (cell.parent.declarations?.length !== 1) || (cell.parent.parent?.kind !== SyntaxKind.FirstStatement)) { return false; }
+    const uses = go.goScopeIdents(scope, cell.name.text).filter((n: any) => (n !== cell.name) && go.goIdentifierRefersToDeclaration(n, cell));
+    return (uses.length > 0) && uses.every((n: any) => goIsThisCall(n.parent) && (n.parent.arguments[0] === n) && H27G11_DEREF_READERS.has(n.parent.expression.name?.text));
+}
+function goSideRowLocal (go: any, declaration: any): boolean {
+    if ((declaration?.kind !== SyntaxKind.VariableDeclaration) || (declaration.name?.kind !== SyntaxKind.Identifier)) { return false; }
+    if (goSideRowLocalVerdicts.has(declaration)) { return goSideRowLocalVerdicts.get(declaration) as boolean; }
+    goSideRowLocalVerdicts.set(declaration, false);
+    const init: any = declaration.initializer;
+    const scope: any = go.goEnclosingFunction(declaration);
+    if ((((declaration.parent?.flags ?? 0) & NodeFlags.Const) === 0) || (declaration.parent.declarations?.length !== 1) || (scope === undefined)
+        || (init?.kind !== SyntaxKind.ElementAccessExpression) || (go.h27g23SideRowRead(init) === undefined)) { return false; }
+    const uses = go.goScopeIdents(scope, declaration.name.text).filter((n: any) => (n !== declaration.name) && go.goIdentifierRefersToDeclaration(n, declaration));
+    const verdict = (uses.length > 0) && uses.every((n: any) => {
+        const access: any = n.parent;
+        return (access?.kind === SyntaxKind.ElementAccessExpression) && (access.expression === n) && (access.argumentExpression?.kind === SyntaxKind.NumericLiteral)
+            && /^\d+$/.test(String(access.argumentExpression.text)) && (access.parent?.initializer === access) && goSideRowCellLocal(go, access.parent, scope);
+    });
+    goSideRowLocalVerdicts.set(declaration, verdict);
+    return verdict;
+}
+goChainRewrite('printVariableDeclarationList', function (printed: any, node, identation) {
+    const declaration: any = (node?.declarations?.length === 1) ? node.declarations[0] : undefined;
+    const access: any = declaration?.initializer;
+    if ((typeof printed !== 'string') || (this.goOrderBook === undefined) || (declaration?.name?.kind !== SyntaxKind.Identifier) || (access?.kind !== SyntaxKind.ElementAccessExpression)
+        || (node.parent?.kind !== SyntaxKind.FirstStatement)) { return printed; }
+    const name = this.printNode(declaration.name, 0).trim();
+    const iden = this.getIden(identation);
+    const lead = /^(?:\n|[ \t]*\/\/[^\n]*\n)*/.exec(printed)[0];
+    const body = printed.substring(lead.length).replace(/;?\s*$/, '');
+    if (body.includes('\n')) { return printed; }
+    if (goSideRowLocal(this, declaration)) {
+        const head = `${iden}var ${name} any = `;
+        return (body === head + this.h27g23SideRowRead(access)) ? `${lead}${iden}var ${name} []any = ${body.substring(head.length)}` : printed;
+    }
+    const row: any = (access.expression?.kind === SyntaxKind.Identifier) ? this.goDeclarationOfIdentifier(access.expression) : undefined;
+    if ((row === undefined) || !goSideRowLocal(this, row)) { return printed; }
+    const list = this.printNode(access.expression, 0).trim();
+    const k = String(access.argumentExpression.text);
+    // the row must have printed as the typed slice, or `len` would not compile
+    if (!String(this.printNode(row.parent, identation)).includes(`var ${list} []any = `)) { return printed; }
+    if ((body !== `${iden}var ${name} any = GetValue(${list}, ${k})`) && (body !== `${iden}var ${name} any = ccxt.GetValue(${list}, ${k})`)) { return printed; }
+    return `${lead}${iden}var ${name} any\n${iden}if len(${list}) > ${k} {\n${this.getIden(identation + 1)}${name} = ${list}[${k}]\n${iden}}`;
+});
