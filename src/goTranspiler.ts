@@ -47751,7 +47751,7 @@ function goListWriteJsonMap (go: any, recv: any, node: any, read: any, depth = 0
     if ((recv?.kind !== SyntaxKind.Identifier) || (depth > 3)) { return false; }
     const declaration: any = go.goAnyBoxLocalDeclaration(recv);
     if (declaration?.kind === SyntaxKind.Parameter) {
-        return (go.goNativeParameterType(declaration) === GO_SAFE_DICT_LOCAL_TYPE) && ((go.h27a11FrameParam(declaration) === true) || h55g30JsonDictParam(go, recv));
+        return (go.goNativeParameterType(declaration) === GO_SAFE_DICT_LOCAL_TYPE) && ((go.h27a11FrameParam(declaration) === true) || h55g30JsonDictParam(go, recv) || goVenueJsonDictParam(go, declaration));
     }
     if ((declaration?.kind !== SyntaxKind.VariableDeclaration) || (declaration.name?.kind !== SyntaxKind.Identifier)
         || ((go.h27a01ReceiverType(recv) ?? go.goDeclaredTypeOfIdentifier(recv)) !== GO_SAFE_DICT_LOCAL_TYPE)) { return false; }
@@ -47914,7 +47914,7 @@ function goNativeListWrite (go: any, node: any, identation: number): string | un
         const map = goListWriteTemp(go, node, recv.text);
         return (map === undefined) ? undefined : `${map}, _ := ${text(recv)}.(map[string]any)\n${iden}` + orEmpty(`${map}["${key.text}"]`);
     }
-    if (recv?.kind === SyntaxKind.Identifier) { return goListWriteJsonMap(go, recv, node, right) ? orEmpty(`${text(recv)}["${key.text}"]`) : undefined; }
+    if (recv?.kind === SyntaxKind.Identifier) { return (goListWriteJsonMap(go, recv, node, right) || goSubscriptionListMember(go, recv, key.text)) ? orEmpty(`${text(recv)}["${key.text}"]`) : undefined; }
     // `this.safeDict (R, 'a', {})` as the receiver: the member map (a nil map when absent or another kind) read on the line before
     const outer: any = goIsThisCall(recv, 'safeDict') ? goUnwrapTypeNonNull(recv.arguments[0]) : undefined;
     const fallback: any = recv?.arguments?.[2];
@@ -48789,3 +48789,142 @@ goChainRewrite('printExpressionStatement', function (printed: any, node, identat
     const read = (source?.kind === SyntaxKind.VariableDeclaration) ? goJsonMapListRebind(this, write, identation, line) : undefined;
     return (read === undefined) ? printed : lead + iden + read + printed.substring(lead.length + iden.length + line.length);
 });
+
+// a `Dict` parameter of a rest venue method the base never calls and nothing names as a value: every direct call in the
+// venue's own files (rest and pro) hands it decoded JSON, and the body only reads it or lists it for keyed scalar reads
+const goVenueJsonDictParams = new WeakMap<object, boolean>();
+function goVenueJsonDictParam (go: any, param: any): boolean {
+    if ((param === undefined) || (param === null)) { return false; }
+    return goMemoSeeded(goVenueJsonDictParams, param, false, () => goVenueJsonDictParamUncached(go, param));
+}
+function goVenueJsonDictParamUncached (go: any, param: any): boolean {
+    const fn: any = param.parent;
+    if (!h28a01PlainMethodParam(fn, param)) { return false; }
+    const sourceFile: any = fn.getSourceFile();
+    const tree: any = go.goTsSrcTree(sourceFile);
+    const name: string = fn.name.text;
+    if ((tree === undefined) || goHasDynamicCall(fn, name)) { return false; }
+    const myFile: string | undefined = tree.relativeOf.get(path.resolve(sourceFile.fileName));
+    const myClass: string | undefined = go.goEnclosingClassName(fn);
+    if ((myFile === undefined) || (myClass === undefined) || myFile.startsWith('base/') || myFile.startsWith('pro/')) { return false; }
+    const index: number = fn.parameters.indexOf(param);
+    const sites: any[] = tree.callIndex.get(name) ?? [];
+    if (sites.some((site: any) => site.file.startsWith('base/'))) { return false; }
+    const count = (re: RegExp, text: string): number => (text.match(re) ?? []).length;
+    const quoted = new RegExp('[\'"`]' + name + '[\'"`]');
+    let calls = 0;
+    for (const [ file, text ] of tree.fileText) {
+        const raw = String(text);
+        if (!raw.includes(name)) { continue; }
+        const related: boolean = go.goTsSrcFileDerivesFrom(tree, file, myClass);
+        // a name the base or the venue holds as a string may be dispatched with any value
+        if ((related || file.startsWith('base/')) && quoted.test(raw)) { return false; }
+        if (file.startsWith('base/') || !related) { continue; }
+        const code = goStripCommentsAndStrings(raw);
+        const direct = count(new RegExp('this\\.' + name + ' \\(', 'g'), code);
+        if (count(new RegExp('\\b' + name + '\\b', 'g'), code) !== direct + count(new RegExp('^ {4}(?:override )?' + name + ' \\(', 'gm'), code)) { return false; }
+        const mine = sites.filter((site: any) => site.file === file);
+        if ((mine.length !== direct) || !mine.every((site: any) => (site.args.length > index)
+            && goIsArrayDecodedTextArg(tree, file, String(site.args[index]), site.at, 0, true))) { return false; }
+        calls += mine.length;
+    }
+    if (calls === 0) { return false; }
+    return go.goJsonOriginBindingIsReadOnly(param, (n: any, local: string) => go.goJsonOriginUseIsReadOnly(n, local)
+        || (!go.goWritesOrRebindsName(n, local, []) && (go.h27a02ScalarReaderUse(n) || h55g59DefaultedListAssign(n) || goVenueJsonDictRowAlias(go, n)
+            || ((n.parent?.kind === SyntaxKind.BinaryExpression) && (n.parent.right === n) && (n.parent.operatorToken?.kind === SyntaxKind.InKeyword))
+            || ((n.parent?.kind === SyntaxKind.PropertyAssignment) && (n.parent.initializer === n) && (n.parent.name?.text === 'info')))));
+}
+// `xs = [ P ]` as a statement: xs is only rebound, measured, or read by `const row = this.safeDict (xs, i)` whose row
+// reaches nothing but scalar safe readers, so nothing stores into P through the list
+function goVenueJsonDictRowAlias (go: any, n: any): boolean {
+    const list: any = n.parent;
+    const write: any = list?.parent;
+    const scope: any = go.goEnclosingFunction(n);
+    if ((list?.kind !== SyntaxKind.ArrayLiteralExpression) || (list.elements.length !== 1) || (write?.kind !== SyntaxKind.BinaryExpression) || (write.right !== list)
+        || (write.operatorToken?.kind !== SyntaxKind.EqualsToken) || (write.left?.kind !== SyntaxKind.Identifier) || (write.parent?.kind !== SyntaxKind.ExpressionStatement)
+        || (scope === undefined)) { return false; }
+    const idx: any = go.goScopeIndex(scope);
+    const scalarRead = (use: any): boolean => goIsThisCall(use.parent) && (use.parent.arguments[0] === use) && H27A12_SCALAR_READERS.has(String(use.parent.expression.name?.text));
+    for (const use of (idx.idents.get(write.left.text) ?? [])) {
+        const parent: any = use.parent;
+        if ((parent?.kind === SyntaxKind.VariableDeclaration) && (parent.name === use)) { continue; }
+        if ((parent?.kind === SyntaxKind.BinaryExpression) && (parent.left === use) && (parent.operatorToken?.kind === SyntaxKind.EqualsToken)) { continue; }
+        if ((parent?.kind === SyntaxKind.PropertyAccessExpression) && (parent.expression === use) && (parent.name?.text === 'length')
+            && !((parent.parent?.kind === SyntaxKind.BinaryExpression) && (parent.parent.left === parent) && goIsAssignmentOperatorKind(parent.parent.operatorToken?.kind))) { continue; }
+        const row: any = parent?.parent;
+        if (!goIsThisCall(parent, 'safeDict') || (parent.arguments[0] !== use) || (parent.arguments.length !== 2) || (row?.kind !== SyntaxKind.VariableDeclaration)
+            || (row.initializer !== parent) || (row.name?.kind !== SyntaxKind.Identifier) || (((row.parent?.flags ?? 0) & ts.NodeFlags.Const) === 0)) { return false; }
+        if ((idx.decls.get(row.name.text) ?? []).some((d: any) => d !== row)
+            || (idx.idents.get(row.name.text) ?? []).some((u: any) => (u !== row.name) && !scalarRead(u))) { return false; }
+    }
+    return true;
+}
+
+// a `Dict` parameter fed only by `this.safeDict (this.indexBy (client.subscriptions, 'k'), id, {})` in a venue file whose every
+// `this.watch` / `this.watchMultiple` call registers a const literal: its member `key` is the []any that literal holds, or absent
+const goSubscriptionListMembers = new WeakMap<object, Map<string, boolean>>();
+function goSubscriptionListMember (go: any, recv: any, key: string): boolean {
+    const param: any = go.goAnyBoxLocalDeclaration(recv);
+    if (param?.kind !== SyntaxKind.Parameter) { return false; }
+    const known = goSubscriptionListMembers.get(param) ?? new Map<string, boolean>();
+    goSubscriptionListMembers.set(param, known);
+    return goMemoSeeded(known, key, false, () => goSubscriptionListMemberUncached(go, param, key));
+}
+function goSubscriptionListMemberUncached (go: any, param: any, key: string): boolean {
+    const fn: any = param.parent;
+    if (!h28a01PlainMethodParam(fn, param) || (go.goNativeParameterType(param) !== GO_SAFE_DICT_LOCAL_TYPE)) { return false; }
+    const sourceFile: any = fn.getSourceFile();
+    const tree: any = go.goTsSrcTree(sourceFile);
+    const name: string = fn.name.text;
+    const myClass: string | undefined = go.goEnclosingClassName(fn);
+    const myFile: string | undefined = tree?.relativeOf.get(path.resolve(sourceFile.fileName));
+    go.h27a11ElsewhereCache = go.h27a11ElsewhereCache ?? new Map();
+    if ((myFile === undefined) || (myClass === undefined) || myFile.startsWith('base/') || (tree.classBases.get(myClass) !== 'Exchange')
+        || goHasDynamicCall(fn, name) || h27a11NamedElsewhere(go, fn, name)) { return false; }
+    // no other file extends the venue: every registration and every caller is in this file
+    for (const [ file ] of tree.fileText) {
+        if ((file !== myFile) && !String(file).startsWith('base/') && go.goTsSrcFileDerivesFrom(tree, file, myClass)) { return false; }
+    }
+    const isWrite = (n: any): boolean => (n.parent?.kind === SyntaxKind.BinaryExpression) && (n.parent.left === n) && goIsAssignmentOperatorKind(n.parent.operatorToken?.kind);
+    if (go.hasNodeWhere(sourceFile, (n: any) => (n.kind === SyntaxKind.ElementAccessExpression) && isWrite(n)
+        && (((n.argumentExpression?.kind === SyntaxKind.StringLiteral) && (n.argumentExpression.text === key))
+            || ((n.expression?.kind === SyntaxKind.PropertyAccessExpression) && (n.expression.name?.text === 'subscriptions'))))) { return false; }
+    const constInit = (ident: any): any => {
+        const d: any = (ident?.kind === SyntaxKind.Identifier) ? (go.goDeclarationOfIdentifier(ident) ?? go.goAnyBoxLocalDeclaration(ident)) : undefined;
+        return ((d?.kind === SyntaxKind.VariableDeclaration) && ((((d.parent?.flags ?? 0) & ts.NodeFlags.Const)) !== 0)) ? goUnwrapTypeNonNull(d.initializer) : undefined;
+    };
+    const index: number = fn.parameters.indexOf(param);
+    const calls: any[] = go.goSameFileCallsOf(fn, name);
+    if ((calls.length === 0) || (calls.length !== go.goSourceFilePropAccesses(sourceFile, name).length)) { return false; }
+    for (const call of calls) {
+        if ((call.kind !== SyntaxKind.CallExpression) || (call.runner !== undefined)) { return false; }
+        const read: any = constInit(goUnwrapTypeNonNull(call.arguments[index]));
+        const indexed: any = (goIsThisCall(read, 'safeDict') && (read.arguments.length === 3)) ? constInit(read.arguments[0]) : undefined;
+        const source: any = (goIsThisCall(indexed, 'indexBy') && (indexed.arguments.length === 2)) ? indexed.arguments[0] : undefined;
+        if ((source?.kind !== SyntaxKind.PropertyAccessExpression) || (source.name?.text !== 'subscriptions') || (source.expression?.kind !== SyntaxKind.Identifier)) { return false; }
+    }
+    let registered = 0;
+    for (const method of [ 'watch', 'watchMultiple' ]) {
+        for (const pa of go.goSourceFilePropAccesses(sourceFile, method)) {
+            const call: any = pa.parent;
+            if ((call?.kind !== SyntaxKind.CallExpression) || (call.expression !== pa) || (pa.expression?.kind !== SyntaxKind.ThisKeyword)
+                || call.arguments.some((a: any) => a.kind === SyntaxKind.SpreadElement)) { return false; }
+            if (call.arguments.length < 5) { continue; } // nothing registered but `true`
+            const literal: any = constInit(goUnwrapTypeNonNull(call.arguments[4]));
+            if (literal?.kind !== SyntaxKind.ObjectLiteralExpression) { return false; }
+            for (const property of literal.properties) {
+                const named = (property.kind === SyntaxKind.PropertyAssignment) && ((property.name?.kind === SyntaxKind.StringLiteral) || (property.name?.kind === SyntaxKind.Identifier));
+                if (!named) { return false; }
+                if (property.name.text !== key) { continue; }
+                const value: any = goUnwrapParens(property.initializer);
+                const printed = String(go.printNode(value, 0)).trim();
+                const list = (value.kind === SyntaxKind.ArrayLiteralExpression) ? (printed.startsWith('[]any{') && value.elements.every((e: any) => e.kind !== SyntaxKind.SpreadElement))
+                    : (value.kind === SyntaxKind.Identifier) ? (go.goDeclaredTypeOfIdentifier(value) === GO_SAFE_LIST_LOCAL_TYPE)
+                        : (goIsThisCall(value) && ccxtGoProducerReturnsGoList(go, value, printed));
+                if (!list) { return false; }
+            }
+            registered++;
+        }
+    }
+    return registered > 0;
+}
