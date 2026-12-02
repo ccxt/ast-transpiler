@@ -106119,6 +106119,9 @@ ${iden}} }`;
     const read = this.rustEmptyDefaultReaderPayload(exp, printed, kind);
     if (read !== void 0)
       return read;
+    const listDefaulted = kind === "list" ? this.rustListDefaultReaderPayload(exp, printed) : void 0;
+    if (listDefaulted !== void 0)
+      return listDefaulted;
     if (kind === "dict" && this.rustAwaitedDictEndpointReturn(exp) && printed.endsWith(".await"))
       return `${printed}.into_dict()`;
     if (kind === "dict" && this.rustRuntimeExtendCall(exp) && printed.startsWith("self.extend(") && printed.endsWith(")") && this.rustBalancedText(printed.slice("self.extend(".length, -1)))
@@ -128709,6 +128712,44 @@ ${indent}    ${body("__r06v")}${head[1]}`;
       return void 0;
     const index = isNumericLiteral5(key) ? String(Number(key.text)) : `${m[3]} as usize`;
     return `(match ${m[2]}.get(${index}) { Some(Value::Dict(__m)) => Some(std::sync::Arc::clone(__m)), _ => None })`;
+  }
+  // `this.safeList (o, '<k>', d)` whose default `d` is a const local built from list literals: the member when it is a list, else that list
+  // (the typed reader answers exactly what the boxed one did, since `d` is a list on every path).
+  rustListDefaultReaderPayload(exp, printed) {
+    const v = this.unwrapParens(exp);
+    if (v === void 0 || !isCallExpression7(v) || !isPropertyAccessExpression4(v.expression) || v.expression.expression.kind !== SyntaxKind7.ThisKeyword)
+      return void 0;
+    if (String(v.expression.name.text) !== "safeList" || v.arguments.length !== 3 || !isStringLiteral3(v.arguments[1]))
+      return void 0;
+    const def = this.unwrapParens(v.arguments[2]);
+    if (def === void 0 || !isIdentifier4(def))
+      return void 0;
+    const declaration = this.rustDeclarationOfIdentifier(def);
+    if (declaration === void 0 || !isVariableDeclaration3(declaration) || declaration.name === def || (declaration.parent.flags & NodeFlags6.Const) === 0)
+      return void 0;
+    const init = this.unwrapParens(declaration.initializer);
+    const arms = init !== void 0 && isConditionalExpression4(init) ? [this.unwrapParens(init.whenTrue), this.unwrapParens(init.whenFalse)] : [init];
+    if (!arms.every((arm) => arm !== void 0 && isArrayLiteralExpression4(arm)))
+      return void 0;
+    const cls = findAncestor(v, (n) => isClassDeclaration4(n));
+    const own = cls === void 0 || cls.members.some((m) => isIdentifier4(m.name) && String(m.name.text) === "safeList");
+    let base = false;
+    try {
+      base = this.rustCalleeIsRuntimeBase(v);
+    } catch (e) {
+      base = false;
+    }
+    if (!base && (own || _RustTranspiler.RUST_BASE_TIER_FILE.test(String(v.getSourceFile?.()?.fileName ?? ""))))
+      return void 0;
+    const key = JSON.stringify(String(v.arguments[1].text));
+    const head = "self.safe_list_k(&";
+    const at = printed.indexOf(`, ${key}, &[`);
+    if (!printed.startsWith(head) || at < 0 || !new RegExp(`^${String(def.text)}(?:\\.clone\\(\\))?\\]\\)$`).test(printed.slice(at + key.length + 6)))
+      return void 0;
+    const recv = printed.slice(head.length, at);
+    if (!/^(?:self\.)?[A-Za-z_]\w*$/.test(recv))
+      return void 0;
+    return `self.safe_list_k_or(&${recv}, ${key}, &${String(def.text)})`;
   }
 };
 // node kinds the printer types that the core per-file prefetch leaves to single round trips

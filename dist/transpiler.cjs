@@ -106118,6 +106118,9 @@ ${iden}} }`;
     const read = this.rustEmptyDefaultReaderPayload(exp, printed, kind);
     if (read !== void 0)
       return read;
+    const listDefaulted = kind === "list" ? this.rustListDefaultReaderPayload(exp, printed) : void 0;
+    if (listDefaulted !== void 0)
+      return listDefaulted;
     if (kind === "dict" && this.rustAwaitedDictEndpointReturn(exp) && printed.endsWith(".await"))
       return `${printed}.into_dict()`;
     if (kind === "dict" && this.rustRuntimeExtendCall(exp) && printed.startsWith("self.extend(") && printed.endsWith(")") && this.rustBalancedText(printed.slice("self.extend(".length, -1)))
@@ -128709,6 +128712,44 @@ ${indent}    ${body("__r06v")}${head[1]}`;
     const index = _is.isNumericLiteral.call(void 0, key) ? String(Number(key.text)) : `${m[3]} as usize`;
     return `(match ${m[2]}.get(${index}) { Some(Value::Dict(__m)) => Some(std::sync::Arc::clone(__m)), _ => None })`;
   }
+  // `this.safeList (o, '<k>', d)` whose default `d` is a const local built from list literals: the member when it is a list, else that list
+  // (the typed reader answers exactly what the boxed one did, since `d` is a list on every path).
+  rustListDefaultReaderPayload(exp, printed) {
+    const v = this.unwrapParens(exp);
+    if (v === void 0 || !_is.isCallExpression.call(void 0, v) || !_is.isPropertyAccessExpression.call(void 0, v.expression) || v.expression.expression.kind !== _ast.SyntaxKind.ThisKeyword)
+      return void 0;
+    if (String(v.expression.name.text) !== "safeList" || v.arguments.length !== 3 || !_is.isStringLiteral.call(void 0, v.arguments[1]))
+      return void 0;
+    const def = this.unwrapParens(v.arguments[2]);
+    if (def === void 0 || !_is.isIdentifier.call(void 0, def))
+      return void 0;
+    const declaration = this.rustDeclarationOfIdentifier(def);
+    if (declaration === void 0 || !_is.isVariableDeclaration.call(void 0, declaration) || declaration.name === def || (declaration.parent.flags & _ast.NodeFlags.Const) === 0)
+      return void 0;
+    const init = this.unwrapParens(declaration.initializer);
+    const arms = init !== void 0 && _is.isConditionalExpression.call(void 0, init) ? [this.unwrapParens(init.whenTrue), this.unwrapParens(init.whenFalse)] : [init];
+    if (!arms.every((arm) => arm !== void 0 && _is.isArrayLiteralExpression.call(void 0, arm)))
+      return void 0;
+    const cls = _chunkI2SMUAZ2cjs.findAncestor.call(void 0, v, (n) => _is.isClassDeclaration.call(void 0, n));
+    const own = cls === void 0 || cls.members.some((m) => _is.isIdentifier.call(void 0, m.name) && String(m.name.text) === "safeList");
+    let base = false;
+    try {
+      base = this.rustCalleeIsRuntimeBase(v);
+    } catch (e) {
+      base = false;
+    }
+    if (!base && (own || _RustTranspiler.RUST_BASE_TIER_FILE.test(String(_nullishCoalesce(_optionalChain([v, 'access', _26310 => _26310.getSourceFile, 'optionalCall', _26311 => _26311(), 'optionalAccess', _26312 => _26312.fileName]), () => ( ""))))))
+      return void 0;
+    const key = JSON.stringify(String(v.arguments[1].text));
+    const head = "self.safe_list_k(&";
+    const at = printed.indexOf(`, ${key}, &[`);
+    if (!printed.startsWith(head) || at < 0 || !new RegExp(`^${String(def.text)}(?:\\.clone\\(\\))?\\]\\)$`).test(printed.slice(at + key.length + 6)))
+      return void 0;
+    const recv = printed.slice(head.length, at);
+    if (!/^(?:self\.)?[A-Za-z_]\w*$/.test(recv))
+      return void 0;
+    return `self.safe_list_k_or(&${recv}, ${key}, &${String(def.text)})`;
+  }
 };
 // node kinds the printer types that the core per-file prefetch leaves to single round trips
 _RustTranspiler.RUST_PREFETCH_TYPE_KINDS = /* @__PURE__ */ new Set([
@@ -130349,7 +130390,7 @@ var CppTranspiler = class extends BaseTranspiler {
     const constructorBody = this.printFunctionBody(node, identation);
     let superCallParams = "";
     let hasSuperCall = false;
-    _optionalChain([node, 'access', _26310 => _26310.body, 'optionalAccess', _26311 => _26311.statements, 'access', _26312 => _26312.forEach, 'call', _26313 => _26313((statement) => {
+    _optionalChain([node, 'access', _26313 => _26313.body, 'optionalAccess', _26314 => _26314.statements, 'access', _26315 => _26315.forEach, 'call', _26316 => _26316((statement) => {
       if (_is.isExpressionStatement.call(void 0, statement)) {
         const expression = statement.expression;
         if (_is.isCallExpression.call(void 0, expression)) {
@@ -130510,7 +130551,7 @@ var CppTranspiler = class extends BaseTranspiler {
   }
   printVariableDeclarationList(node, identation) {
     const declaration = node.declarations[0];
-    if (_optionalChain([declaration, 'optionalAccess', _26314 => _26314.name, 'access', _26315 => _26315.kind]) === _ast.SyntaxKind.ArrayBindingPattern) {
+    if (_optionalChain([declaration, 'optionalAccess', _26317 => _26317.name, 'access', _26318 => _26318.kind]) === _ast.SyntaxKind.ArrayBindingPattern) {
       const arrayBindingPattern = declaration.name;
       const arrayBindingPatternElements = arrayBindingPattern.elements;
       const parsedArrayBindingElements = arrayBindingPatternElements.map((e) => this.printNode(e.name, 0));
@@ -130763,14 +130804,14 @@ var CppTranspiler = class extends BaseTranspiler {
     }
     if (node.expression.kind === _ast.SyntaxKind.NewExpression) {
       const expression = node.expression;
-      const argumentsExp = _nullishCoalesce(_optionalChain([expression, 'optionalAccess', _26316 => _26316.arguments]), () => ( []));
+      const argumentsExp = _nullishCoalesce(_optionalChain([expression, 'optionalAccess', _26319 => _26319.arguments]), () => ( []));
       const parsedArg = _nullishCoalesce(argumentsExp.map((n) => this.printNode(n, 0)).join(", "), () => ( ""));
       const newExpression = this.printNode(expression.expression, 0);
       if (expression.expression.kind === _ast.SyntaxKind.Identifier) {
         const id = expression.expression;
         const symbol = this.getChecker().getSymbolAtLocation(expression.expression);
         if (symbol) {
-          const declarations = (_nullishCoalesce(_optionalChain([this, 'access', _26317 => _26317.getChecker, 'call', _26318 => _26318(), 'access', _26319 => _26319.getDeclaredTypeOfSymbol, 'call', _26320 => _26320(symbol), 'access', _26321 => _26321.getSymbol, 'call', _26322 => _26322(), 'optionalAccess', _26323 => _26323.declarations]), () => ( []))).map((d) => d.resolve());
+          const declarations = (_nullishCoalesce(_optionalChain([this, 'access', _26320 => _26320.getChecker, 'call', _26321 => _26321(), 'access', _26322 => _26322.getDeclaredTypeOfSymbol, 'call', _26323 => _26323(symbol), 'access', _26324 => _26324.getSymbol, 'call', _26325 => _26325(), 'optionalAccess', _26326 => _26326.declarations]), () => ( []))).map((d) => d.resolve());
           const isClassDeclaration5 = declarations.find((l) => l.kind === _ast.SyntaxKind.InterfaceDeclaration || l.kind === _ast.SyntaxKind.ClassDeclaration);
           if (isClassDeclaration5) {
             return this.getIden(identation) + `${this.THROW_TOKEN} ${id.text}(toString(${parsedArg}))${this.LINE_TERMINATOR}`;
@@ -130885,7 +130926,7 @@ function memoizePairMethod(owner, name) {
     if (args.length !== 2 || a === null || typeof a !== "object" || b === null || typeof b !== "object") {
       return original.apply(owner, args);
     }
-    const cached = _optionalChain([cache, 'access', _26324 => _26324.get, 'call', _26325 => _26325(a), 'optionalAccess', _26326 => _26326.get, 'call', _26327 => _26327(b)]);
+    const cached = _optionalChain([cache, 'access', _26327 => _26327.get, 'call', _26328 => _26328(a), 'optionalAccess', _26329 => _26329.get, 'call', _26330 => _26330(b)]);
     if (cached !== void 0) {
       return cached === UNDEFINED_SENTINEL ? void 0 : cached;
     }
@@ -130925,7 +130966,7 @@ function memoizeUnaryMethod(owner, name) {
 }
 function memoizeBinaryKindMethod(owner, name) {
   const unary = owner[name];
-  const original = _nullishCoalesce(_optionalChain([unary, 'optionalAccess', _26328 => _26328.original]), () => ( unary));
+  const original = _nullishCoalesce(_optionalChain([unary, 'optionalAccess', _26331 => _26331.original]), () => ( unary));
   if (typeof original !== "function") {
     return;
   }
@@ -130975,17 +131016,17 @@ function prefetchChecker(checker, root, options = {}) {
   const typeNodes = [], symbolNodes = [], callNodes = [];
   const visit = (node) => {
     const kind = node.kind;
-    if (wantTypes && PREFETCH_TYPE_KINDS.has(kind) && !_optionalChain([getType, 'access', _26329 => _26329.has, 'optionalCall', _26330 => _26330(node)]))
+    if (wantTypes && PREFETCH_TYPE_KINDS.has(kind) && !_optionalChain([getType, 'access', _26332 => _26332.has, 'optionalCall', _26333 => _26333(node)]))
       typeNodes.push(node);
-    if (wantSymbols && kind === _ast.SyntaxKind.Identifier && !_optionalChain([getSymbol, 'access', _26331 => _26331.has, 'optionalCall', _26332 => _26332(node)]))
+    if (wantSymbols && kind === _ast.SyntaxKind.Identifier && !_optionalChain([getSymbol, 'access', _26334 => _26334.has, 'optionalCall', _26335 => _26335(node)]))
       symbolNodes.push(node);
-    if (wantSignatures && kind === _ast.SyntaxKind.CallExpression && !_optionalChain([getSig, 'access', _26333 => _26333.has, 'optionalCall', _26334 => _26334(node)]))
+    if (wantSignatures && kind === _ast.SyntaxKind.CallExpression && !_optionalChain([getSig, 'access', _26336 => _26336.has, 'optionalCall', _26337 => _26337(node)]))
       callNodes.push(node);
     node.forEachChild(visit);
   };
   visit(root);
   const run = (nodes, fn) => {
-    if (_optionalChain([fn, 'optionalAccess', _26335 => _26335.seed]) === void 0 || fn.original === void 0)
+    if (_optionalChain([fn, 'optionalAccess', _26338 => _26338.seed]) === void 0 || fn.original === void 0)
       return;
     for (let i = 0; i < nodes.length; i += PREFETCH_BATCH) {
       const chunk = nodes.slice(i, i + PREFETCH_BATCH);
@@ -131001,7 +131042,7 @@ function prefetchChecker(checker, root, options = {}) {
   run(typeNodes, getType);
   run(symbolNodes, getSymbol);
   const api = checker.__astTranspilerApi;
-  if (callNodes.length > 0 && _optionalChain([getSig, 'optionalAccess', _26336 => _26336.seed]) !== void 0 && api !== void 0 && _optionalChain([getSig, 'access', _26337 => _26337.original, 'optionalAccess', _26338 => _26338.gen]) !== void 0) {
+  if (callNodes.length > 0 && _optionalChain([getSig, 'optionalAccess', _26339 => _26339.seed]) !== void 0 && api !== void 0 && _optionalChain([getSig, 'access', _26340 => _26340.original, 'optionalAccess', _26341 => _26341.gen]) !== void 0) {
     for (let i = 0; i < callNodes.length; i += PREFETCH_BATCH) {
       const chunk = callNodes.slice(i, i + PREFETCH_BATCH);
       const gens = chunk.map((n) => {
@@ -131028,7 +131069,7 @@ function prefetchChecker(checker, root, options = {}) {
 function prefetchDeclarationSignatures(checker, api, root) {
   const getSigDecl = checker.getSignatureFromDeclaration;
   const getTypeOfSymbolAtLocation = checker.getTypeOfSymbolAtLocation;
-  if (_optionalChain([getSigDecl, 'optionalAccess', _26339 => _26339.seed]) === void 0 || _optionalChain([getSigDecl, 'access', _26340 => _26340.original, 'optionalAccess', _26341 => _26341.gen]) === void 0)
+  if (_optionalChain([getSigDecl, 'optionalAccess', _26342 => _26342.seed]) === void 0 || _optionalChain([getSigDecl, 'access', _26343 => _26343.original, 'optionalAccess', _26344 => _26344.gen]) === void 0)
     return;
   const decls = [];
   const visit = (node) => {
@@ -131054,9 +131095,9 @@ function prefetchDeclarationSignatures(checker, api, root) {
     }())));
     api.batch(...chunk.map((decl) => safe(function* () {
       const type = checker.getTypeAtLocation(decl);
-      const symbol = _optionalChain([type, 'optionalAccess', _26342 => _26342.getSymbol, 'optionalAccess', _26343 => _26343.gen]) !== void 0 ? yield* type.getSymbol.gen() : void 0;
-      const location = _optionalChain([symbol, 'optionalAccess', _26344 => _26344.valueDeclaration, 'optionalAccess', _26345 => _26345.resolve, 'call', _26346 => _26346()]);
-      if (location === void 0 || _optionalChain([getTypeOfSymbolAtLocation, 'optionalAccess', _26347 => _26347.seed2]) === void 0)
+      const symbol = _optionalChain([type, 'optionalAccess', _26345 => _26345.getSymbol, 'optionalAccess', _26346 => _26346.gen]) !== void 0 ? yield* type.getSymbol.gen() : void 0;
+      const location = _optionalChain([symbol, 'optionalAccess', _26347 => _26347.valueDeclaration, 'optionalAccess', _26348 => _26348.resolve, 'call', _26349 => _26349()]);
+      if (location === void 0 || _optionalChain([getTypeOfSymbolAtLocation, 'optionalAccess', _26350 => _26350.seed2]) === void 0)
         return;
       const symbolType = yield* getTypeOfSymbolAtLocation.original.gen(symbol, location);
       getTypeOfSymbolAtLocation.seed2(symbol, location, symbolType);
@@ -131087,7 +131128,7 @@ function closeApiServers() {
   printers[0].rustSignProofApi = void 0;
   printers[1].csharpProParseApi = void 0;
   for (const api of owned)
-    _optionalChain([api, 'optionalAccess', _26348 => _26348.close, 'call', _26349 => _26349()]);
+    _optionalChain([api, 'optionalAccess', _26351 => _26351.close, 'call', _26352 => _26352()]);
 }
 function createSnapshotProgram(cache, rootFiles, files) {
   const snapshot = getApi(cache).createSnapshot({
@@ -131165,7 +131206,7 @@ var Transpiler = class _Transpiler {
     const src = _nullishCoalesce(program.getSourceFile(fileName), () => ( program.getSourceFile(path3.resolve(fileName))));
     const previous = this.snapshot;
     this.snapshot = snapshot;
-    _optionalChain([previous, 'optionalAccess', _26350 => _26350.dispose, 'call', _26351 => _26351()]);
+    _optionalChain([previous, 'optionalAccess', _26353 => _26353.dispose, 'call', _26354 => _26354()]);
     return this.setContext({ src, checker, program });
   }
   createProgramInMemoryAndSetContext(content) {
@@ -131189,7 +131230,7 @@ var Transpiler = class _Transpiler {
   // long as the file's text on disk still equals the snapshot's. Replaces any
   // previous shared program; pass [] to drop it.
   setSharedProgram(paths) {
-    _optionalChain([this, 'access', _26352 => _26352.programCache, 'access', _26353 => _26353.shared, 'optionalAccess', _26354 => _26354.snapshot, 'access', _26355 => _26355.dispose, 'call', _26356 => _26356()]);
+    _optionalChain([this, 'access', _26355 => _26355.programCache, 'access', _26356 => _26356.shared, 'optionalAccess', _26357 => _26357.snapshot, 'access', _26358 => _26358.dispose, 'call', _26359 => _26359()]);
     this.programCache.shared = void 0;
     if (paths.length === 0) {
       return;
