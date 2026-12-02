@@ -9778,7 +9778,7 @@ describe('rust map list elements', () => {
     test('an element of a list of maps read only by key holds the shared map and lends it', () => {
         const text = out();
         const rows = text.slice(text.indexOf('fn parseRows'), text.indexOf('fn parseHanded'));
-        expect(rows).toContain('let mut row: crate::value::Dict = rows.get(i as usize).cloned().unwrap_or(Value::Null).into_dict();');
+        expect(rows).toContain('let mut row: crate::value::Dict = (if let Some(Value::Dict(__m)) = rows.get(i as usize) { std::sync::Arc::clone(__m) } else { Default::default() });');
         expect(rows).toContain('self.safe_string_k(&row, "id", &[])');
         expect(rows).not.toContain('row.clone()');
     });
@@ -9794,7 +9794,7 @@ describe('rust map list elements', () => {
     test('an element only handed on whole holds the shared map', () => {
         const text = out();
         const only = text.slice(text.indexOf('fn parseOnlyHanded'), text.indexOf('fn parseNullable'));
-        expect(only).toContain('let mut row: crate::value::Dict = rows.get(i as usize).cloned().unwrap_or(Value::Null).into_dict();');
+        expect(only).toContain('let mut row: crate::value::Dict = (if let Some(Value::Dict(__m)) = rows.get(i as usize) { std::sync::Arc::clone(__m) } else { Default::default() });');
         expect(only).toMatch(/self\.parseEntry\((Value::Dict\(row\)|Value::from\(&row\)|&row)/);
         expect(only).not.toContain('row.clone()');
     });
@@ -12264,7 +12264,7 @@ describe('ral-kf: elements of typed Dict[] lists handed on whole', () => {
         fs.writeFileSync (path.join (dir, 'ts/src/base/Exchange.ts'), "export type Dict = { [key: string]: any };\nexport default class Exchange {\n    safeString (o: any, k: any, d: any = undefined): string { return o; }\n    hold (x: any): any { return x; }\n}\n");
         fs.writeFileSync (path.join (dir, 'ts/src/venue.ts'), "import Exchange from './base/Exchange.js';\nimport type { Dict } from './base/Exchange.js';\nexport default class venue extends Exchange {\n    parseRows (data: Dict[]) {\n        const rows: Dict[] = [];\n        const byId: Dict = {};\n        for (let i = 0; i < data.length; i++) {\n            const row = data[i];\n            this.hold (row);\n        }\n        for (let i = 0; i < data.length; i++) {\n            const entry = data[i];\n            if (this.safeString (entry, 'id') !== undefined) {\n                rows.push (entry);\n            }\n        }\n        for (let i = 0; i < data.length; i++) {\n            const item = data[i];\n            const id = this.safeString (item, 'id');\n            byId[id] = item;\n        }\n        return [ rows, byId ];\n    }\n}\n");
         const out = transpiler.transpileRustByPath (path.join (dir, 'ts/src/venue.ts')).content;
-        expect(out).toContain('let mut row: crate::value::Dict = data.get(i as usize).cloned().unwrap_or(Value::Null).into_dict();');
+        expect(out).toContain('let mut row: crate::value::Dict = (if let Some(Value::Dict(__m)) = data.get(i as usize) { std::sync::Arc::clone(__m) } else { Default::default() });');
         expect(out).toContain('let mut entry: crate::value::Dict = ');
         expect(out).toContain('let mut item: crate::value::Dict = ');
         expect(out).not.toContain('append_to_array');
@@ -12302,8 +12302,8 @@ describe('ral-lf: market / currency field locals, sibling element bindings, Dict
         fs.writeFileSync (path.join (dir, 'ts/src/base/Exchange.ts'), "export type Dict = { [key: string]: any };\nexport default class Exchange {\n    safeString (o: any, k: any, d: any = undefined): string { return o; }\n}\n");
         fs.writeFileSync (path.join (dir, 'ts/src/venue.ts'), "import Exchange from './base/Exchange.js';\nimport type { Dict } from './base/Exchange.js';\nexport default class venue extends Exchange {\n    parseRows (spot: Dict[], swap: Dict[]) {\n        const ids = [];\n        for (let i = 0; i < spot.length; i++) {\n            const market = spot[i];\n            ids.push (this.safeString (market, 'id'));\n        }\n        for (let i = 0; i < swap.length; i++) {\n            const market = swap[i];\n            ids.push (this.safeString (market, 'symbol'));\n        }\n        return ids;\n    }\n}\n");
         const out = transpiler.transpileRustByPath (path.join (dir, 'ts/src/venue.ts')).content;
-        expect(out).toContain('let mut market: crate::value::Dict = spot.get(i as usize).cloned().unwrap_or(Value::Null).into_dict();');
-        expect(out).toContain('let mut market: crate::value::Dict = swap.get(i as usize).cloned().unwrap_or(Value::Null).into_dict();');
+        expect(out).toContain('let mut market: crate::value::Dict = (if let Some(Value::Dict(__m)) = spot.get(i as usize) { std::sync::Arc::clone(__m) } else { Default::default() });');
+        expect(out).toContain('let mut market: crate::value::Dict = (if let Some(Value::Dict(__m)) = swap.get(i as usize) { std::sync::Arc::clone(__m) } else { Default::default() });');
         expect(out).not.toContain('let mut market: Value');
     });
     test('a string-keyed read of a local declared Dictionary<Dict> is a crate::value::Dict row', () => {
@@ -12709,7 +12709,7 @@ describe('ral-qa: safeValue results read only at string keys', () => {
     // `into_dict()` leaves, so the reader defaults (and Null on a missing / wrong-kind value) are unchanged
     test('a safeValue local read only by base readers at string keys holds the shared map and lends it', () => {
         const out = transpiler.transpileRustByPath(path.join (rustFixtureRoot, 'safe-value-key-reads', 'ts/src/venue.ts')).content;
-        expect(out).toMatch(/let mut options: crate::value::Dict = self\.safeValue\(self\.options, method, [\s\S]{0,160}?\.into_dict\(\);/);
+        expect(out).toContain('let mut options: crate::value::Dict = (if let Some(Value::Dict(__m)) = method.as_str().and_then(|__k| self.options.get(__k)) { std::sync::Arc::clone(__m) } else { Default::default() });');
         expect(out).toContain('self.safe_bool_k(&options, "enabled", ');
         expect(out).toContain('self.safe_integer_k(&options, "retries", ');
     });
@@ -12944,7 +12944,7 @@ describe('rust safeDict rows pushed / stored into a local container (ral-qe)', (
         expect(output).toMatch(/byId\.insert\([^\n]*, Value::Dict\(item\)\)/);
     });
     test('a Promise.all slot whose operand is a typed Dict local is that map; an untyped operand keeps its Value', () => {
-        expect(output).toMatch(/let mut ra: crate::value::Dict = \w+\.get\(0\)\.cloned\(\)\.unwrap_or\(Value::Null\)\.into_dict\(\)/);
+        expect(output).toMatch(/let mut ra: crate::value::Dict = \(if let Some\(Value::Dict\(__m\)\) = \w+\.get\(0\) \{ std::sync::Arc::clone\(__m\) \} else \{ Default::default\(\) \}\)/);
         expect(output).toMatch(/let mut rb: Value = /);
     });
     test('a bool tuple slot tested only against true is a native bool; the strict test is the bool itself', () => {
@@ -14273,7 +14273,7 @@ describe('we: a watch result whose every matching resolve passes a safeTicker ma
         return t.transpileRustByPath(path.join(root, 'ts/src/pro/venue.ts')).content;
     };
     test('every matching resolve passes a map: the local is a Dict', () => {
-        expect(mk('')).toMatch(/let mut ticker: crate::value::Dict = self\.watch\([^\n]*\.await\.into_dict\(\)/);
+        expect(mk('')).toMatch(/let mut ticker: crate::value::Dict = self\.watch_dict\([^\n]*\.await/);
     });
     test('negative: another matching resolve passes a raw message', () => {
         const out = mk("    handleRaw (client: any, message: any) {\n        client.resolve (message, 'ticker:' + this.safeString (message, 's'));\n    }\n");
@@ -14567,8 +14567,8 @@ describe('xi: Promise.all slots whose awaited operand is an endpoint declared Pr
     };
     test('a destructured slot of two Promise<Dict> endpoint operands moves out as a Dict (no clone)', () => {
         const out = mk("    async fetchBoth (params: Dict = {}) {\n        const promises = [\n            this.publicGetA (params),\n            this.publicGetB (params),\n        ];\n        const [ a, b ] = await Promise.all (promises);\n        const x = this.safeString (a, 'x');\n        const rows = this.safeList (b, 'rows', []);\n        return this.hold ({ 'x': x, 'rows': rows, 'b': b });\n    }");
-        expect(out).toMatch(/let mut a: crate::value::Dict = abVariable\.get\(0\)\.cloned\(\)\.unwrap_or\(Value::Null\)\.into_dict\(\);/);
-        expect(out).toMatch(/let mut b: crate::value::Dict = abVariable\.get\(1\)\.cloned\(\)\.unwrap_or\(Value::Null\)\.into_dict\(\);/);
+        expect(out).toMatch(/let mut a: crate::value::Dict = \(if let Some\(Value::Dict\(__m\)\) = abVariable\.get\(0\) \{ std::sync::Arc::clone\(__m\) \} else \{ Default::default\(\) \}\);/);
+        expect(out).toMatch(/let mut b: crate::value::Dict = \(if let Some\(Value::Dict\(__m\)\) = abVariable\.get\(1\) \{ std::sync::Arc::clone\(__m\) \} else \{ Default::default\(\) \}\);/);
         expect(out).not.toMatch(/\b[ab]\.clone\(\)/);
     });
     test('negative: an operand with an untyped endpoint answer keeps the Value slot', () => {
@@ -14650,7 +14650,7 @@ describe('xe: a handler local printed as the shared map resolves a Dict for the 
     test('the resolved handler local is a Dict: the watch result is a Dict', () => {
         const out = mk('');
         expect(out).toMatch(/let mut parsed: crate::value::Dict = /);
-        expect(out).toMatch(/let mut ticker: crate::value::Dict = self\.watch\([^\n]*\.await\.into_dict\(\)/);
+        expect(out).toMatch(/let mut ticker: crate::value::Dict = self\.watch_dict\([^\n]*\.await/);
     });
     test('negative: another matching resolve passes the raw message', () => {
         const out = mk("    handleRaw (client: any, message: any) {\n        client.resolve (message, 'ticker:' + this.safeString (message, 's'));\n    }\n");
@@ -15052,7 +15052,7 @@ describe('ye: resolve proof for literal-map, cache-field and wildcard-hash resol
         const t = new Transpiler({ 'verbose': false, 'rust': { 'parser': { 'NUM_LINES_END_FILE': 0 } } });
         return t.transpileRustByPath(path.join(root, 'ts/src/pro/venue.ts')).content;
     };
-    const dictLocal = /let mut ticker: crate::value::Dict = self\.watch\(/;
+    const dictLocal = /let mut ticker: crate::value::Dict = self\.watch_dict\(/;
     const valueLocal = /let mut ticker: Value = self\.watch\(/;
     const tk = "    handleTicker (client: any, message: Dict) {\n        const symbol: string = this.safeString (message, 's');\n";
     const cases: Array<[ string, string, RegExp ]> = [
@@ -16338,7 +16338,7 @@ describe('ral-42g: a counter-loop row of a checker list read only at literal str
     };
     test('string-key safe* reads only: the row is a crate::value::Dict read by reference', () => {
         const out = mk("            out.push (this.safeString (order, 'id'));\n            out.push (this.safeString (order, 'symbol'));");
-        expect(out).toMatch(/let mut order: crate::value::Dict = orders\.get\(i as usize\)\.cloned\(\)\.unwrap_or\(Value::Null\)\.into_dict\(\);/);
+        expect(out).toMatch(/let mut order: crate::value::Dict = \(if let Some\(Value::Dict\(__m\)\) = orders\.get\(i as usize\) \{ std::sync::Arc::clone\(__m\) \} else \{ Default::default\(\) \}\);/);
         expect(out).toContain('self.safe_string_k(&order, "id", &[])');
     });
     test('negative: the row handed on whole (a default operand) keeps Value', () => {
@@ -23547,13 +23547,13 @@ describe('ral-73d: element reads of lists whose checker element type is a unifie
         fs.rmSync (root, { recursive: true, force: true });
     });
     test('btse rate: a FundingRateHistory[] row read at literal keys and pushed whole is the shared map', () => {
-        expect(out).toContain('let mut rate: crate::value::Dict = rates.');
-        expect(out).toContain('.get(i as usize).cloned().unwrap_or(Value::Null).into_dict();');
+        expect(out).toContain('let mut rate: crate::value::Dict = (if let Some(Value::Dict(__m)) = rates.');
+        expect(out).toContain('.get(i as usize) { std::sync::Arc::clone(__m) } else { Default::default() });');
         expect(out).toContain('result.push(Value::Dict(rate));');
         expect(out).not.toContain('let mut rate: Value');
     });
     test('guard: a Trade[] row read only at a literal key stays the shared map (ral-42g path)', () => {
-        expect(out).toContain('let mut trade: crate::value::Dict = trades.');
+        expect(out).toContain('let mut trade: crate::value::Dict = (if let Some(Value::Dict(__m)) = trades.');
         expect(out).not.toContain('let mut trade: Value');
     });
 });
@@ -24882,12 +24882,12 @@ describe('ral-84f: a watched ticker resolved through the REST parent parse helpe
     };
     test('a field write keyed by a rebound local, then `resolve (this.tickers[symbol], ..)` in the same block', () => {
         const out = emit("    handleTicker (client: Client, message: Dict) {\n        let symbol: Str = undefined;\n        symbol = this.safeString (message, 's');\n        if (symbol === undefined) {\n            return;\n        }\n        const ticker = this.parseTicker (message);\n        const messageHash = 'ticker:' + symbol;\n        this.tickers[symbol] = ticker;\n        client.resolve (this.tickers[symbol], messageHash);\n    }\n", 'a');
-        expect(out).toMatch(/let mut newTicker: crate::value::Dict = self\.watchMultiple\(/);
-        expect(out).toMatch(/\.await\.into_dict\(\);/);
+        expect(out).toMatch(/let mut newTicker: crate::value::Dict = self\.watch_multiple_dict\(/);
+        expect(out).toMatch(/\.await;/);
     });
     test('a ws override that answers `super.parseTicker (..)` reads the REST body', () => {
         const out = emit("    parseTicker (t: Dict, m: any = undefined): Dict {\n        return super.parseTicker (t, m);\n    }\n    handleTicker (client: Client, message: Dict) {\n        const ticker = this.parseTicker (message);\n        client.resolve (ticker, 'ticker:' + this.safeString (ticker, 'symbol', ''));\n    }\n", 'b');
-        expect(out).toMatch(/let mut newTicker: crate::value::Dict = self\.watchMultiple\(/);
+        expect(out).toMatch(/let mut newTicker: crate::value::Dict = self\.watch_multiple_dict\(/);
     });
     test('negative: the key rebound between the write and the read keeps the watch boxed', () => {
         const out = emit("    handleTicker (client: Client, message: Dict) {\n        let symbol: Str = undefined;\n        symbol = this.safeString (message, 's');\n        const ticker = this.parseTicker (message);\n        this.tickers[symbol] = ticker;\n        symbol = this.safeString (message, 'z');\n        client.resolve (this.tickers[symbol], 'ticker:' + symbol);\n    }\n", 'c');

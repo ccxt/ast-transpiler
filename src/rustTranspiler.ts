@@ -2041,8 +2041,8 @@ export class RustTranspiler extends BaseTranspiler {
         if (node.declarations.length === 1 && this.rustBorrowedDictLocal(declaration) && this.rustEcdsaCall(this.rustSkipWrappers(declaration.initializer))) { this.rustPrintedBorrowed.add(declaration); return `${indent}let mut ${varName}: crate::value::Dict = ${this.rustBytesBareText(this.rustSkipWrappers(declaration.initializer), identation)}`; }
         if (node.declarations.length === 1 && this.rustBorrowedDictLocal(declaration) && this.rustNnAliasDecls.has(declaration)) { this.rustPrintedBorrowed.add(declaration); return `${indent}let mut ${varName}: crate::value::${this.rustBorrowedLocalKind(declaration) === 'list' ? 'List' : 'Dict'} = ${this.rustNnAliasSourceText(this.rustSkipWrappers(declaration.initializer), declaration)}.into_${this.rustBorrowedLocalKind(declaration) === 'list' ? 'list' : 'dict'}()`; }
         if (node.declarations.length === 1 && this.rustBorrowedDictLocal(declaration) && this.rustParamsAliasDecl(declaration) && this.rustParamsDictSlot(this.rustDeclarationOfIdentifier(this.rustSkipWrappers(declaration.initializer)))) { this.rustPrintedBorrowed.add(declaration); return `${indent}let mut ${varName}: crate::value::Dict = ${parsedValue.trim().replace(/\.clone\(\)$/, '')}${this.rustParamReadAfter(declaration) ? '.clone()' : ''}`; }
-        if (node.declarations.length === 1 && this.rustBorrowedDictLocal(declaration)) { this.rustPrintedBorrowed.add(declaration); const read = this.rustWsFieldGetText(this.rustSkipWrappers(declaration.initializer), false) ?? (this.rustSbDictAliasDecl(declaration) ? `Value::from(&${parsedValue.trim()})` : this.rustParamsAliasDecl(declaration) ? `${parsedValue.trim().replace(/\.clone\(\)$/, '')}${this.rustParamReadAfter(declaration) ? '.clone()' : ''}` : parsedValue); return this.rustBorrowedLocalKind(declaration) === 'list' ? `${indent}let mut ${varName}: crate::value::List = ${read}.into_list()` : (this.printOptMapDefaultTernary(this.rustSkipWrappers(declaration.initializer), true) !== undefined ? `${indent}let mut ${varName}: crate::value::Dict = ${this.printOptMapDefaultTernary(this.rustSkipWrappers(declaration.initializer), true)}` : `${indent}let mut ${varName}: crate::value::Dict = ${(read === parsedValue ? this.rustDictLiteralArc(declaration.initializer, read) ?? this.rustOdictDefaultText(declaration.initializer) : undefined) ?? (this as any).rustP21RowReadText(declaration) ?? this.rustDictRowReaderText(declaration, read) ?? (this as any).rustP22KeyedDictRead(declaration.initializer, false) ?? this.rustDictTwinText(declaration.initializer, read, false) ?? `${read}.into_dict()`}`); }
-        if (node.declarations.length === 1 && this.rustHandedDictLocal(declaration)) { const arms = this.printDictTernaryArms(declaration.initializer, identation); return `${indent}let mut ${varName}: crate::value::Dict = ${arms ?? this.rustDictTwinText(declaration.initializer, parsedValue, false) ?? (this.rustBaseTypedReturnKindAll(this.rustSkipWrappers(declaration.initializer)) === 'dict' ? this.rustBaseTypedBareText(this.rustSkipWrappers(declaration.initializer)) : undefined) ?? (this.rustSuperOwnDictCall(this.rustSkipWrappers(declaration.initializer)) ? parsedValue.trim() : undefined) ?? parsedValue + '.into_dict()'}`; }
+        if (node.declarations.length === 1 && this.rustBorrowedDictLocal(declaration)) { this.rustPrintedBorrowed.add(declaration); const read = this.rustWsFieldGetText(this.rustSkipWrappers(declaration.initializer), false) ?? (this.rustSbDictAliasDecl(declaration) ? `Value::from(&${parsedValue.trim()})` : this.rustParamsAliasDecl(declaration) ? `${parsedValue.trim().replace(/\.clone\(\)$/, '')}${this.rustParamReadAfter(declaration) ? '.clone()' : ''}` : parsedValue); return this.rustBorrowedLocalKind(declaration) === 'list' ? `${indent}let mut ${varName}: crate::value::List = ${read}.into_list()` : (this.printOptMapDefaultTernary(this.rustSkipWrappers(declaration.initializer), true) !== undefined ? `${indent}let mut ${varName}: crate::value::Dict = ${this.printOptMapDefaultTernary(this.rustSkipWrappers(declaration.initializer), true)}` : `${indent}let mut ${varName}: crate::value::Dict = ${(read === parsedValue ? this.rustDictLiteralArc(declaration.initializer, read) ?? this.rustOdictDefaultText(declaration.initializer) : undefined) ?? (this as any).rustP21RowReadText(declaration) ?? this.rustDictRowReaderText(declaration, read) ?? (this as any).rustP22KeyedDictRead(declaration.initializer, false) ?? this.rustDictTwinText(declaration.initializer, read, false) ?? (this as any).rustH105DictInit(declaration, read) ?? `${read}.into_dict()`}`); }
+        if (node.declarations.length === 1 && this.rustHandedDictLocal(declaration)) { const arms = this.printDictTernaryArms(declaration.initializer, identation); return `${indent}let mut ${varName}: crate::value::Dict = ${arms ?? this.rustDictTwinText(declaration.initializer, parsedValue, false) ?? (this.rustBaseTypedReturnKindAll(this.rustSkipWrappers(declaration.initializer)) === 'dict' ? this.rustBaseTypedBareText(this.rustSkipWrappers(declaration.initializer)) : undefined) ?? (this.rustSuperOwnDictCall(this.rustSkipWrappers(declaration.initializer)) ? parsedValue.trim() : undefined) ?? (this as any).rustH105DictInit(declaration, parsedValue) ?? parsedValue + '.into_dict()'}`; }
         if (node.declarations.length === 1 && this.rustMarketFlagBoolLocal(declaration)) {
             this.rustBoolDeclaredLocals.add(declaration);
             return `${indent}let mut ${varName}: bool = ${this.unwrapParens(declaration.initializer).kind === SyntaxKind.TrueKeyword ? 'true' : 'false'}`;
@@ -15137,7 +15137,7 @@ export class RustTranspiler extends BaseTranspiler {
     }
     // ── native container access (`get_value(...)` -> `.get(...)`) ───────────── When the TypeScript checker proves the receiver is a plain Map/List value and the key is a literal, th...
     // Methods whose Rust counterpart takes `&mut self`: a `self.<field>` read in their args must keep the `get_value(...)` shape the ccxt post-pass hoists.
-    static readonly MUT_SELF_METHODS = new Set([ 'watch', 'watch_list', 'watch_multiple', 'watch_multiple_list', 'fetch_order_book_snapshot', 'un_watch', 'client', 'spawn', 'delay', 'fetch_tickers', 'extend', 'fetch', 'send_evm_transaction', ]);
+    static readonly MUT_SELF_METHODS = new Set([ 'watch', 'watch_list', 'watch_dict', 'watch_multiple', 'watch_multiple_list', 'watch_multiple_dict', 'watch_multiple_as', 'fetch_order_book_snapshot', 'un_watch', 'client', 'spawn', 'delay', 'fetch_tickers', 'extend', 'fetch', 'send_evm_transaction', ]);
     // Global parse helpers that go native (`str::parse`) on a proven string arg, keyed to the rust integer/float type their runtime helper parses into.
     static readonly RUST_PARSE_HELPERS: Record<string, string> = { parseInt: 'i64', parseFloat: 'f64', };
     private static readonly RUST_SNAKE_CACHE = new Map<string, string>();
@@ -29263,7 +29263,14 @@ export class RustTranspiler extends BaseTranspiler {
     }
     /** `let mut x: crate::value::Dict = <slot read>.into_dict()` for a handed params slot. */
     printRustHandedDictSlot(element: any, printedName: string, read: string, indent: string): string | undefined {
-        return this.rustHandedDictLocal(element) || this.rustUntilHeadSlot(element) ? `${indent}let mut ${printedName}: crate::value::Dict = ${read}.into_dict()` : undefined;
+        if (!(this.rustHandedDictLocal(element) || this.rustUntilHeadSlot(element))) return undefined;
+        const owner: any = element?.parent?.parent;
+        const awaited: any = this.rustSkipWrappers(owner?.initializer);
+        const call: any = awaited?.kind === SyntaxKind.AwaitExpression ? this.rustSkipWrappers(awaited.expression) : undefined;
+        const isPromiseAll = call !== undefined && isCallExpression(call) && isPropertyAccessExpression(call.expression) && isIdentifier(call.expression.expression) && String(call.expression.expression.text) === 'Promise' && String(call.expression.name.text) === 'all';
+        const slot = isPromiseAll ? /^(\w+\.get\(\d+\))\.cloned\(\)\.unwrap_or\(Value::Null\)$/.exec(read) : null;
+        if (slot !== null) return `${indent}let mut ${printedName}: crate::value::Dict = (if let Some(Value::Dict(__m)) = ${slot[1]} { std::sync::Arc::clone(__m) } else { Default::default() })`;
+        return `${indent}let mut ${printedName}: crate::value::Dict = ${read}.into_dict()`;
     }
     // ── extend heads: dict locals as the first operand of the base `extend` ── The hand-written `extend` takes its head as `impl ExtendHead` (a `Value` or a dict local, owned or lent...
     /** `n` is the first operand of a two-operand base `this.extend (n, x)`. */
@@ -37289,6 +37296,98 @@ export class RustTranspiler extends BaseTranspiler {
         if (!isIdentifier(node)) return false;
         const decl: any = this.rustDeclarationOfIdentifier(node);
         return decl !== undefined && isVariableDeclaration(decl) && decl.name !== node && this.rustLentListLocal(decl);
+    }
+    // ---- H105-R03: native Dict initializers avoiding `.into_dict()` on typed sources ----
+    rustH105DictInit(declaration: any, read: string): string | undefined {
+        const init: any = this.rustSkipWrappers(declaration?.initializer);
+        if (init === undefined || this.rustTestTierSource(declaration)) return undefined;
+        const trimmed = String(read).trim();
+        const isEmptyObj = (n: any): boolean => { const u: any = this.rustSkipWrappers(n); return u !== undefined && isObjectLiteralExpression(u) && u.properties.length === 0; };
+        const isThisCall = (n: any, name: string): boolean => isCallExpression(n) && isPropertyAccessExpression(n.expression) && n.expression.expression.kind === SyntaxKind.ThisKeyword && String(n.expression.name.text) === name;
+        const bareId = (n: any): string => super.transformIdentifier(n, this.ReservedKeywordsReplacements[n.text] ?? n.text);
+        // Direct `await this.watchMultiple(...)` / `await this.watch(...)` bound to a Dict local uses the Dict-settled watch twin.
+        if (init.kind === SyntaxKind.AwaitExpression) {
+            const inner: any = this.rustSkipWrappers(init.expression);
+            if (isThisCall(inner, 'watchMultiple') && trimmed.endsWith('.await')) {
+                if (trimmed.startsWith('self.watchMultiple(')) return 'self.watch_multiple_dict(' + trimmed.slice('self.watchMultiple('.length);
+                if (trimmed.startsWith('self.watch_multiple(')) return 'self.watch_multiple_dict(' + trimmed.slice('self.watch_multiple('.length);
+            }
+            if (isThisCall(inner, 'watch') && trimmed.endsWith('.await') && trimmed.startsWith('self.watch(')) return 'self.watch_dict(' + trimmed.slice('self.watch('.length);
+        }
+        // Typed struct vec row (`Vec<Order>` / `Vec<Position>`) read as Dict shares `.raw` directly.
+        const structMap = /^(\w+)\.get\(([^()\n]+)\)\.map\(crate::Value::from\)\.unwrap_or_default\(\)$/.exec(trimmed);
+        if (structMap !== null) return `(if let Some(Value::Dict(__m)) = ${structMap[1]}.get(${structMap[2]}).map(|__r| &__r.raw) { std::sync::Arc::clone(__m) } else { Default::default() })`;
+        const structMatch = /^\(match (\w+)\.get\(([^()\n]+)\) \{ Some\(__row\) if matches!\(__row\.raw, Value::Dict\(_\)\) => crate::Value::from\(__row\), _ => [\s\S]*? \}\)$/.exec(trimmed);
+        if (structMatch !== null) return `(if let Some(Value::Dict(__m)) = ${structMatch[1]}.get(${structMatch[2]}).map(|__r| &__r.raw) { std::sync::Arc::clone(__m) } else { Default::default() })`;
+        // Element read on a typed List / Vec / Option<List> / Value / Dict local or parameter.
+        if (isElementAccessExpression(init) && isIdentifier(init.expression)) {
+            const owner: any = this.rustDeclarationOfIdentifier(init.expression);
+            const isListOwner = owner !== undefined && (this.rustBorrowedLocalKind(owner) === 'list' || this.rustLentListLocal(owner) || this.rustReadBearerKindOfDeclaration(owner) === 'list' || (this as any).rustPrintedListKind?.get(owner) === 'list' || (this as any).rustPrintedVecLocals?.has(owner));
+            const krList = isListOwner ? /^crate::value::KeyRead::read\(&&(\w+), &Value::Int\((\w+)\)\)$/.exec(trimmed) : null;
+            if (krList !== null) return `(if let Some(Value::Dict(__m)) = ${krList[1]}.get(${krList[2]} as usize) { std::sync::Arc::clone(__m) } else { Default::default() })`;
+            const isDictOwner = owner !== undefined && (this.rustBorrowedLocalKind(owner) === 'dict' || this.rustVenueDictParam(owner) || this.rustReadBearerKindOfDeclaration(owner) === 'dict');
+            const krDict = isDictOwner ? /^crate::value::KeyRead::read\(&&(\w+), &Value::from\((\w+)\)\)$/.exec(trimmed) : null;
+            if (krDict !== null) return `(if let Some(Value::Dict(__m)) = ${krDict[2]}.as_deref().and_then(|__k| ${krDict[1]}.get(__k)) { std::sync::Arc::clone(__m) } else { Default::default() })`;
+            const idxElem = /^(\w+(?:\.(?:as_array|as_deref)\(\)\.map\(Vec::as_slice\)\.unwrap_or_default\(\))?\.get\((\d+|\w+ as usize)\))\.cloned\(\)\.unwrap_or\(Value::Null\)$/.exec(trimmed);
+            const arrElem = idxElem === null ? /^(\w+\.as_array\(\)\.and_then\(\|__arr\| __arr\.get\((\d+|\w+ as usize)\)\))\.cloned\(\)\.unwrap_or\(Value::Null\)$/.exec(trimmed) : null;
+            const elemMatch = idxElem ?? arrElem;
+            if (elemMatch !== null) {
+                return `(if let Some(Value::Dict(__m)) = ${elemMatch[1]} { std::sync::Arc::clone(__m) } else { Default::default() })`;
+            }
+        }
+        // `this.safeValue(this.options, key, {})`, `this.safeValue(mapVal, optStrKey)` and `this.parseJson(...)`.
+        if (isThisCall(init, 'safeValue')) {
+            const recv: any = this.rustSkipWrappers(init.arguments[0]);
+            const key: any = this.rustSkipWrappers(init.arguments[1]);
+            if (init.arguments.length === 3 && isPropertyAccessExpression(recv) && recv.expression.kind === SyntaxKind.ThisKeyword && String(recv.name.text) === 'options' && isIdentifier(key) && isEmptyObj(init.arguments[2])) {
+                const kName = bareId(key);
+                return `(if let Some(Value::Dict(__m)) = ${kName}.as_str().and_then(|__k| self.options.get(__k)) { std::sync::Arc::clone(__m) } else { Default::default() })`;
+            }
+            if (init.arguments.length === 2 && isIdentifier(recv) && isIdentifier(key) && this.rustScalarLocalOf(key)?.kind === 'ostr') {
+                const rName = bareId(recv);
+                const kName = bareId(key);
+                if (this.rustPlainValueDecls.has(this.rustDeclarationOfIdentifier(recv))) return `(if let Some(Value::Dict(__m)) = ${kName}.as_deref().and_then(|__k| ${rName}.as_map().and_then(|__d| __d.get(__k))) { std::sync::Arc::clone(__m) } else { Default::default() })`;
+            }
+        }
+        if (isThisCall(init, 'parseJson') && /^self\.parse(?:Json|_json|_json_value)\(/.test(trimmed)) return `(if let Value::Dict(__m) = ${trimmed} { __m } else { Default::default() })`;
+        // Map-literal ternaries where one arm is `{}` and the other is a typed cache/market/list read.
+        if (isConditionalExpression(init)) {
+            const cond: any = this.rustSkipWrappers(init.condition);
+            const tArm: any = this.rustSkipWrappers(init.whenTrue);
+            const fArm: any = this.rustSkipWrappers(init.whenFalse);
+            if (isBinaryExpression(cond) && isIdentifier(cond.left) && this.literalKindOfNode(cond.right) === 'null') {
+                const isEq = cond.operatorToken.kind === SyntaxKind.EqualsEqualsEqualsToken || cond.operatorToken.kind === SyntaxKind.EqualsEqualsToken;
+                const isNeq = cond.operatorToken.kind === SyntaxKind.ExclamationEqualsEqualsToken || cond.operatorToken.kind === SyntaxKind.ExclamationEqualsToken;
+                const emptyArm = isEq ? tArm : (isNeq ? fArm : undefined);
+                const valArm = isEq ? fArm : (isNeq ? tArm : undefined);
+                if (emptyArm !== undefined && valArm !== undefined && isEmptyObj(emptyArm) && isThisCall(valArm, 'safeDict') && valArm.arguments.length === 3 && isEmptyObj(valArm.arguments[2])) {
+                    const cacheMap = this.rustWsCacheHashmapText(this.rustSkipWrappers(valArm.arguments[0]));
+                    const kArg: any = this.rustSkipWrappers(valArm.arguments[1]);
+                    if (cacheMap !== undefined && isIdentifier(kArg) && String(kArg.text) === String(cond.left.text) && this.rustScalarLocalOf(kArg)?.kind === 'ostr') {
+                        return `(if let Some(__k) = ${bareId(kArg)}.as_deref() { ${cacheMap}.key_dict(__k) } else { Default::default() })`;
+                    }
+                    const outerKey: any = this.rustSkipWrappers(valArm.arguments[1]);
+                    const innerCall: any = this.rustSkipWrappers(valArm.arguments[0]);
+                    if (isStringLiteral(outerKey) && isThisCall(innerCall, 'safeDict') && innerCall.arguments.length === 3 && isEmptyObj(innerCall.arguments[2])) {
+                        const mArg: any = this.rustSkipWrappers(innerCall.arguments[0]);
+                        const innerKey: any = this.rustSkipWrappers(innerCall.arguments[1]);
+                        if (isIdentifier(mArg) && String(mArg.text) === String(cond.left.text) && isStringLiteral(innerKey) && this.rustOptMarketLocalOf(mArg) !== undefined) {
+                            const mName = bareId(mArg);
+                            const k1 = this.escapeRustStringLiteral(String(innerKey.text));
+                            const k2 = this.escapeRustStringLiteral(String(outerKey.text));
+                            return `(if let Some(Value::Dict(__m)) = ${mName}.as_ref().and_then(|__p| __p.raw.as_map()).and_then(|__i| __i.get("${k1}")).and_then(Value::as_map).and_then(|__c| __c.get("${k2}")) { std::sync::Arc::clone(__m) } else { Default::default() })`;
+                        }
+                    }
+                }
+            }
+            if (isEmptyObj(fArm) && isElementAccessExpression(tArm) && isIdentifier(tArm.expression)) {
+                const idx: any = this.rustSkipWrappers(tArm.argumentExpression);
+                const owner: any = this.rustDeclarationOfIdentifier(tArm.expression);
+                const isList = owner !== undefined && (this.rustBorrowedLocalKind(owner) === 'list' || this.rustLentListLocal(owner) || this.rustReadBearerKindOfDeclaration(owner) === 'list');
+                if (isList && isNumericLiteral(idx) && Number(idx.text) === 0) return `(if let Some(Value::Dict(__m)) = ${bareId(tArm.expression)}.get(0) { std::sync::Arc::clone(__m) } else { Default::default() })`;
+            }
+        }
+        return undefined;
     }
 }
 (RustTranspiler as any).RUST_BY_REF_GENERATED_READERS = new RegExp((RustTranspiler as any).RUST_BY_REF_GENERATED_READERS.source + '|^safeStringList$');
