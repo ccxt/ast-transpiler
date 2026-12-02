@@ -171,4 +171,123 @@ describe ('rust: H104 eliminates remaining into_list call sites', () => {
         expect (out).toContain ('return self.filterByLimit(result,');
         expect (out).not.toContain ('return array.into_list()');
     });
+
+    test ('positive: subscribe helper with guaranteed non-empty symbols does not block watch_list', () => {
+        const base =
+            'export type Dict = { [key: string]: any };\n' +
+            'export type List = any[];\n' +
+            'export type Strings = string[] | undefined;\n' +
+            'export type int = number;\n' +
+            'export interface Order { id?: string; }\n' +
+            'export class Exchange {\n' +
+            '    urls: any = {};\n' +
+            '    nonce (): int { return 1; }\n' +
+            '    numberToString (x: any): string { return String (x); }\n' +
+            '    isEmpty (x: any): boolean { return false; }\n' +
+            '    async watch (url: any, hash: any, msg?: any, sub?: any, s?: any): Promise<any> { return undefined; }\n' +
+            '    safeString (o: any, k: any, d?: any): string | undefined { return undefined; }\n' +
+            '    safeDict (o: any, k: any, d?: any): any { return undefined; }\n' +
+            '    safeList (o: any, k: any, d?: any): any[] { return []; }\n' +
+            '}\n';
+        const pro =
+            "import demoRest from '../demo.js';\n" +
+            "import Client from '../base/ws/Client.js';\n" +
+            "import { Dict, Order, Strings } from '../base/Exchange.js';\n" +
+            'export default class demo extends demoRest {\n' +
+            '    async subscribe (name: string, messageHash: string, symbols: Strings = undefined): Promise<any> {\n' +
+            '        const symbolsSuffix = (symbols === undefined) ? "" : symbols.join (",");\n' +
+            '        let symbolsHash: string = messageHash;\n' +
+            '        if (!this.isEmpty (symbols)) {\n' +
+            '            symbolsHash = messageHash + "::" + symbolsSuffix;\n' +
+            '        }\n' +
+            '        return await this.watch ("wss://x", symbolsHash, {}, symbolsHash);\n' +
+            '    }\n' +
+            '    async watchOHLCV (symbol: string, timeframe: string): Promise<any> {\n' +
+            '        const channel = this.safeString (this.urls, timeframe, timeframe);\n' +
+            '        return await this.subscribe (channel, channel, [ symbol ]);\n' +
+            '    }\n' +
+            '    async watchBalance (): Promise<any> {\n' +
+            '        return await this.subscribe ("balances", "balances", undefined);\n' +
+            '    }\n' +
+            '    async tradeRequest (name: string, params: Dict = {}): Promise<Order[]> {\n' +
+            '        const messageHash = this.numberToString (this.nonce ());\n' +
+            '        const subscribe: Dict = { "id": messageHash, "event": name };\n' +
+            '        return await this.watch ("wss://x", messageHash, subscribe, messageHash);\n' +
+            '    }\n' +
+            '    async createOrderWs (params: Dict = {}): Promise<Order> {\n' +
+            '        const orders = await this.tradeRequest ("createOrder", params);\n' +
+            '        return this.safeDict (orders, 0) as Order;\n' +
+            '    }\n' +
+            '    handleOrderRequest (client: Client, message: Dict) {\n' +
+            '        const messageHash = this.safeString (message, "id");\n' +
+            '        const orders: Order[] = [];\n' +
+            '        orders.push (message);\n' +
+            '        client.resolve (orders, messageHash);\n' +
+            '    }\n' +
+            '    handleMessage (client: Client, message: Dict) {\n' +
+            '        this.handleOrderRequest (client, message);\n' +
+            '    }\n' +
+            '}\n';
+        const out = transpileFiles ({
+            'base/ws/Client.ts': 'export default class Client { resolve (value: any, hash?: string): any { return value; } }\n',
+            'base/Exchange.ts': base,
+            'demo.ts': "import { Exchange } from './base/Exchange.js';\nexport default class demo extends Exchange {}\n",
+            'pro/demo.ts': pro,
+        }, 'pro/demo.ts');
+        expect (out).toContain ('self.watch_list(');
+        expect (out).toContain ('client.resolve_list(orders, messageHash.as_deref())');
+        expect (out).not.toContain ('.await.into_list()');
+    });
+
+    test ('negative: subscribe helper with nullable symbols and unknown hash blocks watch_list', () => {
+        const base =
+            'export type Dict = { [key: string]: any };\n' +
+            'export type Strings = string[] | undefined;\n' +
+            'export type int = number;\n' +
+            'export interface Order { id?: string; }\n' +
+            'export class Exchange {\n' +
+            '    urls: any = {};\n' +
+            '    nonce (): int { return 1; }\n' +
+            '    numberToString (x: any): string { return String (x); }\n' +
+            '    isEmpty (x: any): boolean { return false; }\n' +
+            '    async watch (url: any, hash: any, msg?: any, sub?: any, s?: any): Promise<any> { return undefined; }\n' +
+            '    safeString (o: any, k: any, d?: any): string | undefined { return undefined; }\n' +
+            '}\n';
+        const pro =
+            "import demoRest from '../demo.js';\n" +
+            "import Client from '../base/ws/Client.js';\n" +
+            "import { Dict, Order, Strings } from '../base/Exchange.js';\n" +
+            'export default class demo extends demoRest {\n' +
+            '    async subscribe (name: string, messageHash: string, symbols: Strings = undefined): Promise<any> {\n' +
+            '        const symbolsSuffix = (symbols === undefined) ? "" : symbols.join (",");\n' +
+            '        let symbolsHash: string = messageHash;\n' +
+            '        if (!this.isEmpty (symbols)) {\n' +
+            '            symbolsHash = messageHash + "::" + symbolsSuffix;\n' +
+            '        }\n' +
+            '        return await this.watch ("wss://x", symbolsHash, {}, symbolsHash);\n' +
+            '    }\n' +
+            '    async watchDynamic (channel: string): Promise<any> {\n' +
+            '        return await this.subscribe (channel, channel, undefined);\n' +
+            '    }\n' +
+            '    async tradeRequest (name: string, params: Dict = {}): Promise<Order[]> {\n' +
+            '        const messageHash = this.numberToString (this.nonce ());\n' +
+            '        const subscribe: Dict = { "id": messageHash };\n' +
+            '        return await this.watch ("wss://x", messageHash, subscribe, messageHash);\n' +
+            '    }\n' +
+            '    handleOrderRequest (client: Client, message: Dict) {\n' +
+            '        const messageHash = this.safeString (message, "id");\n' +
+            '        const orders: Order[] = [];\n' +
+            '        orders.push (message);\n' +
+            '        client.resolve (orders, messageHash);\n' +
+            '    }\n' +
+            '}\n';
+        const out = transpileFiles ({
+            'base/ws/Client.ts': 'export default class Client { resolve (value: any, hash?: string): any { return value; } }\n',
+            'base/Exchange.ts': base,
+            'demo.ts': "import { Exchange } from './base/Exchange.js';\nexport default class demo extends Exchange {}\n",
+            'pro/demo.ts': pro,
+        }, 'pro/demo.ts');
+        expect (out).not.toContain ('self.watch_list(');
+        expect (out).not.toContain ('resolve_list');
+    });
 });

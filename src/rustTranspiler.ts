@@ -18390,7 +18390,13 @@ export class RustTranspiler extends BaseTranspiler {
     rustOwnContainerReturn(node: any): 'dict' | 'list' | 'odict' | undefined {
         if (node?.kind !== SyntaxKind.MethodDeclaration || node.body === undefined || !isIdentifier(node.name)) return undefined;
         let d = this.rustOwnContainerDecisions.get(node);
-        if (d === undefined) { this.rustOwnContainerDecisions.set(node, null); try { d = this.rustOwnContainerReturnUncached(node) ?? null; } catch (e) { d = null; } this.rustOwnContainerDecisions.set(node, d); }
+        if (d === undefined) {
+            this.rustOwnContainerDecisions.set(node, null);
+            try { d = this.rustOwnContainerReturnUncached(node) ?? null; } catch (e) { d = null; }
+            const wsCls: any = findAncestor(node, isClassDeclaration);
+            if (d === null && wsCls !== undefined && this.rustWsResolveTableBuilding.has(wsCls)) this.rustOwnContainerDecisions.delete(node);
+            else this.rustOwnContainerDecisions.set(node, d);
+        }
         return d ?? undefined;
     }
     // unified records (a map at runtime) a venue-private method may declare as its own map return, and record lists
@@ -25611,6 +25617,7 @@ export class RustTranspiler extends BaseTranspiler {
     }
     // ── resolve proofs for watch results (rustWsWatchResultKind) ── `await this.watch (url, h, ..)` / `await this.watchMultiple (url, [h, ..], ..)` answers whatever a handler passed ...
     private rustWsResolveTables = new WeakMap<Node, Array<{ pats: Array<Array<string | null>>, rpats?: Array<Array<string | null>>, kind: string, value?: any, plainMap?: boolean, scalar?: boolean }> | null>();
+    private rustWsResolveTableBuilding = new Set<any>();
     private rustWsWatchKinds = new WeakMap<Node, 'book' | 'cache' | 'dict' | 'list' | null>();
     // wrapper parameter -> the caller's argument (and the caller's own bindings) while a wrapper hash is read
     private rustWsHashEnv: Map<Node, { arg: any, env: Map<Node, any> | undefined }> | undefined = undefined;
@@ -25715,6 +25722,7 @@ export class RustTranspiler extends BaseTranspiler {
                         continue;
                     }
                     if (p.operatorToken.kind !== SyntaxKind.EqualsToken) return any;
+                    if (this.rustWsGuaranteedNonEmptyAssign(p, declaration, n)) out.length = 0;
                     out.push(...this.rustWsHashPatterns(p.right, depth + 1, seen));
                 }
             }
@@ -25726,6 +25734,37 @@ export class RustTranspiler extends BaseTranspiler {
         } finally {
             seen.delete(declaration);
         }
+    }
+    /** Whether `assign` (`x = rhs`) sits in a guaranteed `if (!this.isEmpty(p))` branch (with `p` bound to a non-empty array literal) between `declaration` and `readNode` in the same block. */
+    rustWsGuaranteedNonEmptyAssign(assign: any, declaration: any, readNode: any): boolean {
+        if (this.rustWsHashEnv === undefined) return false;
+        const exprStmt: any = assign.parent;
+        if (exprStmt?.kind !== SyntaxKind.ExpressionStatement) return false;
+        const ifThen: any = exprStmt.parent;
+        const ifs: any = ifThen?.kind === SyntaxKind.Block && ifThen.statements[0] === exprStmt && ifThen.parent?.kind === SyntaxKind.IfStatement && ifThen.parent.thenStatement === ifThen
+            ? ifThen.parent
+            : (ifThen?.kind === SyntaxKind.IfStatement && ifThen.thenStatement === exprStmt ? ifThen : undefined);
+        const declStmt: any = declaration.parent?.parent;
+        const blk: any = declStmt?.parent;
+        if (ifs === undefined || declStmt?.kind !== SyntaxKind.VariableStatement || blk?.kind !== SyntaxKind.Block || ifs.parent !== blk) return false;
+        const ss: any[] = Array.from(blk.statements as any[]);
+        const declIdx = ss.indexOf(declStmt);
+        const ifIdx = ss.indexOf(ifs);
+        if (declIdx < 0 || ifIdx <= declIdx) return false;
+        let readStmt: any = readNode;
+        while (readStmt !== undefined && readStmt.parent !== blk) readStmt = readStmt.parent;
+        const readIdx = readStmt === undefined ? -1 : ss.indexOf(readStmt);
+        if (readIdx <= ifIdx) return false;
+        const u: any = this.rustStripWrappers(ifs.expression);
+        if (u?.kind !== SyntaxKind.PrefixUnaryExpression || u.operator !== SyntaxKind.ExclamationToken) return false;
+        const call: any = this.rustStripWrappers(u.operand);
+        if (call === undefined || !isCallExpression(call) || call.arguments.length !== 1 || !isPropertyAccessExpression(call.expression)
+            || call.expression.expression.kind !== SyntaxKind.ThisKeyword || String(call.expression.name.text) !== 'isEmpty') return false;
+        const arg: any = this.rustStripWrappers(call.arguments[0]);
+        const param: any = arg !== undefined && isIdentifier(arg) ? this.rustDeclarationOfIdentifier(arg) : undefined;
+        const bound = param === undefined ? undefined : this.rustWsHashEnv.get(param);
+        const boundArg: any = bound?.arg === undefined ? undefined : this.rustStripWrappers(bound.arg);
+        return boundArg !== undefined && isArrayLiteralExpression(boundArg) && boundArg.elements.length > 0;
     }
     /** Literal prefix proven on a never-reassigned local by a dominating `startsWith('lit')` guard. */
     rustWsStartsWithGuard(n: any, declaration: any): string | undefined {
@@ -26379,6 +26418,8 @@ export class RustTranspiler extends BaseTranspiler {
         const at = file.search(/(?:^|\/)ts\/src\/(?:pro|prediction)\/[^/]+\.ts$/);
         // a ws parent or ws subclass resolves under the same hashes from another file
         if (at < 0 || this.rustWsHasWsRelatives(file, at)) { this.rustWsResolveTables.set(cls, null); return null; }
+        this.rustWsResolveTableBuilding.add(cls);
+        try {
         const futureHash = (recv: any) => {
             const declaration: any = isIdentifier(recv) ? this.rustDeclarationOfIdentifier(recv) : undefined;
             const init: any = declaration !== undefined && isVariableDeclaration(declaration) ? this.rustStripWrappers(declaration.initializer) : undefined;
@@ -26437,6 +26478,9 @@ export class RustTranspiler extends BaseTranspiler {
         });
         this.rustWsResolveTables.set(cls, table);
         return table;
+        } finally {
+            this.rustWsResolveTableBuilding.delete(cls);
+        }
     }
     // ral-80a: a helper's resolved value kept for the tuple-slot proof only when it is an array literal whose elements name no parameter of the helper (so reading them outside the cal...
     rustWsSiteTupleValue(x: Node | undefined): Node | undefined {
@@ -27223,6 +27267,7 @@ export class RustTranspiler extends BaseTranspiler {
         const cached = this.rustWsListChannels.get(cls);
         if (cached !== undefined) return cached;
         const empty = { methods: new Set<any>(), watches: new Set<any>(), resolves: new Set<any>() };
+        if (this.rustWsResolveTableBuilding.has(cls)) return empty;
         this.rustWsListChannels.set(cls, empty);
         if (this.isTestSource(cls)) return empty;
         const table = this.rustWsResolveTable(cls);
@@ -27235,7 +27280,17 @@ export class RustTranspiler extends BaseTranspiler {
             try {
                 if (isList) return this.rustWsHashListPatterns(this.rustStripWrappers(call.arguments[1]), 0) ?? [[ null ]];
                 const arg: any = isFlight ? call.arguments[0] : call.arguments[1];
-                return arg === undefined ? [[ null ]] : this.rustWsHashPatterns(this.rustStripWrappers(arg), 0, new Set());
+                if (arg === undefined) return [[ null ]];
+                const sites = !isFlight ? this.rustWsHelperCallSites(cls, call, [ arg ]) : undefined;
+                if (sites !== undefined) {
+                    const out: Array<Array<string | null>> = [];
+                    for (const env of sites) {
+                        this.rustWsHashEnv = env;
+                        for (const p of this.rustWsHashPatterns(this.rustStripWrappers(arg), 0, new Set())) if (out.length < 64) out.push(p);
+                    }
+                    return out.length > 0 ? out : [[ null ]];
+                }
+                return this.rustWsHashPatterns(this.rustStripWrappers(arg), 0, new Set());
             } finally {
                 this.rustWsFoundRefine = saveRefine;
                 this.rustWsHashEnv = saveEnv;
