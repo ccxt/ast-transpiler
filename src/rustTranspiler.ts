@@ -23000,7 +23000,7 @@ export class RustTranspiler extends BaseTranspiler {
         const ext = local.kind === 'dict' && isCallExpression(rhs) && this.rustRuntimeExtendCall(rhs) ? this.printNode(right, 0).trim() : '';
         if (ext.startsWith('self.extend(') && ext.endsWith(')') && this.rustBalancedText(ext.slice('self.extend('.length, -1))) return `${name} = Some(self.extend_t(${ext.slice('self.extend('.length)})`;
         if (local.kind === 'dict' && this.rustCacheRowBuiltRewriteDecl(rhs) && isCallExpression(rhs) && String((rhs.expression as any).name?.text) === 'safePosition') return `${name} = Some(${this.printNode(right, 0).trim()}.into_dict())`;
-        return `${name} = ${(local.kind === 'list' ? this.rustOptListLiteralSome(right) : this.rustOdictCallText(right) ?? (this as any).rustListLocalSafeDictRow(rhs, this.printNode(right, 0).trim())) ?? `${this.printNode(right, 0).trim()}.into_opt_${local.kind}()`}`;
+        return `${name} = ${(local.kind === 'list' ? this.rustOptListLiteralSome(right) : this.rustOdictCallText(right) ?? (this as any).rustP22HandleSubscriptionsRead(rhs, String(rhs?.getSourceFile?.()?.fileName ?? ''), true) ?? (this as any).rustListLocalSafeDictRow(rhs, this.printNode(right, 0).trim())) ?? `${this.printNode(right, 0).trim()}.into_opt_${local.kind}()`}`;
     }
     /** `x.is_some()` / `x.is_none()` for a null test of the optional form. */
     printOptContainerNullTest(left: any, right: any, op: any): string | undefined {
@@ -36028,6 +36028,8 @@ export class RustTranspiler extends BaseTranspiler {
             const ck = (this as any).rustP22StrKeyText(this.rustSkipWrappers(call.arguments[1]));
             if (ck !== undefined) return `${cacheMap}.key_dict(${ck})`;
         }
+        const subs = field === undefined && !fresh ? (this as any).rustP22HandleSubscriptionsRead(call, file, optional) : undefined;
+        if (subs !== undefined) return subs;
         if (!file.includes('ts/src/') || (field === undefined && !fresh && /ts[/]src[/]pro[/]/.test(file)) || /ts[/]src[/](test|base)[/]/.test(file) || this.rustTestTierSource(call)) return undefined;
         // a local printed `indexmap::IndexMap<String, Value>` (a typed `Dict` literal) is a plain map too
         const typedMap = isIdentifier(recv) && this.rustP22TypedMapLocal(recv);
@@ -36522,5 +36524,24 @@ export class RustTranspiler extends BaseTranspiler {
         return `(match ${m[2]}.get(${index}) { Some(Value::Dict(__m)) => Some(std::sync::Arc::clone(__m)), _ => None })`;
     }
     rustPrintedVecLocals = new WeakSet<any>();
+    // `this.safeDict (client.subscriptions, k)` on the client handle's snapshot field (a typed `Dict`), `k` a string local / parameter or a
+    // string concatenation: the entry's map read off the field; a missing key or a non-map entry answers `None` / the empty map.
+    rustP22HandleSubscriptionsRead(call: any, file: string, optional: boolean): string | undefined {
+        if (call === undefined || !isCallExpression(call) || !isPropertyAccessExpression(call.expression) || call.expression.expression.kind !== SyntaxKind.ThisKeyword || String(call.expression.name.text) !== 'safeDict') return undefined;
+        if (call.arguments.length < 2 || (call.arguments.length !== 2 && optional) || !/ts[/]src[/](pro|prediction)[/]/.test(file) || this.rustTestTierSource(call)) return undefined;
+        if (call.arguments.length === 3) { const dflt: any = this.rustSkipWrappers(call.arguments[2]); if (!isObjectLiteralExpression(dflt) || dflt.properties.length !== 0) return undefined; }
+        const recv: any = this.rustSkipWrappers(call.arguments[0]);
+        const access = this.rustClientHandleAccess(recv);
+        if (access === undefined || access.write || access.key !== 'subscriptions') return undefined;
+        const key: any = this.rustSkipWrappers(call.arguments[1]);
+        let k: string | undefined = (this as any).rustP22StrKeyText(key);
+        if (k === undefined && isBinaryExpression(key) && key.operatorToken.kind === SyntaxKind.PlusToken) {
+            const built = /^Value::Str\((format!\(.+\))\.into\(\)\)$/.exec(this.printNode(key, 0).trim());
+            if (built !== null && this.rustBalancedText(built[1])) k = `${built[1]}.as_str()`;
+        }
+        if (k === undefined) return undefined;
+        const m = 'std::sync::Arc::clone(__m)';
+        return `(if let Some(Value::Dict(__m)) = ${this.rustClientHandleReceiver(access.plan, true)}.subscriptions.get(${k}) { ${optional ? `Some(${m})` : m} } else { ${optional ? 'None' : 'Default::default()'} })`;
+    }
 }
 (RustTranspiler as any).RUST_BY_REF_GENERATED_READERS = new RegExp((RustTranspiler as any).RUST_BY_REF_GENERATED_READERS.source + '|^safeStringList$');
