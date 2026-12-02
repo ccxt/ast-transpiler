@@ -111558,7 +111558,7 @@ ${iden}} }`;
       return `${name} = Some(self.extend_t(${ext.slice("self.extend(".length)})`;
     if (local.kind === "dict" && this.rustCacheRowBuiltRewriteDecl(rhs) && isCallExpression7(rhs) && String(rhs.expression.name?.text) === "safePosition")
       return `${name} = Some(${this.printNode(right, 0).trim()}.into_dict())`;
-    return `${name} = ${(local.kind === "list" ? this.rustOptListLiteralSome(right) : this.rustOdictCallText(right) ?? this.rustListLocalSafeDictRow(rhs, this.printNode(right, 0).trim())) ?? `${this.printNode(right, 0).trim()}.into_opt_${local.kind}()`}`;
+    return `${name} = ${(local.kind === "list" ? this.rustOptListLiteralSome(right) : this.rustOdictCallText(right) ?? this.rustP22HandleSubscriptionsRead(rhs, String(rhs?.getSourceFile?.()?.fileName ?? ""), true) ?? this.rustListLocalSafeDictRow(rhs, this.printNode(right, 0).trim())) ?? `${this.printNode(right, 0).trim()}.into_opt_${local.kind}()`}`;
   }
   /** `x.is_some()` / `x.is_none()` for a null test of the optional form. */
   printOptContainerNullTest(left, right, op) {
@@ -128044,6 +128044,9 @@ ${indent}    ${body("__r06v")}${head[1]}`;
       if (ck !== void 0)
         return `${cacheMap}.key_dict(${ck})`;
     }
+    const subs = field === void 0 && !fresh ? this.rustP22HandleSubscriptionsRead(call, file, optional) : void 0;
+    if (subs !== void 0)
+      return subs;
     if (!file.includes("ts/src/") || field === void 0 && !fresh && /ts[/]src[/]pro[/]/.test(file) || /ts[/]src[/](test|base)[/]/.test(file) || this.rustTestTierSource(call))
       return void 0;
     const typedMap = isIdentifier4(recv) && this.rustP22TypedMapLocal(recv);
@@ -128709,6 +128712,34 @@ ${indent}    ${body("__r06v")}${head[1]}`;
       return void 0;
     const index = isNumericLiteral5(key) ? String(Number(key.text)) : `${m[3]} as usize`;
     return `(match ${m[2]}.get(${index}) { Some(Value::Dict(__m)) => Some(std::sync::Arc::clone(__m)), _ => None })`;
+  }
+  // `this.safeDict (client.subscriptions, k)` on the client handle's snapshot field (a typed `Dict`), `k` a string local / parameter or a
+  // string concatenation: the entry's map read off the field; a missing key or a non-map entry answers `None` / the empty map.
+  rustP22HandleSubscriptionsRead(call, file, optional) {
+    if (call === void 0 || !isCallExpression7(call) || !isPropertyAccessExpression4(call.expression) || call.expression.expression.kind !== SyntaxKind7.ThisKeyword || String(call.expression.name.text) !== "safeDict")
+      return void 0;
+    if (call.arguments.length < 2 || call.arguments.length !== 2 && optional || !/ts[/]src[/](pro|prediction)[/]/.test(file) || this.rustTestTierSource(call))
+      return void 0;
+    if (call.arguments.length === 3) {
+      const dflt = this.rustSkipWrappers(call.arguments[2]);
+      if (!isObjectLiteralExpression4(dflt) || dflt.properties.length !== 0)
+        return void 0;
+    }
+    const recv = this.rustSkipWrappers(call.arguments[0]);
+    const access = this.rustClientHandleAccess(recv);
+    if (access === void 0 || access.write || access.key !== "subscriptions")
+      return void 0;
+    const key = this.rustSkipWrappers(call.arguments[1]);
+    let k = this.rustP22StrKeyText(key);
+    if (k === void 0 && isBinaryExpression5(key) && key.operatorToken.kind === SyntaxKind7.PlusToken) {
+      const built = /^Value::Str\((format!\(.+\))\.into\(\)\)$/.exec(this.printNode(key, 0).trim());
+      if (built !== null && this.rustBalancedText(built[1]))
+        k = `${built[1]}.as_str()`;
+    }
+    if (k === void 0)
+      return void 0;
+    const m = "std::sync::Arc::clone(__m)";
+    return `(if let Some(Value::Dict(__m)) = ${this.rustClientHandleReceiver(access.plan, true)}.subscriptions.get(${k}) { ${optional ? `Some(${m})` : m} } else { ${optional ? "None" : "Default::default()"} })`;
   }
 };
 // node kinds the printer types that the core per-file prefetch leaves to single round trips
