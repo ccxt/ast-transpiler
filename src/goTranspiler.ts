@@ -47930,7 +47930,7 @@ function goNativeListWrite (go: any, node: any, identation: number): string | un
         const map = goListWriteTemp(go, node, recv.text);
         return (map === undefined) ? undefined : `${map}, _ := ${text(recv)}.(map[string]any)\n${iden}` + orEmpty(`${map}["${key.text}"]`);
     }
-    if (recv?.kind === SyntaxKind.Identifier) { return (goListWriteJsonMap(go, recv, node, right) || goSubscriptionListMember(go, recv, key.text)) ? orEmpty(`${text(recv)}["${key.text}"]`) : undefined; }
+    if (recv?.kind === SyntaxKind.Identifier) { return (goListWriteJsonMap(go, recv, node, right) || goSubscriptionListMember(go, recv, key.text) || goOrderTradesListMember(go, recv, key.text)) ? orEmpty(`${text(recv)}["${key.text}"]`) : undefined; }
     // `this.safeDict (R, 'a', {})` as the receiver: the member map (a nil map when absent or another kind) read on the line before
     const outer: any = goIsThisCall(recv, 'safeDict') ? goUnwrapTypeNonNull(recv.arguments[0]) : undefined;
     const fallback: any = recv?.arguments?.[2];
@@ -49548,4 +49548,19 @@ function ccxtGoListConcatTail (node, goType) {
     const callee = call?.expression;
     return (goType === '[]any') && (call?.kind === SyntaxKind.CallExpression) && (call.arguments.length === 2) && (call.arguments[1] === node)
         && (callee?.kind === SyntaxKind.PropertyAccessExpression) && (callee.expression?.kind === SyntaxKind.ThisKeyword) && (callee.name?.text === 'arrayConcat');
+}
+
+// Exchange.safeOrder's `orderDict['trades']`: every Go writer and OrderToMap stores []any or a non-list under 'trades'
+function goOrderTradesListMember (go: any, recv: any, key: string): boolean {
+    if (key !== 'trades') { return false; }
+    const fn: any = go.goEnclosingFunction(recv);
+    if ((fn?.kind !== SyntaxKind.MethodDeclaration) || (fn.name?.text !== 'safeOrder') || (go.goEnclosingClassName(fn) !== 'Exchange') || (fn.body === undefined)) { return false; }
+    const decl: any = go.goAnyBoxLocalDeclaration(recv);
+    const init: any = goUnwrapTypeNonNull(decl?.initializer);
+    const param: any = fn.parameters?.[0];
+    if ((decl?.kind !== SyntaxKind.VariableDeclaration) || (init?.kind !== SyntaxKind.Identifier) || (param?.name?.kind !== SyntaxKind.Identifier)
+        || (init.text !== param.name.text) || (go.goNativeParameterType(param) !== GO_SAFE_DICT_LOCAL_TYPE)
+        || ((go.h27a01ReceiverType(recv) ?? go.goDeclaredTypeOfIdentifier(recv)) !== GO_SAFE_DICT_LOCAL_TYPE)) { return false; }
+    return !go.hasNodeWhere(fn.body, (n: any) => (n.kind === SyntaxKind.ElementAccessExpression) && isIdentifierNamed(n.expression, recv.text)
+        && (n.argumentExpression?.kind === SyntaxKind.StringLiteral) && (n.argumentExpression.text === 'trades') && go.isGoElementAccessAssignmentTarget(n));
 }
