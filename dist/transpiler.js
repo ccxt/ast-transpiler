@@ -72200,6 +72200,83 @@ goChainRewrite("printExpressionStatement", function(printed, node, identation) {
   const read = source?.kind === SyntaxKind5.VariableDeclaration ? goJsonMapListRebind(this, write, identation, line) : void 0;
   return read === void 0 ? printed : lead + iden + read + printed.substring(lead.length + iden.length + line.length);
 });
+GoTranspiler.prototype.goInBoxSlotViews = void 0;
+function goInBoxSlotViewRead(go, node) {
+  const views = go.goInBoxSlotViews;
+  const slot = node?.expression;
+  const key = node?.argumentExpression;
+  const call = node?.parent;
+  if (views === void 0 || views.size === 0 || node?.kind !== SyntaxKind5.ElementAccessExpression || slot?.kind !== SyntaxKind5.ElementAccessExpression || slot.expression?.kind !== SyntaxKind5.Identifier || slot.argumentExpression?.kind !== SyntaxKind5.Identifier || key === void 0 || call?.kind !== SyntaxKind5.CallExpression || call.arguments?.[0] !== node || call.expression?.kind !== SyntaxKind5.PropertyAccessExpression || call.expression.expression?.kind !== SyntaxKind5.ThisKeyword || !/^safe(?:String|Integer|Number|Bool|Value|Dict|List)[2N]?$/.test(call.expression.name?.text ?? "") || !go.goIsStringKeyExpression(key)) {
+    return void 0;
+  }
+  const slotText = slot.getText();
+  for (const [inNode, bound] of views) {
+    if (go.goUnwrapParenthesizedNode(inNode.right)?.getText?.() !== slotText) {
+      continue;
+    }
+    let inside = false;
+    for (let up = node.parent; up !== void 0; up = up.parent) {
+      if (up === bound.then) {
+        inside = true;
+        break;
+      }
+      if (isFunctionLike(up)) {
+        break;
+      }
+    }
+    if (!inside) {
+      continue;
+    }
+    const names = [slot.expression.text, slot.argumentExpression.text];
+    const moved = go.hasNodeWhere(bound.then, (n) => {
+      if (n.kind === SyntaxKind5.ElementAccessExpression && n.getText() === slotText) {
+        return go.isGoElementAccessAssignmentTarget(n);
+      }
+      if (n.kind !== SyntaxKind5.Identifier || names.indexOf(n.text) < 0) {
+        return false;
+      }
+      const parent = n.parent;
+      if (parent?.kind === SyntaxKind5.PropertyAccessExpression && parent.name === n) {
+        return false;
+      }
+      if (parent?.kind === SyntaxKind5.PropertyAssignment && parent.name === n) {
+        return false;
+      }
+      return !(parent?.kind === SyntaxKind5.ElementAccessExpression && parent.getText() === slotText);
+    });
+    if (moved) {
+      return void 0;
+    }
+    return `${bound.view}[${String(go.printNode(key, 0)).trim()}]`;
+  }
+  return void 0;
+}
+goChainAround("goInHoistPrint", function(prev, node, identation, hoisted, print) {
+  const head = node?.kind === SyntaxKind5.IfStatement ? this.goUnwrapParenthesizedNode(node.expression) : void 0;
+  if (head === void 0) {
+    return prev.call(this, node, identation, hoisted, print);
+  }
+  const bound = () => {
+    const saved = this.goInBoxSlotViews;
+    const next = new Map(saved ?? []);
+    for (const h of hoisted) {
+      const slot = this.goUnwrapParenthesizedNode(h.inNode?.right);
+      if (h.boxView !== void 0 && slot?.kind === SyntaxKind5.ElementAccessExpression && this.goUnwrapParenthesizedNode(h.inNode) === head) {
+        next.set(h.inNode, { "view": h.boxView, "then": node.thenStatement });
+      }
+    }
+    this.goInBoxSlotViews = next;
+    try {
+      return print();
+    } finally {
+      this.goInBoxSlotViews = saved;
+    }
+  };
+  return prev.call(this, node, identation, hoisted, bound);
+});
+goChainAround("printElementAccessExpression", function(prev, node, identation) {
+  return goInBoxSlotViewRead(this, node) ?? prev.call(this, node, identation);
+});
 
 // src/javaTranspiler.ts
 init_esm_shims();
