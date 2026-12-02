@@ -18145,7 +18145,7 @@ describe('ral-51e: a reversed index `n - j - 1` over an i64 length and an i64 lo
     test('base fetchPaginatedCallCursor / apex pro: `length - j - 1` keys safeDict as an i64', () => {
         const out = run(body('length - j - 1'));
         expect(out.venue).toMatch(/let mut index: i64 = \(*length - j\)* - 1\)*;/);
-        expect(out.venue).toMatch(/self\.safe_?[dD]ict\([^\n]*, index, /);
+        expect(out.venue).toMatch(/rows\.get\(index as usize\)|__a\.get\(index as usize\)/);
         expect(out.venue).toMatch(/let mut j: i64 = 0;/);
     });
     test('lighter jReversed / krakenfutures: `length - 1 - j` too', () => {
@@ -23287,7 +23287,7 @@ describe('ral-68a: string locals written from proven string sources', () => {
     test('R4: a `numberToString (x) as string` local copied at a lending slot lends there', () => {
         const out = build ('ral68a-r4', r4);
         expect(out).toContain('let mut strApiKeyIndex: Option<String> = self.numberToString(');
-        expect(out).toContain('Value::from(strApiKeyIndex.as_deref())');
+        expect(out).toContain('strApiKeyIndex.as_deref()');
     });
 });
 
