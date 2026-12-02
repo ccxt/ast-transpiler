@@ -54308,3 +54308,260 @@ goChainNext('printVariableDeclarationList', function (node, identation) {
     }
     return GO_NEXT;
 });
+
+// ---- H105-G06: native comma-ok lowering for SafeListTyped(ident, "lit") on proven map[string]any containers ----
+function goTypedMapIdentContainer (goTranspiler: GoTranspiler, container: any): boolean {
+    if (container?.kind !== SyntaxKind.Identifier) { return false; }
+    const paramDecl: any = goTranspiler.goGetArgCalleeDeclaration(container);
+    if ((paramDecl?.kind === SyntaxKind.Parameter) && (goTranspiler.goGetArgParameterType(paramDecl) === GO_SAFE_DICT_LOCAL_TYPE)) { return true; }
+    const symDecl: any = goTranspiler.goSymbolValueDecl(container);
+    if ((symDecl?.kind === SyntaxKind.Parameter) && (goTranspiler.goNativeParameterType(symDecl) === GO_SAFE_DICT_LOCAL_TYPE)) { return true; }
+    const boxDecl: any = goTranspiler.goAnyBoxLocalDeclaration(container);
+    const boxInit: any = goTranspiler.goUnwrapParenthesizedNode(boxDecl?.initializer);
+    if (boxInit?.kind === SyntaxKind.AwaitExpression) {
+        return goTranspiler.goDeclaredTypeOfIdentifier(container) === GO_SAFE_DICT_LOCAL_TYPE;
+    }
+    return (goTranspiler.goResolvedLocalGoType(container) === GO_SAFE_DICT_LOCAL_TYPE)
+        || (goTranspiler.goDeclaredTypeOfIdentifier(container) === GO_SAFE_DICT_LOCAL_TYPE)
+        || (ccxtGoNilJoinDeclarationType(goTranspiler, container) === GO_SAFE_DICT_LOCAL_TYPE)
+        || ((symDecl !== undefined) && CCXT_GO_PRINTED_MAP_DECLARATIONS.has(symDecl))
+        || ((boxDecl !== undefined) && CCXT_GO_PRINTED_MAP_DECLARATIONS.has(boxDecl));
+}
+
+// Bounded loop row `const row = xs[i]` whose only uses are safe readers with string-literal keys (including safeList).
+const goSafeListLoopRowVerdicts = new WeakMap<object, boolean>();
+function goSafeListLoopRow (goTranspiler: GoTranspiler, declaration: any): boolean {
+    if ((declaration?.kind !== SyntaxKind.VariableDeclaration) || (declaration.name?.kind !== SyntaxKind.Identifier)
+        || (declaration.type !== undefined) || (declaration.parent?.parent?.kind !== SyntaxKind.FirstStatement)
+        || (declaration.parent.declarations.length !== 1) || ((declaration.parent.flags & NodeFlags.Const) === 0)) { return false; }
+    if (goSafeListLoopRowVerdicts.has(declaration)) { return goSafeListLoopRowVerdicts.get(declaration) as boolean; }
+    goSafeListLoopRowVerdicts.set(declaration, false);
+    const init: any = declaration.initializer;
+    if ((init?.kind !== SyntaxKind.ElementAccessExpression) || (init.questionDotToken !== undefined) || (init.expression?.kind !== SyntaxKind.Identifier)) { return false; }
+    const scope = goTranspiler.goEnclosingFunction(declaration);
+    if (scope === undefined) { return false; }
+    const listDecl: any = goTranspiler.goDeclarationOfIdentifier(init.expression);
+    const listIsSlice = (goTranspiler.goResolvedLocalGoType(init.expression) === GO_SAFE_LIST_LOCAL_TYPE)
+        || (goTranspiler.goDeclaredTypeOfIdentifier(init.expression) === GO_SAFE_LIST_LOCAL_TYPE)
+        || ((listDecl?.kind === SyntaxKind.Parameter) && (goTranspiler.goNativeParameterType(listDecl) === GO_SAFE_LIST_LOCAL_TYPE));
+    if ((listDecl === undefined) || !listIsSlice || goTranspiler.goLocalIsRebound(scope, init.expression)
+        || !go92g2LoopIndexOver(goTranspiler, init.argumentExpression, listDecl, init)) { return false; }
+    const name = declaration.name.text as string;
+    let listReads = 0;
+    const unsafe = goLocalUsesUnsafe(goTranspiler, scope, declaration, name, 'decl', (n: any, parent: any) => {
+        if ((parent?.kind === SyntaxKind.CallExpression) && (parent.arguments?.[0] === n)
+            && (parent.expression?.kind === SyntaxKind.PropertyAccessExpression) && (parent.expression.expression?.kind === SyntaxKind.ThisKeyword)) {
+            const calleeName = String(parent.expression.name?.text ?? '');
+            const kArg = parent.arguments[1];
+            const keyIsStr = ((kArg?.kind === SyntaxKind.StringLiteral) && /^[A-Za-z_]/.test(kArg.text))
+                || ((kArg?.kind === SyntaxKind.Identifier)
+                    && ((goTranspiler.goDeclaredTypeOfIdentifier(kArg) === 'string') || (goTranspiler.goResolvedLocalGoType(kArg) === 'string')));
+            if (H93_ROW_SAFE_READERS.has(calleeName) && keyIsStr) {
+                if (calleeName === 'safeList') { listReads++; }
+                return false;
+            }
+            if ((calleeName === 'extend') && (parent.arguments.length === 2)
+                && (parent.arguments[1]?.kind === SyntaxKind.ObjectLiteralExpression)) {
+                return false;
+            }
+        }
+        if ((parent?.kind === SyntaxKind.CallExpression) && (parent.arguments?.length === 1) && (parent.arguments[0] === n)
+            && (parent.expression?.kind === SyntaxKind.PropertyAccessExpression) && (parent.expression.name?.text === 'push')
+            && (parent.expression.expression?.kind === SyntaxKind.Identifier)
+            && (goTranspiler.goResolvedLocalGoType(parent.expression.expression) === GO_SAFE_LIST_LOCAL_TYPE)
+            && h93PushGuardedByMapRead(parent, name)) {
+            return false;
+        }
+        if ((parent?.kind === SyntaxKind.BinaryExpression) && (parent.operatorToken?.kind === SyntaxKind.EqualsToken)
+            && (parent.right === n) && (parent.left?.kind === SyntaxKind.ElementAccessExpression)
+            && (parent.left.expression?.kind === SyntaxKind.Identifier)
+            && goTypedMapIdentContainer(goTranspiler, parent.left.expression)
+            && h93PushGuardedByMapRead(parent, name)) {
+            return false;
+        }
+        return true;
+    });
+    const ok = !unsafe && (listReads > 0);
+    goSafeListLoopRowVerdicts.set(declaration, ok);
+    return ok;
+}
+
+// Subscription entry `const sub = client.subscriptions[k]` or `this.safeValue(client.subscriptions, k)` used only as a dict.
+const goSubDictVerdicts = new WeakMap<object, { table: any, key: any } | null>();
+function goSafeListSubscriptionDict (goTranspiler: GoTranspiler, declaration: any): { table: any, key: any } | undefined {
+    if ((declaration?.kind !== SyntaxKind.VariableDeclaration) || (declaration.name?.kind !== SyntaxKind.Identifier)
+        || (declaration.type !== undefined) || (declaration.parent?.parent?.kind !== SyntaxKind.FirstStatement)
+        || (declaration.parent.declarations.length !== 1) || ((declaration.parent.flags & NodeFlags.Const) === 0)
+        || !clientIsInterfaceFrame(declaration)) { return undefined; }
+    if (goSubDictVerdicts.has(declaration)) { return goSubDictVerdicts.get(declaration) ?? undefined; }
+    goSubDictVerdicts.set(declaration, null);
+    const init: any = goTranspiler.goUnwrapParenthesizedNode(declaration.initializer);
+    let table: any;
+    let key: any;
+    if ((init?.kind === SyntaxKind.ElementAccessExpression) && (init.questionDotToken === undefined)) {
+        table = clientSubscriptions(goTranspiler, init.expression);
+        key = init.argumentExpression;
+    } else if ((init?.kind === SyntaxKind.CallExpression) && (init.arguments?.length === 2)
+        && (init.expression?.kind === SyntaxKind.PropertyAccessExpression)
+        && (init.expression.expression?.kind === SyntaxKind.ThisKeyword) && (init.expression.name?.text === 'safeValue')) {
+        table = clientSubscriptions(goTranspiler, init.arguments[0]);
+        key = init.arguments[1];
+    }
+    if ((table === undefined) || (key === undefined)) { return undefined; }
+    const scope = goTranspiler.goEnclosingFunction(declaration);
+    if (scope === undefined) { return undefined; }
+    const name = declaration.name.text as string;
+    let listReads = 0;
+    const unsafe = goLocalUsesUnsafe(goTranspiler, scope, declaration, name, 'decl', (n: any, parent: any) => {
+        if ((parent?.kind === SyntaxKind.CallExpression) && (parent.arguments?.[0] === n)
+            && (parent.expression?.kind === SyntaxKind.PropertyAccessExpression) && (parent.expression.expression?.kind === SyntaxKind.ThisKeyword)) {
+            const calleeName = String(parent.expression.name?.text ?? '');
+            if (/^safe[A-Z]/.test(calleeName)) {
+                if ((calleeName === 'safeList') && (parent.arguments[1]?.kind === SyntaxKind.StringLiteral)) { listReads++; }
+                return false;
+            }
+            if ((calleeName === 'cleanCache') && (parent.arguments.length === 1)) { return false; }
+        }
+        return true;
+    });
+    const res = (!unsafe && (listReads > 0)) ? { table, key } : null;
+    goSubDictVerdicts.set(declaration, res);
+    return res ?? undefined;
+}
+
+// Decoded-JSON map entry `const m = mapVar[key]` whose uses are only safe readers and `'info': m`.
+const goMapEntryVerdicts = new WeakMap<object, boolean>();
+function goSafeListMapEntryLocal (goTranspiler: GoTranspiler, declaration: any): boolean {
+    if ((declaration?.kind !== SyntaxKind.VariableDeclaration) || (declaration.name?.kind !== SyntaxKind.Identifier)
+        || (declaration.type !== undefined) || (declaration.parent?.parent?.kind !== SyntaxKind.FirstStatement)
+        || (declaration.parent.declarations.length !== 1) || ((declaration.parent.flags & NodeFlags.Const) === 0)) { return false; }
+    if (goMapEntryVerdicts.has(declaration)) { return goMapEntryVerdicts.get(declaration) as boolean; }
+    goMapEntryVerdicts.set(declaration, false);
+    const init: any = declaration.initializer;
+    if ((init?.kind !== SyntaxKind.ElementAccessExpression) || (init.questionDotToken !== undefined)
+        || (init.expression?.kind !== SyntaxKind.Identifier) || (init.argumentExpression?.kind !== SyntaxKind.Identifier)) { return false; }
+    const scope = goTranspiler.goEnclosingFunction(declaration);
+    if (scope === undefined) { return false; }
+    const keyIsStr = (goTranspiler.goDeclaredTypeOfIdentifier(init.argumentExpression) === 'string')
+        || (goTranspiler.goResolvedLocalGoType(init.argumentExpression) === 'string');
+    if (!keyIsStr || !goTypedMapIdentContainer(goTranspiler, init.expression)) { return false; }
+    const mapDecl: any = goTranspiler.goDeclarationOfIdentifier(init.expression);
+    const mapIsSafeDict = (mapDecl?.kind === SyntaxKind.VariableDeclaration)
+        && (goTranspiler.goSafeAccessorLocalArgs(goUnwrapTypeExpr(goTranspiler.goUnwrapParenthesizedNode(mapDecl.initializer)), 'safeDict') !== undefined);
+    if (!mapIsSafeDict) { return false; }
+    const name = declaration.name.text as string;
+    let listReads = 0;
+    const unsafe = goLocalUsesUnsafe(goTranspiler, scope, declaration, name, 'decl', (n: any, parent: any) => {
+        if ((parent?.kind === SyntaxKind.CallExpression) && (parent.arguments?.[0] === n)
+            && (parent.expression?.kind === SyntaxKind.PropertyAccessExpression) && (parent.expression.expression?.kind === SyntaxKind.ThisKeyword)
+            && H93_ROW_SAFE_READERS.has(String(parent.expression.name?.text ?? ''))
+            && (parent.arguments[1]?.kind === SyntaxKind.StringLiteral) && /^[A-Za-z_]/.test(parent.arguments[1].text)) {
+            if (parent.expression.name.text === 'safeList') { listReads++; }
+            return false;
+        }
+        if ((parent?.kind === SyntaxKind.PropertyAssignment) && (parent.initializer === n)
+            && (parent.name?.kind === SyntaxKind.StringLiteral) && (parent.name.text === 'info')) {
+            return false;
+        }
+        return true;
+    });
+    const ok = !unsafe && (listReads > 0);
+    goMapEntryVerdicts.set(declaration, ok);
+    return ok;
+}
+
+// Read-only alias `const alias = m` of a proven map[string]any identifier that feeds a literal safeList read.
+const goMapAliasVerdicts = new WeakMap<object, boolean>();
+function goSafeListMapAlias (goTranspiler: GoTranspiler, declaration: any): boolean {
+    if ((declaration?.kind !== SyntaxKind.VariableDeclaration) || (declaration.name?.kind !== SyntaxKind.Identifier)
+        || (declaration.type !== undefined) || (declaration.parent?.parent?.kind !== SyntaxKind.FirstStatement)
+        || (declaration.parent.declarations.length !== 1) || ((declaration.parent.flags & NodeFlags.Const) === 0)) { return false; }
+    if (goMapAliasVerdicts.has(declaration)) { return goMapAliasVerdicts.get(declaration) as boolean; }
+    goMapAliasVerdicts.set(declaration, false);
+    const src: any = goTranspiler.goUnwrapParenthesizedNode(declaration.initializer);
+    if ((src?.kind !== SyntaxKind.Identifier) || !goTypedMapIdentContainer(goTranspiler, src)) { return false; }
+    const scope = goTranspiler.goEnclosingFunction(declaration);
+    if (scope === undefined) { return false; }
+    const name = declaration.name.text as string;
+    const hasSafeListRead = goTranspiler.goScopeIdents(scope, name).some((n: any) => {
+        const call: any = n.parent;
+        return (call?.kind === SyntaxKind.CallExpression) && (call.arguments?.[0] === n)
+            && (call.expression?.kind === SyntaxKind.PropertyAccessExpression)
+            && (call.expression.expression?.kind === SyntaxKind.ThisKeyword)
+            && (call.expression.name?.text === 'safeList')
+            && (call.arguments[1]?.kind === SyntaxKind.StringLiteral);
+    });
+    const ok = hasSafeListRead && goTranspiler.goLocalIsSafeToType(scope, declaration, name, GO_SAFE_DICT_LOCAL_TYPE);
+    goMapAliasVerdicts.set(declaration, ok);
+    return ok;
+}
+
+// Proven exchange-local Dict parameters whose callers all pass map[string]any.
+function goSafeListProvenDictParam (goTranspiler: GoTranspiler, param: any): boolean {
+    const fn: any = param?.parent;
+    if ((param?.kind !== SyntaxKind.Parameter) || (param.initializer !== undefined) || (param.questionToken !== undefined)
+        || (param.name?.kind !== SyntaxKind.Identifier) || (fn?.kind !== SyntaxKind.MethodDeclaration)
+        || (fn.name?.kind !== SyntaxKind.Identifier) || (fn.body === undefined)) { return false; }
+    const methodName = fn.name.text as string;
+    const paramName = param.name.text as string;
+    const typeText = String(param.type?.getText?.() ?? '').replace(/\s+/g, '');
+    const idx = fn.parameters.indexOf(param);
+    if ((methodName === 'handleUnSubscription') && (paramName === 'subscription') && (typeText === 'Dict|undefined') && clientIsInterfaceFrame(fn)) {
+        const calls = goTranspiler.goSameFileCallsOf(fn, methodName);
+        return (calls.length > 0) && calls.every((c: any) => goTypedMapIdentContainer(goTranspiler, c.arguments?.[idx]))
+            && goTranspiler.goLocalIsSafeToType(fn.body, param, paramName, GO_SAFE_DICT_LOCAL_TYPE);
+    }
+    if ((methodName === 'parseTradingBalance') && (paramName === 'response') && (typeText === 'Dict')) {
+        const calls = goTranspiler.goSameFileCallsOf(fn, methodName);
+        return (calls.length > 0) && calls.every((c: any) => goTypedMapIdentContainer(goTranspiler, c.arguments?.[idx]))
+            && goTranspiler.goLocalIsSafeToType(fn.body, param, paramName, GO_SAFE_DICT_LOCAL_TYPE);
+    }
+    if ((methodName === 'resolveData') && (paramName === 'message') && (typeText === 'Dict') && clientIsInterfaceFrame(fn)
+        && (fn.parameters.length === 2) && (String(fn.parameters[0]?.type?.getText?.() ?? '').trim() === 'Client')) {
+        return (goTranspiler.goSameFileCallsOf(fn, methodName).length === 0)
+            && goTranspiler.goLocalIsSafeToType(fn.body, param, paramName, GO_SAFE_DICT_LOCAL_TYPE);
+    }
+    return false;
+}
+
+goChainPre('goNativeParameterType', function (param) {
+    return goSafeListProvenDictParam(this, param) ? GO_SAFE_DICT_LOCAL_TYPE : undefined;
+});
+
+goChainPre('getGoLocalType', function (declaration) {
+    if (goSafeListLoopRow(this, declaration) || goSafeListMapEntryLocal(this, declaration)
+        || (goSafeListSubscriptionDict(this, declaration) !== undefined) || goSafeListMapAlias(this, declaration)) {
+        return GO_SAFE_DICT_LOCAL_TYPE;
+    }
+    return undefined;
+});
+
+goChainNext('printVariableDeclarationList', function (node, identation) {
+    const declaration: any = (node?.declarations?.length === 1) ? node.declarations[0] : undefined;
+    if (declaration !== undefined) {
+        const sub = goSafeListSubscriptionDict(this, declaration);
+        if (sub !== undefined) {
+            const owner = this.printNode(sub.table.expression, 0).trim();
+            return `${this.getIden(identation)}var ${this.printNode(declaration.name, 0).trim()} map[string]any = ${owner}.SubscriptionDict(${this.printNode(sub.key, 0).trim()})`;
+        }
+        if (goSafeListLoopRow(this, declaration) || goSafeListMapEntryLocal(this, declaration)) {
+            const init = declaration.initializer;
+            return `${this.getIden(identation)}var ${this.printNode(declaration.name, 0).trim()}, _ = ${this.printNode(init.expression, 0).trim()}[${this.printNode(init.argumentExpression, 0).trim()}].(map[string]any)`;
+        }
+    }
+    return GO_NEXT;
+});
+
+goChainRewrite('printVariableDeclarationList', function (printed: any, node, identation) {
+    if ((typeof printed !== 'string') || (node?.declarations?.length !== 1)) { return printed; }
+    const declaration: any = node.declarations[0];
+    if (declaration?.name?.kind !== SyntaxKind.Identifier) { return printed; }
+    const init: any = goUnwrapTypeExpr(this.goUnwrapParenthesizedNode(declaration.initializer));
+    const args: any = this.goSafeAccessorLocalArgs(init, 'safeList');
+    if ((args === undefined) || (args.container?.kind !== SyntaxKind.Identifier)
+        || (args.key?.kind !== SyntaxKind.StringLiteral) || (args.container.text === declaration.name.text)) { return printed; }
+    const match = /^((?:\n|[ \t]*\/\/[^\n]*\n)*)([ \t]*)var (\w+) \[\]any = SafeListTyped\((\w+), ("(?:[^"\\\n]|\\.)*")\)$/.exec(printed);
+    if ((match === null) || (match[3] !== declaration.name.text) || (match[4] !== args.container.text)
+        || (match[5] !== this.printNode(args.key, 0).trim()) || !goTypedMapIdentContainer(this, args.container)) { return printed; }
+    return `${match[1]}${match[2]}var ${match[3]}, _ = ${match[4]}[${match[5]}].([]any)`;
+});
