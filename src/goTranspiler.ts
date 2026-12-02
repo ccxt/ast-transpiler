@@ -48796,6 +48796,8 @@ function goProvenRowListConst (d: any): boolean { return (d?.kind === SyntaxKind
 function goProvenRowListMirroredKey (go: any, base: any, key: any, decl: any): boolean {
     const one = (n: any): boolean => (n?.kind === SyntaxKind.NumericLiteral) && (n.text === '1');
     const minus = (n: any): boolean => (n?.kind === SyntaxKind.BinaryExpression) && (n.operatorToken?.kind === SyntaxKind.MinusToken);
+    // the ws tier settles its index locals in the host's late passes, which own this read there
+    if ((/(^|\/)ts\/src\/pro\//).test (String (base.getSourceFile?. ()?.fileName ?? '').replace (/\\/g, '/'))) { return false; }
     const keyDecl: any = (key.kind === SyntaxKind.Identifier) ? go.goDeclarationOfIdentifier (key) : undefined;
     const value: any = goUnwrapParens (keyDecl?.initializer);
     const inner: any = minus (value) ? goUnwrapParens (value.left) : undefined;

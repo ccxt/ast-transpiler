@@ -17,7 +17,7 @@ describe('h99g08: a proven in-range read of a const row list', () => {
     ].join('\n');
     const ABSTRACT = 'import _Exchange from \'../base/Exchange.js\';\ninterface Exchange {\n    publicGetA (params?: {}): Promise<any>;\n}\n'
         + 'abstract class Exchange extends _Exchange {}\nexport default Exchange;\n';
-    const print = (body: string): string => {
+    const print = (body: string, dir = ''): string => {
         const tmp = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'h99g08-'));
         try {
             const src = path.join(tmp, 'ts', 'src');
@@ -25,10 +25,11 @@ describe('h99g08: a proven in-range read of a const row list', () => {
             fs.mkdirSync(path.join(src, 'abstract'), { 'recursive': true });
             fs.writeFileSync(path.join(src, 'base', 'Exchange.ts'), BASE);
             fs.writeFileSync(path.join(src, 'abstract', 'ex.ts'), ABSTRACT);
-            fs.writeFileSync(path.join(src, 'ex.ts'), 'import Exchange from \'./abstract/ex.js\';\ntype Dict = {[key: string]: any};\ntype List = Array<any>;\nexport class ex extends Exchange {\n' + body + '}\n');
+            fs.mkdirSync(path.join(src, 'pro'), { 'recursive': true });
+            fs.writeFileSync(path.join(src, dir, 'ex.ts'), 'import Exchange from \'' + ((dir === '') ? './' : '../') + 'abstract/ex.js\';\ntype Dict = {[key: string]: any};\ntype List = Array<any>;\nexport class ex extends Exchange {\n' + body + '}\n');
             const t: any = new Transpiler({ 'verbose': false, 'go': {} });
             installCcxtGoHooks(t.goTranspiler);
-            return t.transpileGoByPath(path.join(src, 'ex.ts')).content;
+            return t.transpileGoByPath(path.join(src, dir, 'ex.ts')).content;
         } finally {
             fs.rmSync(tmp, { 'recursive': true, 'force': true });
         }
@@ -43,6 +44,9 @@ describe('h99g08: a proven in-range read of a const row list', () => {
         expect(out).toContain('= rows[index]');
         expect(out).not.toContain('GetValue(rows');
         expect(out).not.toContain('DerefScalar(');
+    });
+    test('negative: the ws tier keeps its own late read', () => {
+        expect(print(mirrored(ROWS, 'n', 'n - i - 1'), 'pro')).not.toContain('= rows[index]');
     });
     test('negative: an index one past the mirror keeps the helper', () => {
         expect(print(mirrored(ROWS, 'n', 'n - i'))).toContain('GetValue(rows, index)');
