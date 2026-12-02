@@ -72387,7 +72387,7 @@ function goPrintedConstLocalType(go, node) {
   GO_PRINTED_CONST_LOCAL_ACTIVE.add(decl);
   let found;
   try {
-    const m = /^\s*var (\w+) (\S+) = /.exec(String(go.printNode(list, 0)));
+    const m = /^(?:\s*\/\/[^\n]*\n)*\s*var (\w+) (\S+)(?: = |\r?\n|$)/.exec(String(go.printNode(list, 0)));
     found = m !== null && m[1] === go.printNode(decl.name, 0) ? m[2] : void 0;
   } catch (e) {
     found = void 0;
