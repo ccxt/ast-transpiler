@@ -72206,6 +72206,9 @@ function goProvenRowListConst(d) {
 function goProvenRowListMirroredKey(go, base, key, decl) {
   const one = (n) => n?.kind === SyntaxKind5.NumericLiteral && n.text === "1";
   const minus = (n) => n?.kind === SyntaxKind5.BinaryExpression && n.operatorToken?.kind === SyntaxKind5.MinusToken;
+  if (/(^|\/)ts\/src\/pro\//.test(String(base.getSourceFile?.()?.fileName ?? "").replace(/\\/g, "/"))) {
+    return false;
+  }
   const keyDecl = key.kind === SyntaxKind5.Identifier ? go.goDeclarationOfIdentifier(key) : void 0;
   const value = goUnwrapParens(keyDecl?.initializer);
   const inner = minus(value) ? goUnwrapParens(value.left) : void 0;
