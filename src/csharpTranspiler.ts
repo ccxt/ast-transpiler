@@ -732,6 +732,8 @@ export class CSharpTranspiler extends BaseTranspiler {
     printIdentifier(node) {
         const mapRow = this.annotatedMapRowUse(node);
         if (mapRow !== undefined) { return this.printNode(mapRow, 0); }
+        const guardAssign = this.csharpArrayGuardAssignedListName(node);
+        if (guardAssign !== undefined) { return guardAssign; }
         if (this.csharpActiveShadows.size > 0) { const shadow = this.csharpShadowNameOf(node); if (shadow !== undefined) { return shadow; } }
         let idValue = node.text;
         if (this.ReservedKeywordsReplacements[idValue]) { idValue = this.ReservedKeywordsReplacements[idValue]; }
@@ -1670,6 +1672,8 @@ export class CSharpTranspiler extends BaseTranspiler {
             const objectCacheLocal = isIdentifier(inner) && (proven === undefined) && isVariableDeclaration(this.csharpReceiverBinding(inner) as any) && this.csharpClassExtendsArray(argType, 0);
             if (!objectCacheLocal && !this.csharpArgumentMayBeList(argType)) { return printed; }
             const h30t01 = this.h30t01BoundListArg(node, inner); if (h30t01 !== undefined) return h30t01;
+            const nativeCollection = this.csharpTypedCollectionToListArg(inner, printed);
+            if (nativeCollection !== undefined) { return nativeCollection.text; }
             // toArray keeps a List<object> as is and re-boxes a typed list (a hard cast would throw)
             return `this.toArray(${printed})`;
         });
@@ -1718,7 +1722,7 @@ export class CSharpTranspiler extends BaseTranspiler {
             return { text: '((string)' + this.csharpCastOperand(argument, text) + ')', tight: true };
         }
         if (wanted === 'IList<object>') {
-            return undefined; // every admitted caller already passes a list, null or nothing
+            return test ? undefined : this.csharpTypedCollectionToListArg(argument, text);
         }
         if (wanted === 'IList<Int64>') {
             const listNode = this.csharpCallSiteOperand(argument);
@@ -3856,6 +3860,10 @@ export class CSharpTranspiler extends BaseTranspiler {
         return (underNot || underAnd) ? `(${printed})` : printed;
     }
     printConditionalExpression(node, identation) {
+        const arrayGuard = this.csharpArrayGuardTernary(node);
+        if (arrayGuard !== undefined) { return arrayGuard; }
+        const sortTernary = this.csharpSortListTernary(node);
+        if (sortTernary !== undefined) { return sortTernary; }
         const condition = this.printTernaryCondition(node.condition);
         const whenTrue = this.printNode(node.whenTrue, 0);
         const whenFalse = this.printNode(node.whenFalse, 0);
@@ -3936,7 +3944,8 @@ export class CSharpTranspiler extends BaseTranspiler {
     printIfStatement(node, identation) {
         const elseStatement = node.elseStatement;
         const foldable = (node.parent?.kind !== SyntaxKind.IfStatement) && ((elseStatement === undefined) || (elseStatement.kind === SyntaxKind.Block));
-        if (!foldable || !this.csharpIsStringFieldFunctionTest(node.expression)) { return super.printIfStatement(node, identation); }
+        const deadTypeOf = (elseStatement === undefined) && this.csharpDeadListStringTypeOfTest(node.expression);
+        if (!foldable || (!this.csharpIsStringFieldFunctionTest(node.expression) && !deadTypeOf)) { return super.printIfStatement(node, identation); }
         const statements = elseStatement?.statements ?? [];
         if (statements.some((s) => s.kind !== SyntaxKind.ExpressionStatement)) { return super.printIfStatement(node, identation); }
         return this.printNodeCommentsIfAny(node, identation, statements.map((s) => this.printNode(s, identation)).join("\n"));
@@ -6145,6 +6154,7 @@ export class CSharpTranspiler extends BaseTranspiler {
     printArrayIsArrayCall(node, identation, parsedArg = undefined) {
         const h30t01 = this.h30t01IsArrayBinding(node, parsedArg); if (h30t01 !== undefined) return h30t01;
         const h30c05 = this.h30c05BoundListTest(node); if (h30c05 !== undefined) { return h30c05; }
+        const listAssign = this.csharpArrayGuardAssignTest(node); if (listAssign !== undefined) { return listAssign; }
         const guardTest = this.csharpIsArrayGuardTest(node, parsedArg); if (guardTest !== undefined) { return guardTest; }
         const guardedLength = this.csharpIsArrayLengthGuard(this.csharpIsArrayGuardingIf(node));
         if (guardedLength !== undefined) { return `(((${parsedArg} is IList<object>) || (${parsedArg} is not null && ${parsedArg}.GetType().IsGenericType && ${parsedArg}.GetType().GetGenericTypeDefinition().IsAssignableFrom(typeof(List<>)))) && ${parsedArg} is System.Collections.IList ${guardedLength})`; }
@@ -6260,7 +6270,7 @@ export class CSharpTranspiler extends BaseTranspiler {
             return true; // a hand-written member declared IDictionary<string, object>
         }
         const declared = this.csharpDeclaredReceiverType(expression);
-        return (declared === 'Dictionary<string, object>') || (declared === 'IDictionary<string, object>');
+        return (declared === 'Dictionary<string, object>') || (declared === 'IDictionary<string, object>') || (declared === 'Dictionary<string, IList<object>>');
     }
     // A dict element WRITE (`request["k"] = v`) on a receiver whose *declared* C# type is already a dictionary needs no `((IDictionary<string,object>)…)` cast: both indexers are the s...
     csharpDictionaryElementWriteTarget(node): string | undefined {
@@ -6681,6 +6691,8 @@ export class CSharpTranspiler extends BaseTranspiler {
         if (dictValues !== undefined) { return dictValues; }
         const listFilter = this.csharpUnindexedFilterToArray(node, identation); // toArray of a list-returning filterByArray
         if (listFilter !== undefined) { return listFilter; }
+        const indexedFilter = this.csharpGuardedIndexedFilterToArray(node); // toArray of a guarded indexed filterByArray
+        if (indexedFilter !== undefined) { return indexedFilter; }
         const declaredMember = this.csharpDeclaredDictMemberCall(node); // declared dictionary member call
         if (declaredMember !== undefined) { return declaredMember; }
         const nativeParse = this.csharpNativeParseCall(node);
@@ -8356,6 +8368,139 @@ export class CSharpTranspiler extends BaseTranspiler {
         };
         scope.forEachChild(visit);
         return ok;
+    }
+    // ---- H105-C02: native C# toArray / collection-list lowering ----
+    // convert a declared dictionary or reference-element List<T> to List<object> at an IList<object> call site without toArray
+    csharpTypedCollectionToListArg(argument, text: string): { text: string, tight: boolean } | undefined {
+        const operand = this.csharpUnwrapAssertion(argument);
+        if (!isIdentifier(operand) || !/^\w+$/.test(text)) { return undefined; }
+        const declared = this.csharpExpressionTypeOf(operand) ?? this.csharpDeclaredLocalDictType(operand);
+        if ((declared === 'Dictionary<string, object>') || (declared === 'IDictionary<string, object>')) {
+            return { text: `(${text} == null ? null : new List<object>(${text}.Values))`, tight: false };
+        }
+        if ((declared === 'List<Dictionary<string, object>>') || (declared === 'List<string>')) {
+            return { text: `(${text} == null ? null : new List<object>(${text}))`, tight: false };
+        }
+        return undefined;
+    }
+    // `if (Array.isArray (x)) { target = x; }` on an untyped `x` and list-typed `target`: bind `x is IList<object> hxList<pos>`
+    csharpArrayGuardAssignIf(call): { ifStmt: any, argName: string } | undefined {
+        if ((call?.kind !== SyntaxKind.CallExpression) || (call.arguments?.length !== 1)) { return undefined; }
+        const callee = call.expression;
+        if (!isPropertyAccessExpression(callee) || !isIdentifier(callee.expression) || (callee.expression.text !== 'Array') || (callee.name?.text !== 'isArray')) { return undefined; }
+        const arg = this.csharpUnparenthesized(call.arguments[0]);
+        if (!isIdentifier(arg)) { return undefined; }
+        const argType = this.csharpExpressionTypeOf(arg);
+        if ((argType !== undefined) && (argType !== 'Dictionary<string, object>') && (argType !== 'IDictionary<string, object>')) { return undefined; }
+        let top: any = call;
+        while (isParenthesizedExpression(top.parent)) { top = top.parent; }
+        const ifStmt: any = top.parent;
+        if (!isIfStatement(ifStmt) || (ifStmt.expression !== top) || (ifStmt.thenStatement?.kind !== SyntaxKind.Block) || (ifStmt.thenStatement.statements?.length !== 1)) { return undefined; }
+        const stmt = ifStmt.thenStatement.statements[0];
+        if ((stmt?.kind !== SyntaxKind.ExpressionStatement) || (stmt.expression?.kind !== SyntaxKind.BinaryExpression) || (stmt.expression.operatorToken?.kind !== SyntaxKind.EqualsToken)) { return undefined; }
+        const left = stmt.expression.left;
+        const right = stmt.expression.right;
+        if (!isIdentifier(left) || !isIdentifier(right) || (right.text !== arg.text) || (left.text === arg.text)) { return undefined; }
+        const leftType = this.csharpExpressionTypeOf(left);
+        const leftDecl: any = this.csharpReceiverBinding(left);
+        const leftInit = (leftDecl?.kind === SyntaxKind.VariableDeclaration) ? this.csharpUnwrapAssertion(leftDecl.initializer) : undefined;
+        const emptyArrayInit = isArrayLiteralExpression(leftInit) && (leftInit.elements.length === 0);
+        if ((leftType !== 'IList<object>') && !((leftType === undefined) && emptyArrayInit)) { return undefined; }
+        return { ifStmt, argName: arg.text };
+    }
+    csharpArrayGuardAssignTest(call): string | undefined {
+        const info = this.csharpArrayGuardAssignIf(call);
+        return (info === undefined) ? undefined : `(${info.argName} is IList<object> hxList${info.ifStmt.pos})`;
+    }
+    csharpArrayGuardAssignedListName(node): string | undefined {
+        if (!isIdentifier(node) || (node.parent?.kind !== SyntaxKind.BinaryExpression) || (node.parent.operatorToken?.kind !== SyntaxKind.EqualsToken) || (node.parent.right !== node)) { return undefined; }
+        const stmt = node.parent.parent;
+        const block = stmt?.parent;
+        const ifStmt = block?.parent;
+        if ((stmt?.kind !== SyntaxKind.ExpressionStatement) || (block?.kind !== SyntaxKind.Block) || (block.statements?.length !== 1) || !isIfStatement(ifStmt) || (ifStmt.thenStatement !== block)) { return undefined; }
+        const test = this.csharpUnparenthesized(ifStmt.expression);
+        const info = this.csharpArrayGuardAssignIf(test);
+        return ((info !== undefined) && (info.argName === node.text)) ? `hxList${info.ifStmt.pos}` : undefined;
+    }
+    // `Array.isArray (x) ? x : <list>` -> `(x is IList<object> hxList<pos>) ? hxList<pos> : <list>`
+    csharpArrayGuardTernary(node): string | undefined {
+        const test = this.csharpUnparenthesized(node?.condition);
+        if ((test?.kind !== SyntaxKind.CallExpression) || (test.arguments?.length !== 1)) { return undefined; }
+        const callee = test.expression;
+        if (!isPropertyAccessExpression(callee) || !isIdentifier(callee.expression) || (callee.expression.text !== 'Array') || (callee.name?.text !== 'isArray')) { return undefined; }
+        const arg = this.csharpUnparenthesized(test.arguments[0]);
+        const whenTrue = this.csharpUnparenthesized(node.whenTrue);
+        if (!isIdentifier(arg) || !isIdentifier(whenTrue) || (arg.text !== whenTrue.text)) { return undefined; }
+        const argType = this.csharpExpressionTypeOf(arg);
+        if ((argType !== undefined) && (argType !== 'Dictionary<string, object>') && (argType !== 'IDictionary<string, object>')) { return undefined; }
+        const whenFalse = this.csharpUnparenthesized(node.whenFalse);
+        const falseType = this.csharpExpressionTypeOf(whenFalse) ?? this.csharpCallReturnType(whenFalse);
+        const isSafeListCall = isCallExpression(whenFalse) && isPropertyAccessExpression(whenFalse.expression)
+            && (whenFalse.expression.expression?.kind === SyntaxKind.ThisKeyword) && (whenFalse.expression.name?.text === 'safeList');
+        if (!isArrayLiteralExpression(whenFalse) && (falseType !== 'List<object>') && (falseType !== 'IList<object>') && !isSafeListCall) { return undefined; }
+        const name = this.printNode(arg, 0).trim();
+        const binding = `hxList${node.pos}`;
+        return `(${name} is IList<object> ${binding}) ? ${binding} : ${this.printNode(node.whenFalse, 0)}`;
+    }
+    // `cond ? this.sort (xs) : listArg` -> box List<string> arm via `new List<object>(...)` so the conditional unifies to IList<object>
+    csharpSortListTernary(node): string | undefined {
+        const isSortCall = (n) => {
+            const u = this.csharpUnparenthesized(n);
+            return isCallExpression(u) && (u.arguments?.length === 1) && isPropertyAccessExpression(u.expression)
+                && (u.expression.expression?.kind === SyntaxKind.ThisKeyword) && (u.expression.name?.text === 'sort');
+        };
+        const isObjectListIdent = (n) => {
+            const u = this.csharpUnparenthesized(n);
+            if (!isIdentifier(u)) { return false; }
+            const t = this.csharpPrintedParamType(u) ?? this.csharpExpressionTypeOf(u);
+            return (t === 'IList<object>') || (t === 'IList<object>?') || (t === 'List<object>');
+        };
+        const sortTrue = isSortCall(node?.whenTrue) && isObjectListIdent(node?.whenFalse);
+        const sortFalse = !sortTrue && isSortCall(node?.whenFalse) && isObjectListIdent(node?.whenTrue);
+        if (!sortTrue && !sortFalse) { return undefined; }
+        const condition = this.printTernaryCondition(node.condition);
+        const whenTrue = sortTrue ? `new List<object>(${this.printNode(node.whenTrue, 0).trim()})` : this.printNode(node.whenTrue, 0);
+        const whenFalse = sortFalse ? `new List<object>(${this.printNode(node.whenFalse, 0).trim()})` : this.printNode(node.whenFalse, 0);
+        return condition + ' ? ' + whenTrue + ' : ' + whenFalse;
+    }
+    // `typeof x === 'string'` on a local statically declared `List<object>` is constant false in C# (disjoint sealed class)
+    csharpDeadListStringTypeOfTest(condition): boolean {
+        const test = this.csharpUnparenthesized(condition);
+        if ((test?.kind !== SyntaxKind.BinaryExpression) || (test.left?.kind !== SyntaxKind.TypeOfExpression)) { return false; }
+        const op = test.operatorToken?.kind;
+        if ((op !== SyntaxKind.EqualsEqualsEqualsToken) && (op !== SyntaxKind.EqualsEqualsToken)) { return false; }
+        if (!isStringLiteralLikeNode(test.right) || (test.right.text !== 'string')) { return false; }
+        const operand = this.csharpUnparenthesized(test.left.expression);
+        return isIdentifier(operand) && (this.csharpExpressionTypeOf(operand) === 'List<object>');
+    }
+    // inside `if (flag)`, `this.toArray (this.filterByArray (list, key, undefined, flag))` lowers to `new List<object>(this.indexBy(list, key).Values)`
+    csharpGuardedIndexedFilterToArray(node): string | undefined {
+        const callee = node?.expression;
+        if ((callee?.kind !== SyntaxKind.PropertyAccessExpression) || (callee.expression?.kind !== SyntaxKind.ThisKeyword)
+            || (callee.name?.text !== 'toArray') || (node.arguments?.length !== 1)) { return undefined; }
+        const inner = this.csharpUnparenthesized(node.arguments[0]);
+        const innerCallee = inner?.expression;
+        if ((inner?.kind !== SyntaxKind.CallExpression) || (innerCallee?.kind !== SyntaxKind.PropertyAccessExpression)
+            || (innerCallee.expression?.kind !== SyntaxKind.ThisKeyword) || (innerCallee.name?.text !== 'filterByArray') || (inner.arguments?.length !== 4)) { return undefined; }
+        const listArg = this.csharpUnparenthesized(inner.arguments[0]);
+        const valuesArg = this.csharpUnparenthesized(inner.arguments[2]);
+        const flagArg = this.csharpUnparenthesized(inner.arguments[3]);
+        const listType = isIdentifier(listArg) ? (this.csharpExpressionTypeOf(listArg) ?? this.csharpPrintedParamType(listArg)) : undefined;
+        const isNullValues = (valuesArg?.kind === SyntaxKind.NullKeyword) || (isIdentifier(valuesArg) && (valuesArg.text === 'undefined'));
+        if (!((listType === 'IList<object>') || (listType === 'List<object>')) || !isNullValues || !isIdentifier(flagArg)) { return undefined; }
+        let walk: any = node;
+        let guarded = false;
+        while ((walk !== undefined) && (walk.parent !== undefined)) {
+            const parent: any = walk.parent;
+            if (isFunctionLike(parent)) { break; }
+            if (isIfStatement(parent) && (parent.thenStatement === walk)) {
+                const cond = this.csharpUnparenthesized(parent.expression);
+                if (isIdentifier(cond) && (cond.text === flagArg.text)) { guarded = true; break; }
+            }
+            walk = parent;
+        }
+        if (!guarded) { return undefined; }
+        return `new List<object>(this.indexBy(${this.printNode(listArg, 0).trim()}, ${this.printNode(inner.arguments[1], 0).trim()}).Values)`;
     }
 }
 // the hand-written declaration of a per-key ws cache member (Exchange.Options.cs), and the classes that derive from ArrayCache
