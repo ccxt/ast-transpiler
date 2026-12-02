@@ -51705,6 +51705,44 @@ goChainAround ('goNativeParameterTypeOf', function (prev, param: any): string | 
     return undefined;
 });
 
+// `src[key]` in a ws method where `const copy: Dict = this.extend({}, src)` precedes the read and neither is mutated.
+function goProExtendCopyRead (go: any, node: any): string | undefined {
+    if ((node?.kind !== SyntaxKind.ElementAccessExpression) || (node.expression?.kind !== SyntaxKind.Identifier)
+        || go.isGoElementAccessAssignmentTarget (node) || (go.goSourceTreeKind (node) !== 'ws')) { return undefined; }
+    const fn: any = go.goEnclosingFunction (node);
+    if ((fn?.kind !== SyntaxKind.MethodDeclaration) || (fn.body === undefined)) { return undefined; }
+    const srcDecl: any = go.goSymbolValueDecl (node.expression);
+    if ((srcDecl?.kind !== SyntaxKind.VariableDeclaration) || (srcDecl.name?.kind !== SyntaxKind.Identifier)) { return undefined; }
+    if (((srcDecl.parent?.flags ?? 0) & NodeFlags.Const) === 0) { return undefined; }
+    const keyNode: any = goUnwrapTypeExpr (node.argumentExpression);
+    const keyStr: string = go.printNode (node.argumentExpression, 0).trim ();
+    if (!go.goKeyIsString (keyNode, keyStr) || keyStr.includes ('\n')) { return undefined; }
+    let copyName: string | undefined;
+    for (const stmt of fn.body.statements ?? []) {
+        if ((stmt.pos ?? 0) >= (node.pos ?? 0)) { break; }
+        if ((stmt.kind !== SyntaxKind.VariableStatement) || (stmt.declarationList?.declarations?.length !== 1)) { continue; }
+        if (((stmt.declarationList.flags ?? 0) & NodeFlags.Const) === 0) { continue; }
+        const d: any = stmt.declarationList.declarations[0];
+        const init: any = goUnwrapTypeExpr (d.initializer);
+        if ((d.name?.kind === SyntaxKind.Identifier) && goIsThisCall (init, 'extend') && (init.arguments?.length === 2)
+            && (init.arguments[0]?.kind === SyntaxKind.ObjectLiteralExpression) && (init.arguments[0].properties.length === 0)
+            && (init.arguments[1]?.kind === SyntaxKind.Identifier) && (go.goSymbolValueDecl (init.arguments[1]) === srcDecl)) {
+            copyName = d.name.text;
+            break;
+        }
+    }
+    if (copyName === undefined) { return undefined; }
+    const isMutated = (identName: string): boolean => go.hasNodeWhere (fn.body, (n: any) =>
+        ((n.kind === SyntaxKind.ElementAccessExpression) && isIdentifierNamed (n.expression, identName) && (go.isGoElementAccessAssignmentTarget (n) || (n.parent?.kind === SyntaxKind.DeleteExpression)))
+        || ((n.kind === SyntaxKind.BinaryExpression) && isIdentifierNamed (n.left, identName) && goIsAssignmentOperatorKind (n.operatorToken?.kind)));
+    if (isMutated (srcDecl.name.text) || isMutated (copyName)) { return undefined; }
+    return `${copyName}[${keyStr}]`;
+}
+
+goChainAround ('goBalancePlainValue', function (prev, valueNode: any): boolean {
+    return prev.call (this, valueNode) || (goProExtendCopyRead (this, valueNode) !== undefined);
+});
+
 goChainAround ('printElementAccessExpression', function (prev, node: any, identation: number) {
     if ((node?.kind === SyntaxKind.ElementAccessExpression) && !this.isGoElementAccessAssignmentTarget (node)) {
         const baseExpr: any = node.expression;
@@ -51715,6 +51753,8 @@ goChainAround ('printElementAccessExpression', function (prev, node: any, identa
         if (goProLockstepIndexReadOk (this, node, baseExpr, keyNode)) {
             return `${this.printNode (baseExpr, 0)}[${this.printNode (keyNode, 0)}]`;
         }
+        const extCopy = goProExtendCopyRead (this, node);
+        if (extCopy !== undefined) { return extCopy; }
     }
     return prev.call (this, node, identation);
 });

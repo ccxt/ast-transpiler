@@ -22,6 +22,7 @@ describe ('go: pro/ws typed locals, parameters, ticker row reads, and lockstep i
         'export class BaseExchange {\n' +
         '    ohlcvs: { [symbol: string]: { [tf: string]: ArrayCacheByTimestamp } } = {};\n' +
         '    orderbooks: { [symbol: string]: WsOrderBook } = {};\n' +
+        '    balance: Dict = {};\n' +
         '    options: Dict = {};\n' +
         '    urls: Dict = {};\n' +
         '    safeList (o: any, k: any, d: any[]): any[];\n' +
@@ -320,5 +321,47 @@ describe ('go: pro/ws typed locals, parameters, ticker row reads, and lockstep i
     }
 `);
         expect (negUnguarded).toContain ('GetValue(subscriptionParams, i)');
+    });
+
+    test ('ws balance merge reads unmutated extend copy natively without GetValue or AddElementToObject', () => {
+        const balanceCfg = { 'nativeStoreFields': { 'balance': { 'mapStorage': true } } };
+        const pos = printWs ('paradex', `
+    parseWsBalance (data: Dict): any {
+        return data;
+    }
+    handleBalance (client: Client, data: Dict) {
+        const balance = this.parseWsBalance (data);
+        if (this.balance === undefined) {
+            this.balance = {};
+        }
+        const balanceCopy: Dict = this.extend ({}, balance);
+        const keys = Object.keys (balanceCopy);
+        for (let i = 0; i < keys.length; i++) {
+            const key = keys[i];
+            this.balance[key] = balance[key];
+        }
+        client.resolve (this.balance, 'balance');
+    }
+`, balanceCfg);
+        expect (pos).toContain ('this.Balance[key] = balanceCopy[key]');
+        expect (pos).not.toContain ('GetValue(balance, key)');
+        expect (pos).not.toContain ('AddElementToObject(');
+
+        const negMutated = printWs ('paradex', `
+    parseWsBalance (data: Dict): any {
+        return data;
+    }
+    handleBalance (client: Client, data: Dict) {
+        const balance = this.parseWsBalance (data);
+        const balanceCopy: Dict = this.extend ({}, balance);
+        balanceCopy['x'] = 1;
+        const keys = Object.keys (balanceCopy);
+        for (let i = 0; i < keys.length; i++) {
+            const key = keys[i];
+            this.balance[key] = balance[key];
+        }
+    }
+`, balanceCfg);
+        expect (negMutated).toContain ('GetValue(balance, key)');
     });
 });

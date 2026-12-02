@@ -354,8 +354,9 @@ describe ('go: H103-G05 REST GetArrayLength and GetValue native typing', () => {
             'go/v4/okx_api.go': goApi,
             'ts/src/okx.ts': venue,
         }, 'ts/src/okx.ts');
-        expect (out).toContain ('if infoList, isArr := info.([]any); isArr {');
-        expect (out).toContain ('len(infoList)');
+        // H103-G06 types ParseMarketLeverageTiers param `info` natively as `[]any`, eliminating the comma-ok assertion
+        expect (out).toContain ('ParseMarketLeverageTiers(info []any, optionalArgs ...any)');
+        expect (out).toContain ('len(info)');
         expect (out).toContain ('if responseList, isArr := response.([]any); isArr {');
         expect (out).toContain ('len(responseList)');
         expect (out).not.toContain ('GetArrayLength(');
