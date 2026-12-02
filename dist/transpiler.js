@@ -71189,7 +71189,7 @@ ${iden}}`;
 ${iden}` + orEmpty(`${map}["${key.text}"]`);
   }
   if (recv?.kind === SyntaxKind5.Identifier) {
-    return goListWriteJsonMap(go, recv, node, right) || goSubscriptionListMember(go, recv, key.text) ? orEmpty(`${text(recv)}["${key.text}"]`) : void 0;
+    return goListWriteJsonMap(go, recv, node, right) || goSubscriptionListMember(go, recv, key.text) || goOrderTradesListMember(go, recv, key.text) ? orEmpty(`${text(recv)}["${key.text}"]`) : void 0;
   }
   const outer = goIsThisCall(recv, "safeDict") ? goUnwrapTypeNonNull(recv.arguments[0]) : void 0;
   const fallback = recv?.arguments?.[2];
@@ -73220,6 +73220,22 @@ function ccxtGoListConcatTail(node, goType) {
   const call = node.parent;
   const callee = call?.expression;
   return goType === "[]any" && call?.kind === SyntaxKind5.CallExpression && call.arguments.length === 2 && call.arguments[1] === node && callee?.kind === SyntaxKind5.PropertyAccessExpression && callee.expression?.kind === SyntaxKind5.ThisKeyword && callee.name?.text === "arrayConcat";
+}
+function goOrderTradesListMember(go, recv, key) {
+  if (key !== "trades") {
+    return false;
+  }
+  const fn = go.goEnclosingFunction(recv);
+  if (fn?.kind !== SyntaxKind5.MethodDeclaration || fn.name?.text !== "safeOrder" || go.goEnclosingClassName(fn) !== "Exchange" || fn.body === void 0) {
+    return false;
+  }
+  const decl = go.goAnyBoxLocalDeclaration(recv);
+  const init = goUnwrapTypeNonNull(decl?.initializer);
+  const param = fn.parameters?.[0];
+  if (decl?.kind !== SyntaxKind5.VariableDeclaration || init?.kind !== SyntaxKind5.Identifier || param?.name?.kind !== SyntaxKind5.Identifier || init.text !== param.name.text || go.goNativeParameterType(param) !== GO_SAFE_DICT_LOCAL_TYPE || (go.h27a01ReceiverType(recv) ?? go.goDeclaredTypeOfIdentifier(recv)) !== GO_SAFE_DICT_LOCAL_TYPE) {
+    return false;
+  }
+  return !go.hasNodeWhere(fn.body, (n) => n.kind === SyntaxKind5.ElementAccessExpression && isIdentifierNamed(n.expression, recv.text) && n.argumentExpression?.kind === SyntaxKind5.StringLiteral && n.argumentExpression.text === "trades" && go.isGoElementAccessAssignmentTarget(n));
 }
 
 // src/javaTranspiler.ts
