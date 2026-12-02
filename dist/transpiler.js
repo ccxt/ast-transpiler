@@ -86985,7 +86985,7 @@ var rustDispatch = {
       case "dict":
         return `${arg}.into_dict()`;
       case "list":
-        return `${arg}.into_list()`;
+        return `match args.get(${i}) { Some(crate::Value::Arr(__a)) => std::sync::Arc::clone(__a), _ => Default::default() }`;
       case "optdict":
         return `${arg}.into_opt_dict()`;
       case "optlist":
@@ -108557,6 +108557,9 @@ ${ind}let ${view}: &${map} = &${arc};
     const typedElem = this.printTypedResultElemRead(node);
     if (typedElem !== void 0)
       return typedElem;
+    const filterListElem = this.printFilterListParamElemRead(node);
+    if (filterListElem !== void 0)
+      return filterListElem;
     const mapRead = this.printWsCacheMapRead(node);
     if (mapRead !== void 0)
       return mapRead;
@@ -117391,8 +117394,15 @@ ${iden}} }`;
       this.rustOptReaderPrinted.add(node);
     return `self.${rust}${opt ? "_opt" : ""}(&${name}, ${this.quotedStringLiteral(String(key.text))}, &[${dflt}])`;
   }
+  rustAliasSourcePending(declaration) {
+    const init = declaration?.initializer === void 0 ? void 0 : this.rustSkipWrappers(declaration.initializer);
+    if (init === void 0 || !isIdentifier4(init))
+      return false;
+    const d = this.rustDeclarationOfIdentifier(init);
+    return d !== void 0 && this.rustBorrowedPending.has(d);
+  }
   rustLentListLocal(declaration) {
-    if (declaration?.kind !== SyntaxKind7.VariableDeclaration || this.rustSafeDictListSlotPending(declaration))
+    if (declaration?.kind !== SyntaxKind7.VariableDeclaration || this.rustSafeDictListSlotPending(declaration) || this.rustAliasSourcePending(declaration))
       return false;
     return this.rustCachedBool(this.rustLentListKinds, declaration, () => this.rustLentListLocalUncached(declaration));
   }
@@ -117638,6 +117648,8 @@ ${iden}} }`;
     if (this.rust65iFilterByCall(init) && isIdentifier4(declaration.name) && this.rustLocalIsReassigned(declaration, String(declaration.name.text)))
       return this.rustBuiltListLocal(declaration);
     if (this.rustArrayGuardedTernary(init) && isIdentifier4(declaration.name))
+      return this.rustBuiltListLocal(declaration);
+    if (this.rustBuiltListAliasListInit(init, declaration) && isIdentifier4(declaration.name))
       return this.rustBuiltListLocal(declaration);
     if (!this.rustLentListSource(init))
       return false;
@@ -119716,11 +119728,16 @@ ${iden}} }`;
     let x = this.rustStripWrappers(e);
     if (x !== void 0 && isCallExpression7(x) && x.arguments.length === 0 && isPropertyAccessExpression4(x.expression) && String(x.expression.name.text) === "toString")
       x = this.rustStripWrappers(x.expression.expression);
+    if (x !== void 0 && isCallExpression7(x) && x.arguments.length === 1 && isPropertyAccessExpression4(x.expression) && x.expression.expression.kind === SyntaxKind7.ThisKeyword && String(x.expression.name.text) === "numberToString")
+      x = this.rustStripWrappers(x.arguments[0]);
     if (x !== void 0 && isIdentifier4(x) && depth < 3) {
       const d = this.rustDeclarationOfIdentifier(x);
       return d !== void 0 && isVariableDeclaration3(d) && !!(d.parent?.flags & NodeFlags6.Const) && this.rustWsRequestIdValue(d.initializer, depth + 1);
     }
-    if (x === void 0 || !isCallExpression7(x) || !isPropertyAccessExpression4(x.expression) || x.expression.expression.kind !== SyntaxKind7.ThisKeyword || String(x.expression.name.text) !== "requestId")
+    if (x === void 0 || !isCallExpression7(x) || !isPropertyAccessExpression4(x.expression) || x.expression.expression.kind !== SyntaxKind7.ThisKeyword)
+      return false;
+    const name = String(x.expression.name.text);
+    if (name !== "requestId" && (name !== "nonce" || x.arguments.length !== 0))
       return false;
     const callee = this.rustScalarCallee(x);
     const ret = callee?.type !== void 0 ? String(callee.type.getText?.() ?? "") : "";
@@ -121303,8 +121320,8 @@ ${iden}} }`;
         return this.rustStrListSliceLent(arg) ? _RustTranspiler.rustLentMark(String(arg.text)) : this.rustSliceArgText(printed[at]);
       return at > 0 && this.rustWsNumberSlot(arg) ? this.rustWsNumberSlotText(arg, printed[at]) : this.rustWsWatchSlotText(arg, printed[at]);
     });
-    const wsCls = methodName === "watchMultiple" ? findAncestor(node, isClassDeclaration4) : void 0;
-    const outName = wsCls !== void 0 && this.rustWsListChannel(wsCls).watches.has(node) ? "watch_multiple_list" : methodName;
+    const wsCls = methodName === "watchMultiple" || methodName === "watch" ? findAncestor(node, isClassDeclaration4) : void 0;
+    const outName = wsCls !== void 0 && this.rustWsListChannel(wsCls).watches.has(node) ? methodName === "watch" ? "watch_list" : "watch_multiple_list" : methodName;
     return `self.${outName}(${slots.join(", ")})`;
   }
   rustWsListSettleCall(call) {
@@ -121408,7 +121425,7 @@ ${iden}} }`;
         const v = n.expression === void 0 ? void 0 : this.unwrapParens(n.expression);
         const wc = v?.kind === SyntaxKind7.AwaitExpression ? this.unwrapParens(v.expression) : void 0;
         const w = wc === void 0 ? void 0 : waiterByCall.get(wc);
-        if (w === void 0 || w.kind !== "watchMultiple") {
+        if (w === void 0 || w.kind !== "watchMultiple" && w.kind !== "watch") {
           ok = false;
           return RUST_WALK_STOP;
         }
@@ -121543,10 +121560,11 @@ ${iden}} }`;
     const read = init !== void 0 && (this.rustDefaultedListRead(this.rustSkipWrappers(init)) || this.rustBuiltListConcatInit(this.rustSkipWrappers(init)) || this.rust65iFilterByCall(this.rustSkipWrappers(init)));
     const pushedOwn = init !== void 0 && (this.rustPushedListCallInit(init) || this.rustSafeDictListSlotInit(init) !== void 0) && this.rust87rdPushedLocal(declaration, String(declaration.name.text));
     const guardedInit = init !== void 0 && this.rustArrayGuardedTernary(init);
-    if (!nilAssigned && !guardedInit && !pushedOwn && (init === void 0 || !read && (!isArrayLiteralExpression4(init) || init.elements.some((e) => e.kind === SyntaxKind7.SpreadElement))))
+    const aliasListInit = init !== void 0 && this.rustBuiltListAliasListInit(this.rustSkipWrappers(init), declaration);
+    if (!nilAssigned && !guardedInit && !pushedOwn && !aliasListInit && (init === void 0 || !read && (!isArrayLiteralExpression4(init) || init.elements.some((e) => e.kind === SyntaxKind7.SpreadElement))))
       return false;
-    const type = nilAssigned || guardedInit || pushedOwn ? void 0 : this.typeOfNodeIfAny(read ? init : declaration.name);
-    if (!nilAssigned && !guardedInit && !pushedOwn && (type === void 0 || !this.getChecker().isArrayType(type)))
+    const type = nilAssigned || guardedInit || pushedOwn || aliasListInit ? void 0 : this.typeOfNodeIfAny(read ? init : declaration.name);
+    if (!nilAssigned && !guardedInit && !pushedOwn && !aliasListInit && (type === void 0 || !this.getChecker().isArrayType(type)))
       return false;
     const name = String(declaration.name.text);
     const fn = this.rustEnclosingFunction(declaration);
@@ -121556,7 +121574,7 @@ ${iden}} }`;
       return false;
     this.rustBuiltListCopiedElement = false;
     const strLiteralList = init !== void 0 && isArrayLiteralExpression4(init) && init.elements.length > 0 && init.elements.every((e) => isStringLiteral3(e));
-    if (!nilAssigned && (String(init.getText()).split("\n")[0].length > (read || guardedInit || pushedOwn || strLiteralList ? 240 : 120) || !(guardedInit || pushedOwn || this.rustBuiltListWriteSource(init))))
+    if (!nilAssigned && (String(init.getText()).split("\n")[0].length > (read || guardedInit || pushedOwn || aliasListInit || strLiteralList ? 240 : 120) || !(guardedInit || pushedOwn || aliasListInit || this.rustBuiltListWriteSource(init))))
       return false;
     const boxes = [];
     let natives = 0;
@@ -121651,6 +121669,18 @@ ${iden}} }`;
           boxes.push([n, "lend"]);
           handOffs++;
           return true;
+        }
+        if (isCallExpression7(up) && up.arguments[0] === n && !this.rustTestTierSource(up)) {
+          if (isPropertyAccessExpression4(up.expression) && up.expression.expression.kind === SyntaxKind7.ThisKeyword && String(up.expression.name.text) === "arraySlice" && this.rustBaseArraySliceCall(up) && !this.rustBuiltListSelfWriteArg(n, name)) {
+            boxes.push([n, "lend"]);
+            handOffs++;
+            return true;
+          }
+          if (this.rustTypedFilterSlot(up, 0) === "crate::value::List") {
+            boxes.push([n, "move"]);
+            handOffs++;
+            return true;
+          }
         }
         if (isCallExpression7(up) && up.arguments.length === 1 && up.arguments[0] === n && isPropertyAccessExpression4(up.expression) && String(up.expression.name.text) === "storeArray" && isIdentifier4(up.expression.expression) && this.rustBookSideLocalOf(up.expression.expression) && this.rustLocalLastUse(n, declaration)) {
           boxes.push([n, "move"]);
@@ -122515,6 +122545,8 @@ ${iden}} }`;
     const dictSlot = this.rustSafeDictListSlotInit(init);
     if (dictSlot !== void 0)
       return `${indent}let mut ${varName}: crate::value::List = (if let Some(Value::Arr(__l)) = ${super.printIdentifier(dictSlot.dict)}.get(${this.quotedStringLiteral(dictSlot.key)}) { std::sync::Arc::clone(__l) } else { Default::default() })`;
+    if (this.rustBuiltListAliasListInit(init, declaration))
+      return `${indent}let mut ${varName}: crate::value::List = std::sync::Arc::clone(&${super.transformIdentifier(init, this.ReservedKeywordsReplacements[init.text] ?? init.text)})`;
     if (!isArrayLiteralExpression4(init))
       return `${indent}let mut ${varName}: crate::value::List = ${this.printNode(declaration.initializer, 0).trim()}.into_list()`;
     return `${indent}let mut ${varName}: crate::value::List = ${this.printBuiltListLiteral(declaration.initializer)}`;
@@ -122668,6 +122700,11 @@ ${iden}} }`;
     if (isBinaryExpression5(left.parent) && this.rustBuiltListSelfWrapWrite(left.parent, own)) {
       const name = this.printNode(left, 0).trim();
       return `${name} = std::sync::Arc::new(vec![Value::Arr(${name})])`;
+    }
+    if (this.rustTypedCoreListCallWriteSource(right)) {
+      const inner = this.peelValueBox(this.printNode(right, 0).trim(), "crate::types::IntoRaw::into_raw(");
+      if (inner !== void 0)
+        return `${this.printNode(left, 0).trim()} = std::sync::Arc::new((match ${inner} { Ok(__v) => __v, Err(__e) => panic!("{}", __e) }).into_iter().map(crate::types::IntoRaw::into_raw).collect())`;
     }
     const value = isArrayLiteralExpression4(rhs) ? this.printBuiltListLiteral(rhs) : `${this.printNode(right, 0).trim()}.into_list()`;
     return `${this.printNode(left, 0).trim()} = ${value}`;
@@ -124478,6 +124515,10 @@ ${iden}} }`;
     if (params.some((p) => p.dotDotDotToken !== void 0 || !isIdentifier4(p.name)))
       return void 0;
     const typed = /* @__PURE__ */ new Map();
+    if (String(method.name.text) === "filterByLimit" && params[0] !== void 0 && params[0].initializer === void 0 && params[0].questionToken === void 0 && params[0].type?.kind === SyntaxKind7.ArrayType) {
+      typed.set(0, "crate::value::List");
+      return { typed, positional: 1 };
+    }
     if (this.rustFilterRowsParamOk(params[0]))
       typed.set(0, _RustTranspiler.RUST_FILTER_ROWS);
     params.forEach((p, i) => {
@@ -124561,7 +124602,43 @@ ${iden}} }`;
     const rows = this.printFilterRowsParamRead(node);
     if (rows !== void 0)
       return rows;
-    return this.rustTypedFilterParamOf(node) === void 0 ? void 0 : `Value::from(${super.printIdentifier(node)})`;
+    const own = this.rustTypedFilterParamOf(node);
+    if (own === void 0)
+      return void 0;
+    if (own.rustType === "crate::value::List") {
+      const name = super.printIdentifier(node);
+      const up = node.parent;
+      if (isReturnStatement4(up) && up.expression === node)
+        return name;
+      if (isPropertyAccessExpression4(up) && up.expression === node && String(up.name.text) === "length")
+        return name;
+      if (isCallExpression7(up) && up.arguments[0] === node && isPropertyAccessExpression4(up.expression) && up.expression.expression.kind === SyntaxKind7.ThisKeyword && String(up.expression.name.text) === "arraySlice")
+        return `&${name}`;
+      return `Value::from(&${name})`;
+    }
+    return `Value::from(${super.printIdentifier(node)})`;
+  }
+  printFilterListParamElemRead(node) {
+    if (!isElementAccessExpression5(node) || !isIdentifier4(node.expression) || this.isNativeWriteTargetBase(node))
+      return void 0;
+    if (this.rustTypedFilterParamOf(node.expression)?.rustType !== "crate::value::List")
+      return void 0;
+    const name = super.printIdentifier(node.expression);
+    const native = this.printReadBearerAccess("list", name, node.argumentExpression);
+    if (native !== void 0)
+      return native;
+    return `${name}.get((${this.printNode(node.argumentExpression, 0).trim()}).as_i64().unwrap_or(-1) as usize).cloned().unwrap_or(Value::Null)`;
+  }
+  rustBuiltListAliasListInit(init, declaration) {
+    if (init === void 0 || !isIdentifier4(init))
+      return false;
+    const d = this.rustDeclarationOfIdentifier(init);
+    if (d === void 0 || d === declaration || !isVariableDeclaration3(d) || d.name === init)
+      return false;
+    if ((d.parent?.flags & NodeFlags6.Const) === 0 || this.rustEnclosingFunction(d) !== this.rustEnclosingFunction(declaration))
+      return false;
+    const src = d.initializer === void 0 ? void 0 : this.rustSkipWrappers(d.initializer);
+    return src !== void 0 && this.rustAlwaysListProducer(src) && !this.rustBorrowedPending.has(d) && (this.rustReadBearerKindOfDeclaration(d) === "list" || this.rustBorrowedLocalKind(d) === "list" && !this.rustOptContainerLocals.has(d));
   }
   /** The Rust type of a typed slot of a `this.filterBy*` call, else undefined. */
   rustTypedFilterSlot(call, at) {
@@ -124575,6 +124652,19 @@ ${iden}} }`;
     const node = this.unwrapParens(arg);
     if (rustType === _RustTranspiler.RUST_FILTER_ROWS && arg !== void 0) {
       return this.rustFilterRowsArgText(node) ?? this.printNode(arg, identation).trim();
+    }
+    if (rustType === "crate::value::List" && arg !== void 0) {
+      if (isIdentifier4(node) && this.rustBuiltListOf(node) !== void 0) {
+        const decl = this.rustBuiltListOf(node);
+        const id = super.transformIdentifier(node, this.ReservedKeywordsReplacements[node.text] ?? node.text);
+        return this.rustLocalLastUse(node, decl) ? `${id}` : `std::sync::Arc::clone(&${id})`;
+      }
+      if (isCallExpression7(node) && isPropertyAccessExpression4(node.expression) && node.expression.expression.kind === SyntaxKind7.ThisKeyword && String(node.expression.name.text) === "sortBy") {
+        const printed = this.printNode(arg, identation).trim();
+        if (printed.startsWith("self.sortBy("))
+          return `self.sort_by_t(${printed.slice("self.sortBy(".length)}`;
+      }
+      return `match &(${this.printNode(arg, identation).trim()}) { crate::Value::Arr(__a) => std::sync::Arc::clone(__a), _ => Default::default() }`;
     }
     if (rustType.startsWith("impl"))
       return arg === void 0 ? "Value::Null" : this.rustSliceArgText(this.printNode(arg, identation).trim());
@@ -134306,7 +134396,7 @@ _RustTranspiler.RUST_ERROR_CONSTRUCTOR_ARGS = {
 };
 // ── native container access (`get_value(...)` -> `.get(...)`) ───────────── When the TypeScript checker proves the receiver is a plain Map/List value and the key is a literal, th...
 // Methods whose Rust counterpart takes `&mut self`: a `self.<field>` read in their args must keep the `get_value(...)` shape the ccxt post-pass hoists.
-_RustTranspiler.MUT_SELF_METHODS = /* @__PURE__ */ new Set(["watch", "watch_multiple", "watch_multiple_list", "fetch_order_book_snapshot", "un_watch", "client", "spawn", "delay", "fetch_tickers", "extend", "fetch", "send_evm_transaction"]);
+_RustTranspiler.MUT_SELF_METHODS = /* @__PURE__ */ new Set(["watch", "watch_list", "watch_multiple", "watch_multiple_list", "fetch_order_book_snapshot", "un_watch", "client", "spawn", "delay", "fetch_tickers", "extend", "fetch", "send_evm_transaction"]);
 // Global parse helpers that go native (`str::parse`) on a proven string arg, keyed to the rust integer/float type their runtime helper parses into.
 _RustTranspiler.RUST_PARSE_HELPERS = { parseInt: "i64", parseFloat: "f64" };
 _RustTranspiler.RUST_SNAKE_CACHE = /* @__PURE__ */ new Map();
@@ -134631,7 +134721,7 @@ _RustTranspiler.RUST_LENT_HELPER_SLOTS = {
   isEmpty: { at: [0], kinds: ["dict", "list"] }
 };
 // ── typed filter parameters (rustTypedFilterParams / printTypedFilterSignature / printTypedFilterCall) ── The base `filterBy*` helpers take their optional `Int` / `Str` parameter...
-_RustTranspiler.RUST_TYPED_FILTER_METHODS = /* @__PURE__ */ new Set(["filterBySinceLimit", "filterBySymbolSinceLimit", "filterBySymbolsSinceLimit", "filterByArray", "filterByValueSinceLimit", "filterByCurrencySinceLimit"]);
+_RustTranspiler.RUST_TYPED_FILTER_METHODS = /* @__PURE__ */ new Set(["filterByLimit", "filterBySinceLimit", "filterBySymbolSinceLimit", "filterBySymbolsSinceLimit", "filterByArray", "filterByValueSinceLimit", "filterByCurrencySinceLimit"]);
 _RustTranspiler.RUST_TYPED_FILTER_TYPES = { Int: "Option<i64>", Str: "Option<&str>" };
 // ── filter rows (rustFilterRowsParamOk / rustFilterRowsArgText / printFilterRows*) ── The rows argument of a typed base `filterBy*` method declared `object[]` (or a map/list unio...
 _RustTranspiler.RUST_FILTER_ROWS = "impl Rows";

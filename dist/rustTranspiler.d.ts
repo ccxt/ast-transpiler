@@ -3136,6 +3136,7 @@ export declare class RustTranspiler extends BaseTranspiler {
     printBorrowedDictRead(node: any, identation: number): string | undefined;
     private rustLentListKinds;
     private rustLentListBoxes;
+    rustAliasSourcePending(declaration: any): boolean;
     rustLentListLocal(declaration: any): boolean;
     /** A call that yields a string list on every path (never `undefined`). */
     rustLentListSource(init: any): boolean;
@@ -3784,6 +3785,8 @@ export declare class RustTranspiler extends BaseTranspiler {
     } | undefined;
     /** A read of a typed filter parameter in a `Value` position boxes it (both types are `Copy`). */
     printTypedFilterParamRead(node: any): string | undefined;
+    printFilterListParamElemRead(node: any): string | undefined;
+    rustBuiltListAliasListInit(init: any, declaration: any): boolean;
     /** The Rust type of a typed slot of a `this.filterBy*` call, else undefined. */
     rustTypedFilterSlot(call: any, at: number): string | undefined;
     rustTypedFilterArgText(arg: any, rustType: string, identation: number): string;
