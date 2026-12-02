@@ -5271,7 +5271,7 @@ function ccxtGoDeclaredAwaitReceive (goTranspiler, awaitNode, printedInitializer
     const endpoint = ccxtGoEndpointElement (goTranspiler, awaitNode.expression);
     if ((endpoint !== undefined) && (endpoint !== goType)) { return undefined; }
     // a local handed on as a value would carry the nil container instead of the other kind
-    if (goTranspiler.goDeclaredLocalTypeIfSafe (declaration, goType, (n) => ccxtGoAsyncReceiveReadsTheValue (goTranspiler, n, goType),
+    if (goTranspiler.goDeclaredLocalTypeIfSafe (declaration, goType, (n) => ccxtGoAsyncReceiveReadsTheValue (goTranspiler, n, goType) || ccxtGoListConcatTail (n, goType),
         (n) => ccxtGoIsNotAReference (goTranspiler, n, declaration)) === undefined) { return undefined; }
     return { goType, commaOk: true, wrap: (recv) => 'PanicOnError(' + recv.trim () + ').(' + goType + ')' };
 }
@@ -49541,3 +49541,11 @@ goChainPre('goStringListUseReadsAs', function (node): boolean {
     const call: any = node?.parent;
     return ((call?.kind === SyntaxKind.CallExpression) && (call.arguments?.[2] === node) && (this.goWsTickersFilterArgs(call) !== undefined)) ? true : undefined;
 });
+
+// `this.arrayConcat (acc, x)` with the declared list local as its tail: ArrayConcat only reads both slices
+function ccxtGoListConcatTail (node, goType) {
+    const call = node.parent;
+    const callee = call?.expression;
+    return (goType === '[]any') && (call?.kind === SyntaxKind.CallExpression) && (call.arguments.length === 2) && (call.arguments[1] === node)
+        && (callee?.kind === SyntaxKind.PropertyAccessExpression) && (callee.expression?.kind === SyntaxKind.ThisKeyword) && (callee.name?.text === 'arrayConcat');
+}
