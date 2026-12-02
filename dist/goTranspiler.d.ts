@@ -779,6 +779,7 @@ export declare class GoTranspiler extends BaseTranspiler {
     goTupleSlotTypes: {
         [producer: string]: string[];
     };
+    asyncListCallees: Set<string>;
     goTupleValueDefaultArg: {
         [producer: string]: number;
     };
