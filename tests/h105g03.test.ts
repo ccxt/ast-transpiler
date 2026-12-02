@@ -135,4 +135,23 @@ describe ('H105-G03: Go native SafeDictMap lowering (var-decl & assign)', () => 
         expect (out).toContain ('this.SafeDictMap(this.Options, anyKey, map[string]any{})');
         expect (out).not.toContain ('this.Outcomes["k"].(map[string]any)');
     });
+
+    test ('positive: two-line lowered const map local keeps comma-ok row reads without MapTyped', () => {
+        const out = run (
+            '    handleLadder (message: Dict): any {\n'
+            + '        // ladder comment\n'
+            + '        const ladder = this.safeDict (this.options, "ladder", {});\n'
+            + '        const rowIds = Object.keys (ladder);\n'
+            + '        const out = [];\n'
+            + '        for (let i = 0; i < rowIds.length; i++) {\n'
+            + '            const row = ladder[rowIds[i]];\n'
+            + '            out.push (this.safeString (row, "price"));\n'
+            + '        }\n'
+            + '        return out;\n'
+            + '    }\n'
+        );
+        expect (out).toContain ('var ladder map[string]any\n');
+        expect (out).toContain ('var row, _ = ladder[rowIds[i]].(map[string]any)');
+        expect (out).not.toContain ('MapTyped(');
+    });
 });
