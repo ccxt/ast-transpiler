@@ -167,7 +167,7 @@ export const rustDispatch = {
         case 'orderreqs': return `crate::types::FromRaw::from_raw(${arg})`;
         case 'flag': return `args.get(${i}).is_some_and(crate::Value::is_truthy)`;
         case 'dict': return `${arg}.into_dict()`;
-        case 'list': return `${arg}.into_list()`;
+        case 'list': return `match args.get(${i}) { Some(crate::Value::Arr(__a)) => std::sync::Arc::clone(__a), _ => Default::default() }`;
         case 'optdict': return `${arg}.into_opt_dict()`;
         case 'optlist': return `${arg}.into_opt_list()`;
         case 'optmarket': return `<Option<crate::types::Market> as crate::types::FromRaw>::from_raw(${arg}).as_ref()`;
@@ -15135,7 +15135,7 @@ export class RustTranspiler extends BaseTranspiler {
     }
     // ── native container access (`get_value(...)` -> `.get(...)`) ───────────── When the TypeScript checker proves the receiver is a plain Map/List value and the key is a literal, th...
     // Methods whose Rust counterpart takes `&mut self`: a `self.<field>` read in their args must keep the `get_value(...)` shape the ccxt post-pass hoists.
-    static readonly MUT_SELF_METHODS = new Set([ 'watch', 'watch_multiple', 'watch_multiple_list', 'fetch_order_book_snapshot', 'un_watch', 'client', 'spawn', 'delay', 'fetch_tickers', 'extend', 'fetch', 'send_evm_transaction', ]);
+    static readonly MUT_SELF_METHODS = new Set([ 'watch', 'watch_list', 'watch_multiple', 'watch_multiple_list', 'fetch_order_book_snapshot', 'un_watch', 'client', 'spawn', 'delay', 'fetch_tickers', 'extend', 'fetch', 'send_evm_transaction', ]);
     // Global parse helpers that go native (`str::parse`) on a proven string arg, keyed to the rust integer/float type their runtime helper parses into.
     static readonly RUST_PARSE_HELPERS: Record<string, string> = { parseInt: 'i64', parseFloat: 'f64', };
     private static readonly RUST_SNAKE_CACHE = new Map<string, string>();
@@ -17156,6 +17156,7 @@ export class RustTranspiler extends BaseTranspiler {
         const sideRead = this.printBookSideRead(node); if (sideRead !== undefined) return sideRead;
         const bookRead = this.printWsBookMapRead(node) ?? this.printWsBookFieldRead(node); if (bookRead !== undefined) return bookRead;
         const typedElem = this.printTypedResultElemRead(node); if (typedElem !== undefined) return typedElem;
+        const filterListElem = this.printFilterListParamElemRead(node); if (filterListElem !== undefined) return filterListElem;
         const mapRead = this.printWsCacheMapRead(node); if (mapRead !== undefined) return mapRead;
         const cacheRow = this.printWsCacheRowRead(node); if (cacheRow !== undefined) return cacheRow;
         const fieldRead = this.printFieldKeyRead(node); if (fieldRead !== undefined) return fieldRead;
@@ -24178,7 +24179,13 @@ export class RustTranspiler extends BaseTranspiler {
     // ── lent string lists ──────────────────────────────────────────────────── A string-list local from a never-empty `marketSymbols (.., false, ..)`, `Object.keys/values`, or `marke...
     private rustLentListKinds = new WeakMap<any, boolean>();
     private rustLentListBoxes = new WeakMap<any, 'clone' | 'move' | 'lend'>();
-    rustLentListLocal(declaration: any): boolean { if (declaration?.kind !== SyntaxKind.VariableDeclaration || this.rustSafeDictListSlotPending(declaration)) return false; return this.rustCachedBool(this.rustLentListKinds, declaration, () => this.rustLentListLocalUncached(declaration)); }
+    rustAliasSourcePending(declaration: any): boolean {
+        const init: any = declaration?.initializer === undefined ? undefined : this.rustSkipWrappers(declaration.initializer);
+        if (init === undefined || !isIdentifier(init)) return false;
+        const d: any = this.rustDeclarationOfIdentifier(init);
+        return d !== undefined && this.rustBorrowedPending.has(d);
+    }
+    rustLentListLocal(declaration: any): boolean { if (declaration?.kind !== SyntaxKind.VariableDeclaration || this.rustSafeDictListSlotPending(declaration) || this.rustAliasSourcePending(declaration)) return false; return this.rustCachedBool(this.rustLentListKinds, declaration, () => this.rustLentListLocalUncached(declaration)); }
     /** A call that yields a string list on every path (never `undefined`). */
     rustLentListSource(init: any): boolean {
         if (this.rustTypedListField(init) || this.rust90rgLentListAliasSource(init) !== undefined || this.rust66cBookCacheRead(init) !== undefined) return true;
@@ -24382,6 +24389,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (this.rust65iFilterByCall(init) && isIdentifier(declaration.name) && this.rustLocalIsReassigned(declaration, String(declaration.name.text))) return this.rustBuiltListLocal(declaration);
         // ral-87rd R3: `Array.isArray (r) ? r : this.safeList (r, 'k', [])` (rustArrayGuardedTernary): a `Value::Arr` on every path
         if (this.rustArrayGuardedTernary(init) && isIdentifier(declaration.name)) return this.rustBuiltListLocal(declaration);
+        if (this.rustBuiltListAliasListInit(init, declaration) && isIdentifier(declaration.name)) return this.rustBuiltListLocal(declaration);
         if (!this.rustLentListSource(init)) return false;
         // a defaulted read boxes its shared handle only when it also has a length or index read
         const defaulted = this.rustDefaultedListRead(init);
@@ -25995,11 +26003,14 @@ export class RustTranspiler extends BaseTranspiler {
     rustWsRequestIdValue(e: any, depth = 0): boolean {
         let x: any = this.rustStripWrappers(e);
         if (x !== undefined && isCallExpression(x) && x.arguments.length === 0 && isPropertyAccessExpression(x.expression) && String(x.expression.name.text) === 'toString') x = this.rustStripWrappers(x.expression.expression);
+        if (x !== undefined && isCallExpression(x) && x.arguments.length === 1 && isPropertyAccessExpression(x.expression) && x.expression.expression.kind === SyntaxKind.ThisKeyword && String(x.expression.name.text) === 'numberToString') x = this.rustStripWrappers(x.arguments[0]);
         if (x !== undefined && isIdentifier(x) && depth < 3) {
             const d: any = this.rustDeclarationOfIdentifier(x);
             return d !== undefined && isVariableDeclaration(d) && !!(d.parent?.flags & NodeFlags.Const) && this.rustWsRequestIdValue(d.initializer, depth + 1);
         }
-        if (x === undefined || !isCallExpression(x) || !isPropertyAccessExpression(x.expression) || x.expression.expression.kind !== SyntaxKind.ThisKeyword || String(x.expression.name.text) !== 'requestId') return false;
+        if (x === undefined || !isCallExpression(x) || !isPropertyAccessExpression(x.expression) || x.expression.expression.kind !== SyntaxKind.ThisKeyword) return false;
+        const name = String(x.expression.name.text);
+        if (name !== 'requestId' && (name !== 'nonce' || x.arguments.length !== 0)) return false;
         const callee: any = this.rustScalarCallee(x);
         const ret = callee?.type !== undefined ? String(callee.type.getText?.() ?? '') : '';
         return ret === 'int' || ret === 'number' || ret === 'Int';
@@ -27185,8 +27196,8 @@ export class RustTranspiler extends BaseTranspiler {
             if (!this.rustWsWatchSlot(node, at)) return this.rustStrListSliceLent(arg) ? RustTranspiler.rustLentMark(String(arg.text)) : this.rustSliceArgText(printed[at]);
             return at > 0 && this.rustWsNumberSlot(arg) ? this.rustWsNumberSlotText(arg, printed[at]) : this.rustWsWatchSlotText(arg, printed[at]);
         });
-        const wsCls: any = methodName === 'watchMultiple' ? findAncestor(node, isClassDeclaration) : undefined;
-        const outName = wsCls !== undefined && this.rustWsListChannel(wsCls).watches.has(node) ? 'watch_multiple_list' : methodName;
+        const wsCls: any = (methodName === 'watchMultiple' || methodName === 'watch') ? findAncestor(node, isClassDeclaration) : undefined;
+        const outName = wsCls !== undefined && this.rustWsListChannel(wsCls).watches.has(node) ? (methodName === 'watch' ? 'watch_list' : 'watch_multiple_list') : methodName;
         return `self.${outName}(${slots.join(', ')})`;
     }
     // Typed WS List channel: bipartite proof pairing `watchMultiple` methods whose declared return is a non-null list with `client.resolve` calls that settle only those hashes with a `List`.
@@ -27274,7 +27285,7 @@ export class RustTranspiler extends BaseTranspiler {
                 const v: any = n.expression === undefined ? undefined : this.unwrapParens(n.expression);
                 const wc: any = v?.kind === SyntaxKind.AwaitExpression ? this.unwrapParens(v.expression) : undefined;
                 const w = wc === undefined ? undefined : waiterByCall.get(wc);
-                if (w === undefined || w.kind !== 'watchMultiple') { ok = false; return RUST_WALK_STOP; }
+                if (w === undefined || (w.kind !== 'watchMultiple' && w.kind !== 'watch')) { ok = false; return RUST_WALK_STOP; }
                 mWatches.push(w);
             });
             if (!ok || mWatches.length === 0) continue;
@@ -27371,9 +27382,10 @@ export class RustTranspiler extends BaseTranspiler {
         const pushedOwn = init !== undefined && (this.rustPushedListCallInit(init) || this.rustSafeDictListSlotInit(init) !== undefined) && this.rust87rdPushedLocal(declaration, String(declaration.name.text));
         // ral-87rd R3: the Array.isArray-guarded ternary of a list read (a list on every path, as its write form already proves)
         const guardedInit = init !== undefined && this.rustArrayGuardedTernary(init);
-        if (!nilAssigned && !guardedInit && !pushedOwn && (init === undefined || !read && (!isArrayLiteralExpression(init) || init.elements.some((e: any) => e.kind === SyntaxKind.SpreadElement)))) return false;
-        const type: any = nilAssigned || guardedInit || pushedOwn ? undefined : this.typeOfNodeIfAny(read ? init : declaration.name);
-        if (!nilAssigned && !guardedInit && !pushedOwn && (type === undefined || !this.getChecker().isArrayType(type))) return false;
+        const aliasListInit = init !== undefined && this.rustBuiltListAliasListInit(this.rustSkipWrappers(init), declaration);
+        if (!nilAssigned && !guardedInit && !pushedOwn && !aliasListInit && (init === undefined || !read && (!isArrayLiteralExpression(init) || init.elements.some((e: any) => e.kind === SyntaxKind.SpreadElement)))) return false;
+        const type: any = nilAssigned || guardedInit || pushedOwn || aliasListInit ? undefined : this.typeOfNodeIfAny(read ? init : declaration.name);
+        if (!nilAssigned && !guardedInit && !pushedOwn && !aliasListInit && (type === undefined || !this.getChecker().isArrayType(type))) return false;
         const name = String(declaration.name.text);
         const fn: any = this.rustEnclosingFunction(declaration);
         if (fn === undefined || isSourceFile(fn)) return false;
@@ -27383,7 +27395,7 @@ export class RustTranspiler extends BaseTranspiler {
         this.rustBuiltListCopiedElement = false;
         // ral-90rb R3: a literal of string literals only (no element read, no copy) keeps the read-initializer budget: its native `Arc::new(vec![..])` is the boxed `Value::from(vec![..])`...
         const strLiteralList = init !== undefined && isArrayLiteralExpression(init) && init.elements.length > 0 && init.elements.every((e: Node) => isStringLiteral(e));
-        if (!nilAssigned && (String(init.getText()).split('\n')[0].length > (read || guardedInit || pushedOwn || strLiteralList ? 240 : 120) || !(guardedInit || pushedOwn || this.rustBuiltListWriteSource(init)))) return false;
+        if (!nilAssigned && (String(init.getText()).split('\n')[0].length > (read || guardedInit || pushedOwn || aliasListInit || strLiteralList ? 240 : 120) || !(guardedInit || pushedOwn || aliasListInit || this.rustBuiltListWriteSource(init)))) return false;
         const boxes: [any, 'clone' | 'move' | 'lend'][] = [];
         let natives = 0;
         let handOffs = 0;
@@ -27455,6 +27467,11 @@ export class RustTranspiler extends BaseTranspiler {
                 if (this.rustBuiltListPromiseAllOperand(up, n)) { if (!this.rustLocalLastUse(n, declaration) || !short(n)) return false; boxes.push([n, 'move']); handOffs++; return true; }
                 // ral-sf: a plural `parse*` response slot or a per-venue list / map slot takes `impl Into<crate::Value>`: the shared list is lent there (`&x`, an Arc bump), never copied
                 if (isCallExpression(up) && up.expression !== n && !this.rustTestTierSource(up) && (this.rustLentListSlot(up, n) || this.rustLentVenueSlot(up, n) !== undefined || this.rustVenueStrListSlotOf(up, n))) { boxes.push([n, 'lend']); handOffs++; return true; }
+                // base `arraySlice(x, ..)` takes `impl Rows` (`&x`) and `filterByLimit(x, ..)` takes `crate::value::List`
+                if (isCallExpression(up) && up.arguments[0] === n && !this.rustTestTierSource(up)) {
+                    if (isPropertyAccessExpression(up.expression) && up.expression.expression.kind === SyntaxKind.ThisKeyword && String(up.expression.name.text) === 'arraySlice' && this.rustBaseArraySliceCall(up) && !this.rustBuiltListSelfWriteArg(n, name)) { boxes.push([n, 'lend']); handOffs++; return true; }
+                    if (this.rustTypedFilterSlot(up, 0) === 'crate::value::List') { boxes.push([n, 'move']); handOffs++; return true; }
+                }
                 // h77: `bookside.storeArray(x)` at the list's last use moves the list whole into `Value::Arr(x)`
                 if (isCallExpression(up) && up.arguments.length === 1 && up.arguments[0] === n && isPropertyAccessExpression(up.expression) && String(up.expression.name.text) === 'storeArray' && isIdentifier(up.expression.expression) && this.rustBookSideLocalOf(up.expression.expression) && this.rustLocalLastUse(n, declaration)) { boxes.push([n, 'move']); handOffs++; return true; }
                 // ral-sf: an object-literal value at the list's proven last use (no later read or push, not in a loop or closure) takes the list whole: `Value::Arr(x)` moves it, so a push accumul...
@@ -28150,6 +28167,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (this.rustNilListAssignedFirst(declaration)) return `${indent}let mut ${varName}: crate::value::List = std::sync::Arc::new(Vec::new())`;
         const dictSlot = this.rustSafeDictListSlotInit(init);
         if (dictSlot !== undefined) return `${indent}let mut ${varName}: crate::value::List = (if let Some(Value::Arr(__l)) = ${super.printIdentifier(dictSlot.dict)}.get(${this.quotedStringLiteral(dictSlot.key)}) { std::sync::Arc::clone(__l) } else { Default::default() })`;
+        if (this.rustBuiltListAliasListInit(init, declaration)) return `${indent}let mut ${varName}: crate::value::List = std::sync::Arc::clone(&${super.transformIdentifier(init, this.ReservedKeywordsReplacements[init.text] ?? init.text)})`;
         if (!isArrayLiteralExpression(init)) return `${indent}let mut ${varName}: crate::value::List = ${this.printNode(declaration.initializer, 0).trim()}.into_list()`;
         return `${indent}let mut ${varName}: crate::value::List = ${this.printBuiltListLiteral(declaration.initializer)}`;
     }
@@ -28253,6 +28271,10 @@ export class RustTranspiler extends BaseTranspiler {
         if (isIdentifier(rhs) && isBinaryExpression(rhs.parent) && this.rustArrayGuardedCopies.has(rhs.parent)) return `${this.printNode(left, 0).trim()} = ${rhs.text}.clone().into_list()`;
         const own = this.rustBuiltListOf(left);
         if (isBinaryExpression(left.parent) && this.rustBuiltListSelfWrapWrite(left.parent, own)) { const name = this.printNode(left, 0).trim(); return `${name} = std::sync::Arc::new(vec![Value::Arr(${name})])`; }
+        if (this.rustTypedCoreListCallWriteSource(right)) {
+            const inner = this.peelValueBox(this.printNode(right, 0).trim(), 'crate::types::IntoRaw::into_raw(');
+            if (inner !== undefined) return `${this.printNode(left, 0).trim()} = std::sync::Arc::new((match ${inner} { Ok(__v) => __v, Err(__e) => panic!("{}", __e) }).into_iter().map(crate::types::IntoRaw::into_raw).collect())`;
+        }
         const value = isArrayLiteralExpression(rhs) ? this.printBuiltListLiteral(rhs) : `${this.printNode(right, 0).trim()}.into_list()`;
         return `${this.printNode(left, 0).trim()} = ${value}`;
     }
@@ -29722,7 +29744,7 @@ export class RustTranspiler extends BaseTranspiler {
         return kind === 'map' ? `Value::Map(${value})` : `Value::from(${value})`;
     }
     // ── typed filter parameters (rustTypedFilterParams / printTypedFilterSignature / printTypedFilterCall) ── The base `filterBy*` helpers take their optional `Int` / `Str` parameter...
-    private static readonly RUST_TYPED_FILTER_METHODS = new Set([ 'filterBySinceLimit', 'filterBySymbolSinceLimit', 'filterBySymbolsSinceLimit', 'filterByArray', 'filterByValueSinceLimit', 'filterByCurrencySinceLimit' ]);
+    private static readonly RUST_TYPED_FILTER_METHODS = new Set([ 'filterByLimit', 'filterBySinceLimit', 'filterBySymbolSinceLimit', 'filterBySymbolsSinceLimit', 'filterByArray', 'filterByValueSinceLimit', 'filterByCurrencySinceLimit' ]);
     private static readonly RUST_TYPED_FILTER_TYPES: Record<string, string> = { Int: 'Option<i64>', Str: 'Option<&str>' };
     private rustTypedFilterDecisions = new WeakMap<any, { typed: Map<number, string>, positional: number } | null>();
     // Typed slots (parameter index -> Rust type; a symbol list is lent as `impl Into<crate::Value>`) and the positional count of a base `filterBy*` method or its override.
@@ -29748,6 +29770,10 @@ export class RustTranspiler extends BaseTranspiler {
         const params: any[] = Array.from(method.parameters);
         if (params.some((p: any) => p.dotDotDotToken !== undefined || !isIdentifier(p.name))) return undefined;
         const typed = new Map<number, string>();
+        if (String(method.name.text) === 'filterByLimit' && params[0] !== undefined && params[0].initializer === undefined && params[0].questionToken === undefined && params[0].type?.kind === SyntaxKind.ArrayType) {
+            typed.set(0, 'crate::value::List');
+            return { typed, positional: 1 };
+        }
         if (this.rustFilterRowsParamOk(params[0])) typed.set(0, RustTranspiler.RUST_FILTER_ROWS);
         params.forEach((p: any, i: number) => {
             if (typed.has(i)) return;
@@ -29814,7 +29840,33 @@ export class RustTranspiler extends BaseTranspiler {
     /** A read of a typed filter parameter in a `Value` position boxes it (both types are `Copy`). */
     printTypedFilterParamRead(node: any): string | undefined {
         const rows = this.printFilterRowsParamRead(node); if (rows !== undefined) return rows;
-        return this.rustTypedFilterParamOf(node) === undefined ? undefined : `Value::from(${super.printIdentifier(node)})`;
+        const own = this.rustTypedFilterParamOf(node);
+        if (own === undefined) return undefined;
+        if (own.rustType === 'crate::value::List') {
+            const name = super.printIdentifier(node);
+            const up: any = node.parent;
+            if (isReturnStatement(up) && up.expression === node) return name;
+            if (isPropertyAccessExpression(up) && up.expression === node && String(up.name.text) === 'length') return name;
+            if (isCallExpression(up) && up.arguments[0] === node && isPropertyAccessExpression(up.expression) && up.expression.expression.kind === SyntaxKind.ThisKeyword && String(up.expression.name.text) === 'arraySlice') return `&${name}`;
+            return `Value::from(&${name})`;
+        }
+        return `Value::from(${super.printIdentifier(node)})`;
+    }
+    printFilterListParamElemRead(node: any): string | undefined {
+        if (!isElementAccessExpression(node) || !isIdentifier(node.expression) || this.isNativeWriteTargetBase(node)) return undefined;
+        if (this.rustTypedFilterParamOf(node.expression)?.rustType !== 'crate::value::List') return undefined;
+        const name = super.printIdentifier(node.expression);
+        const native = this.printReadBearerAccess('list', name, node.argumentExpression);
+        if (native !== undefined) return native;
+        return `${name}.get((${this.printNode(node.argumentExpression, 0).trim()}).as_i64().unwrap_or(-1) as usize).cloned().unwrap_or(Value::Null)`;
+    }
+    rustBuiltListAliasListInit(init: any, declaration: any): boolean {
+        if (init === undefined || !isIdentifier(init)) return false;
+        const d: any = this.rustDeclarationOfIdentifier(init);
+        if (d === undefined || d === declaration || !isVariableDeclaration(d) || d.name === init) return false;
+        if ((d.parent?.flags & NodeFlags.Const) === 0 || this.rustEnclosingFunction(d) !== this.rustEnclosingFunction(declaration)) return false;
+        const src: any = d.initializer === undefined ? undefined : this.rustSkipWrappers(d.initializer);
+        return src !== undefined && this.rustAlwaysListProducer(src) && !this.rustBorrowedPending.has(d) && (this.rustReadBearerKindOfDeclaration(d) === 'list' || (this.rustBorrowedLocalKind(d) === 'list' && !this.rustOptContainerLocals.has(d)));
     }
     /** The Rust type of a typed slot of a `this.filterBy*` call, else undefined. */
     rustTypedFilterSlot(call: any, at: number): string | undefined {
@@ -29828,6 +29880,18 @@ export class RustTranspiler extends BaseTranspiler {
         if (rustType === RustTranspiler.RUST_FILTER_ROWS && arg !== undefined) {
             // a required slot: any other argument prints as the plain `Value` argument it was
             return this.rustFilterRowsArgText(node) ?? this.printNode(arg, identation).trim();
+        }
+        if (rustType === 'crate::value::List' && arg !== undefined) {
+            if (isIdentifier(node) && this.rustBuiltListOf(node) !== undefined) {
+                const decl = this.rustBuiltListOf(node);
+                const id = super.transformIdentifier(node, this.ReservedKeywordsReplacements[node.text] ?? node.text);
+                return this.rustLocalLastUse(node, decl) ? `\u0004${id}` : `std::sync::Arc::clone(&${id})`;
+            }
+            if (isCallExpression(node) && isPropertyAccessExpression(node.expression) && node.expression.expression.kind === SyntaxKind.ThisKeyword && String(node.expression.name.text) === 'sortBy') {
+                const printed = this.printNode(arg, identation).trim();
+                if (printed.startsWith('self.sortBy(')) return `self.sort_by_t(${printed.slice('self.sortBy('.length)}`;
+            }
+            return `match &(${this.printNode(arg, identation).trim()}) { crate::Value::Arr(__a) => std::sync::Arc::clone(__a), _ => Default::default() }`;
         }
         if (rustType.startsWith('impl')) return arg === undefined ? 'Value::Null' : this.rustSliceArgText(this.printNode(arg, identation).trim());
         if (node === undefined || this.literalKindOfNode(node) === 'null') return 'None';

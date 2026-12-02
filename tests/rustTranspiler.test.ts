@@ -10509,7 +10509,7 @@ describe('rust by-name dispatch signature table', () => {
     test('converts each container parameter kind once, from args[i]', () => {
         expect(kinds(rustDispatch.arg, [ 'dict', 'list', 'optdict', 'optlist' ])).toEqual([
             'args.get(0).cloned().unwrap_or_default().into_dict()',
-            'args.get(1).cloned().unwrap_or_default().into_list()',
+            'match args.get(1) { Some(crate::Value::Arr(__a)) => std::sync::Arc::clone(__a), _ => Default::default() }',
             'args.get(2).cloned().unwrap_or_default().into_opt_dict()',
             'args.get(3).cloned().unwrap_or_default().into_opt_list()',
         ]);
