@@ -151,6 +151,7 @@ export declare const CCXT_GO_HELPER_RETURN_TYPES: {
     'this.DecodeProtoMsg': string;
     'this.GetLast_http_response': string;
     'this.CurrencyIds': string;
+    'this.ConvertTradingViewToOHLCV': string;
 };
 export declare const CCXT_GO_WS_HELPER_RETURN_TYPES: {
     'this.OrderBook': string;
@@ -294,6 +295,10 @@ export declare const CCXT_GO_GETARG_SAFE_CONSUMERS: {
     MarketId: string;
     Currency: string;
     MarketSymbols: string;
+    FilterBy: string;
+    CheckRequiredArgument: {
+        '1': string;
+    };
     CreateExpiredOptionMarket: string;
     PriceToPrecision: string;
     AmountToPrecision: string;
