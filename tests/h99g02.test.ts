@@ -36,6 +36,16 @@ describe('go Dict row read from a []any local or a base table prints the comma-o
         expect(out).toContain('\t\tvar fee, _ = feesList[i].(map[string]any)\n');
         expect(out).not.toContain('MapTyped(feesList[i])');
     });
+    const guarded = (rowDecl: string, extra = '') => reduce(typedList, rowDecl + "\n            const label = (this.safeString (fee, 'currency') !== undefined) ? 'x' : i.toString ();\n            reduced[label] = this.safeString (fee, 'cost');" + extra);
+    test('the same row read with the index also read through toString stays the bare comma-ok read', () => {
+        const out = base(guarded('const fee = feesList[i];'));
+        expect(out).toContain('\t\tvar fee, _ = feesList[i].(map[string]any)\n');
+        expect(out).not.toContain('MapTyped(');
+    });
+    test('negative: an index written in the loop body keeps the guarded read', () => {
+        const out = base(guarded('const fee = feesList[i];', '\n            i = i + 1;'));
+        expect(out).not.toContain('var fee, _ = feesList[i].(map[string]any)');
+    });
     test('negative: a row of an untyped (any) receiver keeps its printed read', () => {
         const out = base(reduce('        const feesList = fees;\n', 'const fee = feesList[i];'));
         expect(out).not.toContain('var fee, _ = feesList[i].(map[string]any)');
