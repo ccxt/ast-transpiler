@@ -72200,6 +72200,25 @@ goChainRewrite("printExpressionStatement", function(printed, node, identation) {
   const read = source?.kind === SyntaxKind5.VariableDeclaration ? goJsonMapListRebind(this, write, identation, line) : void 0;
   return read === void 0 ? printed : lead + iden + read + printed.substring(lead.length + iden.length + line.length);
 });
+var GO_MAP_ROW_TABLE_FIELDS = ["currencies", "currencies_by_id", "markets", "markets_by_id"];
+goChainRewrite("printVariableDeclarationList", function(printed, node) {
+  const declaration = node?.declarations?.[0];
+  const read = this.goUnwrapParenthesizedNode(declaration?.initializer);
+  if (typeof printed !== "string" || node?.declarations?.length !== 1 || declaration?.name?.kind !== SyntaxKind5.Identifier || read?.kind !== SyntaxKind5.ElementAccessExpression || read.questionDotToken !== void 0) {
+    return printed;
+  }
+  const m = /^(\s*)var (\w+) map\[string\]any = (?:ccxt\.)?MapTyped\(((\w+)\[\w+\]|this\.(\w+)\[\*?\w+\])\)$/.exec(printed);
+  if (m === null || m[2] !== this.printNode(declaration.name, 0)) {
+    return printed;
+  }
+  const receiver = read.expression;
+  const listRow = m[4] !== void 0 && receiver?.kind === SyntaxKind5.Identifier && m[4] === this.printNode(receiver, 0) && read.argumentExpression?.kind === SyntaxKind5.Identifier && goPrintedConstLocalType(this, receiver) === GO_SAFE_LIST_LOCAL_TYPE && goIsThisCall(this.goSymbolValueDecl(receiver)?.initializer) && this.goSymbolValueDecl(receiver).initializer.expression.name?.text === "toArray";
+  const tableRow = m[5] !== void 0 && receiver?.kind === SyntaxKind5.PropertyAccessExpression && receiver.expression?.kind === SyntaxKind5.ThisKeyword && GO_MAP_ROW_TABLE_FIELDS.includes(receiver.name?.text) && m[5].toLowerCase() === receiver.name.text;
+  if (!listRow && !tableRow) {
+    return printed;
+  }
+  return `${m[1]}var ${m[2]}, _ = ${m[3]}.(map[string]any)`;
+});
 
 // src/javaTranspiler.ts
 init_esm_shims();
