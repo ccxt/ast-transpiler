@@ -152,7 +152,7 @@ export const rustDispatch = {
         const arg = `args.get(${i}).cloned().unwrap_or_default()`;
         switch (kind) {
         case 'value': return `args.get(${i}).cloned().unwrap_or(crate::Value::Null)`;
-        case 'strvec': return `${arg}.to_str_vec()`;
+        case 'strvec': return `args.get(${i}).and_then(crate::Value::as_array).into_iter().flatten().map(crate::Value::to_string).collect()`;
         case 'map': return rustDispatch.mapArg(i);
         case 'slice': return rustDispatch.sliceArg(i);
         // ral-yj: a JSON number in a string slot reads as its decimal text, as TS hands the number on (`{ 'eventId': id }`)
@@ -197,7 +197,7 @@ export const rustDispatch = {
     wsArg(kind: string, i: number): string | undefined {
         switch (kind) {
         case 'slice': return rustDispatch.sliceArg(i);
-        case 'strvec': return `args.get(${i}).cloned().unwrap_or_default().to_str_vec()`;
+        case 'strvec': return rustDispatch.arg(kind, i);
         case 'flag': return `args.get(${i}).map(|v| v.is_truthy()).unwrap_or(false)`;
         case 'map': return rustDispatch.mapArg(i);
         case 'value': return `args.get(${i}).cloned().unwrap_or(crate::Value::Null)`;
@@ -3734,6 +3734,7 @@ export class RustTranspiler extends BaseTranspiler {
     /** `vec![a.to_string(), ..]` for an array literal landing in a `Vec<String>` slot. */
     rustStrVecArgumentText(node, identation): string {
         const inner: any = this.rustSkipWrappers(node);
+        if (inner !== undefined && this.rustLentListStrVecLocal(inner)) return `${super.printIdentifier(inner)}.iter().map(Value::to_string).collect()`;
         if (inner !== undefined && this.rustStrVecValueLocal(inner)) return `${this.printNode(inner, 0).trim()}.to_str_vec()`;
         if (inner === undefined || !isArrayLiteralExpression(inner)) return this.printNode(node, identation).trim();
         return `vec![${Array.from(inner.elements as any).map((e: any) => `${this.printNode(e, 0).trim()}.to_string()`).join(', ')}]`;
@@ -24454,6 +24455,7 @@ export class RustTranspiler extends BaseTranspiler {
             // ral-90rg R3: the whole initializer of a `const ys: string[] = xs` alias at this local's last use, the alias itself a lent list (rust90rgLentListAliasSource): the handle moves in...
             if (at === n && isVariableDeclaration(up) && up.initializer === n && this.rust90rgLentListAliasSource(n) === declaration && this.rustLentListLocal(up)) { natives++; return true; }
             if (at === n && (this.rustLentListSlot(up, n) || this.rustLentVenueSlot(up, n) !== undefined)) { natives++; return true; }
+            if (at === n && this.rust64iBaseSliceInit(init) && this.rustStrVecParamSlotUse(up, n)) { natives++; return true; }
             if (isCallExpression(up) && up.expression !== n && up.arguments.some((a: any) => a === n)) {
                 const callee: any = up.expression;
                 if (!isPropertyAccessExpression(callee) || callee.expression.kind !== SyntaxKind.ThisKeyword || !this.rustNilBoxSlotOk(up, Array.from(up.arguments).indexOf(n)) ) return false;
@@ -37274,6 +37276,19 @@ export class RustTranspiler extends BaseTranspiler {
             }
         }
         return undefined;
+    }
+    // A base `arraySlice` local handed to a `Vec<String>` parameter stays a `crate::value::List` and maps its elements directly.
+    rustStrVecParamSlotUse(call: any, arg: any): boolean {
+        if (!isCallExpression(call) || !isPropertyAccessExpression(call.expression) || call.expression.expression.kind !== SyntaxKind.ThisKeyword) return false;
+        const at = Array.from(call.arguments ?? []).indexOf(arg);
+        if (at < 0) return false;
+        const decl: any = this.rustScalarCallee(call);
+        return decl !== undefined && isMethodDeclaration(decl) && this.rustNativeStrVecArgumentSlot(decl.parameters, at);
+    }
+    rustLentListStrVecLocal(node: any): boolean {
+        if (!isIdentifier(node)) return false;
+        const decl: any = this.rustDeclarationOfIdentifier(node);
+        return decl !== undefined && isVariableDeclaration(decl) && decl.name !== node && this.rustLentListLocal(decl);
     }
 }
 (RustTranspiler as any).RUST_BY_REF_GENERATED_READERS = new RegExp((RustTranspiler as any).RUST_BY_REF_GENERATED_READERS.source + '|^safeStringList$');
