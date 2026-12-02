@@ -19827,7 +19827,7 @@ function ccxtGoDeclaredAwaitReceive(goTranspiler, awaitNode, printedInitializer)
   if (goTranspiler.goDeclaredLocalTypeIfSafe(
     declaration,
     goType,
-    (n) => ccxtGoAsyncReceiveReadsTheValue(goTranspiler, n, goType),
+    (n) => ccxtGoAsyncReceiveReadsTheValue(goTranspiler, n, goType) || ccxtGoListConcatTail(n, goType),
     (n) => ccxtGoIsNotAReference(goTranspiler, n, declaration)
   ) === void 0) {
     return void 0;
@@ -34714,14 +34714,32 @@ ${iden}}`;
   // `this.filterByArray[Tickers] (this.tickers|this.bidsasks, 'symbol', symbols[, true])`: the typed cache filtered by symbol,
   // boxed to the map the base method answered (a struct channel send drops the box again)
   goWsTickersFilterText(node) {
+    const args = this.goWsTickersFilterArgs(node);
+    if (args === void 0) {
+      return void 0;
+    }
+    const symbols = this.goWsTickersFilterLiteralSymbols(args[2]) ?? this.goWithExprDepth(this.goExprDepth + 1, () => this.printNode(args[2], 0)).trim();
+    return `TickerMapToMap(this.FilterTickersBySymbol(${super.printPropertyAccessExpression(this.goUnwrapParenthesizedNode(args[0]), 0)}, ${symbols}))`;
+  }
+  // the arguments of a typed ticker-cache filter call, read without printing anything
+  goWsTickersFilterArgs(node) {
     const inner = this.goUnwrapParenthesizedNode(node);
     const callee = inner?.expression;
     const args = inner?.arguments ?? [];
     if (inner?.kind !== SyntaxKind5.CallExpression || callee?.kind !== SyntaxKind5.PropertyAccessExpression || callee.expression?.kind !== SyntaxKind5.ThisKeyword || callee.name?.text !== "filterByArray" && callee.name?.text !== "filterByArrayTickers" || args.length < 3 || args.length > 4 || args.length === 4 && args[3].kind !== SyntaxKind5.TrueKeyword || !this.goWsTickersField(this.goUnwrapParenthesizedNode(args[0])) || args[1].kind !== SyntaxKind5.StringLiteral || args[1].text !== "symbol") {
       return void 0;
     }
-    const symbols = this.goWithExprDepth(this.goExprDepth + 1, () => this.printNode(args[2], 0)).trim();
-    return `TickerMapToMap(this.FilterTickersBySymbol(${super.printPropertyAccessExpression(this.goUnwrapParenthesizedNode(args[0]), 0)}, ${symbols}))`;
+    return args;
+  }
+  // `[ a, b ]` in the symbols slot whose elements all print as Go strings is the `[]string` literal the slot takes
+  goWsTickersFilterLiteralSymbols(node) {
+    const list = this.goUnwrapParenthesizedNode(node);
+    if (list?.kind !== SyntaxKind5.ArrayLiteralExpression || list.elements.length === 0) {
+      return void 0;
+    }
+    const parts = list.elements.map((element) => this.goWithExprDepth(this.goExprDepth + 1, () => this.printNode(element, 0)).trim());
+    const strings = list.elements.every((element, i) => element.kind !== SyntaxKind5.SpreadElement && this.goOperandStaticType(element, parts[i]) === "string");
+    return strings ? `[]string{${parts.join(", ")}}` : void 0;
   }
   // a whole ticker cache handed on as a value (`client.resolve (this.tickers, h)`, `return this.tickers`, a ternary arm):
   // the untyped box. The map operations themselves (index, store, delete, `in`, nil test, reset, Object.keys) keep the field.
@@ -71805,7 +71823,7 @@ function goJsonMapListRead(go, call, target) {
   }
   const declaration = go.goAnyBoxLocalDeclaration(container);
   const goType = declaration?.kind === SyntaxKind5.Parameter ? go.goNativeParameterType(declaration) : go.h27a01ReceiverType(container) ?? go.goPrintedArgType(container);
-  if (goType !== GO_SAFE_DICT_LOCAL_TYPE || !goJsonMapSource(go, container, 0)) {
+  if (!goJsonMapSource(go, container, 0) || goType !== GO_SAFE_DICT_LOCAL_TYPE && goPrintedLocalDeclarationType(go, declaration) !== GO_SAFE_DICT_LOCAL_TYPE) {
     return void 0;
   }
   const c = go.printNode(container, 0).trim();
@@ -71813,6 +71831,9 @@ function goJsonMapListRead(go, call, target) {
   let k;
   if (key?.kind === SyntaxKind5.StringLiteral && /^[A-Za-z0-9_.:-]+$/.test(key.text)) {
     k = `"${key.text}"`;
+  }
+  if (key?.kind === SyntaxKind5.Identifier && goPrintedLocalDeclarationType(go, go.goAnyBoxLocalDeclaration(key)) === "string" && go.printNode(key, 0).trim() === key.text) {
+    k = key.text;
   }
   if (key?.kind === SyntaxKind5.Identifier && (go.goDeclaredTypeOfIdentifier(key) ?? go.goResolvedLocalGoType(key)) === "string") {
     k = go.printNode(key, 0).trim();
@@ -73160,6 +73181,46 @@ goChainNext("printIdentifier", function(node) {
   }
   return ccxtGoEndpointHolderName(this, init, String(declaration.name.text)) + ".Raw";
 });
+var goPrintedLocalDeclarationTypes = /* @__PURE__ */ new WeakMap();
+function goPrintedLocalDeclarationType(go, declaration) {
+  const list = declaration?.parent;
+  if (declaration?.kind !== SyntaxKind5.VariableDeclaration || declaration.name?.kind !== SyntaxKind5.Identifier || list?.kind !== SyntaxKind5.VariableDeclarationList || list.declarations.length !== 1 || list.parent?.kind !== SyntaxKind5.VariableStatement) {
+    return void 0;
+  }
+  if (goPrintedLocalDeclarationTypes.has(declaration)) {
+    return goPrintedLocalDeclarationTypes.get(declaration);
+  }
+  goPrintedLocalDeclarationTypes.set(declaration, void 0);
+  let awaits = false;
+  const visit = (n) => {
+    if (n.kind === SyntaxKind5.AwaitExpression) {
+      awaits = true;
+    }
+    if (!awaits) {
+      n.forEachChild(visit);
+    }
+  };
+  if (declaration.initializer !== void 0) {
+    visit(declaration.initializer);
+  }
+  if (awaits) {
+    return void 0;
+  }
+  const printed = go.printNode(list, 0);
+  const match = typeof printed === "string" ? /^var (\w+) ([^\s=]+)(?: = .*)?$/m.exec(printed.replace(/^(?:\s*\n|[ \t]*\/\/[^\n]*\n)*/, "").trim()) : null;
+  const answer = match !== null && match[1] === declaration.name.text ? match[2] : void 0;
+  goPrintedLocalDeclarationTypes.set(declaration, answer);
+  return answer;
+}
+goChainPre("goStringListUseReadsAs", function(node) {
+  const call = node?.parent;
+  return call?.kind === SyntaxKind5.CallExpression && call.arguments?.[2] === node && this.goWsTickersFilterArgs(call) !== void 0 ? true : void 0;
+});
+function ccxtGoListConcatTail(node, goType) {
+  const call = node.parent;
+  const callee = call?.expression;
+  return goType === "[]any" && call?.kind === SyntaxKind5.CallExpression && call.arguments.length === 2 && call.arguments[1] === node && callee?.kind === SyntaxKind5.PropertyAccessExpression && callee.expression?.kind === SyntaxKind5.ThisKeyword && callee.name?.text === "arrayConcat";
+}
 
 // src/javaTranspiler.ts
 init_esm_shims();
@@ -129014,6 +129075,9 @@ ${indent}    ${body("__r06v")}${head[1]}`;
     const optMap = field === void 0 && !fresh ? this.rustP22OptDictLocalRead(call, file, optional) : void 0;
     if (optMap !== void 0)
       return optMap;
+    const predField = field === void 0 && !fresh ? this.rustP22PredictionFieldRead(call, file, optional) : void 0;
+    if (predField !== void 0)
+      return predField;
     if (!file.includes("ts/src/") || field === void 0 && !fresh && /ts[/]src[/]pro[/]/.test(file) || /ts[/]src[/](test|base)[/]/.test(file) || this.rustTestTierSource(call))
       return void 0;
     const typedMap = isIdentifier4(recv) && this.rustP22TypedMapLocal(recv);
@@ -129770,6 +129834,24 @@ ${indent}    ${body("__r06v")}${head[1]}`;
       return void 0;
     const m = "std::sync::Arc::clone(__m)";
     return `(if let Some(Value::Dict(__m)) = ${this.rustClientHandleReceiver(access.plan, true)}.subscriptions.get(${k}) { ${optional ? `Some(${m})` : m} } else { ${optional ? "None" : "Default::default()"} })`;
+  }
+  // `this.safeDict (this.outcomes | this.outcomesById, k)` in the prediction tier, `k` a string key: both fields are `Option<Dict>`,
+  // so the entry's map is read off the field; an unset field answers like a missing key
+  rustP22PredictionFieldRead(call, file, optional) {
+    if (!/ts[/]src[/](prediction[/]|base[/]PredictionExchange\.ts$)/.test(file) || this.rustTestTierSource(call))
+      return void 0;
+    const recv = this.rustSkipWrappers(call.arguments[0]);
+    if (recv === void 0 || !isPropertyAccessExpression4(recv) || recv.expression.kind !== SyntaxKind7.ThisKeyword)
+      return void 0;
+    const field = { "outcomes": "outcomes", "outcomesById": "outcomes_by_id" }[String(recv.name.text)];
+    if (field === void 0)
+      return void 0;
+    const k = this.rustP22StrKeyText(this.rustSkipWrappers(call.arguments[1]));
+    if (k === void 0)
+      return void 0;
+    const none = optional ? "None" : "Default::default()";
+    const m = optional ? "Some(std::sync::Arc::clone(__m))" : "std::sync::Arc::clone(__m)";
+    return `(if let Some(__d) = &self.${field} { if let Some(Value::Dict(__m)) = __d.get(${k}) { ${m} } else { ${none} } } else { ${none} })`;
   }
   // a venue method's map parameter bound as a plain map reference (`&IndexMap<String, Value>`): never Null, read in place
   rustP22MapRefParam(recv) {

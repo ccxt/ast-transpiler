@@ -1183,6 +1183,8 @@ export declare class GoTranspiler extends BaseTranspiler {
     goWsCacheHasText(containerNode: any, keyNode: any): string | undefined;
     goWsCacheValue(containerNode: any, valueNode: any, valueText: string): string;
     goWsTickersFilterText(node: any): string | undefined;
+    goWsTickersFilterArgs(node: any): any[] | undefined;
+    goWsTickersFilterLiteralSymbols(node: any): string | undefined;
     goWsTickersValueText(node: any): string | undefined;
     goWsCacheKeysText(argNode: any): string | undefined;
     goBalanceSafeBalanceWrite(node: any, identation: number): string | undefined;

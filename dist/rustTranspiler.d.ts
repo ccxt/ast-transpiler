@@ -4586,6 +4586,7 @@ export declare class RustTranspiler extends BaseTranspiler {
     rustP22OptDictLocalRead(call: any, file: string, optional: boolean): string | undefined;
     rustMessageListFieldRow(init: any, printed: string): string | undefined;
     rustP22HandleSubscriptionsRead(call: any, file: string, optional: boolean): string | undefined;
+    rustP22PredictionFieldRead(call: any, file: string, optional: boolean): string | undefined;
     rustP22MapRefParam(recv: any): boolean;
     rustRowArithIndex(key: any): boolean;
 }
