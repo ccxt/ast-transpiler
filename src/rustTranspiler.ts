@@ -25710,10 +25710,54 @@ export class RustTranspiler extends BaseTranspiler {
                     out.push(...this.rustWsHashPatterns(p.right, depth + 1, seen));
                 }
             }
+            if (this.rustWsFoundRefine && !this.rustLocalReassigned(declaration) && out.length === 1 && out[0].length === 1 && out[0][0] === null) {
+                const pfx = this.rustWsStartsWithGuard(n, declaration);
+                if (pfx !== undefined) return [[ pfx, null ]];
+            }
             return out.slice(0, 16);
         } finally {
             seen.delete(declaration);
         }
+    }
+    /** Literal prefix proven on a never-reassigned local by a dominating `startsWith('lit')` guard. */
+    rustWsStartsWithGuard(n: any, declaration: any): string | undefined {
+        const startsWithLit = (expr: any): string | undefined => {
+            const c: any = expr === undefined ? undefined : this.rustStripWrappers(expr);
+            if (c === undefined || !isCallExpression(c) || c.arguments.length !== 1 || !isPropertyAccessExpression(c.expression) || String(c.expression.name.text) !== 'startsWith') return undefined;
+            const recv: any = this.rustStripWrappers(c.expression.expression);
+            const arg: any = this.rustStripWrappers(c.arguments[0]);
+            if (!isIdentifier(recv) || this.rustDeclarationOfIdentifier(recv) !== declaration || !isStringLiteralLikeNode(arg) || String(arg.text).length === 0) return undefined;
+            return String(arg.text);
+        };
+        const negStartsWithLit = (expr: any): string | undefined => {
+            const u: any = expr === undefined ? undefined : this.rustStripWrappers(expr);
+            return u?.kind === SyntaxKind.PrefixUnaryExpression && u.operator === SyntaxKind.ExclamationToken ? startsWithLit(u.operand) : undefined;
+        };
+        const exits = (st: any): boolean => {
+            if (st === undefined) return false;
+            if (st.kind === SyntaxKind.ContinueStatement || st.kind === SyntaxKind.BreakStatement || st.kind === SyntaxKind.ReturnStatement || st.kind === SyntaxKind.ThrowStatement) return true;
+            if (st.kind === SyntaxKind.Block) { const ss: any[] = Array.from(st.statements as any[]); return ss.length > 0 && exits(ss[ss.length - 1]); }
+            return false;
+        };
+        for (let cur: any = n; cur !== undefined && !isFunctionLike(cur); cur = cur.parent) {
+            const p: any = cur.parent;
+            if (p?.kind === SyntaxKind.IfStatement) {
+                const lit = cur === p.thenStatement ? startsWithLit(p.expression) : (cur === p.elseStatement ? negStartsWithLit(p.expression) : undefined);
+                if (lit !== undefined) return lit;
+            }
+            if (p?.kind === SyntaxKind.Block) {
+                const ss: any[] = Array.from(p.statements as any[]);
+                const idx = ss.indexOf(cur);
+                for (let i = idx - 1; i >= 0; i--) {
+                    const st: any = ss[i];
+                    if (st.kind === SyntaxKind.IfStatement && st.elseStatement === undefined && exits(st.thenStatement)) {
+                        const lit = negStartsWithLit(st.expression);
+                        if (lit !== undefined) return lit;
+                    }
+                }
+            }
+        }
+        return undefined;
     }
     // The appended parts of `x = x + a + b` (x the local `declaration` names, left-nested `+`), in order; undefined for any other right side.
     rust93rfSelfAppendTail(assign: BinaryExpression, declaration: VariableDeclaration): Node[] | undefined {
@@ -25775,14 +25819,33 @@ export class RustTranspiler extends BaseTranspiler {
             const kd: any = refOf(call.arguments[1]);
             if (kd === undefined || !isVariableDeclaration(kd) || this.rustLocalReassigned(kd) || !((kd.parent as any)?.flags & NodeFlags.Const) || fieldRead(kd.initializer, dMsg) !== field) return undefined;
             const md: any = call.parent;
-            if (!isVariableDeclaration(md) || md.initializer !== call || !isIdentifier(md.name) || this.rustLocalReassigned(md)) return undefined;
-            for (const u of this.rustScopeNameNodes(dispatcher, String(md.name.text)) as any[]) {
-                if (u === md.name || !isIdentifier(u) || this.rustDeclarationOfIdentifier(u) !== md) continue;
-                const up: any = u.parent;
-                if (isBinaryExpression(up) && up.left === u && (up.operatorToken.kind === SyntaxKind.ExclamationEqualsEqualsToken || up.operatorToken.kind === SyntaxKind.EqualsEqualsEqualsToken)) continue;
-                const c: any = up?.parent;
-                if (!isPropertyAccessExpression(up) || up.expression !== u || String(up.name.text) !== 'call' || !isCallExpression(c) || c.expression !== up
+            if (!isVariableDeclaration(md) || md.initializer !== call || !isIdentifier(md.name)) return undefined;
+            if (this.rustLocalReassigned(md)) {
+                const vstmt: any = md.parent?.parent;
+                const blk: any = vstmt?.parent;
+                if (vstmt?.kind !== SyntaxKind.VariableStatement || blk?.kind !== SyntaxKind.Block) return undefined;
+                const ss: any[] = Array.from(blk.statements as any[]);
+                const nxt: any = ss[ss.indexOf(vstmt) + 1];
+                if (nxt?.kind !== SyntaxKind.IfStatement || nxt.elseStatement !== undefined || nxt.thenStatement?.kind !== SyntaxKind.Block) return undefined;
+                const cond: any = this.rustStripWrappers(nxt.expression);
+                const rhs: any = cond === undefined ? undefined : this.rustStripWrappers(cond.right);
+                const isUndef = rhs !== undefined && (rhs.kind === SyntaxKind.UndefinedKeyword || (isIdentifier(rhs) && String(rhs.text) === 'undefined'));
+                if (!isBinaryExpression(cond) || cond.operatorToken.kind !== SyntaxKind.ExclamationEqualsEqualsToken || refOf(cond.left) !== md || !isUndef) return undefined;
+                const body: any[] = Array.from(nxt.thenStatement.statements as any[]);
+                if (body.length !== 2 || body[0].kind !== SyntaxKind.ExpressionStatement || body[1].kind !== SyntaxKind.ReturnStatement) return undefined;
+                const c: any = this.rustStripWrappers(body[0].expression);
+                const up: any = c?.expression;
+                if (!isCallExpression(c) || !isPropertyAccessExpression(up) || refOf(up.expression) !== md || String(up.name.text) !== 'call'
                     || c.arguments.length !== 3 || c.arguments[0].kind !== SyntaxKind.ThisKeyword || refOf(c.arguments[1]) !== dClient || refOf(c.arguments[2]) !== dMsg) return undefined;
+            } else {
+                for (const u of this.rustScopeNameNodes(dispatcher, String(md.name.text)) as any[]) {
+                    if (u === md.name || !isIdentifier(u) || this.rustDeclarationOfIdentifier(u) !== md) continue;
+                    const up: any = u.parent;
+                    if (isBinaryExpression(up) && up.left === u && (up.operatorToken.kind === SyntaxKind.ExclamationEqualsEqualsToken || up.operatorToken.kind === SyntaxKind.EqualsEqualsEqualsToken)) continue;
+                    const c: any = up?.parent;
+                    if (!isPropertyAccessExpression(up) || up.expression !== u || String(up.name.text) !== 'call' || !isCallExpression(c) || c.expression !== up
+                        || c.arguments.length !== 3 || c.arguments[0].kind !== SyntaxKind.ThisKeyword || refOf(c.arguments[1]) !== dClient || refOf(c.arguments[2]) !== dMsg) return undefined;
+                }
             }
         }
         return keys.map((k) => [ k ]);

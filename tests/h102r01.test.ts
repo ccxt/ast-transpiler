@@ -19,11 +19,12 @@ describe ('rust: typed WS List channel eliminates into_opt_list on watchPublicMu
         '    safeList (o: any, k: any, d?: any): any[] { return []; }\n' +
         '    filterByArray (o: any, k: any, v?: any, indexed?: boolean): any { return {}; }\n' +
         '    marketSymbols (s?: any, t?: any, r?: any): string[] { return []; }\n' +
+        '    cleanUnsubscription (client: any, subHash: string, unsubHash: string) {}\n' +
         '}\n';
     const REST =
         "import { Exchange } from './base/Exchange.js';\n" +
         'export default class demo extends Exchange {}\n';
-    const makePro = (opts: { badBidAskValue?: boolean; dropBidAskResolve?: boolean; extraValueWatcher?: boolean } = {}) =>
+    const makePro = (opts: { badBidAskValue?: boolean; dropBidAskResolve?: boolean; extraValueWatcher?: boolean; unguardedUnsub?: boolean } = {}) =>
         "import demoRest from '../demo.js';\n" +
         "import Client from '../base/ws/Client.js';\n" +
         "import { Dict, List, Strings, Ticker, Tickers } from '../base/Exchange.js';\n" +
@@ -62,10 +63,25 @@ describe ('rust: typed WS List channel eliminates into_opt_list on watchPublicMu
                 ? ''
                 : '        const result: List = [];\n        result.push (message);\n        client.resolve (result, event);\n')) +
         '    }\n' +
+        '    handleUnsubscriptionStatus (client: Client, message: Dict) {\n' +
+        '        const keys = Object.keys (client.subscriptions);\n' +
+        '        for (let i = 0; i < keys.length; i++) {\n' +
+        '            const key = keys[i];\n' +
+        (opts.unguardedUnsub ? '' : '            if (!key.startsWith ("unsubscribe:")) { continue; }\n') +
+        '            this.cleanUnsubscription (client, key, key);\n' +
+        '        }\n' +
+        '    }\n' +
         '    handleMessage (client: Client, message: Dict) {\n' +
-        '        const methods: Dict = { "ticker24h": this.handleTicker };\n' +
+        '        const eventMethods: Dict = { "ticker24h": this.handleTicker };\n' +
         '        const event = this.safeString (message, "event");\n' +
-        '        const method = this.safeValue (methods, event);\n' +
+        '        let method = this.safeValue (eventMethods, event);\n' +
+        '        if (method !== undefined) {\n' +
+        '            method.call (this, client, message);\n' +
+        '            return;\n' +
+        '        }\n' +
+        '        const actionMethods: Dict = { "unsub": this.handleUnsubscriptionStatus };\n' +
+        '        const action = this.safeString (message, "action");\n' +
+        '        method = this.safeValue (actionMethods, action);\n' +
         '        if (method !== undefined) {\n' +
         '            method.call (this, client, message);\n' +
         '        }\n' +
@@ -77,7 +93,7 @@ describe ('rust: typed WS List channel eliminates into_opt_list on watchPublicMu
             const root = path.join (tmp, 'ts', 'src');
             fs.mkdirSync (path.join (root, 'base', 'ws'), { recursive: true });
             fs.mkdirSync (path.join (root, 'pro'), { recursive: true });
-            fs.writeFileSync (path.join (root, 'base', 'ws', 'Client.ts'), 'export default class Client {\n    resolve (value: any, hash?: string): any { return value; }\n}\n');
+            fs.writeFileSync (path.join (root, 'base', 'ws', 'Client.ts'), 'export default class Client {\n    subscriptions: any = {};\n    resolve (value: any, hash?: string): any { return value; }\n}\n');
             fs.writeFileSync (path.join (root, 'base', 'Exchange.ts'), BASE);
             fs.writeFileSync (path.join (root, 'demo.ts'), REST);
             const proFile = path.join (root, 'pro', 'demo.ts');
@@ -109,6 +125,11 @@ describe ('rust: typed WS List channel eliminates into_opt_list on watchPublicMu
     });
     test ('negative: another watch awaiting the same hash stays on Value channel', () => {
         const out = transpile (makePro ({ extraValueWatcher: true }));
+        expect (out).not.toContain ('watch_multiple_list');
+        expect (out).not.toContain ('resolve_list');
+    });
+    test ('negative: unguarded cleanUnsubscription key stays on Value channel', () => {
+        const out = transpile (makePro ({ unguardedUnsub: true }));
         expect (out).not.toContain ('watch_multiple_list');
         expect (out).not.toContain ('resolve_list');
     });
