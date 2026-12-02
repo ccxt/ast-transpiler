@@ -71537,6 +71537,9 @@ function goJsonMapSourceValue(go, value, depth) {
   if (reader === "safeDict" && emptyFallback && goUnwrapTypeNonNull(init.arguments[0])?.kind === SyntaxKind5.Identifier && goListWriteJsonTaskResults(go, goUnwrapTypeNonNull(init.arguments[0]))) {
     return true;
   }
+  if (reader === "safeDict" && emptyFallback && goPromiseAllSlotIsEndpoint(go, goUnwrapTypeNonNull(init.arguments[0]), goUnwrapTypeNonNull(init.arguments[1]))) {
+    return true;
+  }
   return (emptyFallback || goJsonMapHopArg(go, fallback, depth)) && goJsonMapHopArg(go, init.arguments[0], depth);
 }
 function goJsonMapSource(go, node, depth) {
@@ -71687,6 +71690,9 @@ function goJsonMapSourceUncached(go, declaration, depth) {
       return true;
     }
     const parent = n.parent;
+    if (goNameOfOtherBinding(go, n, declaration)) {
+      return true;
+    }
     if ((parent?.kind === SyntaxKind5.VariableDeclaration || parent?.kind === SyntaxKind5.Parameter || parent?.kind === SyntaxKind5.BindingElement) && parent.name === n) {
       return false;
     }
@@ -71707,7 +71713,9 @@ function goJsonMapListRead(go, call, target) {
   if (init?.kind !== SyntaxKind5.CallExpression || callee?.kind !== SyntaxKind5.PropertyAccessExpression || callee.expression?.kind !== SyntaxKind5.ThisKeyword || callee.name?.text !== "safeList" || init.arguments.length !== 3) {
     return void 0;
   }
-  const container = goUnwrapTypeNonNull(init.arguments[0]);
+  const receiver = goUnwrapTypeNonNull(init.arguments[0]);
+  const hop = goJsonMapMemberHop(receiver);
+  const container = hop === void 0 ? receiver : goUnwrapTypeNonNull(receiver.arguments[0]);
   const key = goUnwrapTypeNonNull(init.arguments[1]);
   const fallback = init.arguments[2];
   const plain = (e) => e.kind === SyntaxKind5.Identifier && e.text !== target && e.text !== "undefined" || e.kind === SyntaxKind5.StringLiteral || e.kind === SyntaxKind5.NumericLiteral;
@@ -71728,13 +71736,26 @@ function goJsonMapListRead(go, call, target) {
   if (key?.kind === SyntaxKind5.Identifier && (go.goDeclaredTypeOfIdentifier(key) ?? go.goResolvedLocalGoType(key)) === "string") {
     k = go.printNode(key, 0).trim();
   }
+  const ptr = k === void 0 && key?.kind === SyntaxKind5.Identifier && go.goDeclaredTypeOfIdentifier(key) === "*string" && !go.goIsNilGuardedStringPointerKey(key) && go.printNode(key, 0).trim() === key.text;
+  if (ptr) {
+    k = key.text;
+  }
   if (k === void 0 || c === target || k === target || !/^\w+$/.test(c) || !d.startsWith("[]any{") || d.includes("\n")) {
     return void 0;
   }
-  return { c, k, d };
+  if (hop === void 0) {
+    return { c, k, d, ptr };
+  }
+  const temp = `${target}Parent`;
+  const scope = go.goEnclosingFunction(init);
+  if (scope === void 0 || go.goScopeIdents(scope, temp).length > 0 || temp === c || temp === k) {
+    return void 0;
+  }
+  const shipped = go.printNode(receiver, 0).trim();
+  return { c, k, d, ptr, hop, shipped };
 }
 function goJsonMapListReadForms(read) {
-  const tail = `(${read.c}, ${read.k}, ${read.d})`;
+  const tail = `(${read.shipped ?? read.c}, ${read.k}, ${read.d})`;
   return [`this.SafeListSlice${tail}`, `SafeListTypedDefault${tail}`, `ListTyped(this.SafeList${tail})`, `ArrayTyped(this.SafeList${tail})`];
 }
 goChainRewrite("printVariableDeclarationList", function(printed, node, identation) {
@@ -71754,7 +71775,7 @@ goChainRewrite("printVariableDeclarationList", function(printed, node, identatio
     return printed;
   }
   return `${lead}${iden}var ${name} []any
-${iden}${name}, _ = ${read.c}[${read.k}].([]any)
+${iden}${goJsonMapListReadLine(this, read, name, identation)}
 ${iden}if ${name} == nil {
 ${this.getIden(identation + 1)}${name} = ${read.d}
 ${iden}}`;
@@ -71765,11 +71786,12 @@ function goJsonMapListRebind(go, node, identation, printed) {
   }
   const name = go.printNode(node.left, 0).trim();
   const read = goJsonMapListRead(go, node.right, name);
-  if (read === void 0 || printed !== void 0 && ![...goJsonMapListReadForms(read), `this.SafeList(${read.c}, ${read.k}, ${read.d})`].some((form) => printed.trim() === `${name} = ${form}`)) {
+  if (read === void 0 || read.hop !== void 0 || printed !== void 0 && ![...goJsonMapListReadForms(read), `this.SafeList(${read.c}, ${read.k}, ${read.d})`].some((form) => printed.trim() === `${name} = ${form}`)) {
     return void 0;
   }
   const iden = go.getIden(identation);
-  return `${name}, _ = ${read.c}[${read.k}].([]any)
+  return `${read.ptr ? `${name} = nil
+${iden}` : ""}${goJsonMapListReadLine(go, read, name, identation)}
 ${iden}if ${name} == nil {
 ${go.getIden(identation + 1)}${name} = ${read.d}
 ${iden}}`;
@@ -72200,6 +72222,58 @@ goChainRewrite("printExpressionStatement", function(printed, node, identation) {
   const read = source?.kind === SyntaxKind5.VariableDeclaration ? goJsonMapListRebind(this, write, identation, line) : void 0;
   return read === void 0 ? printed : lead + iden + read + printed.substring(lead.length + iden.length + line.length);
 });
+function goNameOfOtherBinding(go, n, declaration) {
+  const bound = go.goAnyBoxLocalDeclaration(n);
+  return bound !== void 0 && bound !== null && bound !== declaration && (bound.kind === SyntaxKind5.VariableDeclaration || bound.kind === SyntaxKind5.Parameter || bound.kind === SyntaxKind5.BindingElement);
+}
+function goPromiseAllSlotIsEndpoint(go, results, key) {
+  if (results?.kind !== SyntaxKind5.Identifier || key?.kind !== SyntaxKind5.NumericLiteral || !/^\d+$/.test(key.text) || goPromiseAllTasksOf(go, results) === void 0 || (go.h27a01ReceiverType(results) ?? go.goDeclaredTypeOfIdentifier(results)) !== GO_SAFE_LIST_LOCAL_TYPE) {
+    return false;
+  }
+  const declaration = go.goAnyBoxLocalDeclaration(results);
+  const length = (n) => n.parent?.kind === SyntaxKind5.PropertyAccessExpression && n.parent.expression === n && n.parent.name?.text === "length";
+  if (!go.goJsonOriginBindingIsReadOnly(declaration, (n, name) => go.h27a09SafeReaderArg(n, name) || length(n))) {
+    return false;
+  }
+  const list = goUnwrapParens(goUnwrapParens(goUnwrapParens(declaration.initializer).expression).arguments[0]);
+  const seed = list.kind === SyntaxKind5.ArrayLiteralExpression ? list : goUnwrapTypeNonNull(go.goAnyBoxLocalDeclaration(list)?.initializer);
+  const endpoint = (element) => {
+    let task = goUnwrapParens(element);
+    if (task?.kind === SyntaxKind5.Identifier) {
+      const pending = go.goAnyBoxLocalDeclaration(task);
+      const once = pending?.kind === SyntaxKind5.VariableDeclaration && ((pending.parent?.flags ?? 0) & NodeFlags4.Const) !== 0;
+      task = once ? goUnwrapParens(pending.initializer) : void 0;
+    }
+    return task !== void 0 && goIsThisCall(task) && (go.goAwaitedCallIsImplicitEndpoint(task) || go.goAwaitedCallIsRequestStub(task));
+  };
+  const elements = seed?.elements ?? [];
+  return Number(key.text) < elements.length && elements.every(endpoint);
+}
+function goJsonMapListReadLine(go, read, name, identation) {
+  const iden = go.getIden(identation);
+  const inner = go.getIden(identation + 1);
+  const key = read.ptr ? `*${read.k}` : read.k;
+  if (read.hop !== void 0) {
+    const temp = `${name}Parent`;
+    return `if ${temp}, ok := ${read.c}["${read.hop}"].(map[string]any); ok${read.ptr ? ` && ${read.k} != nil` : ""} {
+${inner}${name}, _ = ${temp}[${key}].([]any)
+${iden}}`;
+  }
+  return read.ptr ? `if ${read.k} != nil {
+${inner}${name}, _ = ${read.c}[${key}].([]any)
+${iden}}` : `${name}, _ = ${read.c}[${key}].([]any)`;
+}
+function goJsonMapMemberHop(receiver) {
+  if (!goIsThisCall(receiver, "safeDict") || receiver.arguments.length < 2 || receiver.arguments.length > 3) {
+    return void 0;
+  }
+  const key = goUnwrapTypeNonNull(receiver.arguments[1]);
+  const fallback = goUnwrapTypeNonNull(receiver.arguments[2]);
+  if (fallback !== void 0 && (fallback.kind !== SyntaxKind5.ObjectLiteralExpression || fallback.properties.length !== 0)) {
+    return void 0;
+  }
+  return key?.kind === SyntaxKind5.StringLiteral && /^[A-Za-z0-9_.:-]+$/.test(key.text) ? key.text : void 0;
+}
 
 // src/javaTranspiler.ts
 init_esm_shims();
