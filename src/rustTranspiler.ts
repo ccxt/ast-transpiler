@@ -35984,7 +35984,7 @@ export class RustTranspiler extends BaseTranspiler {
     rustP21ElementRowRead(access: any, recv: any): any {
         if (access === undefined || !isElementAccessExpression(access) || access.expression !== recv) return undefined;
         const key: any = this.rustSkipWrappers(access.argumentExpression);
-        if (!isNumericLiteral(key)) {
+        if (!isNumericLiteral(key) && !this.rustRowArithIndex(key)) {
             if (!isIdentifier(key)) return undefined;
             const kd: any = this.rustDeclarationOfIdentifier(key);
             if (kd === undefined || !isVariableDeclaration(kd) || kd.parent?.parent === undefined || !isForStatement(kd.parent.parent)) return undefined;
@@ -36005,7 +36005,8 @@ export class RustTranspiler extends BaseTranspiler {
         const owner: any = this.rustDeclarationOfIdentifier(access.expression);
         if (!this.rustP21DictRowsLocal(owner) || this.rustP21ElementRowRead(access, access.expression) === undefined) return undefined;
         const key: any = this.rustSkipWrappers(access.argumentExpression);
-        const index = isNumericLiteral(key) ? String(Number(key.text)) : (this.rustI64CounterUse(key) ? `${String(key.text)} as usize` : undefined);
+        const arith = isNumericLiteral(key) || !this.rustRowArithIndex(key) ? undefined : this.rustI64ArithIndexText(key, true);
+        const index = isNumericLiteral(key) ? String(Number(key.text)) : (arith !== undefined ? `${arith} as usize` : (this.rustI64CounterUse(key) ? `${String(key.text)} as usize` : undefined));
         if (index === undefined) return undefined;
         return `${this.printNode(owner.name, 0)}.get(${index}).cloned().unwrap_or_default()`;
     }
@@ -36598,6 +36599,13 @@ export class RustTranspiler extends BaseTranspiler {
         const d: any = this.rustDeclarationOfIdentifier(recv);
         if (d?.kind !== SyntaxKind.Parameter || d.name === recv || !isIdentifier(d.name) || this.rustTestTierSource(d)) return false;
         return this.rustVenueDictParam(d) && !this.rustVenueDictValueParam(d) && this.rustParamType(d) === RUST_MAPREF_TYPE && /^\w+$/.test(super.transformIdentifier(recv, this.ReservedKeywordsReplacements[recv.text] ?? recv.text));
+    }
+    // A row index that is an `i64` sum / difference of counters, typed `int` locals and integer literals (`n - 1 - i`):
+    // `as usize` wraps a negative out of range, which reads the empty map like a missing row.
+    rustRowArithIndex(key: any): boolean {
+        const node: any = this.unwrapParens(key);
+        if (node !== undefined && isIdentifier(node)) return this.rustScalarSolving.size === 0 && this.rustI64CounterOf(node) === undefined && this.rustScalarIdentifierKind(node) === 'int';
+        return node !== undefined && isBinaryExpression(node) && this.rustI64ArithIndexText(node) !== undefined;
     }
 }
 (RustTranspiler as any).RUST_BY_REF_GENERATED_READERS = new RegExp((RustTranspiler as any).RUST_BY_REF_GENERATED_READERS.source + '|^safeStringList$');
