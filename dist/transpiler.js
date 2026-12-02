@@ -111505,7 +111505,7 @@ ${iden}} }`;
     const row = /^\(match (\w+\.get\([\w ]+\)) \{ Some\(__row\) if matches!\(__row\.raw, Value::Dict\(_\)\) => crate::Value::from\(__row\), _ => Value::Null \}\)$/.exec(printed);
     if (row !== null && isCallExpression7(init))
       return `(match ${row[1]} { Some(__row) => match &__row.raw { Value::Dict(__m) => Some(std::sync::Arc::clone(__m)), _ => None }, None => None })`;
-    return this.rustListParamSafeDictRow(init, printed);
+    return this.rustListParamSafeDictRow(init, printed) ?? this.rustMessageListFieldRow(init, printed);
   }
   // `this.safeDict (xs, i)` (no default) where `xs` is a const local printed as a typed `List` and `i` a literal or an i64 `for` counter: the element's map, `None` out of range or f...
   rustTypedListRowDict(init, printed) {
@@ -128047,6 +128047,9 @@ ${indent}    ${body("__r06v")}${head[1]}`;
     const subs = field === void 0 && !fresh ? this.rustP22HandleSubscriptionsRead(call, file, optional) : void 0;
     if (subs !== void 0)
       return subs;
+    const optMap = field === void 0 && !fresh ? this.rustP22OptDictLocalRead(call, file, optional) : void 0;
+    if (optMap !== void 0)
+      return optMap;
     if (!file.includes("ts/src/") || field === void 0 && !fresh && /ts[/]src[/]pro[/]/.test(file) || /ts[/]src[/](test|base)[/]/.test(file) || this.rustTestTierSource(call))
       return void 0;
     const typedMap = isIdentifier4(recv) && this.rustP22TypedMapLocal(recv);
@@ -128712,6 +128715,31 @@ ${indent}    ${body("__r06v")}${head[1]}`;
       return void 0;
     const index = isNumericLiteral5(key) ? String(Number(key.text)) : `${m[3]} as usize`;
     return `(match ${m[2]}.get(${index}) { Some(Value::Dict(__m)) => Some(std::sync::Arc::clone(__m)), _ => None })`;
+  }
+  // `this.safeDict (m, k)` in the prediction tier, `m` a local printed `Option<Dict>` and `k` a string key: the entry's map; a missing map answers like a missing key
+  rustP22OptDictLocalRead(call, file, optional) {
+    if (!/ts[/]src[/]prediction[/]/.test(file) || this.rustTestTierSource(call))
+      return void 0;
+    const recv = this.rustSkipWrappers(call.arguments[0]);
+    const src = this.rustOptContainerOf(recv);
+    if (src === void 0 || src.kind !== "dict" || !this.rustPrintedOptional.has(src.declaration))
+      return void 0;
+    const k = this.rustP22StrKeyText(this.rustSkipWrappers(call.arguments[1]));
+    if (k === void 0)
+      return void 0;
+    const none = optional ? "None" : "Default::default()";
+    const m = optional ? "Some(std::sync::Arc::clone(__m))" : "std::sync::Arc::clone(__m)";
+    return `(if let Some(__d) = &${super.transformIdentifier(recv, this.ReservedKeywordsReplacements[recv.text] ?? recv.text)} { if let Some(Value::Dict(__m)) = __d.get(${k}) { ${m} } else { ${none} } } else { ${none} })`;
+  }
+  // `this.safeDict (this.safeList (message, 'k'), n)` (no default) on a pro message map, `n` an integer literal: the list field's row map, `None` for a non-list, out of range or a non-map
+  rustMessageListFieldRow(init, printed) {
+    const call = this.rustSkipWrappers(init);
+    const m = /^self\.safe(?:_d|D)ict\(\(match (\w+)\.get\(("\w+")\) \{ Some\(__v\) if matches!\(__v, Value::Arr\(_\)\) => __v\.clone\(\), _ => Value::Null \}\), Value::Int\((\d+)\), &\[\]\)$/.exec(printed);
+    if (m === null || call === void 0 || !isCallExpression7(call) || call.arguments.length !== 2 || this.rustTestTierSource(call))
+      return void 0;
+    if (!/ts[/]src[/]pro[/]/.test(String(call.getSourceFile?.()?.fileName ?? "")))
+      return void 0;
+    return `(match ${m[1]}.get(${m[2]}) { Some(Value::Arr(__l)) => match __l.get(${m[3]}) { Some(Value::Dict(__m)) => Some(std::sync::Arc::clone(__m)), _ => None }, _ => None })`;
   }
   // `this.safeDict (client.subscriptions, k)` on the client handle's snapshot field (a typed `Dict`), `k` a string local / parameter or a
   // string concatenation: the entry's map read off the field; a missing key or a non-map entry answers `None` / the empty map.
