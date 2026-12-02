@@ -48789,3 +48789,23 @@ goChainRewrite('printExpressionStatement', function (printed: any, node, identat
     const read = (source?.kind === SyntaxKind.VariableDeclaration) ? goJsonMapListRebind(this, write, identation, line) : undefined;
     return (read === undefined) ? printed : lead + iden + read + printed.substring(lead.length + iden.length + line.length);
 });
+
+// `const row = xs[i]` printed `var row map[string]any = MapTyped(xs[i])` with `xs` a const `this.toArray (..)` local, or
+// `this.currencies[k]` / `this.markets[k]` (map[string]any fields): the comma-ok read (a map as is, else the nil map)
+const GO_MAP_ROW_TABLE_FIELDS: string[] = [ 'currencies', 'currencies_by_id', 'markets', 'markets_by_id' ];
+goChainRewrite('printVariableDeclarationList', function (printed: any, node) {
+    const declaration: any = node?.declarations?.[0];
+    const read: any = this.goUnwrapParenthesizedNode(declaration?.initializer);
+    if ((typeof printed !== 'string') || (node?.declarations?.length !== 1) || (declaration?.name?.kind !== SyntaxKind.Identifier)
+        || (read?.kind !== SyntaxKind.ElementAccessExpression) || (read.questionDotToken !== undefined)) { return printed; }
+    const m = /^(\s*)var (\w+) map\[string\]any = (?:ccxt\.)?MapTyped\(((\w+)\[\w+\]|this\.(\w+)\[\*?\w+\])\)$/.exec(printed);
+    if ((m === null) || (m[2] !== this.printNode(declaration.name, 0))) { return printed; }
+    const receiver: any = read.expression;
+    const listRow = (m[4] !== undefined) && (receiver?.kind === SyntaxKind.Identifier) && (m[4] === this.printNode(receiver, 0))
+        && (read.argumentExpression?.kind === SyntaxKind.Identifier) && (goPrintedConstLocalType(this, receiver) === GO_SAFE_LIST_LOCAL_TYPE)
+        && goIsThisCall(this.goSymbolValueDecl(receiver)?.initializer) && (this.goSymbolValueDecl(receiver).initializer.expression.name?.text === 'toArray');
+    const tableRow = (m[5] !== undefined) && (receiver?.kind === SyntaxKind.PropertyAccessExpression) && (receiver.expression?.kind === SyntaxKind.ThisKeyword)
+        && GO_MAP_ROW_TABLE_FIELDS.includes(receiver.name?.text) && (m[5].toLowerCase() === receiver.name.text);
+    if (!listRow && !tableRow) { return printed; }
+    return `${m[1]}var ${m[2]}, _ = ${m[3]}.(map[string]any)`;
+});
