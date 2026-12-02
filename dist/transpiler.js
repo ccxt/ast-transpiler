@@ -73226,7 +73226,7 @@ function goOrderTradesListMember(go, recv, key) {
     return false;
   }
   const fn = go.goEnclosingFunction(recv);
-  if (fn?.kind !== SyntaxKind5.MethodDeclaration || fn.name?.text !== "safeOrder" || go.goEnclosingClassName(fn) !== "Exchange" || fn.body === void 0) {
+  if (fn?.kind !== SyntaxKind5.MethodDeclaration || fn.name?.text !== "safeOrder" || go.goEnclosingClassName(fn) !== "BaseExchange" || fn.body === void 0) {
     return false;
   }
   const decl = go.goAnyBoxLocalDeclaration(recv);

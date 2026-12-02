@@ -73225,7 +73225,7 @@ function goOrderTradesListMember(go, recv, key) {
     return false;
   }
   const fn = go.goEnclosingFunction(recv);
-  if (_optionalChain([fn, 'optionalAccess', _21350 => _21350.kind]) !== _ast.SyntaxKind.MethodDeclaration || _optionalChain([fn, 'access', _21351 => _21351.name, 'optionalAccess', _21352 => _21352.text]) !== "safeOrder" || go.goEnclosingClassName(fn) !== "Exchange" || fn.body === void 0) {
+  if (_optionalChain([fn, 'optionalAccess', _21350 => _21350.kind]) !== _ast.SyntaxKind.MethodDeclaration || _optionalChain([fn, 'access', _21351 => _21351.name, 'optionalAccess', _21352 => _21352.text]) !== "safeOrder" || go.goEnclosingClassName(fn) !== "BaseExchange" || fn.body === void 0) {
     return false;
   }
   const decl = go.goAnyBoxLocalDeclaration(recv);
