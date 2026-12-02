@@ -36035,6 +36035,8 @@ export class RustTranspiler extends BaseTranspiler {
         if (subs !== undefined) return subs;
         const optMap = field === undefined && !fresh ? (this as any).rustP22OptDictLocalRead(call, file, optional) : undefined;
         if (optMap !== undefined) return optMap;
+        const predField = field === undefined && !fresh ? (this as any).rustP22PredictionFieldRead(call, file, optional) : undefined;
+        if (predField !== undefined) return predField;
         if (!file.includes('ts/src/') || (field === undefined && !fresh && /ts[/]src[/]pro[/]/.test(file)) || /ts[/]src[/](test|base)[/]/.test(file) || this.rustTestTierSource(call)) return undefined;
         // a local printed `indexmap::IndexMap<String, Value>` (a typed `Dict` literal) is a plain map too
         const typedMap = isIdentifier(recv) && this.rustP22TypedMapLocal(recv);
@@ -36593,6 +36595,20 @@ export class RustTranspiler extends BaseTranspiler {
         if (k === undefined) return undefined;
         const m = 'std::sync::Arc::clone(__m)';
         return `(if let Some(Value::Dict(__m)) = ${this.rustClientHandleReceiver(access.plan, true)}.subscriptions.get(${k}) { ${optional ? `Some(${m})` : m} } else { ${optional ? 'None' : 'Default::default()'} })`;
+    }
+    // `this.safeDict (this.outcomes | this.outcomesById, k)` in the prediction tier, `k` a string key: both fields are `Option<Dict>`,
+    // so the entry's map is read off the field; an unset field answers like a missing key
+    rustP22PredictionFieldRead(call: any, file: string, optional: boolean): string | undefined {
+        if (!/ts[/]src[/](prediction[/]|base[/]PredictionExchange\.ts$)/.test(file) || this.rustTestTierSource(call)) return undefined;
+        const recv: any = this.rustSkipWrappers(call.arguments[0]);
+        if (recv === undefined || !isPropertyAccessExpression(recv) || recv.expression.kind !== SyntaxKind.ThisKeyword) return undefined;
+        const field = ({ 'outcomes': 'outcomes', 'outcomesById': 'outcomes_by_id' } as Record<string, string>)[String(recv.name.text)];
+        if (field === undefined) return undefined;
+        const k = (this as any).rustP22StrKeyText(this.rustSkipWrappers(call.arguments[1]));
+        if (k === undefined) return undefined;
+        const none = optional ? 'None' : 'Default::default()';
+        const m = optional ? 'Some(std::sync::Arc::clone(__m))' : 'std::sync::Arc::clone(__m)';
+        return `(if let Some(__d) = &self.${field} { if let Some(Value::Dict(__m)) = __d.get(${k}) { ${m} } else { ${none} } } else { ${none} })`;
     }
     // a venue method's map parameter bound as a plain map reference (`&IndexMap<String, Value>`): never Null, read in place
     rustP22MapRefParam(recv: any): boolean {
