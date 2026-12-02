@@ -48789,3 +48789,48 @@ goChainRewrite('printExpressionStatement', function (printed: any, node, identat
     const read = (source?.kind === SyntaxKind.VariableDeclaration) ? goJsonMapListRebind(this, write, identation, line) : undefined;
     return (read === undefined) ? printed : lead + iden + read + printed.substring(lead.length + iden.length + line.length);
 });
+
+// `this.safeDict (C, 'k', {})` on a decoded JSON map C (a local or required parameter the printer declares
+// map[string]any, never a user params bag): the container and key texts of the member read
+function goMapMemberDefaultedRead (go: any, call: any, target: string): { c: string, k: string } | undefined {
+    const init: any = goUnwrapTypeNonNull(call);
+    if (!goIsThisCall(init, 'safeDict') || (init.arguments.length !== 3)) { return undefined; }
+    const container: any = goUnwrapTypeNonNull(init.arguments[0]);
+    const key: any = goUnwrapTypeNonNull(init.arguments[1]);
+    const fallback: any = goUnwrapTypeNonNull(init.arguments[2]);
+    if ((container?.kind !== SyntaxKind.Identifier) || (key?.kind !== SyntaxKind.StringLiteral) || !/^[A-Za-z0-9_.:-]+$/.test(key.text)
+        || (fallback?.kind !== SyntaxKind.ObjectLiteralExpression) || (fallback.properties.length !== 0) || (container.text === target)) { return undefined; }
+    const declaration: any = go.goAnyBoxLocalDeclaration(container);
+    const isParameter = declaration?.kind === SyntaxKind.Parameter;
+    if ((declaration === undefined) || (declaration === null) || (isParameter && (declaration.initializer !== undefined))) { return undefined; }
+    const goType = isParameter ? go.goNativeParameterType(declaration) : (go.h27a01ReceiverType(container) ?? go.goPrintedArgType(container));
+    if ((goType !== GO_SAFE_DICT_LOCAL_TYPE) || h47g19UserParamsFed(go, container) || !goJsonMapSource(go, container, 0)) { return undefined; }
+    const c = go.printNode(container, 0).trim();
+    return /^\w+$/.test(c) ? { c, 'k': `"${key.text}"` } : undefined;
+}
+// `const x = this.safeDict (C, 'k', {})` declared map[string]any: the comma-ok member read, the empty map when it holds none
+goChainRewrite('printVariableDeclarationList', function (printed: any, node, identation) {
+    const declaration: any = (node?.declarations?.length === 1) ? node.declarations[0] : undefined;
+    if ((typeof printed !== 'string') || (declaration?.name?.kind !== SyntaxKind.Identifier) || (declaration.initializer === undefined)
+        || (node.parent?.kind !== SyntaxKind.FirstStatement) || !printed.includes('SafeDict')) { return printed; }
+    const name = this.printNode(declaration.name, 0).trim();
+    const read = goMapMemberDefaultedRead(this, declaration.initializer, name);
+    if (read === undefined) { return printed; }
+    const iden = this.getIden(identation);
+    const lead = /^(?:\n|[ \t]*\/\/[^\n]*\n)*/.exec(printed)[0];
+    const body = printed.substring(lead.length).replace(/;?\s*$/, '');
+    const tail = `(${read.c}, ${read.k}, map[string]any{})`;
+    if (![ `this.SafeDictMap${tail}`, `MapTyped(this.SafeDict${tail})` ].some((form) => body === `${iden}var ${name} map[string]any = ${form}`)) { return printed; }
+    return `${lead}${iden}var ${name} map[string]any\n${iden}${name}, _ = ${read.c}[${read.k}].(map[string]any)\n${iden}if ${name} == nil {\n${this.getIden(identation + 1)}${name} = map[string]any{}\n${iden}}`;
+});
+// `x = this.safeDict (C, 'k', {})` as a statement on a map[string]any local: the same read into the local
+goChainRewrite('printBinaryExpression', function (printed: any, node, identation) {
+    if ((typeof printed !== 'string') || !printed.includes('SafeDict') || (node?.operatorToken?.kind !== SyntaxKind.EqualsToken)
+        || (node.parent?.kind !== SyntaxKind.ExpressionStatement) || (node.left?.kind !== SyntaxKind.Identifier)) { return printed; }
+    const name = this.printNode(node.left, 0).trim();
+    const read = goMapMemberDefaultedRead(this, node.right, name);
+    const tail = (read === undefined) ? '' : `(${read.c}, ${read.k}, map[string]any{})`;
+    if ((read === undefined) || ![ `this.SafeDictMap${tail}`, `MapTyped(this.SafeDict${tail})` ].some((form) => printed.trim() === `${name} = ${form}`)) { return printed; }
+    const iden = this.getIden(identation);
+    return `${name}, _ = ${read.c}[${read.k}].(map[string]any)\n${iden}if ${name} == nil {\n${this.getIden(identation + 1)}${name} = map[string]any{}\n${iden}}`;
+});
