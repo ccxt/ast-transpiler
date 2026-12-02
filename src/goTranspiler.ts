@@ -48420,11 +48420,12 @@ function goJsonMapListRead (go: any, call: any, target: string): { c: string, k:
     const declaration: any = go.goAnyBoxLocalDeclaration(container);
     const goType = (declaration?.kind === SyntaxKind.Parameter) ? go.goNativeParameterType(declaration)
         : (go.h27a01ReceiverType(container) ?? go.goPrintedArgType(container));
-    if ((goType !== GO_SAFE_DICT_LOCAL_TYPE) || !goJsonMapSource(go, container, 0)) { return undefined; }
+    if (!goJsonMapSource(go, container, 0) || ((goType !== GO_SAFE_DICT_LOCAL_TYPE) && (goPrintedLocalDeclarationType(go, declaration) !== GO_SAFE_DICT_LOCAL_TYPE))) { return undefined; }
     const c = go.printNode(container, 0).trim();
     const d = go.printNode(fallback, 0).trim();
     let k: string | undefined;
     if ((key?.kind === SyntaxKind.StringLiteral) && /^[A-Za-z0-9_.:-]+$/.test(key.text)) { k = `"${key.text}"`; }
+    if ((key?.kind === SyntaxKind.Identifier) && (goPrintedLocalDeclarationType(go, go.goAnyBoxLocalDeclaration(key)) === 'string') && (go.printNode(key, 0).trim() === key.text)) { k = key.text; }
     if ((key?.kind === SyntaxKind.Identifier) && ((go.goDeclaredTypeOfIdentifier(key) ?? go.goResolvedLocalGoType(key)) === 'string')) { k = go.printNode(key, 0).trim(); }
     // a `*string` key local printed bare: the read is guarded on it, a nil key reads the default
     const ptr = (k === undefined) && (key?.kind === SyntaxKind.Identifier) && (go.goDeclaredTypeOfIdentifier(key) === '*string') && !go.goIsNilGuardedStringPointerKey(key)
@@ -49497,3 +49498,25 @@ goChainNext('printIdentifier', function (node) {
     if ((ccxtGoEndpointListReceive(this, init, '[]any', printed) === undefined) || (this.goAwaitReceiveUnbox(init, printed)?.holder !== true)) { return GO_NEXT; }
     return ccxtGoEndpointHolderName(this, init, String(declaration.name.text)) + '.Raw';
 });
+// The Go type a single-name local's own declaration statement prints (`var x T` / `var x T = ..`), for a local the
+// type queries have no answer for. A declaration that awaits is left to them: printing it twice would renumber receives.
+const goPrintedLocalDeclarationTypes = new WeakMap<object, string | undefined>();
+function goPrintedLocalDeclarationType (go: any, declaration: any): string | undefined {
+    const list: any = declaration?.parent;
+    if ((declaration?.kind !== SyntaxKind.VariableDeclaration) || (declaration.name?.kind !== SyntaxKind.Identifier) || (list?.kind !== SyntaxKind.VariableDeclarationList)
+        || (list.declarations.length !== 1) || (list.parent?.kind !== SyntaxKind.VariableStatement)) { return undefined; }
+    if (goPrintedLocalDeclarationTypes.has(declaration)) { return goPrintedLocalDeclarationTypes.get(declaration); }
+    goPrintedLocalDeclarationTypes.set(declaration, undefined);
+    let awaits = false;
+    const visit = (n: any) => {
+        if (n.kind === SyntaxKind.AwaitExpression) { awaits = true; }
+        if (!awaits) { n.forEachChild(visit); }
+    };
+    if (declaration.initializer !== undefined) { visit(declaration.initializer); }
+    if (awaits) { return undefined; }
+    const printed = go.printNode(list, 0);
+    const match = (typeof printed === 'string') ? /^var (\w+) ([^\s=]+)(?: = .*)?$/m.exec(printed.replace(/^(?:\s*\n|[ \t]*\/\/[^\n]*\n)*/, '').trim()) : null;
+    const answer = ((match !== null) && (match[1] === declaration.name.text)) ? match[2] : undefined;
+    goPrintedLocalDeclarationTypes.set(declaration, answer);
+    return answer;
+}
