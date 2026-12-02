@@ -4582,5 +4582,11 @@ export declare class RustTranspiler extends BaseTranspiler {
     rustP22FixedKeyText(key: any): string | undefined;
     rustListParamSafeDictRow(init: any, printed: string): string | undefined;
     rustPrintedVecLocals: WeakSet<any>;
+    rustListDefaultReaderPayload(exp: any, printed: string): string | undefined;
+    rustP22OptDictLocalRead(call: any, file: string, optional: boolean): string | undefined;
+    rustMessageListFieldRow(init: any, printed: string): string | undefined;
+    rustP22HandleSubscriptionsRead(call: any, file: string, optional: boolean): string | undefined;
+    rustP22MapRefParam(recv: any): boolean;
+    rustRowArithIndex(key: any): boolean;
 }
 export {};

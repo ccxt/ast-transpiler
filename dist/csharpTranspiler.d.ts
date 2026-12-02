@@ -756,4 +756,8 @@ export declare class CSharpTranspiler extends BaseTranspiler {
     csharpDeclaredDictListElementRead(node: any): string | undefined;
     csharpDeclaredDictCallKeyRead(expression: any, argumentExpression: any): string | undefined;
     csharpUnindexedFilterToArray(node: any, identation: any): string | undefined;
+    csharpCacheMapMember(node: any): string | undefined;
+    csharpCacheMapSafeValue(node: any): string | undefined;
+    csharpCacheMapTypedRead(declaration: any, parsedValue: string): boolean;
+    csharpCacheMapLetLocal(declaration: any): boolean;
 }
