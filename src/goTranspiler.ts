@@ -12141,6 +12141,7 @@ export function installFmGo5OG02 (goTranspiler: any) {
     installGoPlainRowStringRead (goTranspiler);
     installGoGuardedTypedArgHoist (goTranspiler);
     installGoGuardedRowSplit (goTranspiler);
+    installGoProOhlcvCacheNonNil (goTranspiler);
 
     goInstAround (goTranspiler, 'printBlock', function (this: any, printBlock, node: any, identation: number, chainBlock = false) {
         const plan = blockPlan (this, node);
@@ -26878,7 +26879,10 @@ ${tryBodyBlock}
         const callee: any = call?.expression;
         if ((call?.kind !== SK.CallExpression) || (callee?.kind !== SK.PropertyAccessExpression) || (callee.expression?.kind !== SK.ThisKeyword)) { return undefined; }
         const method = String(callee.name?.text ?? '');
-        if (!this.asyncTickerMapCallees.has(method.charAt(0).toUpperCase() + method.slice(1))) { return undefined; }
+        const methodCap = method.charAt(0).toUpperCase() + method.slice(1);
+        const cls = String(this.goEnclosingClassName(declaration) ?? '');
+        const clsKey = (cls !== '') ? (cls.charAt(0).toUpperCase() + cls.slice(1) + '.' + methodCap) : '';
+        if (!this.asyncTickerMapCallees.has(methodCap) && !this.asyncTickerMapCallees.has(clsKey)) { return undefined; }
         const fn: any = this.goEnclosingFunction(declaration);
         const answers: any = fn?.type;
         if ((fn?.kind !== SK.MethodDeclaration) || !this.isAsyncFunction(fn) || (answers?.typeName?.text !== 'Promise')
@@ -26897,15 +26901,23 @@ ${tryBodyBlock}
         if (foreign || (refs.length !== 1)) { return undefined; }
         const access: any = refs[0].parent;
         const ret: any = access?.parent;
-        if ((access?.kind !== SK.ElementAccessExpression) || (access.expression !== refs[0]) || (access.argumentExpression?.kind !== SK.Identifier)
+        if ((access?.kind !== SK.ElementAccessExpression) || (access.expression !== refs[0])
             || (ret?.kind !== SK.ReturnStatement) || (ret.expression !== access) || (this.goEnclosingFunction(ret) !== fn)) { return undefined; }
         const key: any = access.argumentExpression;
-        const keyDeclaration: any = this.goDeclarationOfIdentifier(key) ?? this.goValueDecl(key);
-        if (((keyDeclaration?.kind !== SK.VariableDeclaration) && (keyDeclaration?.kind !== SK.Parameter)) || (keyDeclaration.name?.kind !== SK.Identifier)
-            || this.goLocalIsRebound(this.goEnclosingFunction(keyDeclaration), keyDeclaration.name)) { return undefined; }
-        const keyType = this.goDeclaredTypeOfIdentifier(key);
-        if ((keyType !== 'string') && (keyType !== '*string')) { return undefined; }
-        return { key, 'keyIsPointer': keyType === '*string', ret };
+        if (key?.kind === SK.Identifier) {
+            const keyDeclaration: any = this.goDeclarationOfIdentifier(key) ?? this.goValueDecl(key);
+            if (((keyDeclaration?.kind !== SK.VariableDeclaration) && (keyDeclaration?.kind !== SK.Parameter)) || (keyDeclaration.name?.kind !== SK.Identifier)
+                || this.goLocalIsRebound(this.goEnclosingFunction(keyDeclaration), keyDeclaration.name)) { return undefined; }
+            const keyType = this.goDeclaredTypeOfIdentifier(key);
+            if ((keyType !== 'string') && (keyType !== '*string')) { return undefined; }
+            return { key, 'keyIsPointer': keyType === '*string', ret };
+        }
+        if ((key?.kind === SK.CallExpression) && (key.expression?.kind === SK.PropertyAccessExpression)
+            && (key.expression.expression?.kind === SK.ThisKeyword) && (key.expression.name?.text === 'symbol')
+            && (key.arguments?.length === 1)) {
+            return { key, 'keyIsPointer': false, ret };
+        }
+        return undefined;
     }
 
     // the statements a ticker-row return prints in place of `ch <- GetValue(tickers, k)`, or undefined
@@ -51046,4 +51058,663 @@ goChainRewrite('goDeclaredTypeOfIdentifier', function (known: any, node) {
     }
     if (goAliasedMapLocalDecl(this, decl)) { return GO_SAFE_DICT_LOCAL_TYPE; }
     return undefined;
+});
+
+// Check whether a statement is a direct `name === undefined` / `name == null` test for `declaration`.
+function goIsDeclNilTest (go: any, expr: any, declaration: any): boolean {
+    const inner: any = go.goUnwrapParenthesizedNode (expr);
+    if (inner?.kind !== SyntaxKind.BinaryExpression) { return false; }
+    const op = inner.operatorToken?.kind;
+    if ((op !== SyntaxKind.EqualsEqualsEqualsToken) && (op !== SyntaxKind.EqualsEqualsToken)) { return false; }
+    const isRef = (n: any) => (n?.kind === SyntaxKind.Identifier) && ((go.goDeclarationOfIdentifier (n) ?? go.goSymbolValueDecl (n)) === declaration);
+    return (isRef (inner.left) && go.goIsNilLiteral (inner.right)) || (isRef (inner.right) && go.goIsNilLiteral (inner.left));
+}
+
+// A `let` ohlcv cache local guarded earlier in the same block by `if (x === undefined) { ... x = new ArrayCache*(...); ... }`
+// (no else, no jump before the constructor write) is proven non-nil at every later use in that block.
+function installGoProOhlcvCacheNonNil (goTranspiler: any) {
+    goInstAround (goTranspiler, 'goOhlcvsCacheLocalNonNilAt', function (this: any, prev, ident: any, declaration: any): boolean {
+        if (prev.call (this, ident, declaration)) { return true; }
+        if ((ident?.kind !== SyntaxKind.Identifier) || (declaration?.kind !== SyntaxKind.VariableDeclaration)) { return false; }
+        const declStmt: any = declaration.parent?.parent;
+        const block: any = declStmt?.parent;
+        if ((declStmt?.kind !== SyntaxKind.VariableStatement) || (block?.kind !== SyntaxKind.Block)) { return false; }
+        let useStmt: any = ident;
+        while ((useStmt !== undefined) && (useStmt.parent !== block)) { useStmt = useStmt.parent; }
+        if (useStmt === undefined) { return false; }
+        const stmts: any[] = Array.from (block.statements ?? []);
+        const declIdx = stmts.indexOf (declStmt);
+        const useIdx = stmts.indexOf (useStmt);
+        if ((declIdx < 0) || (useIdx <= declIdx)) { return false; }
+        for (let i = declIdx + 1; i < useIdx; i++) {
+            const s: any = stmts[i];
+            if ((s?.kind !== SyntaxKind.IfStatement) || (s.elseStatement !== undefined) || !goIsDeclNilTest (this, s.expression, declaration)) { continue; }
+            const thenStmts: any[] = (s.thenStatement?.kind === SyntaxKind.Block) ? Array.from (s.thenStatement.statements ?? []) : [ s.thenStatement ];
+            for (const tsStmt of thenStmts) {
+                if ((tsStmt?.kind === SyntaxKind.ReturnStatement) || (tsStmt?.kind === SyntaxKind.ThrowStatement)
+                    || (tsStmt?.kind === SyntaxKind.BreakStatement) || (tsStmt?.kind === SyntaxKind.ContinueStatement)
+                    || (tsStmt?.kind === SyntaxKind.IfStatement)) { break; }
+                if ((tsStmt?.kind === SyntaxKind.ExpressionStatement) && (tsStmt.expression?.kind === SyntaxKind.BinaryExpression)
+                    && (tsStmt.expression.operatorToken?.kind === SyntaxKind.EqualsToken)
+                    && (tsStmt.expression.left?.kind === SyntaxKind.Identifier)
+                    && (this.goDeclarationOfIdentifier (tsStmt.expression.left) === declaration)
+                    && (this.goWsCacheTypeOfNode (this.goUnwrapParenthesizedNode (tsStmt.expression.right)) !== undefined)) { return true; }
+            }
+        }
+        return false;
+    });
+}
+
+// Match `x = this.safeList (dictIdent, 'literalKey', [])` where `dictIdent` is a Go `map[string]any`.
+function goProJsonSafeListReassign (go: any, stmt: any, declaration: any): { dict: any, key: any } | undefined {
+    if ((stmt?.kind !== SyntaxKind.ExpressionStatement) || (stmt.expression?.kind !== SyntaxKind.BinaryExpression)
+        || (stmt.expression.operatorToken?.kind !== SyntaxKind.EqualsToken)
+        || (stmt.expression.left?.kind !== SyntaxKind.Identifier)
+        || (go.goDeclarationOfIdentifier (stmt.expression.left) !== declaration)) { return undefined; }
+    const call: any = goUnwrapTypeNonNull (stmt.expression.right);
+    if (!goIsThisCall (call, 'safeList') || (call.arguments?.length !== 3)) { return undefined; }
+    const [ dict, key, def ] = call.arguments;
+    if ((dict?.kind !== SyntaxKind.Identifier) || (key?.kind !== SyntaxKind.StringLiteral)
+        || (def?.kind !== SyntaxKind.ArrayLiteralExpression) || ((def.elements?.length ?? 0) !== 0)) { return undefined; }
+    const dictDecl: any = go.goSymbolValueDecl (dict);
+    const dictType = (dictDecl?.kind === SyntaxKind.Parameter)
+        ? (go.goGetArgParameterType (dictDecl) ?? go.goNativeParameterType (dictDecl))
+        : go.goDeclaredTypeOfIdentifier (dict);
+    if (dictType !== GO_SAFE_DICT_LOCAL_TYPE) { return undefined; }
+    return { dict, key };
+}
+
+// A pro `let xs = this.safeList2 (...)` rebound only by `xs = this.safeList (dictMap, 'k', [])`
+// and read only through `.length` or `Safe*` accessors prints as `[]any` without helper wraps.
+const goProReboundSafeList2Memo = new WeakMap<object, boolean> ();
+function goProReboundSafeList2Decl (go: any, declaration: any): boolean {
+    if ((declaration?.kind !== SyntaxKind.VariableDeclaration) || (declaration.name?.kind !== SyntaxKind.Identifier)) { return false; }
+    if (goProReboundSafeList2Memo.has (declaration)) { return goProReboundSafeList2Memo.get (declaration) === true; }
+    goProReboundSafeList2Memo.set (declaration, false);
+    if ((go.goSourceTreeKind (declaration) !== 'ws') || (declaration.parent?.parent?.kind !== SyntaxKind.VariableStatement)) { return false; }
+    const found = ccxtGoSafeCollectionArgs (declaration.initializer);
+    if ((found === undefined) || (found.family !== 'list2')) { return false; }
+    const scope: any = go.goEnclosingFunction (declaration);
+    if (scope === undefined) { return false; }
+    const name = declaration.name.text;
+    let reassigns = 0;
+    for (const n of go.goScopeIdents (scope, name)) {
+        if ((n === declaration.name) || (go.goDeclarationOfIdentifier (n) !== declaration)) { continue; }
+        const parent: any = n.parent;
+        if ((parent?.kind === SyntaxKind.BinaryExpression) && (parent.left === n)) {
+            if (goProJsonSafeListReassign (go, parent.parent, declaration) === undefined) { return false; }
+            reassigns++;
+            continue;
+        }
+        if ((parent?.kind === SyntaxKind.PropertyAccessExpression) && (parent.expression === n) && (parent.name?.text === 'length')) { continue; }
+        if ((parent?.kind === SyntaxKind.CallExpression) && (parent.arguments?.[0] === n)) {
+            const callee = (typeof go.goPrintedCallee === 'function') ? go.goPrintedCallee (go.printNode (parent, 0)) : undefined;
+            if ((callee !== undefined) && CCXT_GO_SAFE_ACCESSOR_CALLEE.test (callee)) { continue; }
+        }
+        return false;
+    }
+    const ok = (reassigns > 0) && !go.goTypeNameIsShadowed (scope, GO_SAFE_LIST_LOCAL_TYPE);
+    goProReboundSafeList2Memo.set (declaration, ok);
+    return ok;
+}
+
+goChainAround ('goSafeListLocalUnbox', function (prev, declaration: any): string | undefined {
+    const shipped = prev.call (this, declaration);
+    if (shipped !== undefined) { return shipped; }
+    return goProReboundSafeList2Decl (this, declaration) ? GO_SAFE_LIST_LOCAL_TYPE : undefined;
+});
+
+goChainAround ('goSafeListUnboxValue', function (prev, declaration: any, identation: number): string | undefined {
+    if (goProReboundSafeList2Decl (this, declaration)) {
+        const found = ccxtGoSafeCollectionArgs (declaration.initializer);
+        if (found !== undefined) {
+            const printed = found.args.map ((arg: any, index: number) => this.printNode (arg, index === 0 ? identation : 0));
+            return 'SafeList2Typed(' + printed.join (', ') + ')';
+        }
+    }
+    return prev.call (this, declaration, identation);
+});
+
+goChainNext ('printExpressionStatement', function (node: any, identation: number) {
+    if ((node?.kind !== SyntaxKind.ExpressionStatement) || (node.expression?.kind !== SyntaxKind.BinaryExpression)
+        || (node.expression.left?.kind !== SyntaxKind.Identifier)) { return GO_NEXT; }
+    const decl: any = this.goDeclarationOfIdentifier (node.expression.left);
+    if (!goProReboundSafeList2Decl (this, decl)) { return GO_NEXT; }
+    const match = goProJsonSafeListReassign (this, node, decl);
+    if (match === undefined) { return GO_NEXT; }
+    const ind = this.getIden (identation);
+    const name = this.printNode (node.expression.left, 0);
+    const dictStr = this.printNode (match.dict, 0);
+    const keyStr = this.printNode (match.key, 0);
+    return this.printNodeCommentsIfAny (node, identation, `${ind}${name}, _ = ${dictStr}[${keyStr}].([]any)\n${ind}if ${name} == nil {\n${ind}\t${name} = []any{}\n${ind}}`);
+});
+
+// Pro `parseWsBidAsk (orderbook: WsOrderBook, ...)` receives `this.Orderbooks[sym].ToMap()` in Go,
+// and non-override pro `(market: any)` helpers whose every same-file caller passes a `map[string]any` take `map[string]any`.
+goChainAround ('goRequiredParameterNativeType', function (prev, fn: any, param: any, index: number): string | undefined {
+    const shipped = prev.call (this, fn, param, index);
+    if ((shipped !== undefined) || this.isAsyncFunction (fn) || (this.goSourceTreeKind (fn) !== 'ws')
+        || (param?.initializer !== undefined) || (param?.dotDotDotToken !== undefined)
+        || this.goMethodKeepsBaseSignature (fn) || !this.goHasTreeCallSite (fn) || goHasDynamicCall (fn, fn.name.text)) { return shipped; }
+    const sites = this.goSameFileCallsOf (fn, fn.name.text);
+    if (sites.length === 0) { return shipped; }
+    const declaredType = String (param?.type?.getText?. () ?? '').trim ();
+    const tree = this.goTsSrcTree (fn.getSourceFile ());
+    const myClass = this.goEnclosingClassName (fn);
+    const myFile = tree?.relativeOf.get (path.resolve (fn.getSourceFile ().fileName));
+    for (const site of tree?.callIndex.get (fn.name.text) ?? []) {
+        if ((site.file !== myFile) && this.goTsSrcFileDerivesFrom (tree, site.file, myClass)) { return shipped; }
+    }
+    if ((fn?.name?.text === 'parseWsBidAsk') && (index === 0) && (declaredType === 'WsOrderBook')) {
+        const allOrderbookMap = sites.every ((site: any) => {
+            const arg: any = site.arguments?.[0];
+            return (arg?.kind === SyntaxKind.ElementAccessExpression)
+                && (arg.expression?.kind === SyntaxKind.PropertyAccessExpression)
+                && (arg.expression.expression?.kind === SyntaxKind.ThisKeyword)
+                && (arg.expression.name?.text === 'orderbooks');
+        });
+        if (!allOrderbookMap) { return shipped; }
+        return this.goLocalIsSafeToType (fn.body, param, param.name.text, GO_SAFE_DICT_LOCAL_TYPE) ? GO_SAFE_DICT_LOCAL_TYPE : shipped;
+    }
+    if ((declaredType === 'any') && (param.name?.kind === SyntaxKind.Identifier) && (fn.body !== undefined)) {
+        const allMapArgs = sites.every ((site: any) => {
+            const arg: any = site.arguments?.[index];
+            if (arg?.kind !== SyntaxKind.Identifier) { return false; }
+            const argDecl: any = this.goSymbolValueDecl (arg);
+            if (argDecl?.kind === SyntaxKind.Parameter) {
+                return (this.goGetArgParameterType (argDecl) ?? this.goNativeParameterType (argDecl)) === GO_SAFE_DICT_LOCAL_TYPE;
+            }
+            return this.goResolvedLocalGoType (arg) === GO_SAFE_DICT_LOCAL_TYPE;
+        });
+        if (!allMapArgs) { return shipped; }
+        const noNilCompare = !this.hasNodeWhere (fn.body, (m: any) => (m.kind === SyntaxKind.BinaryExpression)
+            && this.goIsEqualityToken (m.operatorToken?.kind)
+            && (((m.left?.kind === SyntaxKind.Identifier) && (m.left.text === param.name.text) && this.goIsNilLiteral (m.right))
+                || ((m.right?.kind === SyntaxKind.Identifier) && (m.right.text === param.name.text) && this.goIsNilLiteral (m.left))));
+        if (!noNilCompare || !this.goParameterKeepsNilCompareNative (fn.body, param, GO_SAFE_DICT_LOCAL_TYPE)) { return shipped; }
+        return this.goLocalIsSafeToType (fn.body, param, param.name.text, GO_SAFE_DICT_LOCAL_TYPE) ? GO_SAFE_DICT_LOCAL_TYPE : shipped;
+    }
+    return shipped;
+});
+
+// Consumers whose market slot unpacks via GetArgMap (treats typed-nil map[string]any identically to nil).
+const GO_NIL_MARKET_SAFE_CALLEES = new Set ([
+    'handleMarketTypeAndParams', 'prepareRequest', 'spotOrderPrepareRequest',
+    'parseOrder', 'parseOrders', 'parseTrade', 'parseTrades', 'parseTicker', 'parseOHLCV', 'parseOHLCVs',
+]);
+
+// A pro `let market: Market = undefined` assigned only undefined or `this.market`/`this.safeMarket`
+// and passed only to map-safe consumers prints `var market map[string]any = nil`.
+goChainAround ('goNilInitLocalType', function (prev, declaration: any): string | undefined {
+    const shipped = prev.call (this, declaration);
+    if ((shipped !== undefined) || (this.goSourceTreeKind (declaration) !== 'ws')
+        || (declaration?.kind !== SyntaxKind.VariableDeclaration) || (declaration.name?.kind !== SyntaxKind.Identifier)
+        || !this.goNilInitInitializer (declaration.initializer)
+        || (String (declaration.type?.getText?. () ?? '').trim () !== 'Market')) { return shipped; }
+    const scope: any = this.goEnclosingFunction (declaration);
+    if (scope === undefined) { return shipped; }
+    const name = declaration.name.text;
+    let marketWrites = 0;
+    for (const n of this.goScopeIdents (scope, name)) {
+        if ((n === declaration.name) || (this.goDeclarationOfIdentifier (n) !== declaration)) { continue; }
+        const parent: any = n.parent;
+        if ((parent?.kind === SyntaxKind.BinaryExpression) && (parent.operatorToken?.kind === SyntaxKind.EqualsToken) && (parent.left === n)) {
+            if (this.goNilInitInitializer (parent.right)) { continue; }
+            const rhs: any = this.goUnwrapParenthesizedNode (parent.right);
+            if (goIsThisCall (rhs, 'market') || goIsThisCall (rhs, 'safeMarket')) { marketWrites++; continue; }
+            return shipped;
+        }
+        if ((parent?.kind === SyntaxKind.CallExpression) && (parent.expression?.kind === SyntaxKind.PropertyAccessExpression)
+            && (parent.expression.expression?.kind === SyntaxKind.ThisKeyword)) {
+            const calleeName = parent.expression.name?.text ?? '';
+            const argIdx = parent.arguments.indexOf (n);
+            if ((argIdx === 0) && /^safe[A-Z]/.test (calleeName)) { continue; }
+            if (GO_NIL_MARKET_SAFE_CALLEES.has (calleeName)) { continue; }
+            // Same-file helper that never compares its parameter directly to nil/undefined.
+            const resolved: any = this.goResolvedCallDecl (parent);
+            const targetParam: any = resolved?.parameters?.[argIdx];
+            if ((resolved?.kind === SyntaxKind.MethodDeclaration) && (resolved.body !== undefined) && (targetParam?.name?.kind === SyntaxKind.Identifier)
+                && (resolved.getSourceFile () === declaration.getSourceFile ()) && this.goParameterKeepsNilCompareNative (resolved.body, targetParam, GO_SAFE_DICT_LOCAL_TYPE)
+                && !this.hasNodeWhere (resolved.body, (m: any) => (m.kind === SyntaxKind.BinaryExpression)
+                    && this.goIsEqualityToken (m.operatorToken?.kind)
+                    && (((m.left?.kind === SyntaxKind.Identifier) && (m.left.text === targetParam.name.text) && this.goIsNilLiteral (m.right))
+                        || ((m.right?.kind === SyntaxKind.Identifier) && (m.right.text === targetParam.name.text) && this.goIsNilLiteral (m.left))))) { continue; }
+        }
+        return shipped;
+    }
+    if ((marketWrites === 0) || this.goTypeNameIsShadowed (scope, GO_SAFE_DICT_LOCAL_TYPE)) { return shipped; }
+    return GO_SAFE_DICT_LOCAL_TYPE;
+});
+
+// A non-override pro `: number[]` method building `const result: number[] = []` by pushing loop indices
+// `0 <= i < param.length` returns `[]int`, proving every returned index is in bounds of `param`.
+const goProIntIndexMethodMemo = new WeakMap<object, { resultDecl: any, srcParamIndex: number } | undefined> ();
+function goProIntIndexSliceMethod (go: any, fn: any): { resultDecl: any, srcParamIndex: number } | undefined {
+    if ((fn?.kind !== SyntaxKind.MethodDeclaration) || (fn.body === undefined)) { return undefined; }
+    if (goProIntIndexMethodMemo.has (fn)) { return goProIntIndexMethodMemo.get (fn); }
+    goProIntIndexMethodMemo.set (fn, undefined);
+    if (go.isAsyncFunction (fn) || (go.goSourceTreeKind (fn) !== 'ws') || go.goMethodKeepsBaseSignature (fn)
+        || (String (fn.type?.getText?. () ?? '').replace (/\s+/g, '') !== 'number[]')) { return undefined; }
+    const returns = go.goFunctionLevelReturns (fn.body);
+    if ((returns.length === 0) || !returns.every ((r: any) => r.expression?.kind === SyntaxKind.Identifier)) { return undefined; }
+    const resultDecl: any = go.goDeclarationOfIdentifier (returns[0].expression);
+    if ((resultDecl?.kind !== SyntaxKind.VariableDeclaration) || (resultDecl.name?.kind !== SyntaxKind.Identifier)
+        || (resultDecl.initializer?.kind !== SyntaxKind.ArrayLiteralExpression) || ((resultDecl.initializer.elements?.length ?? 0) !== 0)
+        || !returns.every ((r: any) => go.goDeclarationOfIdentifier (r.expression) === resultDecl)) { return undefined; }
+    const name = resultDecl.name.text;
+    let srcParamIndex = -1;
+    let pushes = 0;
+    for (const n of go.goScopeIdents (fn.body, name)) {
+        if ((n === resultDecl.name) || (go.goDeclarationOfIdentifier (n) !== resultDecl)) { continue; }
+        const parent: any = n.parent;
+        if ((parent?.kind === SyntaxKind.ReturnStatement) && (parent.expression === n)) { continue; }
+        if ((parent?.kind === SyntaxKind.PropertyAccessExpression) && (parent.expression === n) && (parent.name?.text === 'push')
+            && (parent.parent?.kind === SyntaxKind.CallExpression) && (parent.parent.expression === parent) && (parent.parent.arguments?.length === 1)) {
+            const arg: any = parent.parent.arguments[0];
+            if (arg?.kind !== SyntaxKind.Identifier) { return undefined; }
+            let loop: any = parent.parent.parent;
+            while ((loop !== undefined) && (loop.kind !== SyntaxKind.ForStatement) && (loop !== fn.body)) { loop = loop.parent; }
+            if ((loop?.kind !== SyntaxKind.ForStatement) || (loop.initializer?.kind !== SyntaxKind.VariableDeclarationList)
+                || (loop.initializer.declarations?.length !== 1)) { return undefined; }
+            const counterDecl: any = loop.initializer.declarations[0];
+            if ((go.goDeclarationOfIdentifier (arg) !== counterDecl) || (counterDecl.initializer?.kind !== SyntaxKind.NumericLiteral)
+                || (counterDecl.initializer.text !== '0') || (loop.condition?.kind !== SyntaxKind.BinaryExpression)
+                || (loop.condition.operatorToken?.kind !== SyntaxKind.LessThanToken)
+                || (loop.condition.left?.kind !== SyntaxKind.Identifier) || (go.goDeclarationOfIdentifier (loop.condition.left) !== counterDecl)
+                || (loop.condition.right?.kind !== SyntaxKind.PropertyAccessExpression) || (loop.condition.right.name?.text !== 'length')
+                || (loop.condition.right.expression?.kind !== SyntaxKind.Identifier)) { return undefined; }
+            const boundDecl: any = go.goSymbolValueDecl (loop.condition.right.expression);
+            const pIdx = fn.parameters.indexOf (boundDecl);
+            if (pIdx < 0) { return undefined; }
+            if ((srcParamIndex >= 0) && (srcParamIndex !== pIdx)) { return undefined; }
+            srcParamIndex = pIdx;
+            pushes++;
+            continue;
+        }
+        return undefined;
+    }
+    if ((pushes === 0) || (srcParamIndex < 0)) { return undefined; }
+    const info = { resultDecl, srcParamIndex };
+    goProIntIndexMethodMemo.set (fn, info);
+    return info;
+}
+
+// Local `const xs = this.unsubscribedChannels (..., peer)` returning []int indices into `peer`.
+function goProIntIndexCallPeer (go: any, declaration: any): any {
+    const call: any = (declaration?.kind === SyntaxKind.VariableDeclaration) ? goUnwrapTypeNonNull (declaration.initializer) : undefined;
+    if ((call?.kind !== SyntaxKind.CallExpression) || (go.goThisCallName (call) === undefined)) { return undefined; }
+    const method: any = go.goResolvedCallDecl (call);
+    const info = goProIntIndexSliceMethod (go, method);
+    return (info !== undefined) ? call.arguments?.[info.srcParamIndex] : undefined;
+}
+
+// True when `missing` is a []int local from goProIntIndexSliceMethod guarded by an earlier exiting `if (missingLen === 0)`.
+function goProIntIndexHeadNonEmpty (go: any, access: any): any {
+    if ((access?.kind !== SyntaxKind.ElementAccessExpression) || (access.expression?.kind !== SyntaxKind.Identifier)
+        || (access.argumentExpression?.kind !== SyntaxKind.NumericLiteral) || (access.argumentExpression.text !== '0')) { return undefined; }
+    const listDecl: any = go.goDeclarationOfIdentifier (access.expression);
+    const peer: any = goProIntIndexCallPeer (go, listDecl);
+    if (peer === undefined) { return undefined; }
+    const declStmt: any = listDecl.parent?.parent;
+    const block: any = declStmt?.parent;
+    if ((declStmt?.kind !== SyntaxKind.VariableStatement) || (block?.kind !== SyntaxKind.Block)) { return undefined; }
+    let useStmt: any = access;
+    while ((useStmt !== undefined) && (useStmt.parent !== block)) { useStmt = useStmt.parent; }
+    if (useStmt === undefined) { return undefined; }
+    const stmts: any[] = Array.from (block.statements ?? []);
+    const declIdx = stmts.indexOf (declStmt);
+    const useIdx = stmts.indexOf (useStmt);
+    if ((declIdx < 0) || (useIdx <= declIdx)) { return undefined; }
+    const isZeroLenCond = (cond: any): boolean => {
+        const c: any = go.goUnwrapParenthesizedNode (cond);
+        if ((c?.kind !== SyntaxKind.BinaryExpression) || !go.goIsEqualityToken (c.operatorToken?.kind)) { return false; }
+        const isZero = (n: any) => (n?.kind === SyntaxKind.NumericLiteral) && (n.text === '0');
+        const isLen = (n: any): boolean => {
+            if ((n?.kind === SyntaxKind.PropertyAccessExpression) && (n.name?.text === 'length') && (n.expression?.kind === SyntaxKind.Identifier)) {
+                return go.goDeclarationOfIdentifier (n.expression) === listDecl;
+            }
+            if (n?.kind === SyntaxKind.Identifier) {
+                const ld: any = go.goDeclarationOfIdentifier (n);
+                return (ld?.kind === SyntaxKind.VariableDeclaration) && (ld.initializer?.kind === SyntaxKind.PropertyAccessExpression)
+                    && (ld.initializer.name?.text === 'length') && (ld.initializer.expression?.kind === SyntaxKind.Identifier)
+                    && (go.goDeclarationOfIdentifier (ld.initializer.expression) === listDecl);
+            }
+            return false;
+        };
+        return (isLen (c.left) && isZero (c.right)) || (isLen (c.right) && isZero (c.left));
+    };
+    const exits = (stmt: any): boolean => {
+        const last = (stmt?.kind === SyntaxKind.Block) ? stmt.statements?.[stmt.statements.length - 1] : stmt;
+        return (last?.kind === SyntaxKind.ReturnStatement) || (last?.kind === SyntaxKind.ThrowStatement) || (last?.kind === SyntaxKind.BreakStatement) || (last?.kind === SyntaxKind.ContinueStatement);
+    };
+    for (let i = declIdx + 1; i < useIdx; i++) {
+        const s: any = stmts[i];
+        if ((s?.kind === SyntaxKind.IfStatement) && (s.elseStatement === undefined) && isZeroLenCond (s.expression) && exits (s.thenStatement)) { return peer; }
+    }
+    return undefined;
+}
+
+goChainAround ('goCacheIndexReturnType', function (prev, node: any): string | undefined {
+    const shipped = prev.call (this, node);
+    if (shipped !== undefined) { return shipped; }
+    return (goProIntIndexSliceMethod (this, node) !== undefined) ? '[]int' : undefined;
+});
+
+goChainAround ('goContainerLocalType', function (prev, declaration: any): string | undefined {
+    const shipped = prev.call (this, declaration);
+    if (shipped !== undefined) { return shipped; }
+    const fn: any = this.goEnclosingFunction (declaration);
+    if (goProIntIndexSliceMethod (this, fn)?.resultDecl === declaration) { return '[]int'; }
+    if (goProIntIndexCallPeer (this, declaration) !== undefined) { return '[]int'; }
+    return undefined;
+});
+
+goChainAround ('printArrayLiteralExpression', function (prev, node: any, identation: number) {
+    if ((node?.elements?.length === 0) && (node.parent?.kind === SyntaxKind.VariableDeclaration)) {
+        const fn: any = this.goEnclosingFunction (node.parent);
+        if (goProIntIndexSliceMethod (this, fn)?.resultDecl === node.parent) { return '[]int{}'; }
+    }
+    return prev.call (this, node, identation);
+});
+
+goChainAround ('getGoLocalType', function (prev, declaration: any, printedValue: string): string | undefined {
+    if ((declaration?.kind === SyntaxKind.VariableDeclaration) && (goProIntIndexHeadNonEmpty (this, declaration.initializer) !== undefined)) { return 'int'; }
+    return prev.call (this, declaration, printedValue);
+});
+
+// Two `const xs = []`, `const ys = []` locals in a caller function have equal length when every block
+// pushing to either pushes the exact same count to both and neither is mutated or reassigned elsewhere.
+function goProLockstepLocalPair (go: any, scope: any, declA: any, declB: any): boolean {
+    const isConstEmptyArr = (d: any) => (d?.kind === SyntaxKind.VariableDeclaration) && (d.name?.kind === SyntaxKind.Identifier)
+        && (((d.parent?.flags ?? 0) & ts.NodeFlags.Const) !== 0) && (d.initializer?.kind === SyntaxKind.ArrayLiteralExpression)
+        && ((d.initializer.elements?.length ?? 0) === 0);
+    if (!isConstEmptyArr (declA) || !isConstEmptyArr (declB)) { return false; }
+    const collectPushes = (decl: any): Map<any, number> | undefined => {
+        const counts = new Map<any, number> ();
+        for (const n of go.goScopeIdents (scope, decl.name.text)) {
+            if ((n === decl.name) || (go.goDeclarationOfIdentifier (n) !== decl)) { continue; }
+            const p: any = n.parent;
+            if ((p?.kind === SyntaxKind.BinaryExpression) && (p.left === n)) { return undefined; }
+            if ((p?.kind === SyntaxKind.PropertyAccessExpression) && (p.expression === n)) {
+                if (p.name?.text === 'push') {
+                    const call: any = p.parent;
+                    const stmt: any = call?.parent;
+                    const blk: any = stmt?.parent;
+                    if ((call?.kind !== SyntaxKind.CallExpression) || (call.expression !== p) || (call.arguments?.length !== 1)
+                        || (stmt?.kind !== SyntaxKind.ExpressionStatement) || (blk?.kind !== SyntaxKind.Block)) { return undefined; }
+                    counts.set (blk, (counts.get (blk) ?? 0) + 1);
+                    continue;
+                }
+                if ([ 'pop', 'shift', 'unshift', 'splice' ].includes (p.name?.text)) { return undefined; }
+            }
+        }
+        return counts;
+    };
+    const mapA = collectPushes (declA);
+    const mapB = collectPushes (declB);
+    if ((mapA === undefined) || (mapB === undefined) || (mapA.size === 0) || (mapA.size !== mapB.size)) { return false; }
+    for (const [ blk, cnt ] of mapA.entries ()) {
+        if (mapB.get (blk) !== cnt) { return false; }
+    }
+    return true;
+}
+
+// Return all peer parameter indices of `fn` whose length is proven equal to `paramIndex` across all callers.
+const goProLockstepParamMemo = new WeakMap<object, Map<number, number[]>> ();
+const goProLockstepInProgress = new WeakMap<object, Set<number>> ();
+function goProLockstepPeerIndices (go: any, fn: any, paramIndex: number): number[] {
+    if ((fn?.kind !== SyntaxKind.MethodDeclaration) || (fn.body === undefined) || (fn.name?.kind !== SyntaxKind.Identifier)) { return []; }
+    if ((go.goSourceTreeKind (fn) !== 'ws') || go.goMethodKeepsBaseSignature (fn) || !go.goHasTreeCallSite (fn) || goHasDynamicCall (fn, fn.name.text)) { return []; }
+    const param: any = fn.parameters?.[paramIndex];
+    if ((param === undefined) || (param.dotDotDotToken !== undefined) || (param.name?.kind !== SyntaxKind.Identifier)) { return []; }
+    const declared = String (param.type?.getText?. () ?? '').replace (/\s+/g, '');
+    const isOptional = (param.initializer !== undefined);
+    const validType = isOptional ? ((declared === 'Dict[]|undefined') || (declared === 'Dict[]')) : [ 'string[]', 'Market[]', 'Dict[]' ].includes (declared);
+    if (!validType) { return []; }
+    let fnMemo = goProLockstepParamMemo.get (fn);
+    if (fnMemo?.has (paramIndex)) { return fnMemo.get (paramIndex) ?? []; }
+    let inProg = goProLockstepInProgress.get (fn);
+    if (inProg?.has (paramIndex)) { return []; }
+    if (inProg === undefined) { inProg = new Set (); goProLockstepInProgress.set (fn, inProg); }
+    inProg.add (paramIndex);
+    const found: number[] = [];
+    try {
+        const tree = go.goTsSrcTree (fn.getSourceFile ());
+        const myClass = go.goEnclosingClassName (fn);
+        const myFile = tree?.relativeOf.get (path.resolve (fn.getSourceFile ().fileName));
+        for (const site of tree?.callIndex.get (fn.name.text) ?? []) {
+            if ((site.file !== myFile) && go.goTsSrcFileDerivesFrom (tree, site.file, myClass)) { return []; }
+        }
+        const sites = go.goSameFileCallsOf (fn, fn.name.text);
+        if (sites.length === 0) { return []; }
+        const siteArgIsAnySlice = (arg: any): boolean => {
+            if (arg.kind === SyntaxKind.ArrayLiteralExpression) { return true; }
+            if (arg.kind !== SyntaxKind.Identifier) { return false; }
+            const decl: any = go.goSymbolValueDecl (arg);
+            if (decl?.kind === SyntaxKind.Parameter) {
+                const callerFn = decl.parent;
+                return (go.goNativeParameterType (decl) === GO_SAFE_LIST_LOCAL_TYPE) || (goProLockstepPeerIndices (go, callerFn, callerFn.parameters.indexOf (decl)).length > 0);
+            }
+            if (decl?.kind === SyntaxKind.VariableDeclaration) {
+                return (decl.initializer?.kind === SyntaxKind.ArrayLiteralExpression) && (go.goContainerLocalType (decl) !== GO_STRING_LIST_LOCAL_TYPE);
+            }
+            return false;
+        };
+        for (let peerIdx = 0; peerIdx < fn.parameters.length; peerIdx++) {
+            if (peerIdx === paramIndex) { continue; }
+            const peerParam: any = fn.parameters[peerIdx];
+            const peerType = String (peerParam?.type?.getText?. () ?? '').replace (/\s+/g, '');
+            if ((peerParam?.initializer !== undefined) || ![ 'string[]', 'Market[]', 'Dict[]' ].includes (peerType)) { continue; }
+            let presentSites = 0;
+            const allMatch = sites.every ((site: any) => {
+                const argA: any = site.arguments?.[paramIndex];
+                const argB: any = site.arguments?.[peerIdx];
+                if (argB === undefined) { return false; }
+                if (argA === undefined) { return isOptional; }
+                if (isOptional && go.goIsNilLiteral (argA)) { return true; }
+                if (!siteArgIsAnySlice (argA)) { return false; }
+                presentSites++;
+                if ((argA.kind === SyntaxKind.ArrayLiteralExpression) && (argB.kind === SyntaxKind.ArrayLiteralExpression)) {
+                    return argA.elements.length === argB.elements.length;
+                }
+                if ((argA.kind === SyntaxKind.Identifier) && (argB.kind === SyntaxKind.Identifier)) {
+                    const dA: any = go.goSymbolValueDecl (argA);
+                    const dB: any = go.goSymbolValueDecl (argB);
+                    if ((dA?.kind === SyntaxKind.Parameter) && (dB?.kind === SyntaxKind.Parameter) && (dA.parent === dB.parent)) {
+                        const callerFn = dA.parent;
+                        return goProLockstepPeerIndices (go, callerFn, callerFn.parameters.indexOf (dA)).includes (callerFn.parameters.indexOf (dB));
+                    }
+                    const callerFn = go.goEnclosingFunction (site);
+                    return (callerFn !== undefined) && goProLockstepLocalPair (go, callerFn, dA, dB);
+                }
+                return false;
+            });
+            if (allMatch && (presentSites > 0)) { found.push (peerIdx); }
+        }
+    } finally {
+        inProg.delete (paramIndex);
+    }
+    if (fnMemo === undefined) { fnMemo = new Map (); goProLockstepParamMemo.set (fn, fnMemo); }
+    fnMemo.set (paramIndex, found);
+    return found;
+}
+
+// Return the peer slice parameter index that bounds an `int` parameter `indexParam` across all callers
+// (every caller passes `i` from `for (let i = 0; i < peer.length; i++)`).
+function goProLoopIndexParamPeer (go: any, fn: any, indexParam: any): number {
+    if ((indexParam?.kind !== SyntaxKind.Parameter) || (indexParam.initializer !== undefined)
+        || (indexParam.dotDotDotToken !== undefined) || (indexParam.type?.getText?. ().trim () !== 'int')) { return -1; }
+    if ((fn?.kind !== SyntaxKind.MethodDeclaration) || (fn.body === undefined) || (fn.name?.kind !== SyntaxKind.Identifier)
+        || (go.goSourceTreeKind (fn) !== 'ws') || go.goMethodKeepsBaseSignature (fn) || !go.goHasTreeCallSite (fn)
+        || goHasDynamicCall (fn, fn.name.text)) { return -1; }
+    const idxPos = fn.parameters.indexOf (indexParam);
+    const sites = go.goSameFileCallsOf (fn, fn.name.text);
+    if (sites.length === 0) { return -1; }
+    const tree = go.goTsSrcTree (fn.getSourceFile ());
+    const myClass = go.goEnclosingClassName (fn);
+    const myFile = tree?.relativeOf.get (path.resolve (fn.getSourceFile ().fileName));
+    for (const site of tree?.callIndex.get (fn.name.text) ?? []) {
+        if ((site.file !== myFile) && go.goTsSrcFileDerivesFrom (tree, site.file, myClass)) { return -1; }
+    }
+    // For every site, check that `arg[idxPos]` is loop counter `0 <= i < callerPeer.length`, and find a
+    // parameter of `fn` whose callers pass a slice lockstep with `callerPeer`.
+    for (let targetIdx = 0; targetIdx < fn.parameters.length; targetIdx++) {
+        if (targetIdx === idxPos) { continue; }
+        const targetParam: any = fn.parameters[targetIdx];
+        if (String (targetParam?.type?.getText?. () ?? '').replace (/\s+/g, '') !== 'string[]') { continue; }
+        const allBounded = sites.every ((site: any) => {
+            const idxArg: any = site.arguments?.[idxPos];
+            const targetArg: any = site.arguments?.[targetIdx];
+            if ((idxArg?.kind !== SyntaxKind.Identifier) || (targetArg?.kind !== SyntaxKind.Identifier)) { return false; }
+            const counterDecl: any = go.goDeclarationOfIdentifier (idxArg);
+            let loop: any = site.parent;
+            while ((loop !== undefined) && (loop.kind !== SyntaxKind.ForStatement)) { loop = loop.parent; }
+            if ((loop?.kind !== SyntaxKind.ForStatement) || (loop.initializer?.kind !== SyntaxKind.VariableDeclarationList)
+                || (loop.initializer.declarations?.[0] !== counterDecl)
+                || (counterDecl.initializer?.kind !== SyntaxKind.NumericLiteral) || (counterDecl.initializer.text !== '0')
+                || (loop.condition?.kind !== SyntaxKind.BinaryExpression) || (loop.condition.operatorToken?.kind !== SyntaxKind.LessThanToken)
+                || (loop.condition.left?.kind !== SyntaxKind.Identifier) || (go.goDeclarationOfIdentifier (loop.condition.left) !== counterDecl)
+                || (loop.condition.right?.kind !== SyntaxKind.PropertyAccessExpression) || (loop.condition.right.name?.text !== 'length')
+                || (loop.condition.right.expression?.kind !== SyntaxKind.Identifier)) { return false; }
+            const boundDecl: any = go.goSymbolValueDecl (loop.condition.right.expression);
+            const targetDecl: any = go.goSymbolValueDecl (targetArg);
+            if (boundDecl === targetDecl) { return true; }
+            if ((boundDecl?.kind === SyntaxKind.Parameter) && (targetDecl?.kind === SyntaxKind.Parameter) && (boundDecl.parent === targetDecl.parent)) {
+                const callerFn = boundDecl.parent;
+                return goProLockstepPeerIndices (go, callerFn, callerFn.parameters.indexOf (targetDecl)).includes (callerFn.parameters.indexOf (boundDecl));
+            }
+            return false;
+        });
+        if (allBounded) { return targetIdx; }
+    }
+    return -1;
+}
+
+// True when `base[key]` reads a lockstep-bounded slice parameter at an in-range int index.
+function goProLockstepIndexReadOk (go: any, node: any, baseExpr: any, keyNode: any): boolean {
+    if ((baseExpr?.kind !== SyntaxKind.Identifier) || (keyNode?.kind !== SyntaxKind.Identifier) || go.isGoElementAccessAssignmentTarget (node)) { return false; }
+    const baseDecl: any = go.goSymbolValueDecl (baseExpr);
+    const fn: any = go.goEnclosingFunction (node);
+    if ((baseDecl?.kind !== SyntaxKind.Parameter) || (baseDecl.parent !== fn) || (go.goSourceTreeKind (fn) !== 'ws')) { return false; }
+    const baseIdx = fn.parameters.indexOf (baseDecl);
+    const isOptional = (baseDecl.initializer !== undefined);
+    const baseGoType = isOptional ? go.goGetArgParameterType (baseDecl) : go.goNativeParameterType (baseDecl);
+    if ((typeof baseGoType !== 'string') || !baseGoType.startsWith ('[]')) { return false; }
+    // Optional GetArgAnySlice must sit in the non-nil arm of `(xs === undefined) ? ... : xs[i]`.
+    if (isOptional) {
+        let up: any = node.parent;
+        let guarded = false;
+        while ((up !== undefined) && (up !== fn.body)) {
+            if ((up.kind === SyntaxKind.ConditionalExpression) && goIsDeclNilTest (go, up.condition, baseDecl)) {
+                // Node must be inside `whenFalse`.
+                let cur: any = node;
+                while ((cur !== undefined) && (cur !== up)) {
+                    if (cur === up.whenFalse) { guarded = true; break; }
+                    cur = cur.parent;
+                }
+                break;
+            }
+            up = up.parent;
+        }
+        if (!guarded) { return false; }
+    }
+    const peerIndices = goProLockstepPeerIndices (go, fn, baseIdx);
+    const keyDecl: any = go.goSymbolValueDecl (keyNode);
+    // Case 1: `key` is `i` of `for (let i = 0; i < peer.length; i++)`.
+    if (keyDecl?.kind === SyntaxKind.VariableDeclaration) {
+        let loop: any = node.parent;
+        while ((loop !== undefined) && (loop.kind !== SyntaxKind.ForStatement) && (loop !== fn.body)) { loop = loop.parent; }
+        if ((loop?.kind === SyntaxKind.ForStatement) && (loop.initializer?.kind === SyntaxKind.VariableDeclarationList)
+            && (loop.initializer.declarations?.[0] === keyDecl)
+            && (keyDecl.initializer?.kind === SyntaxKind.NumericLiteral) && (keyDecl.initializer.text === '0')
+            && (loop.condition?.kind === SyntaxKind.BinaryExpression) && (loop.condition.operatorToken?.kind === SyntaxKind.LessThanToken)
+            && (loop.condition.left?.kind === SyntaxKind.Identifier) && (go.goDeclarationOfIdentifier (loop.condition.left) === keyDecl)
+            && (loop.condition.right?.kind === SyntaxKind.PropertyAccessExpression) && (loop.condition.right.name?.text === 'length')
+            && (loop.condition.right.expression?.kind === SyntaxKind.Identifier)) {
+            const boundDecl: any = go.goSymbolValueDecl (loop.condition.right.expression);
+            const boundIdx = fn.parameters.indexOf (boundDecl);
+            if ((boundIdx >= 0) && peerIndices.includes (boundIdx)) { return true; }
+        }
+        // Case 2: `key` is `index = missing[0]` where `missing = this.unsubscribedChannels (..., peer)`.
+        const headPeer: any = goProIntIndexHeadNonEmpty (go, keyDecl.initializer);
+        if (headPeer?.kind === SyntaxKind.Identifier) {
+            const headPeerDecl: any = go.goSymbolValueDecl (headPeer);
+            const headPeerIdx = fn.parameters.indexOf (headPeerDecl);
+            if ((headPeerIdx >= 0) && ((headPeerIdx === baseIdx) || peerIndices.includes (headPeerIdx))) { return true; }
+        }
+    }
+    // Case 3: `key` is an `int` parameter bounded by `base` across all callers.
+    if ((keyDecl?.kind === SyntaxKind.Parameter) && (keyDecl.parent === fn)) {
+        const boundedTarget = goProLoopIndexParamPeer (go, fn, keyDecl);
+        if (boundedTarget === baseIdx) { return true; }
+    }
+    return false;
+}
+
+goChainAround ('goNativeAppendReceiver', function (prev, pushNode: any): string | undefined {
+    const shipped = prev.call (this, pushNode);
+    if (shipped !== undefined) { return shipped; }
+    const receiver = pushNode?.expression?.expression;
+    if (!this.goIsNativeAppendShape (receiver, pushNode)) { return undefined; }
+    if (this.goResolvedLocalGoType (receiver) === '[]int') { return this.printNode (receiver, 0); }
+    return undefined;
+});
+
+goChainAround ('goSliceParameterType', function (prev, fn: any, param: any, index: number): string | undefined {
+    const shipped = prev.call (this, fn, param, index);
+    if (shipped !== undefined) { return shipped; }
+    if (param?.initializer !== undefined) { return undefined; }
+    if (goProLockstepPeerIndices (this, fn, index).length > 0) {
+        return this.goParameterBodyTakes (fn, param, GO_SAFE_LIST_LOCAL_TYPE) ? GO_SAFE_LIST_LOCAL_TYPE : undefined;
+    }
+    // Parameter indexed by a caller-bounded `int` parameter where every caller passes a `[]any` lockstep slice.
+    if (fn?.parameters?.some ((p: any) => goProLoopIndexParamPeer (this, fn, p) === index)) {
+        const sites = this.goSameFileCallsOf (fn, fn.name.text);
+        const allAnySlice = (sites.length > 0) && sites.every ((site: any) => {
+            const arg: any = site.arguments?.[index];
+            if (arg?.kind !== SyntaxKind.Identifier) { return false; }
+            const decl: any = this.goSymbolValueDecl (arg);
+            if (decl?.kind === SyntaxKind.Parameter) {
+                const callerFn = decl.parent;
+                return (this.goNativeParameterType (decl) === GO_SAFE_LIST_LOCAL_TYPE)
+                    || (goProLockstepPeerIndices (this, callerFn, callerFn.parameters.indexOf (decl)).length > 0);
+            }
+            return this.goResolvedLocalGoType (arg) === GO_SAFE_LIST_LOCAL_TYPE;
+        });
+        if (allAnySlice && this.goParameterBodyTakes (fn, param, GO_SAFE_LIST_LOCAL_TYPE)) { return GO_SAFE_LIST_LOCAL_TYPE; }
+    }
+    return undefined;
+});
+
+goChainAround ('goGetArgParameterType', function (prev, param: any): string | undefined {
+    const shipped = prev.call (this, param);
+    if (shipped !== undefined) { return shipped; }
+    const fn: any = param?.parent;
+    const idx = fn?.parameters?.indexOf (param) ?? -1;
+    if ((idx < 0) || (param?.initializer === undefined) || (goProLockstepPeerIndices (this, fn, idx).length === 0)) { return undefined; }
+    return this.goLocalIsSafeToType (fn.body, param, param.name.text, GO_SAFE_LIST_LOCAL_TYPE) ? GO_SAFE_LIST_LOCAL_TYPE : undefined;
+});
+
+goChainAround ('goNativeParameterTypeOf', function (prev, param: any): string | undefined {
+    const shipped = prev.call (this, param);
+    if (shipped !== undefined) { return shipped; }
+    const fn: any = param?.parent;
+    if (goProLoopIndexParamPeer (this, fn, param) >= 0) {
+        return this.goParameterBodyTakes (fn, param, 'int') ? 'int' : undefined;
+    }
+    return undefined;
+});
+
+goChainAround ('printElementAccessExpression', function (prev, node: any, identation: number) {
+    if ((node?.kind === SyntaxKind.ElementAccessExpression) && !this.isGoElementAccessAssignmentTarget (node)) {
+        const baseExpr: any = node.expression;
+        const keyNode: any = node.argumentExpression;
+        if (goProIntIndexHeadNonEmpty (this, node) !== undefined) {
+            return `${this.printNode (baseExpr, 0)}[${this.printNode (keyNode, 0)}]`;
+        }
+        if (goProLockstepIndexReadOk (this, node, baseExpr, keyNode)) {
+            return `${this.printNode (baseExpr, 0)}[${this.printNode (keyNode, 0)}]`;
+        }
+    }
+    return prev.call (this, node, identation);
 });
