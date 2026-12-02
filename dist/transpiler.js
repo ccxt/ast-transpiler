@@ -25011,7 +25011,9 @@ function goFloat64PtrParamProven(go, param) {
     if (site.file === myFile || !go.goTsSrcFileDerivesFrom(tree, site.file, myClass)) {
       continue;
     }
-    return false;
+    if (!goSiblingRequiredFloat64Arg(go, tree, name, site, index)) {
+      return false;
+    }
   }
   return go.goParameterBodyTakes(fn, param, "*float64");
 }
@@ -72200,6 +72202,48 @@ goChainRewrite("printExpressionStatement", function(printed, node, identation) {
   const read = source?.kind === SyntaxKind5.VariableDeclaration ? goJsonMapListRebind(this, write, identation, line) : void 0;
   return read === void 0 ? printed : lead + iden + read + printed.substring(lead.length + iden.length + line.length);
 });
+function goSiblingRequiredFloat64Arg(go, tree, name, site, index) {
+  const entry = goDictParamSiblingProgram(tree, name);
+  const abs = entry.absOf.get(site.file);
+  const program = entry.batch?.getProgram();
+  const src = abs === void 0 ? void 0 : program?.getSourceFile(abs);
+  if (src === void 0) {
+    return false;
+  }
+  let call;
+  const find = (n) => {
+    if (call !== void 0 || n.pos > site.at || n.end <= site.at) {
+      return;
+    }
+    if (n.kind === SK.CallExpression && n.arguments?.pos === site.at + 1 && n.expression?.name?.text === name) {
+      call = n;
+      return;
+    }
+    n.forEachChild(find);
+  };
+  find(src);
+  const arg = call?.arguments?.[index];
+  if (arg?.kind !== SK.Identifier || call.expression?.expression?.kind !== SK.ThisKeyword) {
+    return false;
+  }
+  const saved = go.context;
+  go.setContext({ src, "checker": entry.batch["checker"], program });
+  try {
+    const decl = go.goSymbolValueDecl(arg);
+    if (decl?.kind !== SK.Parameter || decl.initializer !== void 0 || decl.questionToken !== void 0) {
+      return false;
+    }
+    const owner = decl.parent;
+    if (owner?.kind !== SK.MethodDeclaration || go.goNameWriteSites(owner, arg.text, decl).length !== 0) {
+      return false;
+    }
+    return go.goNativeParameterType(decl) === "float64";
+  } catch (e) {
+    return false;
+  } finally {
+    go.setContext(saved);
+  }
+}
 
 // src/javaTranspiler.ts
 init_esm_shims();
