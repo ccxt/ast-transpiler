@@ -7022,7 +7022,7 @@ describe('generated readers lend their container', () => {
         const o = out();
         expect(o).toContain('let mut pair: crate::value::List = ');
         expect(o).toContain('self.safeDict(&pair, Value::Int(0)');
-        expect(o).toContain('self.safeDict(&rows, ');
+        expect(o).toContain('rows.get(i as usize)');
         expect(o).not.toContain('pair: Value');
         expect(o).toContain('let mut data: crate::value::Dict = ');
         expect(o).toContain('self.safeList2(&data, ');
@@ -16310,7 +16310,7 @@ describe('ral-42d: a literal-default safeDict / safeList returned through `as T`
     };
     test('`return x as Order` of a `{}`-defaulted safeDict holds a Dict and boxes it once', () => {
         const out = run("    m (orders: any): Order {\n        const order = this.safeDict (orders, 0, {});\n        return order as Order;\n    }\n");
-        expect(out).toMatch(/let mut order: crate::value::Dict = .*\.into_dict\(\);/s);
+        expect(out).toMatch(/let mut order: crate::value::Dict = \(if let Some\(Value::Dict\(__m\)\) = orders\.as_array\(\)/);
         expect(out).toMatch(/return Value::Dict\(order\);/);
     });
     test('a `{}`-defaulted safeDict as one arm of a ternary initialising a Value local boxes once in that arm', () => {
@@ -17659,7 +17659,7 @@ describe('ral-48a: a never-null safeDict local rewritten only as `x = this.exten
         fs.writeFileSync (path.join (dir, 'ts/src/base/Exchange.ts'), "export interface Dict { [key: string]: any }\nexport type Str = string | undefined;\nexport default class Exchange {\n    safeDict (o: any, k: any, d: Dict = undefined): Dict | undefined { return o[k] ?? d; }\n    safeString (o: any, k: any, d: Str = undefined): Str { return o[k]; }\n    extend (...args: any[]): Dict { return Object.assign ({}, ...args); }\n    omit (x: any, k: any): Dict { return x; }\n    handleOptionBoolAndParams (p: Dict, m: string, n: string, d: boolean = false): [ boolean, Dict ] { return [ d, p ]; }\n    async privatePostA (p: Dict = {}): Promise<Dict> { return p; }\n}\n");
         fs.writeFileSync (path.join (dir, 'ts/src/venue.ts'), "import Exchange from './base/Exchange.js';\nimport type { Dict, Str } from './base/Exchange.js';\nexport default class venue extends Exchange {\n    entries (data: any, cursor: Str) {\n        const result = [];\n        for (let i = 0; i < data.length; i++) {\n            let entry = this.safeDict (data, i, {});\n            if (cursor !== undefined) {\n                entry = this.extend (entry, { 'cursor': cursor });\n            }\n            result.push (entry);\n        }\n        return result;\n    }\n    nullable (data: any, cursor: Str) {\n        let row = this.safeDict (data, 0);\n        if (cursor !== undefined) {\n            row = this.extend (row, { 'cursor': cursor });\n        }\n        return row;\n    }\n}\n");
         const out = transpiler.transpileRustByPath (path.join (dir, 'ts/src/venue.ts')).content;
-        expect(out).toMatch(/let mut entry: crate::value::Dict = self\.safeDict\(/);
+        expect(out).toMatch(/let mut entry: crate::value::Dict = \(if let Some\(Value::Dict\(__m\)\) = data\.as_array\(\)/);
         expect(out).toMatch(/entry = self\.extend\(entry, &\[Value::Map\([\s\S]*?\)\]\)\.into_dict\(\);/);
         expect(out).toContain('result.push(Value::Dict(entry));');
         expect(out).not.toContain('entry.clone()');

@@ -1762,7 +1762,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (marketWrite !== undefined) return marketWrite;
         if (isAssign && this.rustTypedListField(left)) return `${this.printNode(left, 0)} = ${isArrayLiteralExpression(this.rustSkipWrappers(right)) && this.rustSkipWrappers(right).elements.length === 0 ? 'std::sync::Arc::new(Vec::new())' : `${this.printNode(right, 0).trim()}.into_list()`}`;
         const optContainerWrite = isAssign && isIdentifier(left) ? this.printOptContainerWrite(left, right, identation) ?? this.printOptListWrite(left, right) ?? this.printExtendReuseWrite(left, right) ?? this.printSbAliasWrite(node, left, right) ?? this.printGuardedOptDictWrite(node, left, right) : undefined;
-        if (optContainerWrite !== undefined) return optContainerWrite;
+        if (optContainerWrite !== undefined) return (this as any).rustH105R05IntSafeDictAssign(right, optContainerWrite) ?? optContainerWrite;
         const nilMapWrite = isAssign && isIdentifier(left) ? this.printNilMapWrite(left, right, identation) : undefined; if (nilMapWrite !== undefined) return nilMapWrite;
         // ral-ra: a reassigned handed map takes the written map back (`omit (x, k)` of itself moves the map through the call)
         if (isAssign && this.rustHandedRewriteOf(left) !== undefined) {
@@ -1771,9 +1771,13 @@ export class RustTranspiler extends BaseTranspiler {
             const target = super.transformIdentifier(left, this.ReservedKeywordsReplacements[left.text] ?? left.text);
             if (this.rustHandedSlotIdentifier(rhs) && this.rustLocalLastUse(rhs, this.rustDeclaredNode(rhs))) return `${target} = \u0004${super.transformIdentifier(rhs, this.ReservedKeywordsReplacements[rhs.text] ?? rhs.text)}`;
             const value = self ? `self.omit(\u0004${target}, ${this.printNode(rhs.arguments[1], 0).trim()}, &[])` : this.printNode(right, 0).trim();
-            return `${target} = ${value}.into_dict()`;
+            const assign = `${target} = ${value}.into_dict()`;
+            return (this as any).rustH105R05IntSafeDictAssign(right, assign) ?? assign;
         }
-        if (isAssign && this.rustNilSlotDictOf(left) !== undefined) return `${super.transformIdentifier(left, this.ReservedKeywordsReplacements[left.text] ?? left.text)} = ${this.printNode(right, 0).trim()}.into_dict()`;
+        if (isAssign && this.rustNilSlotDictOf(left) !== undefined) {
+            const assign = `${super.transformIdentifier(left, this.ReservedKeywordsReplacements[left.text] ?? left.text)} = ${this.printNode(right, 0).trim()}.into_dict()`;
+            return (this as any).rustH105R05IntSafeDictAssign(right, assign) ?? assign;
+        }
         const nilWrite = isAssign && isIdentifier(left) ? this.printRustNilLocalWrite(left, right) : undefined;
         if (nilWrite !== undefined) return nilWrite;
         const bytesWrite = isAssign && isIdentifier(left) ? this.printRustBytesLocalWrite(left, right) : undefined;
@@ -1930,8 +1934,22 @@ export class RustTranspiler extends BaseTranspiler {
         const row = only?.initializer === undefined || !isIdentifier(only.name) ? undefined : (this as any).rustTypedListRowDictText(only.initializer);
         const head = row === undefined ? undefined : /^(\s*let (?:mut )?\w+: crate::value::Dict = )self\.safeDict\((?:&\w+|Value::Arr\(\w+(?:\.clone\(\))?\)), Value::Int\(\w+\), &\[/.exec(text);
         if (head !== null && head !== undefined) return head[1] + row;
-        if (only !== undefined && isIdentifier(only.name)) { const t = /^\s*let (?:mut )?\w+: (crate::value::List|Option<crate::value::List>) = /.exec(text); if (t !== null) (this as any).rustPrintedListKind.set(only, t[1].startsWith('Option') ? 'opt' : 'list'); }
-        if (only !== undefined && isIdentifier(only.name)) { const td = /^\s*let (?:mut )?\w+: (crate::value::Dict|Option<crate::value::Dict>|indexmap::IndexMap<String, Value>) = /.exec(text); if (td !== null) (this as any).rustPrintedDictKind.set(only, td[1].startsWith('Option') ? 'opt' : 'dict'); }
+        const h105 = only?.initializer === undefined || !isIdentifier(only.name) ? undefined : (this as any).rustH105R05IntSafeDictDecl(only.initializer, text);
+        if (h105 !== undefined) {
+            const td = /^\s*let (?:mut )?\w+: (crate::value::Dict|Option<crate::value::Dict>|indexmap::IndexMap<String, Value>) = /.exec(h105);
+            if (td !== null) (this as any).rustPrintedDictKind.set(only, td[1].startsWith('Option') ? 'opt' : 'dict');
+            return h105;
+        }
+        if (only !== undefined && isIdentifier(only.name)) {
+            const t = /^\s*let (?:mut )?\w+: (crate::value::List|Option<crate::value::List>) = /.exec(text);
+            if (t !== null) (this as any).rustPrintedListKind.set(only, t[1].startsWith('Option') ? 'opt' : 'list');
+            else if (/^\s*let \(mut \w+, \w+__map\): \(Option<crate::value::List>, Option<crate::value::Dict>\) = /.test(text)) (this as any).rustPrintedListKind.set(only, 'opt');
+            const td = /^\s*let (?:mut )?\w+: (crate::value::Dict|Option<crate::value::Dict>|indexmap::IndexMap<String, Value>) = /.exec(text);
+            if (td !== null) (this as any).rustPrintedDictKind.set(only, td[1].startsWith('Option') ? 'opt' : 'dict');
+            const c = /^\s*let (?:mut )?\w+: (Option<crate::pro::cache::Cache>|crate::pro::cache::Cache) = /.exec(text);
+            if (c !== null) (this as any).rustH105R05PrintedCacheKind.set(only, c[1].startsWith('Option') ? 'opt' : 'cache');
+            if (/^\s*let (?:mut )?\w+: Value = (?!Value::(?:Str|Int|Float|Bool|Map|Array|List)\(|Value::from\(vec!\[|vec!\[)/.test(text)) (this as any).rustH105R05PrintedValueLocals.add(only);
+        }
         if (only !== undefined && isIdentifier(only.name) && /^\s*let (?:mut )?\w+: Vec<Value> = /.test(text)) (this as any).rustPrintedVecLocals.add(only);
         return only?.initializer === undefined ? text : this.rustNativeListTake(only.initializer, this.rustOwnContainerUnwrap(only.initializer, text));
     }
@@ -2098,7 +2116,7 @@ export class RustTranspiler extends BaseTranspiler {
         const recv = super.printIdentifier(init.expression);
         const k = String(key.text);
         if (read !== `${recv}.get(${k} as usize).cloned().unwrap_or(Value::Null)` && read !== `crate::value::KeyRead::read(&&${recv}, &Value::Int(${k}))`) return undefined;
-        return `self.safe_dict_t(&${recv}, Value::Int(${k}))`;
+        return `(if let Some(Value::Dict(__m)) = ${recv}.get(${k} as usize) { std::sync::Arc::clone(__m) } else { Default::default() })`;
     }
     // ral-58e: `const e = xs[k]` where `xs` is a typed `Vec<Value>` local of the same function (rustVecLocalDeclarationOf) that no earlier container arm claims (read bearer, opt list,...
     printRust58eBorrowedElement(declaration: any, indent: string, varName: string): string | undefined {
@@ -25072,7 +25090,7 @@ export class RustTranspiler extends BaseTranspiler {
             const list: any = declaration.parent;
             const init: any = this.unwrapParens(declaration.initializer);
             const kind = slot ? (this.rustWsTupleCacheSlot(declaration) ? 'opt' : undefined)
-                : init === undefined ? undefined : (this.rustWsCacheField(init) || this.rustWsCacheOptSource(init, false) || this.rustWsWatchResultKind(init) === 'cache' || this.rustWsDeclaredCacheWatch(declaration) ? 'opt' : (this.rustWsCacheCtor(init) ? 'cache' : undefined));
+                : init === undefined ? undefined : (this.rustWsCacheField(init) || this.rustWsCacheOptSource(init, false) || this.rustWsWatchResultKind(init) === 'cache' || this.rustWsDeclaredCacheWatch(declaration) || (this as any).rustH105R05WatchedCacheLocal(declaration) ? 'opt' : (this.rustWsCacheCtor(init) ? 'cache' : undefined));
             if (kind !== undefined && (slot || (list?.kind === SyntaxKind.VariableDeclarationList && list.declarations.length === 1))) {
                 const forms = new Map<Node, 'bare' | 'box' | 'test' | 'len' | 'split' | 'llen' | 'lret'>();
                 const split: any = kind === 'opt' && !slot ? this.rustWsCacheListSplit(declaration) : undefined;
@@ -25483,7 +25501,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (this.rustWsCacheUndefined(n)) return 'None';
         // a proven watch result: the runtime's marker test converts the resolved value once
         if (this.rustWsWatchResultKind(n) === 'cache') return `${this.printNode(n, 0).trim()}.into()`;
-        if (isVariableDeclaration(n?.parent) && this.unwrapParens(n.parent.initializer) === n && this.rustWsDeclaredCacheWatch(n.parent)) return `${this.printNode(n, 0).trim()}.into()`;
+        if (isVariableDeclaration(n?.parent) && this.unwrapParens(n.parent.initializer) === n && (this.rustWsDeclaredCacheWatch(n.parent) || (this as any).rustH105R05WatchedCacheLocal(n.parent))) return `${this.printNode(n, 0).trim()}.into()`;
         if (this.rustWsCacheField(n)) return `self.${String(n.name.text)}.clone()`;
         if (this.rustWsCacheMapEntry(n) || this.rustWsCacheMapLookup(n)) return this.rustWsCacheMapReadText(n);
         const shelfBinding: any = this.rustWsCacheShelfLocalEntry(n);
@@ -30606,12 +30624,20 @@ export class RustTranspiler extends BaseTranspiler {
                 || this.rustOptContainerLocals.has(d) || this.rustBorrowedLocalKind(d) !== 'list') return undefined;
             operands.push(this.printNode(d.name, 0));
         }
-        return elements.map((e: any, i: number) => this.rustPromiseAllListSlotKind(e) === 'list' ? `${indent}let mut ${names[i]}: crate::value::List = ${operands[i]}` : `${indent}let mut ${names[i]}: Value = Value::Arr(${operands[i]})`).join(';\n');
+        return elements.map((e: any, i: number) => {
+            if (this.rustPromiseAllListSlotKind(e) === 'list') {
+                (this as any).rustPrintedListKind.set(e, 'list');
+                return `${indent}let mut ${names[i]}: crate::value::List = ${operands[i]}`;
+            }
+            (this as any).rustH105R05PrintedValueLocals.add(e);
+            return `${indent}let mut ${names[i]}: Value = Value::Arr(${operands[i]})`;
+        }).join(';\n');
     }
     /** `let mut x: crate::value::List = <slot read>.into_list()` for a Promise.all list slot (the producer is always a list). */
     printPromiseAllListSlot(element: any, printedName: string, read: string, indent: string): string | undefined {
         if (this.rustPromiseAllListSlotKind(element) !== 'list') return undefined;
         this.rustPrintedBorrowed.add(element);
+        (this as any).rustPrintedListKind.set(element, 'list');
         // a fixed slot of the typed result list is matched in place (a non-list slot reads as the empty list)
         const slot = /^(\w+\.get\(\d+\))\.cloned\(\)\.unwrap_or\(Value::Null\)$/.exec(read);
         if (slot !== null) return `${indent}let mut ${printedName}: crate::value::List = (if let Some(Value::Arr(__l)) = ${slot[1]} { std::sync::Arc::clone(__l) } else { Default::default() })`;
@@ -37603,6 +37629,154 @@ export class RustTranspiler extends BaseTranspiler {
             }
         }
         return undefined;
+    }
+    // ---- H105-R05: native integer-indexed safe_dict_t lowering
+    rustH105R05PrintedCacheKind = new WeakMap<any, 'opt' | 'cache'>();
+    rustH105R05PrintedValueLocals = new WeakSet<any>();
+    // Pro multi-symbol `const x = await this.watchMultiple|subscribe*(..)` reading `safeDict(x, 0)` and `x.getLimit(..)` holds a ws Cache marker.
+    rustH105R05WatchedCacheLocal(declaration: any): boolean {
+        if (declaration === undefined || !isVariableDeclaration(declaration) || !isIdentifier(declaration.name)) return false;
+        const file = String(declaration.getSourceFile?.()?.fileName ?? '').replace(/\\/g, '/');
+        if (!/ts\/src\/pro\//.test(file) || /ts\/src\/pro\/test\//.test(file) || this.isTestSource(declaration)) return false;
+        const awaited: any = this.unwrapParens(declaration.initializer);
+        const call: any = awaited?.kind === SyntaxKind.AwaitExpression ? this.unwrapParens(awaited.expression) : undefined;
+        if (call === undefined || !isCallExpression(call) || !isPropertyAccessExpression(call.expression) || call.expression.expression.kind !== SyntaxKind.ThisKeyword) return false;
+        if (String(call.expression.name.text) === 'watch') return false;
+        const scope: any = this.rustEnclosingFunction(declaration);
+        if (scope === undefined) return false;
+        let hasGetLimit = false;
+        let hasSafeDictZero = false;
+        for (const n of this.rustScopeNameNodes(scope, String(declaration.name.text)) as any[]) {
+            if (n === declaration.name || !isIdentifier(n) || this.rustDeclarationOfIdentifier(n) !== declaration) continue;
+            const p: any = n.parent;
+            if (isPropertyAccessExpression(p) && p.expression === n && String(p.name.text) === 'getLimit' && isCallExpression(p.parent) && p.parent.expression === p) hasGetLimit = true;
+            if (isCallExpression(p) && p.arguments[0] === n && isPropertyAccessExpression(p.expression) && p.expression.expression.kind === SyntaxKind.ThisKeyword && String(p.expression.name.text) === 'safeDict' && p.arguments.length >= 2) {
+                const k: any = this.rustSkipWrappers(p.arguments[1]);
+                if (k !== undefined && isNumericLiteral(k) && String(k.text) === '0') hasSafeDictZero = true;
+            }
+        }
+        return hasGetLimit && hasSafeDictZero;
+    }
+    rustH105R05IsListTupleCall(node: any): boolean {
+        const n: any = this.rustSkipWrappers(node);
+        const call: any = n?.kind === SyntaxKind.AwaitExpression ? this.rustSkipWrappers(n.expression) : n;
+        if (call === undefined || !isCallExpression(call) || !isPropertyAccessExpression(call.expression)) return false;
+        if (call.expression.expression.kind !== SyntaxKind.ThisKeyword && call.expression.expression.kind !== SyntaxKind.SuperKeyword) return false;
+        return /^(?:handleStockParams|isUnifiedEnabled)$/.test(String(call.expression.name.text));
+    }
+    rustH105R05IsTupleCall(node: any): boolean {
+        const n: any = this.rustSkipWrappers(node);
+        const call: any = n?.kind === SyntaxKind.AwaitExpression ? this.rustSkipWrappers(n.expression) : n;
+        if (call === undefined || !isCallExpression(call) || !isPropertyAccessExpression(call.expression)) return false;
+        if (call.expression.expression.kind !== SyntaxKind.ThisKeyword && call.expression.expression.kind !== SyntaxKind.SuperKeyword) return false;
+        return /^(?:handle(?:Option(?:Bool|String|Integer)?|MarginMode|SubType)AndParams2?|handleMarketTypeAndParams|handleParam(?:Bool|String|Integer)2?|handlePostOnly|handle(?:NetworkCode|ProductType|Uta|TriggerDirection|MaxEntriesPerRequest)AndParams|handleStockParams|isUnifiedEnabled|getBybitType)$/.test(String(call.expression.name.text));
+    }
+    rustH105R05SplitArgs(s: string): string[] | undefined {
+        const out: string[] = [];
+        let depth = 0;
+        let start = 0;
+        let inStr = false;
+        for (let i = 0; i < s.length; i++) {
+            const c = s[i];
+            if (inStr) {
+                if (c === '\\') i++;
+                else if (c === '"') inStr = false;
+                continue;
+            }
+            if (c === '"') inStr = true;
+            else if (c === '(' || c === '[' || c === '{') depth++;
+            else if (c === ')' || c === ']' || c === '}') { if (--depth < 0) return undefined; }
+            else if (c === ',' && depth === 0) { out.push(s.slice(start, i)); start = i + 1; }
+        }
+        if (depth !== 0 || inStr) return undefined;
+        out.push(s.slice(start));
+        return out;
+    }
+    rustH105R05ValueParam(d: any, recv: any): boolean {
+        if (d?.kind !== SyntaxKind.Parameter || !isIdentifier(d.name) || this.rustParamShadowOf(recv) !== undefined) return false;
+        if (this.rustTypedFilterParamOf(recv) !== undefined) return false;
+        const method: any = d.parent;
+        if (method === undefined || !isMethodDeclaration(method)) return false;
+        const optional = d.initializer !== undefined || d.questionToken !== undefined;
+        if (optional) {
+            return !this.rustParamsDictSlot(d) && !this.rustParamPrintsBool(d) && this.rustOptParamKind(recv) === undefined && !this.rustMarketSlotParam(d) && !this.rustCurrencySlotParam(d);
+        }
+        if (this.rustTypedSignature(method) !== undefined) return !this.rustP28OrderRowsParam(d);
+        const pt = this.rustParamType(d);
+        return pt === 'Value' || pt === 'impl Into<crate::Value>';
+    }
+    rustH105R05IntSafeDictRhs(init: any, printed: string): string | undefined {
+        const call: any = this.rustSkipWrappers(init);
+        if (call === undefined || !isCallExpression(call) || !isPropertyAccessExpression(call.expression) || call.expression.expression.kind !== SyntaxKind.ThisKeyword) return undefined;
+        if (String(call.expression.name.text) !== 'safeDict' || call.arguments.length < 2 || call.arguments.length > 3 || this.rustTestTierSource(call)) return undefined;
+        if (call.arguments.length === 3) {
+            const dflt: any = this.rustSkipWrappers(call.arguments[2]);
+            if (!isObjectLiteralExpression(dflt) || dflt.properties.length !== 0) return undefined;
+        }
+        const raw = printed.trim().replace(/\.into_dict\(\)$/, '');
+        const m = /^self\.safe(?:_d|D)ict\(([\s\S]*)\)$/.exec(raw);
+        if (m === null) return undefined;
+        const args = this.rustH105R05SplitArgs(m[1]);
+        if (args === undefined || args.length !== 3 || !args[2].trim().startsWith('&[')) return undefined;
+        const recv: any = this.rustSkipWrappers(call.arguments[0]);
+        const key: any = this.rustSkipWrappers(call.arguments[1]);
+        const file = String(call.getSourceFile?.()?.fileName ?? '').replace(/\\/g, '/');
+        // `this.safeDict(dict, this.safeString(listParam, N))` on a non-pro typed Dict local
+        if (isIdentifier(recv) && !/ts\/src\/pro\//.test(file) && this.rustNeverNullDictLocalArg(recv) && isCallExpression(key) && isPropertyAccessExpression(key.expression) && key.expression.expression.kind === SyntaxKind.ThisKeyword && String(key.expression.name.text) === 'safeString' && key.arguments.length === 2) {
+            const listArg: any = this.rustSkipWrappers(key.arguments[0]);
+            const idxArg: any = this.rustSkipWrappers(key.arguments[1]);
+            if (isIdentifier(listArg) && this.rustParamShadowOf(listArg)?.kind === RUST_PARAM_SHADOWS.LIST && isNumericLiteral(idxArg) && /^\d+$/.test(String(idxArg.text))) {
+                const dName = super.transformIdentifier(recv, this.ReservedKeywordsReplacements[recv.text] ?? recv.text);
+                const lName = super.transformIdentifier(listArg, this.ReservedKeywordsReplacements[listArg.text] ?? listArg.text);
+                if (/^[A-Za-z_]\w*$/.test(dName) && /^[A-Za-z_]\w*$/.test(lName)) {
+                    return `(if let Some(Value::Dict(__m)) = ${dName}.get(${lName}.get(${Number(idxArg.text)}).and_then(Value::as_text).as_deref().filter(|__s| !__s.is_empty()).unwrap_or("null")) { std::sync::Arc::clone(__m) } else { Default::default() })`;
+                }
+            }
+        }
+        const km = /^Value::Int\(([^;\n]+)\)$/.exec(args[1].trim());
+        if (km === null || !this.rustBalancedText(km[1])) return undefined;
+        const i64Idx = km[1].trim();
+        const sliceIdx = /^\d+$/.test(i64Idx)
+            ? i64Idx
+            : (/^[A-Za-z_]\w*$/.test(i64Idx) || (i64Idx.startsWith('(') && i64Idx.endsWith(')') && this.rustBalancedText(i64Idx.slice(1, -1))) ? `${i64Idx} as usize` : `(${i64Idx}) as usize`);
+        if (isIdentifier(recv)) {
+            const d: any = this.rustDeclarationOfIdentifier(recv);
+            if (d === undefined || d.name === recv) return undefined;
+            const r = super.transformIdentifier(recv, this.ReservedKeywordsReplacements[recv.text] ?? recv.text);
+            if (!/^[A-Za-z_]\w*$/.test(r)) return undefined;
+            const ck = this.rustH105R05PrintedCacheKind.get(d) ?? this.rustWsCacheLocal(d);
+            if (ck === 'opt') return `(if let Value::Dict(__m) = crate::pro::cache::CacheSlot::row(&${r}, ${i64Idx}) { __m } else { Default::default() })`;
+            if (ck === 'cache') return `(if let Value::Dict(__m) = ${r}.row(${i64Idx}) { __m } else { Default::default() })`;
+            if (isVariableDeclaration(d) && this.rustH105R05IsListTupleCall(d.initializer)) return undefined;
+            const isSlice = this.rustPrintedListKind.get(d) === 'list' || this.rustPrintedVecLocals.has(d) || this.rustParamShadowOf(recv)?.kind === RUST_PARAM_SHADOWS.LIST
+                || (isParameterDeclaration(d) && (this.rustBookDeltasParam(d) || this.rustVenueStrListParam(d) || this.rustStrListGroupParam(d) || this.rustListGroupParam(d) || this.rustParamPrintsMutVec(d)));
+            if (isSlice) return `(if let Some(Value::Dict(__m)) = ${r}.get(${sliceIdx}) { std::sync::Arc::clone(__m) } else { Default::default() })`;
+            if (this.rustPrintedListKind.get(d) === 'opt' || this.rust80dSplitLocals.has(d)) return `(if let Some(Value::Dict(__m)) = ${r}.as_deref().map(Vec::as_slice).unwrap_or_default().get(${sliceIdx}) { std::sync::Arc::clone(__m) } else { Default::default() })`;
+            if ((this.rustH105R05PrintedValueLocals.has(d) || this.rustH105R05ValueParam(d, recv)) && !this.rustWsBookLocal(d) && !this.rustH105R05WatchedCacheLocal(d)) {
+                return `(if let Some(Value::Dict(__m)) = ${r}.as_array().map(Vec::as_slice).unwrap_or_default().get(${sliceIdx}) { std::sync::Arc::clone(__m) } else { Default::default() })`;
+            }
+            return undefined;
+        }
+        if (isCallExpression(recv) && isPropertyAccessExpression(recv.expression) && recv.expression.expression.kind === SyntaxKind.ThisKeyword && !this.rustH105R05IsTupleCall(recv) && this.rustBaseTypedReturnKindAll(recv) === undefined && this.rustWsWatchResultKind(recv) === undefined) {
+            // eslint-disable-next-line no-control-regex
+            const recvExpr = args[0].trim().replace(/^\u0004/, '');
+            if (!recvExpr.startsWith('&') && this.rustBalancedText(recvExpr)) {
+                return `(if let Some(Value::Dict(__m)) = (${recvExpr}).as_array().map(Vec::as_slice).unwrap_or_default().get(${sliceIdx}) { std::sync::Arc::clone(__m) } else { Default::default() })`;
+            }
+        }
+        return undefined;
+    }
+    rustH105R05IntSafeDictDecl(init: any, text: string): string | undefined {
+        const head = /^(\s*let (?:mut )?\w+: crate::value::Dict = )([\s\S]+\.into_dict\(\))$/.exec(text);
+        if (head === null) return undefined;
+        const lowered = this.rustH105R05IntSafeDictRhs(init, head[2]);
+        return lowered === undefined ? undefined : head[1] + lowered;
+    }
+    rustH105R05IntSafeDictAssign(right: any, text: string): string | undefined {
+        const head = /^(\w+ = )([\s\S]+\.into_dict\(\))$/.exec(text);
+        if (head === null) return undefined;
+        const lowered = this.rustH105R05IntSafeDictRhs(right, head[2]);
+        return lowered === undefined ? undefined : head[1] + lowered;
     }
 }
 (RustTranspiler as any).RUST_BY_REF_GENERATED_READERS = new RegExp((RustTranspiler as any).RUST_BY_REF_GENERATED_READERS.source + '|^safeStringList$');
