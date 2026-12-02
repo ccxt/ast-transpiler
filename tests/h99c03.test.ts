@@ -103,3 +103,48 @@ describe ('h99c03 reads of a base member declared a dictionary of ws caches', ()
         expect (method (boxed, 'reset')).toContain ('this.positionsByType = new Dictionary<string, object>() {}');
     });
 });
+
+describe ('h99c03 an order book row stored inside its own Array.isArray test', () => {
+    let root: string;
+    let out: string;
+
+    beforeAll (() => {
+        root = fs.mkdtempSync (path.join (os.tmpdir (), 'h99c03b-'));
+        const side = path.join (root, 'ts', 'src', 'base', 'ws', 'OrderBookSide.ts');
+        const base = path.join (root, 'ts', 'src', 'base', 'Exchange.ts');
+        const venue = path.join (root, 'ts', 'src', 'pro', 'b.ts');
+        fs.mkdirSync (path.dirname (side), { recursive: true });
+        fs.mkdirSync (path.dirname (venue), { recursive: true });
+        fs.writeFileSync (side, 'export class OrderBookSide extends Array {\n    storeArray (delta: any[]): void { this.push (delta); }\n    store (price: any, size: any): void { this.push ([ price, size ]); }\n}\n');
+        fs.writeFileSync (base, 'export class Exchange {\n    toArray (a: any): any[] { return a; }\n    use (x: any): any { return x; }\n}\n');
+        fs.writeFileSync (venue,
+            "import { Exchange } from '../base/Exchange';\n"
+            + "import { OrderBookSide } from '../base/ws/OrderBookSide';\n"
+            + 'export class B extends Exchange {\n'
+            + '    side (): OrderBookSide { return new OrderBookSide (); }\n'
+            + '    bound (bookside: any, rows: any[]) { for (let i = 0; i < rows.length; i++) { const row = rows[i]; if (Array.isArray (row)) { bookside.storeArray (row); } else { bookside.store (row, 1); } } }\n'
+            + '    unguarded (bookside: any, loose: any) { bookside.storeArray (loose); }\n'
+            + '    rebound (bookside: any, rows: any[]) { for (let i = 0; i < rows.length; i++) { let cell = rows[i]; if (Array.isArray (cell)) { cell = this.use (cell); bookside.storeArray (cell); } } }\n'
+            + '    otherBranch (bookside: any, wrong: any) { if (Array.isArray (wrong)) { this.use (wrong); } else { bookside.storeArray (wrong); } }\n'
+            + '}\n');
+        const t: any = new Transpiler ({ 'verbose': false, 'csharp': { 'parser': PARSER } } as any);
+        t.setSharedProgram ([ venue ]);
+        out = t.transpileCSharpByPath (venue).content;
+        t.setSharedProgram ([]);
+    });
+
+    afterAll (() => {
+        fs.rmSync (root, { recursive: true, force: true });
+    });
+
+    test ('the test binds the list and the store takes the binding', () => {
+        expect (method (out, 'bound')).toContain ('(row is IList<object> rowAsList)');
+        expect (method (out, 'bound')).toContain ('bookside.storeArray(rowAsList)');
+        expect (method (out, 'bound')).not.toContain ('toArray');
+    });
+    test ('a store outside the test, on a rebound local or in the else branch binds nothing', () => {
+        expect (method (out, 'unguarded')).not.toContain ('AsList');
+        expect (method (out, 'rebound')).not.toContain ('AsList');
+        expect (method (out, 'otherBranch')).not.toContain ('AsList');
+    });
+});

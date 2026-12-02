@@ -7712,8 +7712,9 @@ export class CSharpTranspiler extends BaseTranspiler {
             if (isBinaryExpression(n) && n.operatorToken.kind >= SyntaxKind.FirstAssignment && n.operatorToken.kind <= SyntaxKind.LastAssignment && isIdentifier(n.left) && n.left.text === name) { written = true; }
             if ((isPrefixUnaryExpression(n) || isPostfixUnaryExpression(n)) && isIdentifier(n.operand) && n.operand.text === name) { written = true; }
             if (isFunctionLike(n)) { written = written || n.getText().includes(name); return; }
-            if (isCallExpression(n) && isPropertyAccessExpression(n.expression) && n.expression.expression.kind === SyntaxKind.ThisKeyword
-                    && isIdentifier(n.expression.name) && H30_T01_BOUND_LIST_CALLEES.includes(n.expression.name.text)
+            if (isCallExpression(n) && isPropertyAccessExpression(n.expression) && isIdentifier(n.expression.name)
+                    && ((n.expression.expression.kind === SyntaxKind.ThisKeyword && H30_T01_BOUND_LIST_CALLEES.includes(n.expression.name.text))
+                        || (isIdentifier(n.expression.expression) && n.expression.name.text === 'storeArray'))
                     && n.arguments.length > 0 && isIdentifier(n.arguments[0]) && n.arguments[0].text === name) {
                 found = n;
             }
