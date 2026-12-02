@@ -1930,6 +1930,7 @@ export class RustTranspiler extends BaseTranspiler {
         const head = row === undefined ? undefined : /^(\s*let (?:mut )?\w+: crate::value::Dict = )self\.safeDict\((?:&\w+|Value::Arr\(\w+(?:\.clone\(\))?\)), Value::Int\(\w+\), &\[/.exec(text);
         if (head !== null && head !== undefined) return head[1] + row;
         if (only !== undefined && isIdentifier(only.name)) { const t = /^\s*let (?:mut )?\w+: (crate::value::List|Option<crate::value::List>) = /.exec(text); if (t !== null) (this as any).rustPrintedListKind.set(only, t[1].startsWith('Option') ? 'opt' : 'list'); }
+        if (only !== undefined && isIdentifier(only.name)) { const td = /^\s*let (?:mut )?\w+: (crate::value::Dict|Option<crate::value::Dict>|indexmap::IndexMap<String, Value>) = /.exec(text); if (td !== null) (this as any).rustPrintedDictKind.set(only, td[1].startsWith('Option') ? 'opt' : 'dict'); }
         if (only !== undefined && isIdentifier(only.name) && /^\s*let (?:mut )?\w+: Vec<Value> = /.test(text)) (this as any).rustPrintedVecLocals.add(only);
         return only?.initializer === undefined ? text : this.rustNativeListTake(only.initializer, this.rustOwnContainerUnwrap(only.initializer, text));
     }
@@ -22949,7 +22950,7 @@ export class RustTranspiler extends BaseTranspiler {
         const field = /^(\w+)\.get\(("\w+")\)\.cloned\(\)\.unwrap_or_default\(\)$/.exec(this.rustWsFieldGetText(init, true) ?? '');
         if (field !== null && !RUST_BOOK_META_KEYS.has(field[2].slice(1, -1))) return `${indent}let mut ${varName}: Option<${type}> = self.safe_${kind}_k_o(&${field[1]}, ${field[2]})`;
         const printed = this.printNode(declaration.initializer, 0).trim();
-        return `${indent}let mut ${varName}: Option<${type}> = ${(kind === 'dict' ? this.rustOdictCallText(init) ?? this.rustOptDictNativeInit(init, printed) ?? (this as any).rustP22KeyedDictRead(init, true) : undefined) ?? `${printed}.into_opt_${kind}()`}`;
+        return `${indent}let mut ${varName}: Option<${type}> = ${(kind === 'dict' ? this.rustOdictCallText(init) ?? this.rustOptDictNativeInit(init, printed) ?? (this as any).rustP22KeyedDictRead(init, true) ?? (this as any).rustH105R01OptDictRead(init, printed) : undefined) ?? `${printed}.into_opt_${kind}()`}`;
     }
     // The `Option<Dict>` an optional-map initialiser answers, printed natively: the 45g ternary's `safeDict` arm (no default) as `safe_dict_o` beside `None`, and the 67g typed row rea...
     rustOptDictNativeInit(init: any, printed: string): string | undefined {
@@ -23022,7 +23023,14 @@ export class RustTranspiler extends BaseTranspiler {
         const ext = local.kind === 'dict' && isCallExpression(rhs) && this.rustRuntimeExtendCall(rhs) ? this.printNode(right, 0).trim() : '';
         if (ext.startsWith('self.extend(') && ext.endsWith(')') && this.rustBalancedText(ext.slice('self.extend('.length, -1))) return `${name} = Some(self.extend_t(${ext.slice('self.extend('.length)})`;
         if (local.kind === 'dict' && this.rustCacheRowBuiltRewriteDecl(rhs) && isCallExpression(rhs) && String((rhs.expression as any).name?.text) === 'safePosition') return `${name} = Some(${this.printNode(right, 0).trim()}.into_dict())`;
-        return `${name} = ${(local.kind === 'list' ? this.rustOptListLiteralSome(right) : this.rustOdictCallText(right) ?? (this as any).rustP22HandleSubscriptionsRead(rhs, String(rhs?.getSourceFile?.()?.fileName ?? ''), true) ?? (this as any).rustListLocalSafeDictRow(rhs, this.printNode(right, 0).trim())) ?? `${this.printNode(right, 0).trim()}.into_opt_${local.kind}()`}`;
+        if (local.kind === 'dict') {
+            const direct = this.rustOdictCallText(right) ?? (this as any).rustP22HandleSubscriptionsRead(rhs, String(rhs?.getSourceFile?.()?.fileName ?? ''), true);
+            if (direct !== undefined) return `${name} = ${direct}`;
+            const printed = this.printNode(right, 0).trim();
+            const native = (this as any).rustListLocalSafeDictRow(rhs, printed) ?? (this as any).rustH105R01OptDictRead(rhs, printed);
+            return `${name} = ${native ?? `${printed}.into_opt_dict()`}`;
+        }
+        return `${name} = ${this.rustOptListLiteralSome(right) ?? `${this.printNode(right, 0).trim()}.into_opt_list()`}`;
     }
     /** `x.is_some()` / `x.is_none()` for a null test of the optional form. */
     printOptContainerNullTest(left: any, right: any, op: any): string | undefined {
@@ -36966,6 +36974,306 @@ export class RustTranspiler extends BaseTranspiler {
         const node: any = this.unwrapParens(key);
         if (node !== undefined && isIdentifier(node)) return this.rustScalarSolving.size === 0 && this.rustI64CounterOf(node) === undefined && this.rustScalarIdentifierKind(node) === 'int';
         return node !== undefined && isBinaryExpression(node) && this.rustI64ArithIndexText(node) !== undefined;
+    }
+    // ---- H105-R01: native Option<Dict> safeDict reads ----
+    rustPrintedDictKind = new WeakMap<any, 'dict' | 'opt'>();
+    rustH105R01OptDictRead(init: any, printed: string): string | undefined {
+        const call: any = this.rustSkipWrappers(init);
+        if (call === undefined || !isCallExpression(call) || call.arguments.length !== 2 || !isPropertyAccessExpression(call.expression)) return undefined;
+        if (call.expression.expression.kind !== SyntaxKind.ThisKeyword || String(call.expression.name.text) !== 'safeDict' || this.rustTestTierSource(call)) return undefined;
+        const file = String(call.getSourceFile?.()?.fileName ?? '').replace(/\\/g, '/');
+        if (!file.includes('ts/src/') || /ts\/src\/test\//.test(file)) return undefined;
+        const recv: any = this.rustSkipWrappers(call.arguments[0]);
+        const key: any = this.rustSkipWrappers(call.arguments[1]);
+        if (recv === undefined || key === undefined) return undefined;
+        // 1. Nested safeDict(.., k, {}) chain rooted at a plain config field (options / urls / fees).
+        const chain = this.rustH105R01ConfigChain(recv, key);
+        if (chain !== undefined) return chain;
+        // 2. safeDict(this.safeValue(dictLocal, lit), idx) on a typed Dict local.
+        const nestedList = this.rustH105R01SafeValueListRow(recv, key);
+        if (nestedList !== undefined) return nestedList;
+        // 3. Typed Cache / Option<Cache> local keyed by string.
+        if (isIdentifier(recv)) {
+            const rd: any = this.rustDeclarationOfIdentifier(recv);
+            if (rd !== undefined && rd.name !== recv && this.rustWsCacheLocal(rd) !== undefined) {
+                const kRef = this.rustH105R01CacheStrKey(key);
+                if (kRef !== undefined) {
+                    const rName = super.transformIdentifier(recv, this.ReservedKeywordsReplacements[recv.text] ?? recv.text);
+                    return `${rName}.dict_at(${kRef})`;
+                }
+            }
+        }
+        // 4. List / Option<List> local or proven array Value indexed by integer literal or i64 counter.
+        const listIdx = this.rustH105R01ListIndex(key);
+        if (listIdx !== undefined && isIdentifier(recv)) {
+            const rd: any = this.rustDeclarationOfIdentifier(recv);
+            if (rd !== undefined && rd.name !== recv) {
+                const rName = super.transformIdentifier(recv, this.ReservedKeywordsReplacements[recv.text] ?? recv.text);
+                const lKind = rd.kind === SyntaxKind.VariableDeclaration ? this.rustPrintedListKind.get(rd) : undefined;
+                if (lKind === 'list') return `${rName}.get(${listIdx}).and_then(Value::as_dict)`;
+                if (lKind === 'opt') return `(if let Some(__l) = &${rName} { __l.get(${listIdx}).and_then(Value::as_dict) } else { None })`;
+                if (this.rustH105R01IsValueExpr(recv, rd, rName, printed) && this.rustH105R01ProvenArrayValue(recv, rd, key, file)) {
+                    return `${rName}.as_array().map(Vec::as_slice).unwrap_or_default().get(${listIdx}).and_then(Value::as_dict)`;
+                }
+            }
+        }
+        // 5. Plain Exchange Dict fields (tickers / currencies / options / urls / fees) or prediction outcomes_by_id.
+        if (isPropertyAccessExpression(recv) && recv.expression.kind === SyntaxKind.ThisKeyword) {
+            const fName = String(recv.name.text);
+            if ([ 'tickers', 'currencies', 'options', 'urls', 'fees' ].includes(fName)) {
+                const lookup = this.rustH105R01DictLookup(`self.${fName}`, key);
+                if (lookup !== undefined) return lookup;
+            }
+            if (fName === 'outcomes_by_id' && /ts\/src\/(?:prediction\/|base\/PredictionExchange\.ts$)/.test(file)) {
+                const lookup = this.rustH105R01DictLookup('__d', key);
+                if (lookup !== undefined) return `(if let Some(__d) = self.outcomes_by_id.as_map() { ${lookup} } else { None })`;
+            }
+        }
+        // 6. Plain Dict local or proven plain-dict Value local / param.
+        if (isIdentifier(recv)) {
+            const rd: any = this.rustDeclarationOfIdentifier(recv);
+            if (rd !== undefined && rd.name !== recv) {
+                const rName = super.transformIdentifier(recv, this.ReservedKeywordsReplacements[recv.text] ?? recv.text);
+                const isPro = /ts\/src\/pro\//.test(file);
+                const dKind = rd.kind === SyntaxKind.VariableDeclaration ? this.rustPrintedDictKind.get(rd) : undefined;
+                if (dKind === 'dict' && (!isPro || this.rustH105R01PlainProDict(recv, rd))) {
+                    const lookup = this.rustH105R01DictLookup(rName, key);
+                    if (lookup !== undefined) return lookup;
+                }
+                if (dKind === undefined && this.rustH105R01IsValueExpr(recv, rd, rName, printed) && this.rustH105R01ProvenDictValue(rd, isPro)) {
+                    const lookup = this.rustH105R01DictLookup('__d', key);
+                    if (lookup !== undefined) return `(if let Some(__d) = ${rName}.as_map() { ${lookup} } else { None })`;
+                }
+            }
+        }
+        return undefined;
+    }
+    rustH105R01ConfigChain(recv: any, outerKey: any): string | undefined {
+        const keys: any[] = [];
+        let cur: any = recv;
+        while (cur !== undefined && isCallExpression(cur) && isPropertyAccessExpression(cur.expression)
+            && cur.expression.expression.kind === SyntaxKind.ThisKeyword && String(cur.expression.name.text) === 'safeDict'
+            && cur.arguments.length === 3 && keys.length < 4) {
+            const dflt: any = this.rustSkipWrappers(cur.arguments[2]);
+            if (dflt === undefined || !isObjectLiteralExpression(dflt) || dflt.properties.length !== 0) return undefined;
+            keys.unshift(this.rustSkipWrappers(cur.arguments[1]));
+            cur = this.rustSkipWrappers(cur.arguments[0]);
+        }
+        if (keys.length === 0 || cur === undefined || !isPropertyAccessExpression(cur) || cur.expression.kind !== SyntaxKind.ThisKeyword) return undefined;
+        const field = String(cur.name.text);
+        if (![ 'options', 'urls', 'fees' ].includes(field)) return undefined;
+        keys.push(outerKey);
+        const ks: string[] = [];
+        for (const k of keys) {
+            const kt = this.rustH105R01StrKey(k, true);
+            if (kt === undefined) return undefined;
+            ks.push(kt);
+        }
+        const tail = ks.slice(1).map((k) => `.at(${k})`).join('');
+        return `self.${field}.get(${ks[0]}).unwrap_or(&crate::value::NULL)${tail}.as_dict()`;
+    }
+    rustH105R01SafeValueListRow(recv: any, key: any): string | undefined {
+        if (!isNumericLiteral(key) || !/^\d+$/.test(String(key.text))) return undefined;
+        if (!isCallExpression(recv) || recv.arguments.length !== 2 || !isPropertyAccessExpression(recv.expression)) return undefined;
+        if (recv.expression.expression.kind !== SyntaxKind.ThisKeyword || String(recv.expression.name.text) !== 'safeValue') return undefined;
+        const inner: any = this.rustSkipWrappers(recv.arguments[0]);
+        const lit: any = this.rustSkipWrappers(recv.arguments[1]);
+        if (inner === undefined || !isIdentifier(inner) || lit === undefined || !isStringLiteral(lit)) return undefined;
+        const d: any = this.rustDeclarationOfIdentifier(inner);
+        if (d === undefined || d.kind !== SyntaxKind.VariableDeclaration || this.rustPrintedDictKind.get(d) !== 'dict') return undefined;
+        const dName = super.transformIdentifier(inner, this.ReservedKeywordsReplacements[inner.text] ?? inner.text);
+        return `(if let Some(Value::Arr(__l)) = ${dName}.get(${JSON.stringify(String(lit.text))}) { __l.get(${String(Number(key.text))}).and_then(Value::as_dict) } else { None })`;
+    }
+    rustH105R01CacheStrKey(key: any): string | undefined {
+        const str = this.rustH105R01StrKey(key);
+        if (str !== undefined) return str;
+        if (isBinaryExpression(key) && key.operatorToken.kind === SyntaxKind.PlusToken) {
+            const built = /^Value::Str\((format!\(.+\))\.into\(\)\)$/.exec(this.printNode(key, 0).trim());
+            if (built !== null && this.rustBalancedText(built[1])) return `&${built[1]}`;
+        }
+        return undefined;
+    }
+    rustH105R01ListIndex(key: any): string | undefined {
+        if (isNumericLiteral(key) && /^\d+$/.test(String(key.text))) return String(Number(key.text));
+        if (isIdentifier(key) && this.rustI64CounterUse(key)) {
+            return `${super.transformIdentifier(key, this.ReservedKeywordsReplacements[key.text] ?? key.text)} as usize`;
+        }
+        if (isIdentifier(key) && this.rustScalarSolving.size === 0 && this.rustScalarIdentifierKind(key) === 'int') {
+            return `${super.transformIdentifier(key, this.ReservedKeywordsReplacements[key.text] ?? key.text)} as usize`;
+        }
+        return undefined;
+    }
+    rustH105R01IsValueExpr(recv: any, rd: any, rName: string, printed: string): boolean {
+        if (this.rustPrintedListKind.has(rd) || this.rustPrintedDictKind.has(rd) || this.rustPrintedVecLocals.has(rd)) return false;
+        if (this.rustWsCacheLocal(rd) !== undefined || this.rustScalarLocalOf(recv) !== undefined || this.rustParamShadowOf(recv) !== undefined) return false;
+        if (rd.kind === SyntaxKind.Parameter && ((this as any).rustP22MapRefParam(recv) || this.rustOptParamKind(recv) !== undefined)) return false;
+        // eslint-disable-next-line no-control-regex
+        return new RegExp(`^self\\.safe(?:_d|D)ict\\((?:&|\u0004)?${rName}(?:\\.clone\\(\\))?, `).test(printed);
+    }
+    rustH105R01ProvenArrayValue(recv: any, rd: any, key: any, file: string): boolean {
+        const isWs = /ts\/src\/(?:pro|base\/ws)\//.test(file);
+        if (rd.kind === SyntaxKind.VariableDeclaration) {
+            const init: any = this.rustSkipWrappers(rd.initializer);
+            if (init !== undefined && isCallExpression(init) && isPropertyAccessExpression(init.expression)
+                && init.expression.expression.kind === SyntaxKind.ThisKeyword && String(init.expression.name.text) === 'safeList') {
+                const fn: any = this.rustEnclosingFunction(rd);
+                let ok = true;
+                for (const n of (fn === undefined ? [] : this.rustScopeNameNodes(fn, String(rd.name.text))) as any[]) {
+                    if (n === rd.name || this.rustDeclarationOfIdentifier(n) !== rd) continue;
+                    const up: any = n.parent;
+                    if (isBinaryExpression(up) && up.left === n && up.operatorToken.kind === SyntaxKind.EqualsToken) {
+                        const rhs: any = this.rustSkipWrappers(up.right);
+                        const listCall = rhs !== undefined && isCallExpression(rhs) && isPropertyAccessExpression(rhs.expression)
+                            && rhs.expression.expression.kind === SyntaxKind.ThisKeyword
+                            && [ 'safeList', 'sortBy', 'toArray', 'arrayConcat' ].includes(String(rhs.expression.name.text));
+                        if (!listCall) { ok = false; break; }
+                    }
+                }
+                return ok;
+            }
+            if (init !== undefined && isElementAccessExpression(init) && isIdentifier(init.expression) && !this.rustLocalIsReassigned(rd, String(rd.name.text))) {
+                const owner: any = this.rustDeclarationOfIdentifier(init.expression);
+                const oInit: any = owner?.kind === SyntaxKind.VariableDeclaration ? this.rustSkipWrappers(owner.initializer) : undefined;
+                if (oInit !== undefined && isCallExpression(oInit) && isPropertyAccessExpression(oInit.expression)
+                    && oInit.expression.expression.kind === SyntaxKind.ThisKeyword && String(oInit.expression.name.text) === 'groupBy') return true;
+            }
+            return false;
+        }
+        if (rd.kind === SyntaxKind.Parameter) {
+            if (rd.type !== undefined && (isArrayTypeNode(rd.type) || String(rd.type.getText?.() ?? '').trim() === 'List')) return true;
+            if (!isWs && isIdentifier(key)) {
+                const loop: any = findAncestor(recv, (n: any) => isForStatement(n));
+                const cond: any = loop?.condition !== undefined ? this.unwrapParens(loop.condition) : undefined;
+                if (cond !== undefined && isBinaryExpression(cond) && cond.operatorToken.kind === SyntaxKind.LessThanToken
+                    && isIdentifier(cond.left) && String(cond.left.text) === String(key.text)
+                    && isPropertyAccessExpression(cond.right) && String(cond.right.name.text) === 'length'
+                    && isIdentifier(cond.right.expression) && this.rustDeclarationOfIdentifier(cond.right.expression) === rd) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+    rustH105R01PlainProDict(recv: any, rd: any): boolean {
+        if ((this as any).rustP22IndexByLocal(recv) || (this as any).rustP22CacheBucketLocal(recv)) return true;
+        if (((rd.parent?.flags ?? 0) & NodeFlags.Const) === 0) return false;
+        const init: any = this.rustSkipWrappers(rd.initializer);
+        if (init === undefined || !isCallExpression(init) || !isPropertyAccessExpression(init.expression)
+            || init.expression.expression.kind !== SyntaxKind.ThisKeyword || String(init.expression.name.text) !== 'safeDict'
+            || init.arguments.length !== 3) return false;
+        const dflt: any = this.rustSkipWrappers(init.arguments[2]);
+        if (dflt === undefined || !isObjectLiteralExpression(dflt) || dflt.properties.length !== 0) return false;
+        const src: any = this.rustSkipWrappers(init.arguments[0]);
+        if (src === undefined) return false;
+        if (isObjectLiteralExpression(src)) return true;
+        if (isPropertyAccessExpression(src) && src.expression.kind === SyntaxKind.ThisKeyword && [ 'options', 'urls', 'fees' ].includes(String(src.name.text))) return true;
+        if (isIdentifier(src) && this.rustParamShadowOf(src)?.kind === RUST_PARAM_SHADOWS.MAP) return true;
+        return false;
+    }
+    rustH105R01ProvenDictValue(rd: any, isPro: boolean): boolean {
+        if (rd.kind === SyntaxKind.Parameter) {
+            return !isPro && String(rd.type?.getText?.() ?? '').trim() === 'Dict';
+        }
+        if (rd.kind !== SyntaxKind.VariableDeclaration) return false;
+        const init: any = this.rustSkipWrappers(rd.initializer);
+        // In pro, only a const cache-hashmap bucket whose writes go through put_hashmap.
+        if (isPro) {
+            if (((rd.parent?.flags ?? 0) & NodeFlags.Const) === 0 || init === undefined || !isCallExpression(init)
+                || !isPropertyAccessExpression(init.expression) || init.expression.expression.kind !== SyntaxKind.ThisKeyword
+                || String(init.expression.name.text) !== 'safeDict' || init.arguments.length !== 3) return false;
+            const dflt: any = this.rustSkipWrappers(init.arguments[2]);
+            const src: any = this.rustSkipWrappers(init.arguments[0]);
+            if (dflt === undefined || !isObjectLiteralExpression(dflt) || dflt.properties.length !== 0) return false;
+            if (src === undefined || !isPropertyAccessExpression(src) || String(src.name.text) !== 'hashmap') return false;
+            const fn: any = this.rustEnclosingFunction(rd);
+            for (const n of (fn === undefined ? [] : this.rustScopeNameNodes(fn, String(rd.name.text))) as any[]) {
+                if (n === rd.name || this.rustDeclarationOfIdentifier(n) !== rd) continue;
+                const up: any = n.parent;
+                if (isElementAccessExpression(up) && up.expression === n && isBinaryExpression(up.parent) && up.parent.left === up) {
+                    if (this.printCacheHashmapWrite(n, up.argumentExpression, 'Value::Null') === undefined) return false;
+                }
+            }
+            return true;
+        }
+        const tsType = String(rd.type?.getText?.() ?? '').trim();
+        if (tsType === 'Dict' || tsType === 'NullableDict') return true;
+        if (init !== undefined && isCallExpression(init) && isPropertyAccessExpression(init.expression)
+            && init.expression.expression.kind === SyntaxKind.ThisKeyword
+            && [ 'safeDict', 'parseTickers', 'handleOption', 'indexBy', 'extend', 'omit' ].includes(String(init.expression.name.text))
+            && !this.rustLocalIsReassigned(rd, String(rd.name.text))) return true;
+        if (init !== undefined && isConditionalExpression(init) && !this.rustLocalIsReassigned(rd, String(rd.name.text))) {
+            const isPlainDictArm = (arm: any): boolean => {
+                const a: any = this.rustSkipWrappers(arm);
+                if (a === undefined || !isIdentifier(a)) return false;
+                const ad: any = this.rustDeclarationOfIdentifier(a);
+                if (ad?.kind !== SyntaxKind.VariableDeclaration) return false;
+                if (this.rustPrintedDictKind.get(ad) === 'dict') return true;
+                const at = String(ad.type?.getText?.() ?? '').trim();
+                if (at === 'Dict' || at === 'NullableDict') return true;
+                const ai: any = this.rustSkipWrappers(ad.initializer);
+                return ai !== undefined && isCallExpression(ai) && isPropertyAccessExpression(ai.expression)
+                    && ai.expression.expression.kind === SyntaxKind.ThisKeyword && String(ai.expression.name.text) === 'indexBy';
+            };
+            if (isPlainDictArm(init.whenTrue) && isPlainDictArm(init.whenFalse)) return true;
+        }
+        return false;
+    }
+    rustH105R01StrKey(key: any, allowLiteral = false): string | undefined {
+        if (key === undefined) return undefined;
+        if (allowLiteral && isStringLiteral(key) && !/[\\"]/.test(String(key.text))) return JSON.stringify(String(key.text));
+        const p22 = (this as any).rustP22StrKeyText(key);
+        if (p22 !== undefined) return p22;
+        if (isIdentifier(key)) {
+            const kd: any = this.rustDeclarationOfIdentifier(key);
+            if (kd === undefined || kd.name === key) return undefined;
+            if (this.rustScalarLocalOf(key) !== undefined || this.rustOptParamKind(key) !== undefined) return undefined;
+            if (this.rustPrintedDictKind.has(kd) || this.rustPrintedListKind.has(kd) || this.rustPrintedVecLocals.has(kd)) return undefined;
+            if (this.rustWsCacheLocal(kd) !== undefined || this.rustParamShadowOf(key) !== undefined) return undefined;
+            const tsType = String(kd.type?.getText?.() ?? '').trim();
+            const kInit: any = kd.kind === SyntaxKind.VariableDeclaration ? this.rustSkipWrappers(kd.initializer) : undefined;
+            const isStrInit = kInit !== undefined && isCallExpression(kInit) && kInit.arguments.length === 3
+                && isPropertyAccessExpression(kInit.expression)
+                && String(kInit.expression.name.text).startsWith('safeString');
+            if (tsType === 'string' || tsType === 'Str' || isStrInit) {
+                const kPrinted = this.printNode(key, 0).trim();
+                // eslint-disable-next-line no-control-regex
+                const bare = /^(?:&|\u0004)?(\w+)(?:\.clone\(\))?$/.exec(kPrinted);
+                if (bare !== null) return `${bare[1]}.as_str().unwrap_or("null")`;
+            }
+        }
+        return undefined;
+    }
+    rustH105R01DictLookup(mapExpr: string, key: any): string | undefined {
+        const strKey = this.rustH105R01StrKey(key);
+        if (strKey !== undefined) return `${mapExpr}.get(${strKey}).and_then(Value::as_dict)`;
+        if (isIdentifier(key)) {
+            const sKind = this.rustScalarLocalOf(key)?.kind;
+            const kName = super.transformIdentifier(key, this.ReservedKeywordsReplacements[key.text] ?? key.text);
+            if (sKind === 'oint') return `(if let Some(__n) = ${kName} { ${mapExpr}.get(&__n.to_string()).and_then(Value::as_dict) } else { None })`;
+            if (sKind === 'int') return `${mapExpr}.get(&${kName}.to_string()).and_then(Value::as_dict)`;
+        }
+        if (isElementAccessExpression(key) && isIdentifier(key.expression)) {
+            const kd: any = this.rustDeclarationOfIdentifier(key.expression);
+            const arg: any = this.rustSkipWrappers(key.argumentExpression);
+            if (kd?.kind === SyntaxKind.VariableDeclaration && kd.name !== key.expression && arg !== undefined) {
+                const eName = super.transformIdentifier(key.expression, this.ReservedKeywordsReplacements[key.expression.text] ?? key.expression.text);
+                // String-literal array indexed by i64 counter (e.g. balanceKeys[i]).
+                const listIdx = this.rustH105R01ListIndex(arg);
+                if (listIdx !== undefined && ((kd.parent?.flags ?? 0) & NodeFlags.Const) !== 0
+                    && (this.rustPrintedListKind.get(kd) === 'list' || this.rustPrintedVecLocals.has(kd))) {
+                    const arrInit: any = this.rustSkipWrappers(kd.initializer);
+                    if (arrInit !== undefined && isArrayLiteralExpression(arrInit) && arrInit.elements.length > 0
+                        && arrInit.elements.every((e: any) => isStringLiteral(this.rustSkipWrappers(e)))) {
+                        return `(if let Some(__k) = ${eName}.get(${listIdx}).and_then(Value::as_str) { ${mapExpr}.get(__k).and_then(Value::as_dict) } else { None })`;
+                    }
+                }
+                // Literal key read off a typed Dict local (e.g. trade['id']).
+                if (isStringLiteral(arg) && this.rustPrintedDictKind.get(kd) === 'dict') {
+                    return `(if let Some(__k) = ${eName}.get(${JSON.stringify(String(arg.text))}).and_then(Value::as_text) { ${mapExpr}.get(__k.as_ref()).and_then(Value::as_dict) } else { None })`;
+                }
+            }
+        }
+        return undefined;
     }
 }
 (RustTranspiler as any).RUST_BY_REF_GENERATED_READERS = new RegExp((RustTranspiler as any).RUST_BY_REF_GENERATED_READERS.source + '|^safeStringList$');
