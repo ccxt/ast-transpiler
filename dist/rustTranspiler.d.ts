@@ -3335,6 +3335,8 @@ export declare class RustTranspiler extends BaseTranspiler {
     static rustWsPatternNorm(p: Array<string | null>): Array<string | null>;
     /** ral-55h: the hash text of a request-id echo (`rustWsRequestIdEcho`): some run of decimal digits. */
     private static readonly RUST_WS_DIGITS_HASH;
+    /** `this.requestId (..)`, its `.toString ()`, or a const local bound to one of those (numeric counter). */
+    rustWsRequestIdValue(e: any, depth?: number): boolean;
     rustWsRequestIdEcho(declaration: any): boolean;
     /** Whether some string matches both patterns (a sound over-approximation: prefix and suffix agree). */
     static rustWsPatternsMeet(a0: Array<string | null>, b0: Array<string | null>): boolean;
@@ -3363,6 +3365,7 @@ export declare class RustTranspiler extends BaseTranspiler {
         value?: any;
         plainMap?: boolean;
         scalar?: boolean;
+        call?: any;
     }> | null;
     rustWsSiteTupleValue(x: Node | undefined): Node | undefined;
     rustWsBaseCleanUnsubscription(call: CallExpression): boolean;
@@ -3461,6 +3464,15 @@ export declare class RustTranspiler extends BaseTranspiler {
     /** Any other read of the map field is its dict snapshot (each entry an Arc bump); a write is unproven. */
     printWsBookMapField(node: any): string | undefined;
     printWsWatchCall(node: any, receiver: string, methodName: string, identation: number): string | undefined;
+    private rustWsListChannels;
+    rustWsListSettleCall(call: any): boolean;
+    rustWsListSettleValueText(raw: string): string | undefined;
+    rustWsListArgOk(arg: any): boolean;
+    rustWsListChannel(cls: any): {
+        methods: Set<any>;
+        watches: Set<any>;
+        resolves: Set<any>;
+    };
     /** A numeric or boolean hash argument: the runtime keys by its text, as `stringify_param` did. */
     rustWsNumberSlot(arg: any): boolean;
     rustWsNumberSlotText(arg: any, printed: string): string;

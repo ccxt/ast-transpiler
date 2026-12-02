@@ -84107,6 +84107,8 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
     this.rustWsBookUses = /* @__PURE__ */ new WeakMap();
     this.rustWsBookCtorPrinting = /* @__PURE__ */ new WeakSet();
     this.rustWsBookCtorBare = /* @__PURE__ */ new WeakSet();
+    // Typed WS List channel: bipartite proof pairing `watchMultiple` methods whose declared return is a non-null list with `client.resolve` calls that settle only those hashes with a `List`.
+    this.rustWsListChannels = /* @__PURE__ */ new WeakMap();
     // ── built lists (rustBuiltListLocal / rustBuiltListWriteSource / printBuiltListDeclaration / printBuiltListWrite / printBuiltListPush) ── A local built from an array literal, rea...
     this.rustBuiltLists = /* @__PURE__ */ new WeakSet();
     this.rustBuiltListAliasGuard = /* @__PURE__ */ new Set();
@@ -93737,8 +93739,14 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
   }
   printWsSettleCall(node, receiver, identation) {
     const args = Array.from(node.arguments);
-    const value = args.length > 0 ? this.rustSliceArgText(this.printNode(args[0], identation).trim()) : "Value::Null";
     const hash = args.length > 1 ? this.rustWsKeyText(args[1]) : "None";
+    if (String(node.expression.name.text) === "resolve" && args.length > 0 && this.rustWsListSettleCall(node)) {
+      const raw = this.printNode(args[0], identation).trim();
+      const listArg = this.rustWsListSettleValueText(raw);
+      if (listArg !== void 0)
+        return `${receiver}.resolve_list(${listArg}, ${hash})`;
+    }
+    const value = args.length > 0 ? this.rustSliceArgText(this.printNode(args[0], identation).trim()) : "Value::Null";
     return `${receiver}.${node.expression.name.text}(${value}, ${hash})`;
   }
   printWsFlightCall(node, receiver, identation) {
@@ -106879,6 +106887,9 @@ ${iden}} }`;
     const baseList = this.rustBaseStringListReturn(node);
     if (baseList !== void 0)
       return baseList;
+    const wsCls = findAncestor(node, isClassDeclaration4);
+    if (wsCls !== void 0 && this.rustWsListChannel(wsCls).methods.has(node))
+      return "list";
     const kind = this.rustVenueContainerDecisionOf(node);
     if (kind !== void 0 && kind.nullable && kind.kind === "dict")
       return this.rustOwnOptDictReturn(node);
@@ -107137,6 +107148,13 @@ ${iden}} }`;
     const own = this.rustOwnContainerNativeText(exp, kind);
     if (own !== void 0)
       return own;
+    if (kind === "list") {
+      const awaited = this.unwrapParens(exp);
+      const wc = awaited?.kind === SyntaxKind7.AwaitExpression ? this.unwrapParens(awaited.expression) : void 0;
+      const wCls = wc !== void 0 && isCallExpression7(wc) ? findAncestor(wc, isClassDeclaration4) : void 0;
+      if (wCls !== void 0 && this.rustWsListChannel(wCls).watches.has(wc))
+        return this.printNode(exp, 0).trim();
+    }
     const fn = findAncestor(exp, isFunctionLike);
     if (kind === "list" && fn !== void 0 && this.rustOwnContainerDecisions.get(fn) !== void 0 && this.rustBaseStringListReturn(fn) === "list")
       return this.rustBaseListPayload(this.unwrapParens(exp));
@@ -115875,6 +115893,8 @@ ${iden}} }`;
     const any = [[null]];
     if (n === void 0 || depth > 6)
       return any;
+    if (this.rustWsFoundRefine && depth === 0 && this.rustWsRequestIdValue(n))
+      return [[_RustTranspiler.RUST_WS_DIGITS_HASH]];
     if (isStringLiteralLikeNode4(n))
       return [[String(n.text)]];
     const cross = (a, b) => {
@@ -116281,7 +116301,22 @@ ${iden}} }`;
     }
     return o;
   }
-  // ral-55h: `const h = this.safeString (message, 'K')` (never rewritten) where every write of key K in the venue file is an object-literal property `'K': v` whose value is `this.re...
+  /** `this.requestId (..)`, its `.toString ()`, or a const local bound to one of those (numeric counter). */
+  rustWsRequestIdValue(e, depth = 0) {
+    let x = this.rustStripWrappers(e);
+    if (x !== void 0 && isCallExpression7(x) && x.arguments.length === 0 && isPropertyAccessExpression4(x.expression) && String(x.expression.name.text) === "toString")
+      x = this.rustStripWrappers(x.expression.expression);
+    if (x !== void 0 && isIdentifier4(x) && depth < 3) {
+      const d = this.rustDeclarationOfIdentifier(x);
+      return d !== void 0 && isVariableDeclaration3(d) && !!(d.parent?.flags & NodeFlags6.Const) && this.rustWsRequestIdValue(d.initializer, depth + 1);
+    }
+    if (x === void 0 || !isCallExpression7(x) || !isPropertyAccessExpression4(x.expression) || x.expression.expression.kind !== SyntaxKind7.ThisKeyword || String(x.expression.name.text) !== "requestId")
+      return false;
+    const callee = this.rustScalarCallee(x);
+    const ret = callee?.type !== void 0 ? String(callee.type.getText?.() ?? "") : "";
+    return ret === "int" || ret === "number" || ret === "Int";
+  }
+  // ral-55h: `const h = this.safeString (message, 'K')` (never rewritten) where every write of key K in the venue file writes `this.requestId (..)` (or its `.toString ()`).
   rustWsRequestIdEcho(declaration) {
     if (!isVariableDeclaration3(declaration) || this.rustLocalReassigned(declaration))
       return false;
@@ -116292,21 +116327,7 @@ ${iden}} }`;
     const file = declaration.getSourceFile();
     if (!/ts[\\/]src[\\/]pro[\\/]/.test(String(file.fileName)))
       return false;
-    const idCall = (e, depth = 0) => {
-      let x = this.rustStripWrappers(e);
-      if (x !== void 0 && isCallExpression7(x) && x.arguments.length === 0 && isPropertyAccessExpression4(x.expression) && String(x.expression.name.text) === "toString")
-        x = this.rustStripWrappers(x.expression.expression);
-      if (x !== void 0 && isIdentifier4(x) && depth < 3) {
-        const d = this.rustDeclarationOfIdentifier(x);
-        return d !== void 0 && isVariableDeclaration3(d) && !!(d.parent?.flags & NodeFlags6.Const) && idCall(d.initializer, depth + 1);
-      }
-      if (x === void 0 || !isCallExpression7(x) || !isPropertyAccessExpression4(x.expression) || x.expression.expression.kind !== SyntaxKind7.ThisKeyword || String(x.expression.name.text) !== "requestId")
-        return false;
-      const callee = this.rustScalarCallee(x);
-      const ret = callee?.type !== void 0 ? String(callee.type.getText?.() ?? "") : "";
-      return ret === "int" || ret === "number" || ret === "Int";
-    };
-    const value = (e) => idCall(e);
+    const value = (e) => this.rustWsRequestIdValue(e);
     const structure = (n) => {
       const m = findAncestor(n, isFunctionLike);
       return m !== void 0 && isMethodDeclaration5(m) && isIdentifier4(m.name) && /^parse[A-Z]/.test(String(m.name.text)) && !this.isAsyncFunction(m) && findAncestor(m.parent, isFunctionLike) === void 0;
@@ -116325,8 +116346,12 @@ ${iden}} }`;
       }
       if (isBinaryExpression5(n) && rustIsAssignmentOperator(n.operatorToken.kind)) {
         const l = n.left;
-        if (isElementAccessExpression5(l) && isStringLiteralLikeNode4(l.argumentExpression) && String(l.argumentExpression.text) === key || isPropertyAccessExpression4(l) && String(l.name.text) === key)
-          ok = false;
+        if (isElementAccessExpression5(l) && isStringLiteralLikeNode4(l.argumentExpression) && String(l.argumentExpression.text) === key || isPropertyAccessExpression4(l) && String(l.name.text) === key) {
+          if (n.operatorToken.kind === SyntaxKind7.EqualsToken && value(n.right))
+            writes++;
+          else
+            ok = false;
+        }
       }
       if (n.kind === SyntaxKind7.ComputedPropertyName)
         ok = false;
@@ -116780,10 +116805,10 @@ ${iden}} }`;
       const v = x === void 0 ? void 0 : this.rustStripWrappers(x);
       return v !== void 0 && (v.kind === SyntaxKind7.TrueKeyword || v.kind === SyntaxKind7.FalseKeyword);
     };
-    const add = (hash, x, kind, site, scalar = false) => {
+    const add = (hash, x, kind, site, scalar = false, settleCall) => {
       const sites = site !== void 0 ? this.rustWsHelperCallSites(cls, site, [hash, x]) : void 0;
       if (sites === void 0) {
-        table.push({ pats: hash === null ? [[null]] : this.rustWsHashPatterns(hash, 0, /* @__PURE__ */ new Set()), rpats: hash === null ? [[null]] : this.rustWsRefinedHashPatterns(hash), kind: kind ?? kindOf(x), value: kind === void 0 ? x : void 0, plainMap: kind === void 0 && this.rustWsPlainMapResolve(x), scalar: scalar || kind === void 0 && boolean(x) });
+        table.push({ pats: hash === null ? [[null]] : this.rustWsHashPatterns(hash, 0, /* @__PURE__ */ new Set()), rpats: hash === null ? [[null]] : this.rustWsRefinedHashPatterns(hash), kind: kind ?? kindOf(x), value: kind === void 0 ? x : void 0, plainMap: kind === void 0 && this.rustWsPlainMapResolve(x), scalar: scalar || kind === void 0 && boolean(x), call: settleCall });
         if (kind === void 0 && this.rustWsNonListSettle(x, 0))
           this.rustWsNonListRows.add(table[table.length - 1]);
         return;
@@ -116796,7 +116821,7 @@ ${iden}} }`;
             const d = e !== void 0 && isIdentifier4(this.rustStripWrappers(e)) ? this.rustDeclarationOfIdentifier(this.rustStripWrappers(e)) : void 0;
             return d !== void 0 && env.has(d) ? env.get(d).arg : e;
           };
-          table.push({ pats: hash === null ? [[null]] : this.rustWsHashPatterns(hash, 0, /* @__PURE__ */ new Set()), rpats: hash === null ? [[null]] : this.rustWsRefinedHashPatterns(hash), kind: kind ?? kindOf(bound(x)), value: kind === void 0 ? this.rustWsSiteTupleValue(bound(x)) : void 0, plainMap: kind === void 0 && this.rustWsPlainMapResolve(bound(x)), scalar: scalar || kind === void 0 && boolean(bound(x)) });
+          table.push({ pats: hash === null ? [[null]] : this.rustWsHashPatterns(hash, 0, /* @__PURE__ */ new Set()), rpats: hash === null ? [[null]] : this.rustWsRefinedHashPatterns(hash), kind: kind ?? kindOf(bound(x)), value: kind === void 0 ? this.rustWsSiteTupleValue(bound(x)) : void 0, plainMap: kind === void 0 && this.rustWsPlainMapResolve(bound(x)), scalar: scalar || kind === void 0 && boolean(bound(x)), call: settleCall });
           if (kind === void 0 && this.rustWsNonListSettle(bound(x), 0))
             this.rustWsNonListRows.add(table[table.length - 1]);
         } finally {
@@ -116827,7 +116852,7 @@ ${iden}} }`;
         return;
       const fh = futureHash(recv);
       if (fh === void 0)
-        add(n.arguments[1] ?? null, n.arguments[0], void 0, n);
+        add(n.arguments[1] ?? null, n.arguments[0], void 0, n, false, this.rustWsSettleCall(n) ? n : void 0);
       else
         add(fh, n.arguments[0], void 0, n);
     });
@@ -117868,7 +117893,201 @@ ${iden}} }`;
         return this.rustStrListSliceLent(arg) ? _RustTranspiler.rustLentMark(String(arg.text)) : this.rustSliceArgText(printed[at]);
       return at > 0 && this.rustWsNumberSlot(arg) ? this.rustWsNumberSlotText(arg, printed[at]) : this.rustWsWatchSlotText(arg, printed[at]);
     });
-    return `self.${methodName}(${slots.join(", ")})`;
+    const wsCls = methodName === "watchMultiple" ? findAncestor(node, isClassDeclaration4) : void 0;
+    const outName = wsCls !== void 0 && this.rustWsListChannel(wsCls).watches.has(node) ? "watch_multiple_list" : methodName;
+    return `self.${outName}(${slots.join(", ")})`;
+  }
+  rustWsListSettleCall(call) {
+    const cls = findAncestor(call, isClassDeclaration4);
+    return cls !== void 0 && this.rustWsListChannel(cls).resolves.has(call);
+  }
+  rustWsListSettleValueText(raw) {
+    if (raw.startsWith("Value::Arr(") && raw.endsWith(")") && this.rustBalancedText(raw.slice("Value::Arr(".length, -1)))
+      return raw.slice("Value::Arr(".length, -1);
+    const ref = /^(?:Value::from\(&([A-Za-z_]\w*)\)|&([A-Za-z_]\w*))$/.exec(raw);
+    if (ref !== null)
+      return `std::sync::Arc::clone(&${ref[1] ?? ref[2]})`;
+    return void 0;
+  }
+  rustWsListArgOk(arg) {
+    const v = this.rustStripWrappers(arg);
+    if (v === void 0 || !isIdentifier4(v))
+      return false;
+    const d = this.rustDeclarationOfIdentifier(v);
+    if (d === void 0 || !isVariableDeclaration3(d))
+      return false;
+    return this.rustBuiltLists.has(d) || this.rustBuiltListLocal(d);
+  }
+  rustWsListChannel(cls) {
+    const cached = this.rustWsListChannels.get(cls);
+    if (cached !== void 0)
+      return cached;
+    const empty = { methods: /* @__PURE__ */ new Set(), watches: /* @__PURE__ */ new Set(), resolves: /* @__PURE__ */ new Set() };
+    this.rustWsListChannels.set(cls, empty);
+    if (this.isTestSource(cls))
+      return empty;
+    const table = this.rustWsResolveTable(cls);
+    if (table === null)
+      return empty;
+    const refinedPatterns = (call, isList, isFlight) => {
+      const saveRefine = this.rustWsFoundRefine;
+      const saveEnv = this.rustWsHashEnv;
+      this.rustWsFoundRefine = true;
+      this.rustWsHashEnv = void 0;
+      try {
+        if (isList)
+          return this.rustWsHashListPatterns(this.rustStripWrappers(call.arguments[1]), 0) ?? [[null]];
+        const arg = isFlight ? call.arguments[0] : call.arguments[1];
+        return arg === void 0 ? [[null]] : this.rustWsHashPatterns(this.rustStripWrappers(arg), 0, /* @__PURE__ */ new Set());
+      } finally {
+        this.rustWsFoundRefine = saveRefine;
+        this.rustWsHashEnv = saveEnv;
+      }
+    };
+    const waiters = [];
+    const waiterByCall = /* @__PURE__ */ new Map();
+    this.rustWalkScope(cls, (n) => {
+      if (!isCallExpression7(n))
+        return;
+      if (this.rustWsWatchSlot(n, 0)) {
+        const name = String(n.expression.name.text);
+        if (name === "watch" || name === "watchMultiple") {
+          const entry = { call: n, kind: name, pats: refinedPatterns(n, name === "watchMultiple", false) };
+          waiters.push(entry);
+          waiterByCall.set(n, entry);
+        }
+        return;
+      }
+      if (this.rustWsFlightCall(n)) {
+        const entry = { call: n, kind: "flight", pats: refinedPatterns(n, false, true) };
+        waiters.push(entry);
+        waiterByCall.set(n, entry);
+      }
+    });
+    const rowsByCall = /* @__PURE__ */ new Map();
+    for (const r of table) {
+      if (r.call !== void 0) {
+        let list = rowsByCall.get(r.call);
+        if (list === void 0) {
+          list = [];
+          rowsByCall.set(r.call, list);
+        }
+        list.push(r);
+      }
+    }
+    const candidates = [];
+    for (const m of Array.from(cls.members)) {
+      if (!isMethodDeclaration5(m) || !this.isAsyncFunction(m) || m.body === void 0 || !isIdentifier4(m.name))
+        continue;
+      const vc = this.rustVenueContainerDecisionOf(m);
+      if (vc === void 0 || vc.kind !== "list" || vc.nullable || this.rustCalledFromOtherVenueFile(m))
+        continue;
+      const stmts = Array.from(m.body.statements);
+      const last = stmts[stmts.length - 1];
+      if (last === void 0 || !isReturnStatement4(last) && !isThrowStatement4(last))
+        continue;
+      const mWatches = [];
+      let ok = true;
+      this.rustWalkScope(m.body, (n) => {
+        if (!ok)
+          return RUST_WALK_STOP;
+        if (n !== m.body && isFunctionLike(n))
+          return RUST_WALK_SKIP;
+        if (!isReturnStatement4(n))
+          return;
+        const v = n.expression === void 0 ? void 0 : this.unwrapParens(n.expression);
+        const wc = v?.kind === SyntaxKind7.AwaitExpression ? this.unwrapParens(v.expression) : void 0;
+        const w = wc === void 0 ? void 0 : waiterByCall.get(wc);
+        if (w === void 0 || w.kind !== "watchMultiple") {
+          ok = false;
+          return RUST_WALK_STOP;
+        }
+        mWatches.push(w);
+      });
+      if (!ok || mWatches.length === 0)
+        continue;
+      const mResolves = /* @__PURE__ */ new Set();
+      for (const w of mWatches) {
+        if (w.pats.length === 0 || w.pats.some((p) => p.every((s) => s === null))) {
+          ok = false;
+          break;
+        }
+        for (const wp of w.pats) {
+          let matched = 0;
+          for (const r of table) {
+            const rpats = r.rpats ?? r.pats;
+            if (!rpats.some((rp) => _RustTranspiler.rustWsPatternsMeet(rp, wp)))
+              continue;
+            if (r.kind !== "list" || r.call === void 0 || r.call.arguments.length < 1 || !this.rustWsListArgOk(r.call.arguments[0])) {
+              ok = false;
+              break;
+            }
+            matched++;
+            mResolves.add(r.call);
+          }
+          if (!ok || matched === 0) {
+            ok = false;
+            break;
+          }
+        }
+        if (!ok)
+          break;
+      }
+      if (!ok || mResolves.size === 0)
+        continue;
+      for (const rc of mResolves) {
+        const rows = rowsByCall.get(rc) ?? [];
+        if (rows.some((r) => r.kind !== "list")) {
+          ok = false;
+          break;
+        }
+      }
+      if (ok)
+        candidates.push({ method: m, watches: mWatches.map((w) => w.call), resolves: mResolves });
+    }
+    let active = candidates;
+    let changed = true;
+    while (changed && active.length > 0) {
+      changed = false;
+      const activeWatches = /* @__PURE__ */ new Set();
+      for (const c of active)
+        for (const w of c.watches)
+          activeWatches.add(w);
+      const otherWaiters = waiters.filter((w) => !activeWatches.has(w.call));
+      const next = [];
+      for (const c of active) {
+        let clean = true;
+        for (const rc of c.resolves) {
+          const rows = rowsByCall.get(rc) ?? [];
+          for (const r of rows) {
+            const rpats = r.rpats ?? r.pats;
+            if (otherWaiters.some((ow) => ow.pats.some((wp) => rpats.some((rp) => _RustTranspiler.rustWsPatternsMeet(rp, wp))))) {
+              clean = false;
+              break;
+            }
+          }
+          if (!clean)
+            break;
+        }
+        if (clean)
+          next.push(c);
+        else
+          changed = true;
+      }
+      active = next;
+    }
+    if (active.length === 0)
+      return empty;
+    const result = { methods: /* @__PURE__ */ new Set(), watches: /* @__PURE__ */ new Set(), resolves: /* @__PURE__ */ new Set() };
+    for (const c of active) {
+      result.methods.add(c.method);
+      for (const w of c.watches)
+        result.watches.add(w);
+      for (const r of c.resolves)
+        result.resolves.add(r);
+    }
+    this.rustWsListChannels.set(cls, result);
+    return result;
   }
   /** A numeric or boolean hash argument: the runtime keys by its text, as `stringify_param` did. */
   rustWsNumberSlot(arg) {
@@ -130677,7 +130896,7 @@ _RustTranspiler.RUST_ERROR_CONSTRUCTOR_ARGS = {
 };
 // ── native container access (`get_value(...)` -> `.get(...)`) ───────────── When the TypeScript checker proves the receiver is a plain Map/List value and the key is a literal, th...
 // Methods whose Rust counterpart takes `&mut self`: a `self.<field>` read in their args must keep the `get_value(...)` shape the ccxt post-pass hoists.
-_RustTranspiler.MUT_SELF_METHODS = /* @__PURE__ */ new Set(["watch", "watch_multiple", "fetch_order_book_snapshot", "un_watch", "client", "spawn", "delay", "fetch_tickers", "extend", "fetch", "send_evm_transaction"]);
+_RustTranspiler.MUT_SELF_METHODS = /* @__PURE__ */ new Set(["watch", "watch_multiple", "watch_multiple_list", "fetch_order_book_snapshot", "un_watch", "client", "spawn", "delay", "fetch_tickers", "extend", "fetch", "send_evm_transaction"]);
 // Global parse helpers that go native (`str::parse`) on a proven string arg, keyed to the rust integer/float type their runtime helper parses into.
 _RustTranspiler.RUST_PARSE_HELPERS = { parseInt: "i64", parseFloat: "f64" };
 _RustTranspiler.RUST_SNAKE_CACHE = /* @__PURE__ */ new Map();
