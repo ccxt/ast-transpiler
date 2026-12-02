@@ -49564,3 +49564,233 @@ function goOrderTradesListMember (go: any, recv: any, key: string): boolean {
     return !go.hasNodeWhere(fn.body, (n: any) => (n.kind === SyntaxKind.ElementAccessExpression) && isIdentifierNamed(n.expression, recv.text)
         && (n.argumentExpression?.kind === SyntaxKind.StringLiteral) && (n.argumentExpression.text === 'trades') && go.isGoElementAccessAssignmentTarget(n));
 }
+
+const GO_DEREF_CONTAINER_READERS = new Set([
+    'safeFloat', 'safeFloat2', 'safeInteger', 'safeInteger2', 'safeIntegerN',
+    'safeString', 'safeString2', 'safeStringN', 'safeStringLower', 'safeStringUpper',
+    'safeValue', 'safeValue2', 'safeValueN', 'safeNumber', 'safeBool',
+    'safeDict', 'safeDict2', 'safeList', 'safeList2',
+]);
+
+// A call argument position whose Go callee calls derefScalar before inspecting the value.
+function goNodeFeedsDerefCallee (node: any): boolean {
+    const call: any = node?.parent;
+    if (!goIsThisCall(call) || (call.arguments === undefined)) { return false; }
+    const name = String(call.expression.name?.text ?? '');
+    if (name === 'extend') { return call.arguments.includes(node); }
+    return (call.arguments[0] === node) && GO_DEREF_CONTAINER_READERS.has(name);
+}
+
+// `xs[j]` either feeds a deref-safe callee directly or binds a never-written const local whose uses all do.
+function goElementReadFeedsDerefCallee (go: any, access: any): boolean {
+    if (goNodeFeedsDerefCallee(access)) { return true; }
+    const decl: any = access?.parent;
+    const scope: any = go.goEnclosingFunction(access);
+    if ((decl?.kind !== SyntaxKind.VariableDeclaration) || (decl.initializer !== access) || (decl.name?.kind !== SyntaxKind.Identifier)
+        || (((decl.parent?.flags ?? 0) & NodeFlags.Const) === 0) || (scope === undefined)
+        || (go.goNameWriteSites(scope, decl.name.text, decl).length > 0)) { return false; }
+    const uses = go.goScopeIdents(scope, decl.name.text).filter((n: any) => (n !== decl.name) && go.goIdentifierRefersToDeclaration(n, decl));
+    return (uses.length > 0) && uses.every((u: any) => goNodeFeedsDerefCallee(u));
+}
+
+// BaseExchange.safeOrder's `const tradeFees = this.safeList (trade, 'fees')`: trade is a map[string]any
+// row whose 'fees' slot holds []any or nil, and tradeFees is only nil-tested, measured, or read into deref-safe sinks.
+function goOrderTradeFeesListDecl (go: any, declaration: any): boolean {
+    if ((declaration?.kind !== SyntaxKind.VariableDeclaration) || (declaration.name?.kind !== SyntaxKind.Identifier)
+        || (declaration.type !== undefined) || (declaration.parent?.parent?.kind !== SyntaxKind.FirstStatement)
+        || (((declaration.parent?.flags ?? 0) & NodeFlags.Const) === 0)) { return false; }
+    const fn: any = go.goEnclosingFunction(declaration);
+    if ((fn?.kind !== SyntaxKind.MethodDeclaration) || (fn.name?.text !== 'safeOrder')
+        || (go.goEnclosingClassName(fn) !== 'BaseExchange') || (fn.body === undefined)) { return false; }
+    const init: any = declaration.initializer;
+    const args: any = go.goSafeAccessorLocalArgs(init, 'safeList');
+    if ((args === undefined) || (init.arguments.length !== 2) || (args.key?.kind !== SyntaxKind.StringLiteral)
+        || (args.key.text !== 'fees') || (args.container?.kind !== SyntaxKind.Identifier)) { return false; }
+    const recvType = go.h27a01ReceiverType(args.container) ?? go.goDeclaredTypeOfIdentifier(args.container) ?? go.goResolvedLocalGoType(args.container);
+    if (recvType !== GO_SAFE_DICT_LOCAL_TYPE) { return false; }
+    const written = go.hasNodeWhere(fn.body, (n: any) => (n.kind === SyntaxKind.ElementAccessExpression)
+        && isIdentifierNamed(n.expression, args.container.text)
+        && (n.argumentExpression?.kind === SyntaxKind.StringLiteral) && (n.argumentExpression.text === 'fees')
+        && go.isGoElementAccessAssignmentTarget(n));
+    if (written) { return false; }
+    return go.goDeclaredLocalTypeIfSafe(declaration, GO_SAFE_LIST_LOCAL_TYPE, (n: any) => {
+        const parent: any = n.parent;
+        if (parent === undefined) { return false; }
+        if (go.goIsNilComparisonOperand(n, parent)) { return true; }
+        if ((parent.kind === SyntaxKind.PropertyAccessExpression) && (parent.expression === n) && (parent.name?.text === 'length')) { return true; }
+        return (parent.kind === SyntaxKind.ElementAccessExpression) && (parent.expression === n)
+            && !go.isGoElementAccessAssignmentTarget(parent) && go.goBoundedLoopListRead(parent) && goElementReadFeedsDerefCallee(go, parent);
+    }) === GO_SAFE_LIST_LOCAL_TYPE;
+}
+
+goChainRewrite('goSafeListLocalUnbox', function (shipped: any, declaration: any) {
+    if (shipped !== undefined) { return shipped; }
+    return goOrderTradeFeesListDecl(this, declaration) ? GO_SAFE_LIST_LOCAL_TYPE : undefined;
+});
+
+goChainRewrite('printVariableDeclarationList', function (printed: any, node: any) {
+    const declaration: any = (node?.declarations?.length === 1) ? node.declarations[0] : undefined;
+    if ((typeof printed !== 'string') || (declaration === undefined) || !goOrderTradeFeesListDecl(this, declaration)) { return printed; }
+    const args: any = this.goSafeAccessorLocalArgs(declaration.initializer, 'safeList');
+    const name = declaration.name.text;
+    const c = args.container.text;
+    const match = /^(\n*)(\t*)(.*)$/s.exec(printed);
+    if (match === null) { return printed; }
+    const [ , lead, iden, body ] = match;
+    if (!new RegExp(`^var ${name} \\[\\]any = (?:ccxt\\.)?SafeListTyped\\(${c}, "fees"\\)$`).test(body)) { return printed; }
+    return `${lead}${iden}var ${name} []any\n${iden}${name}, _ = ${c}["fees"].([]any)`;
+});
+
+// `result.push (xs[i])` on a []any parameter inside a loop over xs.length: target is Dict[] and the same loop
+// already reads xs[i] as a dict slot, so the element is a dict/container rather than a scalar pointer.
+function goSliceParamReadPushedToDictList (go: any, node: any): boolean {
+    const base: any = node?.expression;
+    const key: any = node?.argumentExpression;
+    const call: any = node?.parent;
+    const scope: any = go.goEnclosingFunction(node);
+    if ((base?.kind !== SyntaxKind.Identifier) || (key?.kind !== SyntaxKind.Identifier) || (scope === undefined)
+        || !go.goBoundedLoopListRead(node) || (call?.kind !== SyntaxKind.CallExpression) || (call.arguments?.length !== 1) || (call.arguments[0] !== node)
+        || (call.expression?.kind !== SyntaxKind.PropertyAccessExpression) || (call.expression.name?.text !== 'push')
+        || (call.expression.expression?.kind !== SyntaxKind.Identifier)) { return false; }
+    const paramDecl: any = go.goSymbolValueDecl(base);
+    const keyDecl: any = go.goSymbolValueDecl(key);
+    if ((paramDecl?.kind !== SyntaxKind.Parameter) || !go.goSliceParamKeepsGetValue(paramDecl)
+        || (go.goNameWriteSites(scope, base.text, paramDecl).length > 0)
+        || !go.goListElementsAreObjects(call.expression.expression)) { return false; }
+    let loop: any;
+    for (let up: any = node.parent; (up !== undefined) && (up !== scope); up = up.parent) {
+        if (up.kind === SyntaxKind.ForStatement) { loop = up; break; }
+    }
+    if (loop?.statement === undefined) { return false; }
+    return go.hasNodeWhere(loop.statement, (n: any) => (n !== node) && (n.kind === SyntaxKind.ElementAccessExpression)
+        && (n.expression?.kind === SyntaxKind.Identifier) && (go.goSymbolValueDecl(n.expression) === paramDecl)
+        && (n.argumentExpression?.kind === SyntaxKind.Identifier) && (go.goSymbolValueDecl(n.argumentExpression) === keyDecl)
+        && (goSliceParamReadFeedsDictSlot(go, n) || goNodeFeedsDerefCallee(n)));
+}
+
+// True when `test` (through parens and `&&` conjuncts) requires `guardVar !== undefined`.
+function goConditionRequiresNonNilVar (go: any, test: any, guardDecl: any): boolean {
+    const expr: any = goUnwrapParens(test);
+    if (expr === undefined) { return false; }
+    if ((expr.kind === SyntaxKind.BinaryExpression) && (expr.operatorToken?.kind === SyntaxKind.AmpersandAmpersandToken)) {
+        return goConditionRequiresNonNilVar(go, expr.left, guardDecl) || goConditionRequiresNonNilVar(go, expr.right, guardDecl);
+    }
+    if ((expr.kind !== SyntaxKind.BinaryExpression)
+        || ((expr.operatorToken?.kind !== SyntaxKind.ExclamationEqualsEqualsToken) && (expr.operatorToken?.kind !== SyntaxKind.ExclamationEqualsToken))) { return false; }
+    const l: any = goUnwrapParens(expr.left);
+    const r: any = goUnwrapParens(expr.right);
+    const isUndef = (n: any): boolean => (n?.kind === SyntaxKind.Identifier) && (n.text === 'undefined');
+    if ((l?.kind === SyntaxKind.Identifier) && isUndef(r)) { return go.goIdentifierRefersToDeclaration(l, guardDecl); }
+    if ((r?.kind === SyntaxKind.Identifier) && isUndef(l)) { return go.goIdentifierRefersToDeclaration(r, guardDecl); }
+    return false;
+}
+
+// True when `guardDecl` is only ever initialized/assigned from 2-arg (no-default) container readers on `entryDecl`.
+function goLocalOnlyAssignedFromEntryReader (go: any, guardDecl: any, entryDecl: any, scope: any): boolean {
+    if ((guardDecl?.kind !== SyntaxKind.VariableDeclaration) || (guardDecl.name?.kind !== SyntaxKind.Identifier)) { return false; }
+    const isEntryReader = (e: any): boolean => {
+        const call: any = goUnwrapParens(e);
+        return goIsThisCall(call) && (call.arguments?.length === 2)
+            && GO_DEREF_CONTAINER_READERS.has(String(call.expression.name?.text ?? ''))
+            && (call.arguments[0]?.kind === SyntaxKind.Identifier) && go.goIdentifierRefersToDeclaration(call.arguments[0], entryDecl);
+    };
+    if (!isEntryReader(guardDecl.initializer)) { return false; }
+    return go.goNameWriteSites(scope, guardDecl.name.text, guardDecl).every((site: any) => {
+        const assign: any = site.parent;
+        return (assign?.kind === SyntaxKind.BinaryExpression) && (assign.left === site)
+            && (assign.operatorToken?.kind === SyntaxKind.EqualsToken) && isEntryReader(assign.right);
+    });
+}
+
+// `const entry = xs[i]` on a []any parameter in a length-bounded loop where every use of `entry` is either
+// a deref-safe container reader or a push to a Dict[] guarded by a non-nil result of such a reader on `entry`.
+function goSliceParamReadGuardedContainerLocal (go: any, node: any): boolean {
+    const base: any = node?.expression;
+    const decl: any = node?.parent;
+    const scope: any = go.goEnclosingFunction(node);
+    if ((base?.kind !== SyntaxKind.Identifier) || (scope === undefined) || !go.goBoundedLoopListRead(node)
+        || (decl?.kind !== SyntaxKind.VariableDeclaration) || (decl.initializer !== node) || (decl.name?.kind !== SyntaxKind.Identifier)
+        || (((decl.parent?.flags ?? 0) & NodeFlags.Const) === 0)
+        || (go.goNameWriteSites(scope, decl.name.text, decl).length > 0)) { return false; }
+    const paramDecl: any = go.goSymbolValueDecl(base);
+    if ((paramDecl?.kind !== SyntaxKind.Parameter) || !go.goSliceParamKeepsGetValue(paramDecl)
+        || (go.goNameWriteSites(scope, base.text, paramDecl).length > 0)) { return false; }
+    const uses = go.goScopeIdents(scope, decl.name.text).filter((n: any) => (n !== decl.name) && go.goIdentifierRefersToDeclaration(n, decl));
+    if (uses.length === 0) { return false; }
+    const guardedPush = (u: any): boolean => {
+        const call: any = u.parent;
+        if ((call?.kind !== SyntaxKind.CallExpression) || (call.arguments?.length !== 1) || (call.arguments[0] !== u)
+            || (call.expression?.kind !== SyntaxKind.PropertyAccessExpression) || (call.expression.name?.text !== 'push')
+            || (call.expression.expression?.kind !== SyntaxKind.Identifier) || !go.goListElementsAreObjects(call.expression.expression)) { return false; }
+        let child: any = call;
+        for (let up: any = call.parent; (up !== undefined) && (up !== scope); child = up, up = up.parent) {
+            if (isFunctionLike(up)) { return false; }
+            if ((up.kind === SyntaxKind.IfStatement) && (up.thenStatement === child)) {
+                const found = go.hasNodeWhere(up.expression, (id: any) => (id.kind === SyntaxKind.Identifier) && (id.text !== 'undefined')
+                    && (() => {
+                        const gDecl: any = go.goSymbolValueDecl(id);
+                        return (gDecl !== undefined) && goConditionRequiresNonNilVar(go, up.expression, gDecl)
+                            && goLocalOnlyAssignedFromEntryReader(go, gDecl, decl, scope);
+                    })());
+                if (found) { return true; }
+            }
+        }
+        return false;
+    };
+    return uses.every((u: any) => goNodeFeedsDerefCallee(u) || guardedPush(u));
+}
+
+goChainAround('goNativeListElementRead', function (prev, node: any, containerStr: string, keyNode: any, keyStr: string) {
+    if ((node?.expression?.kind === SyntaxKind.Identifier) && !this.goAssertedRowLocal(node.expression)
+        && !containerStr.includes('\n') && !keyStr.includes('\n') && !this.isGoElementAccessAssignmentTarget(node) && this.goIntIndexExpression(keyNode)
+        && this.goBoundedLoopListRead(node) && goOrderTradeFeesListDecl(this, this.goSymbolValueDecl(node.expression))) {
+        return `${containerStr}[${keyStr}]`;
+    }
+    const shipped = prev.call(this, node, containerStr, keyNode, keyStr);
+    if ((shipped !== undefined) || containerStr.includes('\n') || keyStr.includes('\n') || this.isGoElementAccessAssignmentTarget(node) || !this.goIntIndexExpression(keyNode)) { return shipped; }
+    if (goSliceParamReadPushedToDictList(this, node) || goSliceParamReadGuardedContainerLocal(this, node)) { return `${containerStr}[${keyStr}]`; }
+    return shipped;
+});
+
+// `xs.push (row[K])` where `const row = rows[i] as any[]` was inlined on a `number[][]` (`[][]any`) parameter:
+// bounds-check `len(rows[i]) > K` and append `nil` on short/nil rows instead of calling GetValue.
+function goRowSlicePushBoundsChecked (go: any, node: any, identation: number, printed: string): string | undefined {
+    if ((typeof printed !== 'string') || (node?.parent?.kind !== SyntaxKind.ExpressionStatement) || (node.arguments?.length !== 1)) { return undefined; }
+    const arg: any = goUnwrapParens(node.arguments[0]);
+    if ((arg?.kind !== SyntaxKind.ElementAccessExpression) || (arg.expression?.kind !== SyntaxKind.Identifier)
+        || (arg.argumentExpression?.kind !== SyntaxKind.NumericLiteral) || !/^\d+$/.test(arg.argumentExpression.text)) { return undefined; }
+    const rowDecl: any = go.goSymbolValueDecl(arg.expression);
+    if ((rowDecl === undefined) || !go.goAssertedRowDeclaration(rowDecl)) { return undefined; }
+    const rowInit: any = goUnwrapParens(goUnwrapTypeExpr(rowDecl.initializer));
+    if ((rowInit?.kind !== SyntaxKind.ElementAccessExpression) || (rowInit.expression?.kind !== SyntaxKind.Identifier)
+        || (rowInit.argumentExpression?.kind !== SyntaxKind.Identifier)) { return undefined; }
+    const rows: any = rowInit.expression;
+    const idx: any = rowInit.argumentExpression;
+    if ((go.goDeclaredTypeOfIdentifier(rows) !== '[][]any') || !go.goBoundedLoopListRead(rowInit)) { return undefined; }
+    const checker: any = go.checkerOrUndefined();
+    if (checker === undefined) { return undefined; }
+    try {
+        const rowsType = checker.getTypeAtLocation(rows);
+        if (!checker.isArrayType(rowsType)) { return undefined; }
+        const elemType = checker.getIndexTypeOfType(rowsType, IndexKind.Number);
+        if ((elemType === undefined) || !checker.isArrayType(elemType)) { return undefined; }
+        const innerType = checker.getIndexTypeOfType(elemType, IndexKind.Number);
+        if ((innerType === undefined) || ((innerType.flags & (TypeFlags.Number | TypeFlags.NumberLiteral)) === 0)) { return undefined; }
+    } catch (e) { return undefined; }
+    const rowText = `${rows.text}[${idx.text}]`;
+    const k = arg.argumentExpression.text;
+    const nl = printed.indexOf('\n');
+    const head = (nl >= 0) ? printed.slice(0, nl) : printed;
+    const tail = (nl >= 0) ? printed.slice(nl) : '';
+    const match = new RegExp(`^(\\w+) = append\\(\\1, (?:ccxt\\.)?GetValue\\(${rows.text}\\[${idx.text}\\], ${k}\\)\\)$`).exec(head);
+    if (match === null) { return undefined; }
+    const target = match[1];
+    const ind = go.getIden(identation);
+    const inner = go.getIden(identation + 1);
+    return `if len(${rowText}) > ${k} {\n${inner}${target} = append(${target}, ${rowText}[${k}])\n${ind}} else {\n${inner}${target} = append(${target}, nil)\n${ind}}${tail}`;
+}
+
+goChainAround('printArrayPushCall', function (prev, node: any, identation: number, name: string | undefined = undefined, parsedArg: string | undefined = undefined) {
+    const printed = prev.call(this, node, identation, name, parsedArg);
+    return goRowSlicePushBoundsChecked(this, node, identation, printed) ?? printed;
+});
