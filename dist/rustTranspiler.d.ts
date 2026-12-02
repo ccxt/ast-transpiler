@@ -3321,6 +3321,8 @@ export declare class RustTranspiler extends BaseTranspiler {
     private static readonly RUST_WS_NIL_HASH;
     /** The hash patterns of `n`: segments are literal text or `null` (any text). */
     rustWsHashPatterns(n: any, depth: number, seen: Set<Node>): Array<Array<string | null>>;
+    /** Literal prefix proven on a never-reassigned local by a dominating `startsWith('lit')` guard. */
+    rustWsStartsWithGuard(n: any, declaration: any): string | undefined;
     rust93rfSelfAppendTail(assign: BinaryExpression, declaration: VariableDeclaration): Node[] | undefined;
     rustWsDispatchKeyPatterns(declaration: any): Array<Array<string | null>> | undefined;
     /** Whether a parameter is written in its function (assignment, ++/--, destructuring target). */

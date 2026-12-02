@@ -116013,10 +116013,64 @@ ${iden}} }`;
           out.push(...this.rustWsHashPatterns(p.right, depth + 1, seen));
         }
       }
+      if (this.rustWsFoundRefine && !this.rustLocalReassigned(declaration) && out.length === 1 && out[0].length === 1 && out[0][0] === null) {
+        const pfx = this.rustWsStartsWithGuard(n, declaration);
+        if (pfx !== void 0)
+          return [[pfx, null]];
+      }
       return out.slice(0, 16);
     } finally {
       seen.delete(declaration);
     }
+  }
+  /** Literal prefix proven on a never-reassigned local by a dominating `startsWith('lit')` guard. */
+  rustWsStartsWithGuard(n, declaration) {
+    const startsWithLit = (expr) => {
+      const c = expr === void 0 ? void 0 : this.rustStripWrappers(expr);
+      if (c === void 0 || !isCallExpression7(c) || c.arguments.length !== 1 || !isPropertyAccessExpression4(c.expression) || String(c.expression.name.text) !== "startsWith")
+        return void 0;
+      const recv = this.rustStripWrappers(c.expression.expression);
+      const arg = this.rustStripWrappers(c.arguments[0]);
+      if (!isIdentifier4(recv) || this.rustDeclarationOfIdentifier(recv) !== declaration || !isStringLiteralLikeNode4(arg) || String(arg.text).length === 0)
+        return void 0;
+      return String(arg.text);
+    };
+    const negStartsWithLit = (expr) => {
+      const u = expr === void 0 ? void 0 : this.rustStripWrappers(expr);
+      return u?.kind === SyntaxKind7.PrefixUnaryExpression && u.operator === SyntaxKind7.ExclamationToken ? startsWithLit(u.operand) : void 0;
+    };
+    const exits = (st) => {
+      if (st === void 0)
+        return false;
+      if (st.kind === SyntaxKind7.ContinueStatement || st.kind === SyntaxKind7.BreakStatement || st.kind === SyntaxKind7.ReturnStatement || st.kind === SyntaxKind7.ThrowStatement)
+        return true;
+      if (st.kind === SyntaxKind7.Block) {
+        const ss = Array.from(st.statements);
+        return ss.length > 0 && exits(ss[ss.length - 1]);
+      }
+      return false;
+    };
+    for (let cur = n; cur !== void 0 && !isFunctionLike(cur); cur = cur.parent) {
+      const p = cur.parent;
+      if (p?.kind === SyntaxKind7.IfStatement) {
+        const lit = cur === p.thenStatement ? startsWithLit(p.expression) : cur === p.elseStatement ? negStartsWithLit(p.expression) : void 0;
+        if (lit !== void 0)
+          return lit;
+      }
+      if (p?.kind === SyntaxKind7.Block) {
+        const ss = Array.from(p.statements);
+        const idx = ss.indexOf(cur);
+        for (let i = idx - 1; i >= 0; i--) {
+          const st = ss[i];
+          if (st.kind === SyntaxKind7.IfStatement && st.elseStatement === void 0 && exits(st.thenStatement)) {
+            const lit = negStartsWithLit(st.expression);
+            if (lit !== void 0)
+              return lit;
+          }
+        }
+      }
+    }
+    return void 0;
   }
   // The appended parts of `x = x + a + b` (x the local `declaration` names, left-nested `+`), in order; undefined for any other right side.
   rust93rfSelfAppendTail(assign, declaration) {
@@ -116099,17 +116153,40 @@ ${iden}} }`;
       if (kd === void 0 || !isVariableDeclaration3(kd) || this.rustLocalReassigned(kd) || !(kd.parent?.flags & NodeFlags6.Const) || fieldRead(kd.initializer, dMsg) !== field)
         return void 0;
       const md = call.parent;
-      if (!isVariableDeclaration3(md) || md.initializer !== call || !isIdentifier4(md.name) || this.rustLocalReassigned(md))
+      if (!isVariableDeclaration3(md) || md.initializer !== call || !isIdentifier4(md.name))
         return void 0;
-      for (const u of this.rustScopeNameNodes(dispatcher, String(md.name.text))) {
-        if (u === md.name || !isIdentifier4(u) || this.rustDeclarationOfIdentifier(u) !== md)
-          continue;
-        const up = u.parent;
-        if (isBinaryExpression5(up) && up.left === u && (up.operatorToken.kind === SyntaxKind7.ExclamationEqualsEqualsToken || up.operatorToken.kind === SyntaxKind7.EqualsEqualsEqualsToken))
-          continue;
-        const c = up?.parent;
-        if (!isPropertyAccessExpression4(up) || up.expression !== u || String(up.name.text) !== "call" || !isCallExpression7(c) || c.expression !== up || c.arguments.length !== 3 || c.arguments[0].kind !== SyntaxKind7.ThisKeyword || refOf(c.arguments[1]) !== dClient || refOf(c.arguments[2]) !== dMsg)
+      if (this.rustLocalReassigned(md)) {
+        const vstmt = md.parent?.parent;
+        const blk = vstmt?.parent;
+        if (vstmt?.kind !== SyntaxKind7.VariableStatement || blk?.kind !== SyntaxKind7.Block)
           return void 0;
+        const ss = Array.from(blk.statements);
+        const nxt = ss[ss.indexOf(vstmt) + 1];
+        if (nxt?.kind !== SyntaxKind7.IfStatement || nxt.elseStatement !== void 0 || nxt.thenStatement?.kind !== SyntaxKind7.Block)
+          return void 0;
+        const cond = this.rustStripWrappers(nxt.expression);
+        const rhs = cond === void 0 ? void 0 : this.rustStripWrappers(cond.right);
+        const isUndef = rhs !== void 0 && (rhs.kind === SyntaxKind7.UndefinedKeyword || isIdentifier4(rhs) && String(rhs.text) === "undefined");
+        if (!isBinaryExpression5(cond) || cond.operatorToken.kind !== SyntaxKind7.ExclamationEqualsEqualsToken || refOf(cond.left) !== md || !isUndef)
+          return void 0;
+        const body = Array.from(nxt.thenStatement.statements);
+        if (body.length !== 2 || body[0].kind !== SyntaxKind7.ExpressionStatement || body[1].kind !== SyntaxKind7.ReturnStatement)
+          return void 0;
+        const c = this.rustStripWrappers(body[0].expression);
+        const up = c?.expression;
+        if (!isCallExpression7(c) || !isPropertyAccessExpression4(up) || refOf(up.expression) !== md || String(up.name.text) !== "call" || c.arguments.length !== 3 || c.arguments[0].kind !== SyntaxKind7.ThisKeyword || refOf(c.arguments[1]) !== dClient || refOf(c.arguments[2]) !== dMsg)
+          return void 0;
+      } else {
+        for (const u of this.rustScopeNameNodes(dispatcher, String(md.name.text))) {
+          if (u === md.name || !isIdentifier4(u) || this.rustDeclarationOfIdentifier(u) !== md)
+            continue;
+          const up = u.parent;
+          if (isBinaryExpression5(up) && up.left === u && (up.operatorToken.kind === SyntaxKind7.ExclamationEqualsEqualsToken || up.operatorToken.kind === SyntaxKind7.EqualsEqualsEqualsToken))
+            continue;
+          const c = up?.parent;
+          if (!isPropertyAccessExpression4(up) || up.expression !== u || String(up.name.text) !== "call" || !isCallExpression7(c) || c.expression !== up || c.arguments.length !== 3 || c.arguments[0].kind !== SyntaxKind7.ThisKeyword || refOf(c.arguments[1]) !== dClient || refOf(c.arguments[2]) !== dMsg)
+            return void 0;
+        }
       }
     }
     return keys.map((k) => [k]);
