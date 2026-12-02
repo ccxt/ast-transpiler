@@ -87426,6 +87426,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
     this.rustWsCacheShelfFields = /* @__PURE__ */ new WeakMap();
     // ── resolve proofs for watch results (rustWsWatchResultKind) ── `await this.watch (url, h, ..)` / `await this.watchMultiple (url, [h, ..], ..)` answers whatever a handler passed ...
     this.rustWsResolveTables = /* @__PURE__ */ new WeakMap();
+    this.rustWsResolveTableBuilding = /* @__PURE__ */ new Set();
     this.rustWsWatchKinds = /* @__PURE__ */ new WeakMap();
     // wrapper parameter -> the caller's argument (and the caller's own bindings) while a wrapper hash is read
     this.rustWsHashEnv = void 0;
@@ -110207,7 +110208,11 @@ ${iden}} }`;
       } catch (e) {
         d = null;
       }
-      this.rustOwnContainerDecisions.set(node, d);
+      const wsCls = findAncestor(node, isClassDeclaration4);
+      if (d === null && wsCls !== void 0 && this.rustWsResolveTableBuilding.has(wsCls))
+        this.rustOwnContainerDecisions.delete(node);
+      else
+        this.rustOwnContainerDecisions.set(node, d);
     }
     return d ?? void 0;
   }
@@ -119355,6 +119360,8 @@ ${iden}} }`;
           }
           if (p.operatorToken.kind !== SyntaxKind7.EqualsToken)
             return any;
+          if (this.rustWsGuaranteedNonEmptyAssign(p, declaration, n))
+            out.length = 0;
           out.push(...this.rustWsHashPatterns(p.right, depth + 1, seen));
         }
       }
@@ -119367,6 +119374,42 @@ ${iden}} }`;
     } finally {
       seen.delete(declaration);
     }
+  }
+  /** Whether `assign` (`x = rhs`) sits in a guaranteed `if (!this.isEmpty(p))` branch (with `p` bound to a non-empty array literal) between `declaration` and `readNode` in the same block. */
+  rustWsGuaranteedNonEmptyAssign(assign, declaration, readNode) {
+    if (this.rustWsHashEnv === void 0)
+      return false;
+    const exprStmt = assign.parent;
+    if (exprStmt?.kind !== SyntaxKind7.ExpressionStatement)
+      return false;
+    const ifThen = exprStmt.parent;
+    const ifs = ifThen?.kind === SyntaxKind7.Block && ifThen.statements[0] === exprStmt && ifThen.parent?.kind === SyntaxKind7.IfStatement && ifThen.parent.thenStatement === ifThen ? ifThen.parent : ifThen?.kind === SyntaxKind7.IfStatement && ifThen.thenStatement === exprStmt ? ifThen : void 0;
+    const declStmt = declaration.parent?.parent;
+    const blk = declStmt?.parent;
+    if (ifs === void 0 || declStmt?.kind !== SyntaxKind7.VariableStatement || blk?.kind !== SyntaxKind7.Block || ifs.parent !== blk)
+      return false;
+    const ss = Array.from(blk.statements);
+    const declIdx = ss.indexOf(declStmt);
+    const ifIdx = ss.indexOf(ifs);
+    if (declIdx < 0 || ifIdx <= declIdx)
+      return false;
+    let readStmt = readNode;
+    while (readStmt !== void 0 && readStmt.parent !== blk)
+      readStmt = readStmt.parent;
+    const readIdx = readStmt === void 0 ? -1 : ss.indexOf(readStmt);
+    if (readIdx <= ifIdx)
+      return false;
+    const u = this.rustStripWrappers(ifs.expression);
+    if (u?.kind !== SyntaxKind7.PrefixUnaryExpression || u.operator !== SyntaxKind7.ExclamationToken)
+      return false;
+    const call = this.rustStripWrappers(u.operand);
+    if (call === void 0 || !isCallExpression7(call) || call.arguments.length !== 1 || !isPropertyAccessExpression4(call.expression) || call.expression.expression.kind !== SyntaxKind7.ThisKeyword || String(call.expression.name.text) !== "isEmpty")
+      return false;
+    const arg = this.rustStripWrappers(call.arguments[0]);
+    const param = arg !== void 0 && isIdentifier4(arg) ? this.rustDeclarationOfIdentifier(arg) : void 0;
+    const bound = param === void 0 ? void 0 : this.rustWsHashEnv.get(param);
+    const boundArg = bound?.arg === void 0 ? void 0 : this.rustStripWrappers(bound.arg);
+    return boundArg !== void 0 && isArrayLiteralExpression4(boundArg) && boundArg.elements.length > 0;
   }
   /** Literal prefix proven on a never-reassigned local by a dominating `startsWith('lit')` guard. */
   rustWsStartsWithGuard(n, declaration) {
@@ -120213,78 +120256,83 @@ ${iden}} }`;
       this.rustWsResolveTables.set(cls, null);
       return null;
     }
-    const futureHash = (recv) => {
-      const declaration = isIdentifier4(recv) ? this.rustDeclarationOfIdentifier(recv) : void 0;
-      const init = declaration !== void 0 && isVariableDeclaration3(declaration) ? this.rustStripWrappers(declaration.initializer) : void 0;
-      if (init === void 0)
+    this.rustWsResolveTableBuilding.add(cls);
+    try {
+      const futureHash = (recv) => {
+        const declaration = isIdentifier4(recv) ? this.rustDeclarationOfIdentifier(recv) : void 0;
+        const init = declaration !== void 0 && isVariableDeclaration3(declaration) ? this.rustStripWrappers(declaration.initializer) : void 0;
+        if (init === void 0)
+          return void 0;
+        if (isCallExpression7(init) && isPropertyAccessExpression4(init.expression) && (init.expression.name.text === "future" || init.expression.name.text === "reusableFuture"))
+          return init.arguments[0] ?? null;
+        if (isElementAccessExpression5(init) && isPropertyAccessExpression4(init.expression) && init.expression.name.text === "futures")
+          return init.argumentExpression;
+        if (isCallExpression7(init) && isPropertyAccessExpression4(init.expression) && init.expression.name.text === "safeValue" && isPropertyAccessExpression4(this.rustStripWrappers(init.arguments[0])) && this.rustStripWrappers(init.arguments[0]).name.text === "futures")
+          return init.arguments[1] ?? null;
         return void 0;
-      if (isCallExpression7(init) && isPropertyAccessExpression4(init.expression) && (init.expression.name.text === "future" || init.expression.name.text === "reusableFuture"))
-        return init.arguments[0] ?? null;
-      if (isElementAccessExpression5(init) && isPropertyAccessExpression4(init.expression) && init.expression.name.text === "futures")
-        return init.argumentExpression;
-      if (isCallExpression7(init) && isPropertyAccessExpression4(init.expression) && init.expression.name.text === "safeValue" && isPropertyAccessExpression4(this.rustStripWrappers(init.arguments[0])) && this.rustStripWrappers(init.arguments[0]).name.text === "futures")
-        return init.arguments[1] ?? null;
-      return void 0;
-    };
-    const nothing = (x) => x === void 0 || this.rustStripWrappers(x)?.kind === SyntaxKind7.UndefinedKeyword || isIdentifier4(this.rustStripWrappers(x)) && this.rustStripWrappers(x).text === "undefined";
-    const kindOf = (x) => nothing(x) ? "none" : this.rustWsResolvedKind(x) ?? "other";
-    const boolean = (x) => {
-      const v = x === void 0 ? void 0 : this.rustStripWrappers(x);
-      return v !== void 0 && (v.kind === SyntaxKind7.TrueKeyword || v.kind === SyntaxKind7.FalseKeyword);
-    };
-    const add = (hash, x, kind, site, scalar = false, settleCall) => {
-      const sites = site !== void 0 ? this.rustWsHelperCallSites(cls, site, [hash, x]) : void 0;
-      if (sites === void 0) {
-        table.push({ pats: hash === null ? [[null]] : this.rustWsHashPatterns(hash, 0, /* @__PURE__ */ new Set()), rpats: hash === null ? [[null]] : this.rustWsRefinedHashPatterns(hash), kind: kind ?? kindOf(x), value: kind === void 0 ? x : void 0, plainMap: kind === void 0 && this.rustWsPlainMapResolve(x), scalar: scalar || kind === void 0 && boolean(x), call: settleCall });
-        if (kind === void 0 && this.rustWsNonListSettle(x, 0))
-          this.rustWsNonListRows.add(table[table.length - 1]);
-        return;
-      }
-      for (const env of sites) {
-        const save = this.rustWsHashEnv;
-        this.rustWsHashEnv = env;
-        try {
-          const bound = (e) => {
-            const d = e !== void 0 && isIdentifier4(this.rustStripWrappers(e)) ? this.rustDeclarationOfIdentifier(this.rustStripWrappers(e)) : void 0;
-            return d !== void 0 && env.has(d) ? env.get(d).arg : e;
-          };
-          table.push({ pats: hash === null ? [[null]] : this.rustWsHashPatterns(hash, 0, /* @__PURE__ */ new Set()), rpats: hash === null ? [[null]] : this.rustWsRefinedHashPatterns(hash), kind: kind ?? kindOf(bound(x)), value: kind === void 0 ? this.rustWsSiteTupleValue(bound(x)) : void 0, plainMap: kind === void 0 && this.rustWsPlainMapResolve(bound(x)), scalar: scalar || kind === void 0 && boolean(bound(x)), call: settleCall });
-          if (kind === void 0 && this.rustWsNonListSettle(bound(x), 0))
+      };
+      const nothing = (x) => x === void 0 || this.rustStripWrappers(x)?.kind === SyntaxKind7.UndefinedKeyword || isIdentifier4(this.rustStripWrappers(x)) && this.rustStripWrappers(x).text === "undefined";
+      const kindOf = (x) => nothing(x) ? "none" : this.rustWsResolvedKind(x) ?? "other";
+      const boolean = (x) => {
+        const v = x === void 0 ? void 0 : this.rustStripWrappers(x);
+        return v !== void 0 && (v.kind === SyntaxKind7.TrueKeyword || v.kind === SyntaxKind7.FalseKeyword);
+      };
+      const add = (hash, x, kind, site, scalar = false, settleCall) => {
+        const sites = site !== void 0 ? this.rustWsHelperCallSites(cls, site, [hash, x]) : void 0;
+        if (sites === void 0) {
+          table.push({ pats: hash === null ? [[null]] : this.rustWsHashPatterns(hash, 0, /* @__PURE__ */ new Set()), rpats: hash === null ? [[null]] : this.rustWsRefinedHashPatterns(hash), kind: kind ?? kindOf(x), value: kind === void 0 ? x : void 0, plainMap: kind === void 0 && this.rustWsPlainMapResolve(x), scalar: scalar || kind === void 0 && boolean(x), call: settleCall });
+          if (kind === void 0 && this.rustWsNonListSettle(x, 0))
             this.rustWsNonListRows.add(table[table.length - 1]);
-        } finally {
-          this.rustWsHashEnv = save;
+          return;
         }
-      }
-    };
-    this.rustWalkScope(cls, (n) => {
-      if (!isCallExpression7(n) || !isPropertyAccessExpression4(n.expression))
-        return;
-      const name = String(n.expression.name.text);
-      const recv = this.rustStripWrappers(n.expression.expression);
-      if (recv.kind === SyntaxKind7.ThisKeyword) {
-        if (name === "cleanUnsubscription")
-          add(n.arguments[2] ?? null, void 0, "other", n, this.rustWsBaseCleanUnsubscription(n));
-        else if (name === "loadOrderBook")
-          add(n.arguments[1] ?? null, void 0, "book");
-        else if (name === "spawn" || name === "delay") {
-          const target = this.rustStripWrappers(n.arguments[name === "delay" ? 1 : 0]);
-          if (isPropertyAccessExpression4(target) && target.expression.kind === SyntaxKind7.ThisKeyword && target.name.text === "loadOrderBook")
-            add(n.arguments[name === "delay" ? 3 : 2] ?? null, void 0, "book");
-          else if (target !== void 0 && !(isPropertyAccessExpression4(target) && target.expression.kind === SyntaxKind7.ThisKeyword))
-            add(null, void 0, "other");
+        for (const env of sites) {
+          const save = this.rustWsHashEnv;
+          this.rustWsHashEnv = env;
+          try {
+            const bound = (e) => {
+              const d = e !== void 0 && isIdentifier4(this.rustStripWrappers(e)) ? this.rustDeclarationOfIdentifier(this.rustStripWrappers(e)) : void 0;
+              return d !== void 0 && env.has(d) ? env.get(d).arg : e;
+            };
+            table.push({ pats: hash === null ? [[null]] : this.rustWsHashPatterns(hash, 0, /* @__PURE__ */ new Set()), rpats: hash === null ? [[null]] : this.rustWsRefinedHashPatterns(hash), kind: kind ?? kindOf(bound(x)), value: kind === void 0 ? this.rustWsSiteTupleValue(bound(x)) : void 0, plainMap: kind === void 0 && this.rustWsPlainMapResolve(bound(x)), scalar: scalar || kind === void 0 && boolean(bound(x)), call: settleCall });
+            if (kind === void 0 && this.rustWsNonListSettle(bound(x), 0))
+              this.rustWsNonListRows.add(table[table.length - 1]);
+          } finally {
+            this.rustWsHashEnv = save;
+          }
         }
-        return;
-      }
-      if (name !== "resolve")
-        return;
-      const fh = futureHash(recv);
-      if (fh === void 0)
-        add(n.arguments[1] ?? null, n.arguments[0], void 0, n, false, this.rustWsSettleCall(n) ? n : void 0);
-      else
-        add(fh, n.arguments[0], void 0, n);
-    });
-    this.rustWsResolveTables.set(cls, table);
-    return table;
+      };
+      this.rustWalkScope(cls, (n) => {
+        if (!isCallExpression7(n) || !isPropertyAccessExpression4(n.expression))
+          return;
+        const name = String(n.expression.name.text);
+        const recv = this.rustStripWrappers(n.expression.expression);
+        if (recv.kind === SyntaxKind7.ThisKeyword) {
+          if (name === "cleanUnsubscription")
+            add(n.arguments[2] ?? null, void 0, "other", n, this.rustWsBaseCleanUnsubscription(n));
+          else if (name === "loadOrderBook")
+            add(n.arguments[1] ?? null, void 0, "book");
+          else if (name === "spawn" || name === "delay") {
+            const target = this.rustStripWrappers(n.arguments[name === "delay" ? 1 : 0]);
+            if (isPropertyAccessExpression4(target) && target.expression.kind === SyntaxKind7.ThisKeyword && target.name.text === "loadOrderBook")
+              add(n.arguments[name === "delay" ? 3 : 2] ?? null, void 0, "book");
+            else if (target !== void 0 && !(isPropertyAccessExpression4(target) && target.expression.kind === SyntaxKind7.ThisKeyword))
+              add(null, void 0, "other");
+          }
+          return;
+        }
+        if (name !== "resolve")
+          return;
+        const fh = futureHash(recv);
+        if (fh === void 0)
+          add(n.arguments[1] ?? null, n.arguments[0], void 0, n, false, this.rustWsSettleCall(n) ? n : void 0);
+        else
+          add(fh, n.arguments[0], void 0, n);
+      });
+      this.rustWsResolveTables.set(cls, table);
+      return table;
+    } finally {
+      this.rustWsResolveTableBuilding.delete(cls);
+    }
   }
   // ral-80a: a helper's resolved value kept for the tuple-slot proof only when it is an array literal whose elements name no parameter of the helper (so reading them outside the cal...
   rustWsSiteTupleValue(x) {
@@ -121350,6 +121398,8 @@ ${iden}} }`;
     if (cached !== void 0)
       return cached;
     const empty = { methods: /* @__PURE__ */ new Set(), watches: /* @__PURE__ */ new Set(), resolves: /* @__PURE__ */ new Set() };
+    if (this.rustWsResolveTableBuilding.has(cls))
+      return empty;
     this.rustWsListChannels.set(cls, empty);
     if (this.isTestSource(cls))
       return empty;
@@ -121365,7 +121415,20 @@ ${iden}} }`;
         if (isList)
           return this.rustWsHashListPatterns(this.rustStripWrappers(call.arguments[1]), 0) ?? [[null]];
         const arg = isFlight ? call.arguments[0] : call.arguments[1];
-        return arg === void 0 ? [[null]] : this.rustWsHashPatterns(this.rustStripWrappers(arg), 0, /* @__PURE__ */ new Set());
+        if (arg === void 0)
+          return [[null]];
+        const sites = !isFlight ? this.rustWsHelperCallSites(cls, call, [arg]) : void 0;
+        if (sites !== void 0) {
+          const out = [];
+          for (const env of sites) {
+            this.rustWsHashEnv = env;
+            for (const p of this.rustWsHashPatterns(this.rustStripWrappers(arg), 0, /* @__PURE__ */ new Set()))
+              if (out.length < 64)
+                out.push(p);
+          }
+          return out.length > 0 ? out : [[null]];
+        }
+        return this.rustWsHashPatterns(this.rustStripWrappers(arg), 0, /* @__PURE__ */ new Set());
       } finally {
         this.rustWsFoundRefine = saveRefine;
         this.rustWsHashEnv = saveEnv;

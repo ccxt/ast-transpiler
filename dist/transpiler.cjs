@@ -87425,6 +87425,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
     this.rustWsCacheShelfFields = /* @__PURE__ */ new WeakMap();
     // ── resolve proofs for watch results (rustWsWatchResultKind) ── `await this.watch (url, h, ..)` / `await this.watchMultiple (url, [h, ..], ..)` answers whatever a handler passed ...
     this.rustWsResolveTables = /* @__PURE__ */ new WeakMap();
+    this.rustWsResolveTableBuilding = /* @__PURE__ */ new Set();
     this.rustWsWatchKinds = /* @__PURE__ */ new WeakMap();
     // wrapper parameter -> the caller's argument (and the caller's own bindings) while a wrapper hash is read
     this.rustWsHashEnv = void 0;
@@ -110206,7 +110207,11 @@ ${iden}} }`;
       } catch (e) {
         d = null;
       }
-      this.rustOwnContainerDecisions.set(node, d);
+      const wsCls = _chunkI2SMUAZ2cjs.findAncestor.call(void 0, node, _is.isClassDeclaration);
+      if (d === null && wsCls !== void 0 && this.rustWsResolveTableBuilding.has(wsCls))
+        this.rustOwnContainerDecisions.delete(node);
+      else
+        this.rustOwnContainerDecisions.set(node, d);
     }
     return _nullishCoalesce(d, () => ( void 0));
   }
@@ -119354,6 +119359,8 @@ ${iden}} }`;
           }
           if (p.operatorToken.kind !== _ast.SyntaxKind.EqualsToken)
             return any;
+          if (this.rustWsGuaranteedNonEmptyAssign(p, declaration, n))
+            out.length = 0;
           out.push(...this.rustWsHashPatterns(p.right, depth + 1, seen));
         }
       }
@@ -119366,6 +119373,42 @@ ${iden}} }`;
     } finally {
       seen.delete(declaration);
     }
+  }
+  /** Whether `assign` (`x = rhs`) sits in a guaranteed `if (!this.isEmpty(p))` branch (with `p` bound to a non-empty array literal) between `declaration` and `readNode` in the same block. */
+  rustWsGuaranteedNonEmptyAssign(assign, declaration, readNode) {
+    if (this.rustWsHashEnv === void 0)
+      return false;
+    const exprStmt = assign.parent;
+    if (_optionalChain([exprStmt, 'optionalAccess', _26847 => _26847.kind]) !== _ast.SyntaxKind.ExpressionStatement)
+      return false;
+    const ifThen = exprStmt.parent;
+    const ifs = _optionalChain([ifThen, 'optionalAccess', _26848 => _26848.kind]) === _ast.SyntaxKind.Block && ifThen.statements[0] === exprStmt && _optionalChain([ifThen, 'access', _26849 => _26849.parent, 'optionalAccess', _26850 => _26850.kind]) === _ast.SyntaxKind.IfStatement && ifThen.parent.thenStatement === ifThen ? ifThen.parent : _optionalChain([ifThen, 'optionalAccess', _26851 => _26851.kind]) === _ast.SyntaxKind.IfStatement && ifThen.thenStatement === exprStmt ? ifThen : void 0;
+    const declStmt = _optionalChain([declaration, 'access', _26852 => _26852.parent, 'optionalAccess', _26853 => _26853.parent]);
+    const blk = _optionalChain([declStmt, 'optionalAccess', _26854 => _26854.parent]);
+    if (ifs === void 0 || _optionalChain([declStmt, 'optionalAccess', _26855 => _26855.kind]) !== _ast.SyntaxKind.VariableStatement || _optionalChain([blk, 'optionalAccess', _26856 => _26856.kind]) !== _ast.SyntaxKind.Block || ifs.parent !== blk)
+      return false;
+    const ss = Array.from(blk.statements);
+    const declIdx = ss.indexOf(declStmt);
+    const ifIdx = ss.indexOf(ifs);
+    if (declIdx < 0 || ifIdx <= declIdx)
+      return false;
+    let readStmt = readNode;
+    while (readStmt !== void 0 && readStmt.parent !== blk)
+      readStmt = readStmt.parent;
+    const readIdx = readStmt === void 0 ? -1 : ss.indexOf(readStmt);
+    if (readIdx <= ifIdx)
+      return false;
+    const u = this.rustStripWrappers(ifs.expression);
+    if (_optionalChain([u, 'optionalAccess', _26857 => _26857.kind]) !== _ast.SyntaxKind.PrefixUnaryExpression || u.operator !== _ast.SyntaxKind.ExclamationToken)
+      return false;
+    const call = this.rustStripWrappers(u.operand);
+    if (call === void 0 || !_is.isCallExpression.call(void 0, call) || call.arguments.length !== 1 || !_is.isPropertyAccessExpression.call(void 0, call.expression) || call.expression.expression.kind !== _ast.SyntaxKind.ThisKeyword || String(call.expression.name.text) !== "isEmpty")
+      return false;
+    const arg = this.rustStripWrappers(call.arguments[0]);
+    const param = arg !== void 0 && _is.isIdentifier.call(void 0, arg) ? this.rustDeclarationOfIdentifier(arg) : void 0;
+    const bound = param === void 0 ? void 0 : this.rustWsHashEnv.get(param);
+    const boundArg = _optionalChain([bound, 'optionalAccess', _26858 => _26858.arg]) === void 0 ? void 0 : this.rustStripWrappers(bound.arg);
+    return boundArg !== void 0 && _is.isArrayLiteralExpression.call(void 0, boundArg) && boundArg.elements.length > 0;
   }
   /** Literal prefix proven on a never-reassigned local by a dominating `startsWith('lit')` guard. */
   rustWsStartsWithGuard(n, declaration) {
@@ -119381,7 +119424,7 @@ ${iden}} }`;
     };
     const negStartsWithLit = (expr) => {
       const u = expr === void 0 ? void 0 : this.rustStripWrappers(expr);
-      return _optionalChain([u, 'optionalAccess', _26847 => _26847.kind]) === _ast.SyntaxKind.PrefixUnaryExpression && u.operator === _ast.SyntaxKind.ExclamationToken ? startsWithLit(u.operand) : void 0;
+      return _optionalChain([u, 'optionalAccess', _26859 => _26859.kind]) === _ast.SyntaxKind.PrefixUnaryExpression && u.operator === _ast.SyntaxKind.ExclamationToken ? startsWithLit(u.operand) : void 0;
     };
     const exits = (st) => {
       if (st === void 0)
@@ -119396,12 +119439,12 @@ ${iden}} }`;
     };
     for (let cur = n; cur !== void 0 && !_chunkI2SMUAZ2cjs.isFunctionLike.call(void 0, cur); cur = cur.parent) {
       const p = cur.parent;
-      if (_optionalChain([p, 'optionalAccess', _26848 => _26848.kind]) === _ast.SyntaxKind.IfStatement) {
+      if (_optionalChain([p, 'optionalAccess', _26860 => _26860.kind]) === _ast.SyntaxKind.IfStatement) {
         const lit = cur === p.thenStatement ? startsWithLit(p.expression) : cur === p.elseStatement ? negStartsWithLit(p.expression) : void 0;
         if (lit !== void 0)
           return lit;
       }
-      if (_optionalChain([p, 'optionalAccess', _26849 => _26849.kind]) === _ast.SyntaxKind.Block) {
+      if (_optionalChain([p, 'optionalAccess', _26861 => _26861.kind]) === _ast.SyntaxKind.Block) {
         const ss = Array.from(p.statements);
         const idx = ss.indexOf(cur);
         for (let i = idx - 1; i >= 0; i--) {
@@ -119436,7 +119479,7 @@ ${iden}} }`;
       const m = this.rustStripWrappers(x.arguments[0]);
       return _is.isIdentifier.call(void 0, m) && this.rustDeclarationOfIdentifier(m) === msg ? String(x.arguments[1].text) : void 0;
     };
-    if (init === void 0 || this.rustLocalReassigned(declaration) || _optionalChain([declaration, 'access', _26850 => _26850.parent, 'optionalAccess', _26851 => _26851.kind]) !== _ast.SyntaxKind.VariableDeclarationList || !(declaration.parent.flags & _ast.NodeFlags.Const))
+    if (init === void 0 || this.rustLocalReassigned(declaration) || _optionalChain([declaration, 'access', _26862 => _26862.parent, 'optionalAccess', _26863 => _26863.kind]) !== _ast.SyntaxKind.VariableDeclarationList || !(declaration.parent.flags & _ast.NodeFlags.Const))
       return void 0;
     const handler = _chunkI2SMUAZ2cjs.findAncestor.call(void 0, declaration, _chunkI2SMUAZ2cjs.isFunctionLike);
     if (handler === void 0 || !_is.isMethodDeclaration.call(void 0, handler) || !_is.isIdentifier.call(void 0, handler.name) || handler.parameters.length < 2)
@@ -119458,8 +119501,8 @@ ${iden}} }`;
       if (!_is.isPropertyAccessExpression.call(void 0, n) || n.expression.kind !== _ast.SyntaxKind.ThisKeyword || String(n.name.text) !== name)
         return;
       const pa = n.parent;
-      const lit = _optionalChain([pa, 'optionalAccess', _26852 => _26852.parent]);
-      if (_optionalChain([pa, 'optionalAccess', _26853 => _26853.kind]) !== _ast.SyntaxKind.PropertyAssignment || pa.initializer !== n || !_is.isStringLiteralLikeNode.call(void 0, pa.name) || !_is.isObjectLiteralExpression.call(void 0, lit) || table !== void 0 && table !== lit) {
+      const lit = _optionalChain([pa, 'optionalAccess', _26864 => _26864.parent]);
+      if (_optionalChain([pa, 'optionalAccess', _26865 => _26865.kind]) !== _ast.SyntaxKind.PropertyAssignment || pa.initializer !== n || !_is.isStringLiteralLikeNode.call(void 0, pa.name) || !_is.isObjectLiteralExpression.call(void 0, lit) || table !== void 0 && table !== lit) {
         ok = false;
         return RUST_WALK_STOP;
       }
@@ -119471,7 +119514,7 @@ ${iden}} }`;
       return void 0;
     const td = table.parent;
     const dispatcher = _chunkI2SMUAZ2cjs.findAncestor.call(void 0, table, _chunkI2SMUAZ2cjs.isFunctionLike);
-    if (!_is.isVariableDeclaration.call(void 0, td) || td.initializer !== table || !_is.isIdentifier.call(void 0, td.name) || !(_optionalChain([td, 'access', _26854 => _26854.parent, 'optionalAccess', _26855 => _26855.flags]) & _ast.NodeFlags.Const) || dispatcher === void 0 || !_is.isMethodDeclaration.call(void 0, dispatcher) || !_is.isIdentifier.call(void 0, dispatcher.name) || String(dispatcher.name.text) !== "handleMessage" || dispatcher.parent !== cls || dispatcher.parameters.length !== 2)
+    if (!_is.isVariableDeclaration.call(void 0, td) || td.initializer !== table || !_is.isIdentifier.call(void 0, td.name) || !(_optionalChain([td, 'access', _26866 => _26866.parent, 'optionalAccess', _26867 => _26867.flags]) & _ast.NodeFlags.Const) || dispatcher === void 0 || !_is.isMethodDeclaration.call(void 0, dispatcher) || !_is.isIdentifier.call(void 0, dispatcher.name) || String(dispatcher.name.text) !== "handleMessage" || dispatcher.parent !== cls || dispatcher.parameters.length !== 2)
       return void 0;
     const dClient = dispatcher.parameters[0];
     const dMsg = dispatcher.parameters[1];
@@ -119494,19 +119537,19 @@ ${iden}} }`;
       if (!_is.isCallExpression.call(void 0, call) || call.arguments[0] !== r || call.arguments.length !== 2 || !_is.isPropertyAccessExpression.call(void 0, call.expression) || call.expression.expression.kind !== _ast.SyntaxKind.ThisKeyword || String(call.expression.name.text) !== "safeValue")
         return void 0;
       const kd = refOf(call.arguments[1]);
-      if (kd === void 0 || !_is.isVariableDeclaration.call(void 0, kd) || this.rustLocalReassigned(kd) || !(_optionalChain([kd, 'access', _26856 => _26856.parent, 'optionalAccess', _26857 => _26857.flags]) & _ast.NodeFlags.Const) || fieldRead(kd.initializer, dMsg) !== field)
+      if (kd === void 0 || !_is.isVariableDeclaration.call(void 0, kd) || this.rustLocalReassigned(kd) || !(_optionalChain([kd, 'access', _26868 => _26868.parent, 'optionalAccess', _26869 => _26869.flags]) & _ast.NodeFlags.Const) || fieldRead(kd.initializer, dMsg) !== field)
         return void 0;
       const md = call.parent;
       if (!_is.isVariableDeclaration.call(void 0, md) || md.initializer !== call || !_is.isIdentifier.call(void 0, md.name))
         return void 0;
       if (this.rustLocalReassigned(md)) {
-        const vstmt = _optionalChain([md, 'access', _26858 => _26858.parent, 'optionalAccess', _26859 => _26859.parent]);
-        const blk = _optionalChain([vstmt, 'optionalAccess', _26860 => _26860.parent]);
-        if (_optionalChain([vstmt, 'optionalAccess', _26861 => _26861.kind]) !== _ast.SyntaxKind.VariableStatement || _optionalChain([blk, 'optionalAccess', _26862 => _26862.kind]) !== _ast.SyntaxKind.Block)
+        const vstmt = _optionalChain([md, 'access', _26870 => _26870.parent, 'optionalAccess', _26871 => _26871.parent]);
+        const blk = _optionalChain([vstmt, 'optionalAccess', _26872 => _26872.parent]);
+        if (_optionalChain([vstmt, 'optionalAccess', _26873 => _26873.kind]) !== _ast.SyntaxKind.VariableStatement || _optionalChain([blk, 'optionalAccess', _26874 => _26874.kind]) !== _ast.SyntaxKind.Block)
           return void 0;
         const ss = Array.from(blk.statements);
         const nxt = ss[ss.indexOf(vstmt) + 1];
-        if (_optionalChain([nxt, 'optionalAccess', _26863 => _26863.kind]) !== _ast.SyntaxKind.IfStatement || nxt.elseStatement !== void 0 || _optionalChain([nxt, 'access', _26864 => _26864.thenStatement, 'optionalAccess', _26865 => _26865.kind]) !== _ast.SyntaxKind.Block)
+        if (_optionalChain([nxt, 'optionalAccess', _26875 => _26875.kind]) !== _ast.SyntaxKind.IfStatement || nxt.elseStatement !== void 0 || _optionalChain([nxt, 'access', _26876 => _26876.thenStatement, 'optionalAccess', _26877 => _26877.kind]) !== _ast.SyntaxKind.Block)
           return void 0;
         const cond = this.rustStripWrappers(nxt.expression);
         const rhs = cond === void 0 ? void 0 : this.rustStripWrappers(cond.right);
@@ -119517,7 +119560,7 @@ ${iden}} }`;
         if (body.length !== 2 || body[0].kind !== _ast.SyntaxKind.ExpressionStatement || body[1].kind !== _ast.SyntaxKind.ReturnStatement)
           return void 0;
         const c = this.rustStripWrappers(body[0].expression);
-        const up = _optionalChain([c, 'optionalAccess', _26866 => _26866.expression]);
+        const up = _optionalChain([c, 'optionalAccess', _26878 => _26878.expression]);
         if (!_is.isCallExpression.call(void 0, c) || !_is.isPropertyAccessExpression.call(void 0, up) || refOf(up.expression) !== md || String(up.name.text) !== "call" || c.arguments.length !== 3 || c.arguments[0].kind !== _ast.SyntaxKind.ThisKeyword || refOf(c.arguments[1]) !== dClient || refOf(c.arguments[2]) !== dMsg)
           return void 0;
       } else {
@@ -119527,7 +119570,7 @@ ${iden}} }`;
           const up = u.parent;
           if (_is.isBinaryExpression.call(void 0, up) && up.left === u && (up.operatorToken.kind === _ast.SyntaxKind.ExclamationEqualsEqualsToken || up.operatorToken.kind === _ast.SyntaxKind.EqualsEqualsEqualsToken))
             continue;
-          const c = _optionalChain([up, 'optionalAccess', _26867 => _26867.parent]);
+          const c = _optionalChain([up, 'optionalAccess', _26879 => _26879.parent]);
           if (!_is.isPropertyAccessExpression.call(void 0, up) || up.expression !== u || String(up.name.text) !== "call" || !_is.isCallExpression.call(void 0, c) || c.expression !== up || c.arguments.length !== 3 || c.arguments[0].kind !== _ast.SyntaxKind.ThisKeyword || refOf(c.arguments[1]) !== dClient || refOf(c.arguments[2]) !== dMsg)
             return void 0;
         }
@@ -119543,7 +119586,7 @@ ${iden}} }`;
       if (!_is.isIdentifier.call(void 0, r) || r === param.name || this.rustDeclarationOfIdentifier(r) !== param)
         continue;
       const p = r.parent;
-      if (_is.isBinaryExpression.call(void 0, p) && p.left === r && rustIsAssignmentOperator(p.operatorToken.kind) || (_is.isPrefixUnaryExpression.call(void 0, p) || _optionalChain([p, 'optionalAccess', _26868 => _26868.kind]) === _ast.SyntaxKind.PostfixUnaryExpression) && p.operand === r)
+      if (_is.isBinaryExpression.call(void 0, p) && p.left === r && rustIsAssignmentOperator(p.operatorToken.kind) || (_is.isPrefixUnaryExpression.call(void 0, p) || _optionalChain([p, 'optionalAccess', _26880 => _26880.kind]) === _ast.SyntaxKind.PostfixUnaryExpression) && p.operand === r)
         return true;
       if (_is.isArrayLiteralExpression.call(void 0, p) || _is.isShorthandPropertyAssignment.call(void 0, p))
         return true;
@@ -119632,7 +119675,7 @@ ${iden}} }`;
     const literal2 = (e) => {
       const v = this.rustStripWrappers(e);
       const d = v !== void 0 && _is.isIdentifier.call(void 0, v) ? this.rustDeclarationOfIdentifier(v) : void 0;
-      const lit = d !== void 0 && _is.isVariableDeclaration.call(void 0, d) && _is.isIdentifier.call(void 0, d.name) && !!(_optionalChain([d, 'access', _26869 => _26869.parent, 'optionalAccess', _26870 => _26870.flags]) & _ast.NodeFlags.Const) ? this.rustStripWrappers(d.initializer) : void 0;
+      const lit = d !== void 0 && _is.isVariableDeclaration.call(void 0, d) && _is.isIdentifier.call(void 0, d.name) && !!(_optionalChain([d, 'access', _26881 => _26881.parent, 'optionalAccess', _26882 => _26882.flags]) & _ast.NodeFlags.Const) ? this.rustStripWrappers(d.initializer) : void 0;
       if (lit === void 0 || !_is.isObjectLiteralExpression.call(void 0, lit))
         return false;
       const props = Array.from(lit.properties);
@@ -119731,7 +119774,7 @@ ${iden}} }`;
       x = this.rustStripWrappers(x.arguments[0]);
     if (x !== void 0 && _is.isIdentifier.call(void 0, x) && depth < 3) {
       const d = this.rustDeclarationOfIdentifier(x);
-      return d !== void 0 && _is.isVariableDeclaration.call(void 0, d) && !!(_optionalChain([d, 'access', _26871 => _26871.parent, 'optionalAccess', _26872 => _26872.flags]) & _ast.NodeFlags.Const) && this.rustWsRequestIdValue(d.initializer, depth + 1);
+      return d !== void 0 && _is.isVariableDeclaration.call(void 0, d) && !!(_optionalChain([d, 'access', _26883 => _26883.parent, 'optionalAccess', _26884 => _26884.flags]) & _ast.NodeFlags.Const) && this.rustWsRequestIdValue(d.initializer, depth + 1);
     }
     if (x === void 0 || !_is.isCallExpression.call(void 0, x) || !_is.isPropertyAccessExpression.call(void 0, x.expression) || x.expression.expression.kind !== _ast.SyntaxKind.ThisKeyword)
       return false;
@@ -119739,7 +119782,7 @@ ${iden}} }`;
     if (name !== "requestId" && (name !== "nonce" || x.arguments.length !== 0))
       return false;
     const callee = this.rustScalarCallee(x);
-    const ret = _optionalChain([callee, 'optionalAccess', _26873 => _26873.type]) !== void 0 ? String(_nullishCoalesce(_optionalChain([callee, 'access', _26874 => _26874.type, 'access', _26875 => _26875.getText, 'optionalCall', _26876 => _26876()]), () => ( ""))) : "";
+    const ret = _optionalChain([callee, 'optionalAccess', _26885 => _26885.type]) !== void 0 ? String(_nullishCoalesce(_optionalChain([callee, 'access', _26886 => _26886.type, 'access', _26887 => _26887.getText, 'optionalCall', _26888 => _26888()]), () => ( ""))) : "";
     return ret === "int" || ret === "number" || ret === "Int";
   }
   // ral-55h: `const h = this.safeString (message, 'K')` (never rewritten) where every write of key K in the venue file writes `this.requestId (..)` (or its `.toString ()`).
@@ -119900,7 +119943,7 @@ ${iden}} }`;
       }
       const w = up.parent;
       if (_is.isBinaryExpression.call(void 0, w) && w.left === up) {
-        if (w.operatorToken.kind !== _ast.SyntaxKind.EqualsToken || _optionalChain([w, 'access', _26877 => _26877.parent, 'optionalAccess', _26878 => _26878.kind]) !== _ast.SyntaxKind.ExpressionStatement) {
+        if (w.operatorToken.kind !== _ast.SyntaxKind.EqualsToken || _optionalChain([w, 'access', _26889 => _26889.parent, 'optionalAccess', _26890 => _26890.kind]) !== _ast.SyntaxKind.ExpressionStatement) {
           ok = false;
           break;
         }
@@ -119927,7 +119970,7 @@ ${iden}} }`;
       return void 0;
     const idx = this.rustStripWrappers(n.argumentExpression);
     const iDecl = _is.isIdentifier.call(void 0, idx) ? this.rustDeclarationOfIdentifier(idx) : void 0;
-    const loop = iDecl !== void 0 && _is.isVariableDeclaration.call(void 0, iDecl) ? _optionalChain([iDecl, 'access', _26879 => _26879.parent, 'optionalAccess', _26880 => _26880.parent]) : void 0;
+    const loop = iDecl !== void 0 && _is.isVariableDeclaration.call(void 0, iDecl) ? _optionalChain([iDecl, 'access', _26891 => _26891.parent, 'optionalAccess', _26892 => _26892.parent]) : void 0;
     if (loop === void 0 || !_is.isForStatement.call(void 0, loop) || !(n.pos >= loop.statement.pos && n.end <= loop.statement.end))
       return void 0;
     const f = loop;
@@ -119959,7 +120002,7 @@ ${iden}} }`;
         continue;
       if (_is.isPropertyAccessExpression.call(void 0, up) && up.expression === r && up.name.text === "push") {
         const call = up.parent;
-        if (!_is.isCallExpression.call(void 0, call) || call.expression !== up || call.arguments.length !== 1 || _optionalChain([call, 'access', _26881 => _26881.parent, 'optionalAccess', _26882 => _26882.kind]) !== _ast.SyntaxKind.ExpressionStatement || call.pos >= f.pos && call.end <= f.end)
+        if (!_is.isCallExpression.call(void 0, call) || call.expression !== up || call.arguments.length !== 1 || _optionalChain([call, 'access', _26893 => _26893.parent, 'optionalAccess', _26894 => _26894.kind]) !== _ast.SyntaxKind.ExpressionStatement || call.pos >= f.pos && call.end <= f.end)
           return void 0;
         const k = this.rustWsResolvedKind(call.arguments[0]);
         if (k !== "cache" && k !== "dict" || kind !== void 0 && kind !== k)
@@ -119999,7 +120042,7 @@ ${iden}} }`;
     const keyText = String(key.getText());
     const fieldName = String(this.rustStripWrappers(n.expression).name.text);
     const isWrite = (s) => {
-      const e = _optionalChain([s, 'optionalAccess', _26883 => _26883.kind]) === _ast.SyntaxKind.ExpressionStatement ? this.rustStripWrappers(s.expression) : void 0;
+      const e = _optionalChain([s, 'optionalAccess', _26895 => _26895.kind]) === _ast.SyntaxKind.ExpressionStatement ? this.rustStripWrappers(s.expression) : void 0;
       if (e === void 0 || !_is.isBinaryExpression.call(void 0, e) || e.operatorToken.kind !== _ast.SyntaxKind.EqualsToken)
         return void 0;
       const l = this.rustStripWrappers(e.left);
@@ -120061,7 +120104,7 @@ ${iden}} }`;
     const d = this.rustDeclarationOfIdentifier(n);
     if (d === void 0 || !_is.isVariableDeclaration.call(void 0, d) || !_is.isIdentifier.call(void 0, d.name) || d.initializer === void 0 || this.rustLocalReassigned(d))
       return false;
-    if (_optionalChain([d, 'access', _26884 => _26884.parent, 'optionalAccess', _26885 => _26885.kind]) !== _ast.SyntaxKind.VariableDeclarationList || d.parent.declarations.length !== 1)
+    if (_optionalChain([d, 'access', _26896 => _26896.parent, 'optionalAccess', _26897 => _26897.kind]) !== _ast.SyntaxKind.VariableDeclarationList || d.parent.declarations.length !== 1)
       return false;
     if (this.rustWsResolvedList(d.initializer, depth + 1))
       return true;
@@ -120078,7 +120121,7 @@ ${iden}} }`;
       const d = this.rustDeclarationOfIdentifier(n);
       if (d === void 0 || !_is.isVariableDeclaration.call(void 0, d) || !_is.isIdentifier.call(void 0, d.name) || d.initializer === void 0 || this.rustLocalReassigned(d))
         return false;
-      return _optionalChain([d, 'access', _26886 => _26886.parent, 'optionalAccess', _26887 => _26887.kind]) === _ast.SyntaxKind.VariableDeclarationList && d.parent.declarations.length === 1 && this.rustWsResolvedMap(d.initializer, depth + 1);
+      return _optionalChain([d, 'access', _26898 => _26898.parent, 'optionalAccess', _26899 => _26899.kind]) === _ast.SyntaxKind.VariableDeclarationList && d.parent.declarations.length === 1 && this.rustWsResolvedMap(d.initializer, depth + 1);
     }
     if (!_is.isCallExpression.call(void 0, n) || !_is.isPropertyAccessExpression.call(void 0, n.expression))
       return false;
@@ -120091,12 +120134,12 @@ ${iden}} }`;
     if (n.expression.expression.kind !== _ast.SyntaxKind.ThisKeyword)
       return false;
     const callee = String(n.expression.name.text);
-    if ((callee === "extend" || callee === "indexBy" && n.arguments.length === 2) && _RustTranspiler.RUST_BASE_TIER_FILE.test(String(_nullishCoalesce(_optionalChain([this, 'access', _26888 => _26888.rustScalarCallee, 'call', _26889 => _26889(n), 'optionalAccess', _26890 => _26890.getSourceFile, 'optionalCall', _26891 => _26891(), 'optionalAccess', _26892 => _26892.fileName]), () => ( "")))))
+    if ((callee === "extend" || callee === "indexBy" && n.arguments.length === 2) && _RustTranspiler.RUST_BASE_TIER_FILE.test(String(_nullishCoalesce(_optionalChain([this, 'access', _26900 => _26900.rustScalarCallee, 'call', _26901 => _26901(n), 'optionalAccess', _26902 => _26902.getSourceFile, 'optionalCall', _26903 => _26903(), 'optionalAccess', _26904 => _26904.fileName]), () => ( "")))))
       return true;
     const declaration = this.rustScalarCallee(n);
     if (declaration === void 0 || !_is.isMethodDeclaration.call(void 0, declaration) || declaration.body === void 0)
       return false;
-    const file = String(_nullishCoalesce(_optionalChain([declaration, 'access', _26893 => _26893.getSourceFile, 'optionalCall', _26894 => _26894(), 'optionalAccess', _26895 => _26895.fileName]), () => ( "")));
+    const file = String(_nullishCoalesce(_optionalChain([declaration, 'access', _26905 => _26905.getSourceFile, 'optionalCall', _26906 => _26906(), 'optionalAccess', _26907 => _26907.fileName]), () => ( "")));
     if (_RustTranspiler.RUST_WS_MAP_RECORD_BUILDERS.has(String(n.expression.name.text)))
       return _RustTranspiler.RUST_BASE_TIER_FILE.test(file);
     const own = _chunkI2SMUAZ2cjs.findAncestor.call(void 0, declaration, _is.isClassDeclaration) === _chunkI2SMUAZ2cjs.findAncestor.call(void 0, n, _is.isClassDeclaration);
@@ -120132,7 +120175,7 @@ ${iden}} }`;
     const m = /(^|\/)ts\/src\/(?:pro|prediction)\/([^/]+)\.ts$/.exec(wsFile);
     if (m === null || !restFile.endsWith(`ts/src/${m[2]}.ts`))
       return false;
-    const heritage = _optionalChain([(_nullishCoalesce(cls.heritageClauses, () => ( []))), 'access', _26896 => _26896[0], 'optionalAccess', _26897 => _26897.types, 'optionalAccess', _26898 => _26898[0], 'optionalAccess', _26899 => _26899.expression]);
+    const heritage = _optionalChain([(_nullishCoalesce(cls.heritageClauses, () => ( []))), 'access', _26908 => _26908[0], 'optionalAccess', _26909 => _26909.types, 'optionalAccess', _26910 => _26910[0], 'optionalAccess', _26911 => _26911.expression]);
     if (heritage === void 0 || !_is.isIdentifier.call(void 0, heritage))
       return false;
     const symbol = this.getChecker().getSymbolAtLocation(heritage);
@@ -120148,7 +120191,7 @@ ${iden}} }`;
       if (!_is.isIdentifier.call(void 0, r) || r === declaration.name || this.rustDeclarationOfIdentifier(r) !== declaration)
         continue;
       const p = r.parent;
-      if (_is.isBinaryExpression.call(void 0, p) && p.left === r && rustIsAssignmentOperator(p.operatorToken.kind) || (_is.isPrefixUnaryExpression.call(void 0, p) || _optionalChain([p, 'optionalAccess', _26900 => _26900.kind]) === _ast.SyntaxKind.PostfixUnaryExpression) && p.operand === r)
+      if (_is.isBinaryExpression.call(void 0, p) && p.left === r && rustIsAssignmentOperator(p.operatorToken.kind) || (_is.isPrefixUnaryExpression.call(void 0, p) || _optionalChain([p, 'optionalAccess', _26912 => _26912.kind]) === _ast.SyntaxKind.PostfixUnaryExpression) && p.operand === r)
         return true;
       if (_is.isArrayLiteralExpression.call(void 0, p) && _is.isBinaryExpression.call(void 0, p.parent) && p.parent.left === p)
         return true;
@@ -120162,13 +120205,13 @@ ${iden}} }`;
     if (!_is.isIdentifier.call(void 0, id))
       return void 0;
     const declaration = this.rustDeclarationOfIdentifier(id);
-    if (declaration === void 0 || !_is.isVariableDeclaration.call(void 0, declaration) || !_is.isIdentifier.call(void 0, declaration.name) || !(_optionalChain([declaration, 'access', _26901 => _26901.parent, 'optionalAccess', _26902 => _26902.flags]) & _ast.NodeFlags.Const))
+    if (declaration === void 0 || !_is.isVariableDeclaration.call(void 0, declaration) || !_is.isIdentifier.call(void 0, declaration.name) || !(_optionalChain([declaration, 'access', _26913 => _26913.parent, 'optionalAccess', _26914 => _26914.flags]) & _ast.NodeFlags.Const))
       return void 0;
     const init = this.rustStripWrappers(declaration.initializer);
     if (init === void 0 || !_is.isCallExpression.call(void 0, init) || !_is.isPropertyAccessExpression.call(void 0, init.expression) || init.expression.expression.kind !== _ast.SyntaxKind.ThisKeyword || String(init.expression.name.text) !== "findMessageHashes" || init.arguments.length !== 2)
       return void 0;
     const callee = this.rustScalarCallee(init);
-    if (callee === void 0 || !_RustTranspiler.RUST_BASE_TIER_FILE.test(String(_nullishCoalesce(_optionalChain([callee, 'access', _26903 => _26903.getSourceFile, 'optionalCall', _26904 => _26904(), 'optionalAccess', _26905 => _26905.fileName]), () => ( "")))))
+    if (callee === void 0 || !_RustTranspiler.RUST_BASE_TIER_FILE.test(String(_nullishCoalesce(_optionalChain([callee, 'access', _26915 => _26915.getSourceFile, 'optionalCall', _26916 => _26916(), 'optionalAccess', _26917 => _26917.fileName]), () => ( "")))))
       return void 0;
     const pats = this.rustWsHashPatterns(init.arguments[1], depth + 1, seen).map((q) => _RustTranspiler.rustWsPatternNorm(q));
     if (pats.length === 0 || pats.some((q) => q.every((x) => x === null || x === "")))
@@ -120212,78 +120255,83 @@ ${iden}} }`;
       this.rustWsResolveTables.set(cls, null);
       return null;
     }
-    const futureHash = (recv) => {
-      const declaration = _is.isIdentifier.call(void 0, recv) ? this.rustDeclarationOfIdentifier(recv) : void 0;
-      const init = declaration !== void 0 && _is.isVariableDeclaration.call(void 0, declaration) ? this.rustStripWrappers(declaration.initializer) : void 0;
-      if (init === void 0)
+    this.rustWsResolveTableBuilding.add(cls);
+    try {
+      const futureHash = (recv) => {
+        const declaration = _is.isIdentifier.call(void 0, recv) ? this.rustDeclarationOfIdentifier(recv) : void 0;
+        const init = declaration !== void 0 && _is.isVariableDeclaration.call(void 0, declaration) ? this.rustStripWrappers(declaration.initializer) : void 0;
+        if (init === void 0)
+          return void 0;
+        if (_is.isCallExpression.call(void 0, init) && _is.isPropertyAccessExpression.call(void 0, init.expression) && (init.expression.name.text === "future" || init.expression.name.text === "reusableFuture"))
+          return _nullishCoalesce(init.arguments[0], () => ( null));
+        if (_is.isElementAccessExpression.call(void 0, init) && _is.isPropertyAccessExpression.call(void 0, init.expression) && init.expression.name.text === "futures")
+          return init.argumentExpression;
+        if (_is.isCallExpression.call(void 0, init) && _is.isPropertyAccessExpression.call(void 0, init.expression) && init.expression.name.text === "safeValue" && _is.isPropertyAccessExpression.call(void 0, this.rustStripWrappers(init.arguments[0])) && this.rustStripWrappers(init.arguments[0]).name.text === "futures")
+          return _nullishCoalesce(init.arguments[1], () => ( null));
         return void 0;
-      if (_is.isCallExpression.call(void 0, init) && _is.isPropertyAccessExpression.call(void 0, init.expression) && (init.expression.name.text === "future" || init.expression.name.text === "reusableFuture"))
-        return _nullishCoalesce(init.arguments[0], () => ( null));
-      if (_is.isElementAccessExpression.call(void 0, init) && _is.isPropertyAccessExpression.call(void 0, init.expression) && init.expression.name.text === "futures")
-        return init.argumentExpression;
-      if (_is.isCallExpression.call(void 0, init) && _is.isPropertyAccessExpression.call(void 0, init.expression) && init.expression.name.text === "safeValue" && _is.isPropertyAccessExpression.call(void 0, this.rustStripWrappers(init.arguments[0])) && this.rustStripWrappers(init.arguments[0]).name.text === "futures")
-        return _nullishCoalesce(init.arguments[1], () => ( null));
-      return void 0;
-    };
-    const nothing = (x) => x === void 0 || _optionalChain([this, 'access', _26906 => _26906.rustStripWrappers, 'call', _26907 => _26907(x), 'optionalAccess', _26908 => _26908.kind]) === _ast.SyntaxKind.UndefinedKeyword || _is.isIdentifier.call(void 0, this.rustStripWrappers(x)) && this.rustStripWrappers(x).text === "undefined";
-    const kindOf = (x) => nothing(x) ? "none" : _nullishCoalesce(this.rustWsResolvedKind(x), () => ( "other"));
-    const boolean = (x) => {
-      const v = x === void 0 ? void 0 : this.rustStripWrappers(x);
-      return v !== void 0 && (v.kind === _ast.SyntaxKind.TrueKeyword || v.kind === _ast.SyntaxKind.FalseKeyword);
-    };
-    const add = (hash, x, kind, site, scalar = false, settleCall) => {
-      const sites = site !== void 0 ? this.rustWsHelperCallSites(cls, site, [hash, x]) : void 0;
-      if (sites === void 0) {
-        table.push({ pats: hash === null ? [[null]] : this.rustWsHashPatterns(hash, 0, /* @__PURE__ */ new Set()), rpats: hash === null ? [[null]] : this.rustWsRefinedHashPatterns(hash), kind: _nullishCoalesce(kind, () => ( kindOf(x))), value: kind === void 0 ? x : void 0, plainMap: kind === void 0 && this.rustWsPlainMapResolve(x), scalar: scalar || kind === void 0 && boolean(x), call: settleCall });
-        if (kind === void 0 && this.rustWsNonListSettle(x, 0))
-          this.rustWsNonListRows.add(table[table.length - 1]);
-        return;
-      }
-      for (const env of sites) {
-        const save = this.rustWsHashEnv;
-        this.rustWsHashEnv = env;
-        try {
-          const bound = (e) => {
-            const d = e !== void 0 && _is.isIdentifier.call(void 0, this.rustStripWrappers(e)) ? this.rustDeclarationOfIdentifier(this.rustStripWrappers(e)) : void 0;
-            return d !== void 0 && env.has(d) ? env.get(d).arg : e;
-          };
-          table.push({ pats: hash === null ? [[null]] : this.rustWsHashPatterns(hash, 0, /* @__PURE__ */ new Set()), rpats: hash === null ? [[null]] : this.rustWsRefinedHashPatterns(hash), kind: _nullishCoalesce(kind, () => ( kindOf(bound(x)))), value: kind === void 0 ? this.rustWsSiteTupleValue(bound(x)) : void 0, plainMap: kind === void 0 && this.rustWsPlainMapResolve(bound(x)), scalar: scalar || kind === void 0 && boolean(bound(x)), call: settleCall });
-          if (kind === void 0 && this.rustWsNonListSettle(bound(x), 0))
+      };
+      const nothing = (x) => x === void 0 || _optionalChain([this, 'access', _26918 => _26918.rustStripWrappers, 'call', _26919 => _26919(x), 'optionalAccess', _26920 => _26920.kind]) === _ast.SyntaxKind.UndefinedKeyword || _is.isIdentifier.call(void 0, this.rustStripWrappers(x)) && this.rustStripWrappers(x).text === "undefined";
+      const kindOf = (x) => nothing(x) ? "none" : _nullishCoalesce(this.rustWsResolvedKind(x), () => ( "other"));
+      const boolean = (x) => {
+        const v = x === void 0 ? void 0 : this.rustStripWrappers(x);
+        return v !== void 0 && (v.kind === _ast.SyntaxKind.TrueKeyword || v.kind === _ast.SyntaxKind.FalseKeyword);
+      };
+      const add = (hash, x, kind, site, scalar = false, settleCall) => {
+        const sites = site !== void 0 ? this.rustWsHelperCallSites(cls, site, [hash, x]) : void 0;
+        if (sites === void 0) {
+          table.push({ pats: hash === null ? [[null]] : this.rustWsHashPatterns(hash, 0, /* @__PURE__ */ new Set()), rpats: hash === null ? [[null]] : this.rustWsRefinedHashPatterns(hash), kind: _nullishCoalesce(kind, () => ( kindOf(x))), value: kind === void 0 ? x : void 0, plainMap: kind === void 0 && this.rustWsPlainMapResolve(x), scalar: scalar || kind === void 0 && boolean(x), call: settleCall });
+          if (kind === void 0 && this.rustWsNonListSettle(x, 0))
             this.rustWsNonListRows.add(table[table.length - 1]);
-        } finally {
-          this.rustWsHashEnv = save;
+          return;
         }
-      }
-    };
-    this.rustWalkScope(cls, (n) => {
-      if (!_is.isCallExpression.call(void 0, n) || !_is.isPropertyAccessExpression.call(void 0, n.expression))
-        return;
-      const name = String(n.expression.name.text);
-      const recv = this.rustStripWrappers(n.expression.expression);
-      if (recv.kind === _ast.SyntaxKind.ThisKeyword) {
-        if (name === "cleanUnsubscription")
-          add(_nullishCoalesce(n.arguments[2], () => ( null)), void 0, "other", n, this.rustWsBaseCleanUnsubscription(n));
-        else if (name === "loadOrderBook")
-          add(_nullishCoalesce(n.arguments[1], () => ( null)), void 0, "book");
-        else if (name === "spawn" || name === "delay") {
-          const target = this.rustStripWrappers(n.arguments[name === "delay" ? 1 : 0]);
-          if (_is.isPropertyAccessExpression.call(void 0, target) && target.expression.kind === _ast.SyntaxKind.ThisKeyword && target.name.text === "loadOrderBook")
-            add(_nullishCoalesce(n.arguments[name === "delay" ? 3 : 2], () => ( null)), void 0, "book");
-          else if (target !== void 0 && !(_is.isPropertyAccessExpression.call(void 0, target) && target.expression.kind === _ast.SyntaxKind.ThisKeyword))
-            add(null, void 0, "other");
+        for (const env of sites) {
+          const save = this.rustWsHashEnv;
+          this.rustWsHashEnv = env;
+          try {
+            const bound = (e) => {
+              const d = e !== void 0 && _is.isIdentifier.call(void 0, this.rustStripWrappers(e)) ? this.rustDeclarationOfIdentifier(this.rustStripWrappers(e)) : void 0;
+              return d !== void 0 && env.has(d) ? env.get(d).arg : e;
+            };
+            table.push({ pats: hash === null ? [[null]] : this.rustWsHashPatterns(hash, 0, /* @__PURE__ */ new Set()), rpats: hash === null ? [[null]] : this.rustWsRefinedHashPatterns(hash), kind: _nullishCoalesce(kind, () => ( kindOf(bound(x)))), value: kind === void 0 ? this.rustWsSiteTupleValue(bound(x)) : void 0, plainMap: kind === void 0 && this.rustWsPlainMapResolve(bound(x)), scalar: scalar || kind === void 0 && boolean(bound(x)), call: settleCall });
+            if (kind === void 0 && this.rustWsNonListSettle(bound(x), 0))
+              this.rustWsNonListRows.add(table[table.length - 1]);
+          } finally {
+            this.rustWsHashEnv = save;
+          }
         }
-        return;
-      }
-      if (name !== "resolve")
-        return;
-      const fh = futureHash(recv);
-      if (fh === void 0)
-        add(_nullishCoalesce(n.arguments[1], () => ( null)), n.arguments[0], void 0, n, false, this.rustWsSettleCall(n) ? n : void 0);
-      else
-        add(fh, n.arguments[0], void 0, n);
-    });
-    this.rustWsResolveTables.set(cls, table);
-    return table;
+      };
+      this.rustWalkScope(cls, (n) => {
+        if (!_is.isCallExpression.call(void 0, n) || !_is.isPropertyAccessExpression.call(void 0, n.expression))
+          return;
+        const name = String(n.expression.name.text);
+        const recv = this.rustStripWrappers(n.expression.expression);
+        if (recv.kind === _ast.SyntaxKind.ThisKeyword) {
+          if (name === "cleanUnsubscription")
+            add(_nullishCoalesce(n.arguments[2], () => ( null)), void 0, "other", n, this.rustWsBaseCleanUnsubscription(n));
+          else if (name === "loadOrderBook")
+            add(_nullishCoalesce(n.arguments[1], () => ( null)), void 0, "book");
+          else if (name === "spawn" || name === "delay") {
+            const target = this.rustStripWrappers(n.arguments[name === "delay" ? 1 : 0]);
+            if (_is.isPropertyAccessExpression.call(void 0, target) && target.expression.kind === _ast.SyntaxKind.ThisKeyword && target.name.text === "loadOrderBook")
+              add(_nullishCoalesce(n.arguments[name === "delay" ? 3 : 2], () => ( null)), void 0, "book");
+            else if (target !== void 0 && !(_is.isPropertyAccessExpression.call(void 0, target) && target.expression.kind === _ast.SyntaxKind.ThisKeyword))
+              add(null, void 0, "other");
+          }
+          return;
+        }
+        if (name !== "resolve")
+          return;
+        const fh = futureHash(recv);
+        if (fh === void 0)
+          add(_nullishCoalesce(n.arguments[1], () => ( null)), n.arguments[0], void 0, n, false, this.rustWsSettleCall(n) ? n : void 0);
+        else
+          add(fh, n.arguments[0], void 0, n);
+      });
+      this.rustWsResolveTables.set(cls, table);
+      return table;
+    } finally {
+      this.rustWsResolveTableBuilding.delete(cls);
+    }
   }
   // ral-80a: a helper's resolved value kept for the tuple-slot proof only when it is an array literal whose elements name no parameter of the helper (so reading them outside the cal...
   rustWsSiteTupleValue(x) {
@@ -120292,7 +120340,7 @@ ${iden}} }`;
       return void 0;
     let param = false;
     const visit = (n) => {
-      if (_is.isIdentifier.call(void 0, n) && _optionalChain([this, 'access', _26909 => _26909.rustDeclarationOfIdentifier, 'call', _26910 => _26910(n), 'optionalAccess', _26911 => _26911.kind]) === _ast.SyntaxKind.Parameter)
+      if (_is.isIdentifier.call(void 0, n) && _optionalChain([this, 'access', _26921 => _26921.rustDeclarationOfIdentifier, 'call', _26922 => _26922(n), 'optionalAccess', _26923 => _26923.kind]) === _ast.SyntaxKind.Parameter)
         param = true;
       n.forEachChild(visit);
     };
@@ -120398,13 +120446,13 @@ ${iden}} }`;
         let parent;
         try {
           const text = fs3.readFileSync(`${root}/${tier}/${f}`, "utf8");
-          const base = _optionalChain([/export default class \w+ extends (\w+)/, 'access', _26912 => _26912.exec, 'call', _26913 => _26913(text), 'optionalAccess', _26914 => _26914[1]]);
-          const from = base === void 0 ? void 0 : _optionalChain([new RegExp(`^import ${base} from '([^']+)'`, "m"), 'access', _26915 => _26915.exec, 'call', _26916 => _26916(text), 'optionalAccess', _26917 => _26917[1]]);
-          if (_optionalChain([from, 'optionalAccess', _26918 => _26918.startsWith, 'call', _26919 => _26919("./")]))
+          const base = _optionalChain([/export default class \w+ extends (\w+)/, 'access', _26924 => _26924.exec, 'call', _26925 => _26925(text), 'optionalAccess', _26926 => _26926[1]]);
+          const from = base === void 0 ? void 0 : _optionalChain([new RegExp(`^import ${base} from '([^']+)'`, "m"), 'access', _26927 => _26927.exec, 'call', _26928 => _26928(text), 'optionalAccess', _26929 => _26929[1]]);
+          if (_optionalChain([from, 'optionalAccess', _26930 => _26930.startsWith, 'call', _26931 => _26931("./")]))
             parent = from.slice(2).replace(/\.js$/, "");
-          else if (_optionalChain([from, 'optionalAccess', _26920 => _26920.startsWith, 'call', _26921 => _26921(`../abstract/${tier}/`)])) {
+          else if (_optionalChain([from, 'optionalAccess', _26932 => _26932.startsWith, 'call', _26933 => _26933(`../abstract/${tier}/`)])) {
             const shim = fs3.readFileSync(`${root}/abstract/${tier}/${from.slice(`../abstract/${tier}/`.length).replace(/\.js$/, ".ts")}`, "utf8");
-            parent = _optionalChain([new RegExp(`import \\w+ from '\\.\\./\\.\\./${tier}/(\\w+)\\.js'`), 'access', _26922 => _26922.exec, 'call', _26923 => _26923(shim), 'optionalAccess', _26924 => _26924[1]]);
+            parent = _optionalChain([new RegExp(`import \\w+ from '\\.\\./\\.\\./${tier}/(\\w+)\\.js'`), 'access', _26934 => _26934.exec, 'call', _26935 => _26935(shim), 'optionalAccess', _26936 => _26936[1]]);
           }
         } catch (e) {
           parent = "?";
@@ -120465,7 +120513,7 @@ ${iden}} }`;
   /** The proven kind of an `await this.watch|watchMultiple (..)` initializer, else undefined. */
   rustWsWatchResultKind(init) {
     const awaited = this.unwrapParens(init);
-    if (_optionalChain([awaited, 'optionalAccess', _26925 => _26925.kind]) !== _ast.SyntaxKind.AwaitExpression)
+    if (_optionalChain([awaited, 'optionalAccess', _26937 => _26937.kind]) !== _ast.SyntaxKind.AwaitExpression)
       return void 0;
     const call = this.unwrapParens(awaited.expression);
     const flight = _is.isCallExpression.call(void 0, call) && this.rustWsFlightCall(call) && call.arguments.length === 1;
@@ -120527,7 +120575,7 @@ ${iden}} }`;
     if (declaration === void 0)
       return void 0;
     if (name === "watch" || name === "watchMultiple") {
-      if (call.arguments.length < 2 || !_RustTranspiler.RUST_BASE_TIER_FILE.test(String(_nullishCoalesce(_optionalChain([declaration, 'access', _26926 => _26926.getSourceFile, 'optionalCall', _26927 => _26927(), 'optionalAccess', _26928 => _26928.fileName]), () => ( "")))))
+      if (call.arguments.length < 2 || !_RustTranspiler.RUST_BASE_TIER_FILE.test(String(_nullishCoalesce(_optionalChain([declaration, 'access', _26938 => _26938.getSourceFile, 'optionalCall', _26939 => _26939(), 'optionalAccess', _26940 => _26940.fileName]), () => ( "")))))
         return void 0;
       const harg = this.rustStripWrappers(call.arguments[1]);
       if (name === "watch")
@@ -120553,7 +120601,7 @@ ${iden}} }`;
         if (d !== void 0 && _is.isVariableDeclaration.call(void 0, d) && _is.isIdentifier.call(void 0, d.name) && _chunkI2SMUAZ2cjs.findAncestor.call(void 0, d, _chunkI2SMUAZ2cjs.isFunctionLike) === declaration && !this.rustLocalReassigned(d))
           awaited = this.unwrapParens(d.initializer);
       }
-      const c = _optionalChain([awaited, 'optionalAccess', _26929 => _26929.kind]) === _ast.SyntaxKind.AwaitExpression ? this.unwrapParens(awaited.expression) : void 0;
+      const c = _optionalChain([awaited, 'optionalAccess', _26941 => _26941.kind]) === _ast.SyntaxKind.AwaitExpression ? this.unwrapParens(awaited.expression) : void 0;
       if (c === void 0 || !_is.isCallExpression.call(void 0, c) || !_is.isPropertyAccessExpression.call(void 0, c.expression) || c.expression.expression.kind !== _ast.SyntaxKind.ThisKeyword) {
         other = true;
         return RUST_WALK_STOP;
@@ -120606,7 +120654,7 @@ ${iden}} }`;
         continue;
       if (_is.isElementAccessExpression.call(void 0, up) && up.expression === n && !this.isNativeWriteTargetBase(up) && !_is.isDeleteExpression.call(void 0, up.parent))
         continue;
-      if (_optionalChain([up, 'optionalAccess', _26930 => _26930.kind]) === _ast.SyntaxKind.PropertyAssignment && up.initializer === n)
+      if (_optionalChain([up, 'optionalAccess', _26942 => _26942.kind]) === _ast.SyntaxKind.PropertyAssignment && up.initializer === n)
         continue;
       if (_is.isBinaryExpression.call(void 0, up) && up.operatorToken.kind === _ast.SyntaxKind.EqualsEqualsEqualsToken)
         continue;
@@ -120651,7 +120699,7 @@ ${iden}} }`;
     const method = _nullishCoalesce(within, () => ( _chunkI2SMUAZ2cjs.findAncestor.call(void 0, param, _chunkI2SMUAZ2cjs.isFunctionLike)));
     if (method === void 0 || !_is.isMethodDeclaration.call(void 0, method) || method.body === void 0 || !_is.isIdentifier.call(void 0, param.name) || param.dotDotDotToken !== void 0 || this.rustLocalReassigned(param))
       return false;
-    if (within !== void 0 && !(_optionalChain([param, 'access', _26931 => _26931.parent, 'optionalAccess', _26932 => _26932.flags]) & _ast.NodeFlags.Const))
+    if (within !== void 0 && !(_optionalChain([param, 'access', _26943 => _26943.parent, 'optionalAccess', _26944 => _26944.flags]) & _ast.NodeFlags.Const))
       return false;
     for (const n of this.rustScopeNameNodes(method, String(param.name.text))) {
       if (!_is.isIdentifier.call(void 0, n) || n === param.name || _is.isPropertyAccessExpression.call(void 0, n.parent) && n.parent.name === n)
@@ -120663,7 +120711,7 @@ ${iden}} }`;
         continue;
       if (_is.isElementAccessExpression.call(void 0, up) && up.expression === n && !this.isNativeWriteTargetBase(up) && !_is.isDeleteExpression.call(void 0, up.parent))
         continue;
-      if (_optionalChain([up, 'optionalAccess', _26933 => _26933.kind]) === _ast.SyntaxKind.PropertyAssignment && up.initializer === n)
+      if (_optionalChain([up, 'optionalAccess', _26945 => _26945.kind]) === _ast.SyntaxKind.PropertyAssignment && up.initializer === n)
         continue;
       if (_is.isBinaryExpression.call(void 0, up) && up.operatorToken.kind === _ast.SyntaxKind.EqualsEqualsEqualsToken)
         continue;
@@ -120671,7 +120719,7 @@ ${iden}} }`;
         continue;
       if (_is.isConditionalExpression.call(void 0, up) && up.condition !== n && _is.isVariableDeclaration.call(void 0, up.parent) && up.parent.initializer === up && this.rustWsListParamReadOnly(up.parent, method))
         continue;
-      if (_is.isCallExpression.call(void 0, up) && _is.isPropertyAccessExpression.call(void 0, up.expression) && up.expression.expression.kind === _ast.SyntaxKind.ThisKeyword && (String(up.expression.name.text) === "watchMultiple" || String(up.expression.name.text) === "watch") && up.arguments.indexOf(n) >= 1 && _RustTranspiler.RUST_BASE_TIER_FILE.test(String(_nullishCoalesce(_optionalChain([this, 'access', _26934 => _26934.rustScalarCallee, 'call', _26935 => _26935(up), 'optionalAccess', _26936 => _26936.getSourceFile, 'optionalCall', _26937 => _26937(), 'optionalAccess', _26938 => _26938.fileName]), () => ( "")))))
+      if (_is.isCallExpression.call(void 0, up) && _is.isPropertyAccessExpression.call(void 0, up.expression) && up.expression.expression.kind === _ast.SyntaxKind.ThisKeyword && (String(up.expression.name.text) === "watchMultiple" || String(up.expression.name.text) === "watch") && up.arguments.indexOf(n) >= 1 && _RustTranspiler.RUST_BASE_TIER_FILE.test(String(_nullishCoalesce(_optionalChain([this, 'access', _26946 => _26946.rustScalarCallee, 'call', _26947 => _26947(up), 'optionalAccess', _26948 => _26948.getSourceFile, 'optionalCall', _26949 => _26949(), 'optionalAccess', _26950 => _26950.fileName]), () => ( "")))))
         continue;
       return false;
     }
@@ -120697,7 +120745,7 @@ ${iden}} }`;
     if (!_is.isIdentifier.call(void 0, harg))
       return void 0;
     const local = this.rustDeclarationOfIdentifier(harg);
-    const bound = local === void 0 ? void 0 : _optionalChain([this, 'access', _26939 => _26939.rustWsHashEnv, 'optionalAccess', _26940 => _26940.get, 'call', _26941 => _26941(local)]);
+    const bound = local === void 0 ? void 0 : _optionalChain([this, 'access', _26951 => _26951.rustWsHashEnv, 'optionalAccess', _26952 => _26952.get, 'call', _26953 => _26953(local)]);
     if (bound !== void 0) {
       if (bound.arg === void 0)
         return void 0;
@@ -120723,13 +120771,13 @@ ${iden}} }`;
       if (!_is.isIdentifier.call(void 0, r) || r === local.name || this.rustDeclarationOfIdentifier(r) !== local)
         continue;
       const p = r.parent;
-      if (_is.isPropertyAccessExpression.call(void 0, p) && p.expression === r && String(p.name.text) === "push" && _is.isCallExpression.call(void 0, p.parent) && p.parent.expression === p && p.parent.arguments.length === 1 && _optionalChain([p, 'access', _26942 => _26942.parent, 'access', _26943 => _26943.parent, 'optionalAccess', _26944 => _26944.kind]) === _ast.SyntaxKind.ExpressionStatement) {
+      if (_is.isPropertyAccessExpression.call(void 0, p) && p.expression === r && String(p.name.text) === "push" && _is.isCallExpression.call(void 0, p.parent) && p.parent.expression === p && p.parent.arguments.length === 1 && _optionalChain([p, 'access', _26954 => _26954.parent, 'access', _26955 => _26955.parent, 'optionalAccess', _26956 => _26956.kind]) === _ast.SyntaxKind.ExpressionStatement) {
         hashes.push(...this.rustWsHashPatterns(p.parent.arguments[0], 0, /* @__PURE__ */ new Set()));
         continue;
       }
       if (_is.isCallExpression.call(void 0, p) && p.arguments.indexOf(r) >= 0 && _is.isPropertyAccessExpression.call(void 0, p.expression) && p.expression.expression.kind === _ast.SyntaxKind.ThisKeyword && (String(p.expression.name.text) === "watchMultiple" || this.rustWsFollowed.has(p)))
         continue;
-      if (_optionalChain([p, 'optionalAccess', _26945 => _26945.kind]) === _ast.SyntaxKind.PropertyAssignment && p.initializer === r)
+      if (_optionalChain([p, 'optionalAccess', _26957 => _26957.kind]) === _ast.SyntaxKind.PropertyAssignment && p.initializer === r)
         continue;
       if (_is.isCallExpression.call(void 0, p) && p.arguments.indexOf(r) >= 0 && this.rustWsReadOnlyListArg(p, p.arguments.indexOf(r)))
         continue;
@@ -120745,7 +120793,7 @@ ${iden}} }`;
   rustWsListAliasReadOnly(r, scope, depth) {
     const p = r.parent;
     let target;
-    if (_is.isBinaryExpression.call(void 0, p) && p.operatorToken.kind === _ast.SyntaxKind.EqualsToken && p.right === r && _is.isIdentifier.call(void 0, p.left) && _optionalChain([p, 'access', _26946 => _26946.parent, 'optionalAccess', _26947 => _26947.kind]) === _ast.SyntaxKind.ExpressionStatement)
+    if (_is.isBinaryExpression.call(void 0, p) && p.operatorToken.kind === _ast.SyntaxKind.EqualsToken && p.right === r && _is.isIdentifier.call(void 0, p.left) && _optionalChain([p, 'access', _26958 => _26958.parent, 'optionalAccess', _26959 => _26959.kind]) === _ast.SyntaxKind.ExpressionStatement)
       target = this.rustDeclarationOfIdentifier(p.left);
     else if (_is.isVariableDeclaration.call(void 0, p) && p.initializer === r && _is.isIdentifier.call(void 0, p.name))
       target = p;
@@ -120757,13 +120805,13 @@ ${iden}} }`;
       if (this.rustDeclarationOfIdentifier(n) !== target)
         return false;
       const up = n.parent;
-      if (_is.isBinaryExpression.call(void 0, up) && up.operatorToken.kind === _ast.SyntaxKind.EqualsToken && up.left === n && _optionalChain([up, 'access', _26948 => _26948.parent, 'optionalAccess', _26949 => _26949.kind]) === _ast.SyntaxKind.ExpressionStatement)
+      if (_is.isBinaryExpression.call(void 0, up) && up.operatorToken.kind === _ast.SyntaxKind.EqualsToken && up.left === n && _optionalChain([up, 'access', _26960 => _26960.parent, 'optionalAccess', _26961 => _26961.kind]) === _ast.SyntaxKind.ExpressionStatement)
         continue;
       if (_is.isPropertyAccessExpression.call(void 0, up) && up.expression === n && String(up.name.text) === "length" && !this.isNativeWriteTargetBase(up))
         continue;
       if (_is.isElementAccessExpression.call(void 0, up) && up.expression === n && !this.isNativeWriteTargetBase(up) && !_is.isDeleteExpression.call(void 0, up.parent))
         continue;
-      if (_is.isCallExpression.call(void 0, up) && up.arguments.indexOf(n) >= 1 && _is.isPropertyAccessExpression.call(void 0, up.expression) && up.expression.expression.kind === _ast.SyntaxKind.ThisKeyword && (String(up.expression.name.text) === "watchMultiple" || String(up.expression.name.text) === "watch") && _RustTranspiler.RUST_BASE_TIER_FILE.test(String(_nullishCoalesce(_optionalChain([this, 'access', _26950 => _26950.rustScalarCallee, 'call', _26951 => _26951(up), 'optionalAccess', _26952 => _26952.getSourceFile, 'optionalCall', _26953 => _26953(), 'optionalAccess', _26954 => _26954.fileName]), () => ( "")))))
+      if (_is.isCallExpression.call(void 0, up) && up.arguments.indexOf(n) >= 1 && _is.isPropertyAccessExpression.call(void 0, up.expression) && up.expression.expression.kind === _ast.SyntaxKind.ThisKeyword && (String(up.expression.name.text) === "watchMultiple" || String(up.expression.name.text) === "watch") && _RustTranspiler.RUST_BASE_TIER_FILE.test(String(_nullishCoalesce(_optionalChain([this, 'access', _26962 => _26962.rustScalarCallee, 'call', _26963 => _26963(up), 'optionalAccess', _26964 => _26964.getSourceFile, 'optionalCall', _26965 => _26965(), 'optionalAccess', _26966 => _26966.fileName]), () => ( "")))))
         continue;
       if (this.rustWsListAliasReadOnly(n, scope, depth + 1))
         continue;
@@ -120789,8 +120837,8 @@ ${iden}} }`;
       known = false;
       try {
         const type = declaration.type;
-        const leaf = _optionalChain([type, 'optionalAccess', _26955 => _26955.kind]) === _ast.SyntaxKind.TypeReference && _is.isIdentifier.call(void 0, type.typeName) && type.typeName.text === "Dictionary" && _optionalChain([type, 'access', _26956 => _26956.typeArguments, 'optionalAccess', _26957 => _26957.length]) === 1 ? type.typeArguments[0] : void 0;
-        known = declaration.kind === _ast.SyntaxKind.PropertyDeclaration && /ts[\\/]src[\\/]base[\\/](?:\.__ExchangeNoOverloads|Exchange)\.ts$/.test(String(declaration.getSourceFile().fileName)) && _optionalChain([leaf, 'optionalAccess', _26958 => _26958.kind]) === _ast.SyntaxKind.TypeReference && _is.isIdentifier.call(void 0, leaf.typeName) && leaf.typeName.text === "WsOrderBook" && leaf.typeArguments === void 0;
+        const leaf = _optionalChain([type, 'optionalAccess', _26967 => _26967.kind]) === _ast.SyntaxKind.TypeReference && _is.isIdentifier.call(void 0, type.typeName) && type.typeName.text === "Dictionary" && _optionalChain([type, 'access', _26968 => _26968.typeArguments, 'optionalAccess', _26969 => _26969.length]) === 1 ? type.typeArguments[0] : void 0;
+        known = declaration.kind === _ast.SyntaxKind.PropertyDeclaration && /ts[\\/]src[\\/]base[\\/](?:\.__ExchangeNoOverloads|Exchange)\.ts$/.test(String(declaration.getSourceFile().fileName)) && _optionalChain([leaf, 'optionalAccess', _26970 => _26970.kind]) === _ast.SyntaxKind.TypeReference && _is.isIdentifier.call(void 0, leaf.typeName) && leaf.typeName.text === "WsOrderBook" && leaf.typeArguments === void 0;
       } catch (e) {
         known = false;
       }
@@ -120806,7 +120854,7 @@ ${iden}} }`;
     if (!_RustTranspiler.RUST_BOOK_CTORS.has(String(n.expression.name.text)) || n.arguments.some((a) => a.kind === _ast.SyntaxKind.SpreadElement))
       return false;
     const declaration = this.rustScalarCallee(n);
-    return declaration !== void 0 && /ts[\\/]src[\\/]base[\\/](?:\.__ExchangeNoOverloads|Exchange)\.ts$/.test(String(_nullishCoalesce(_optionalChain([declaration, 'access', _26959 => _26959.getSourceFile, 'optionalCall', _26960 => _26960(), 'optionalAccess', _26961 => _26961.fileName]), () => ( ""))));
+    return declaration !== void 0 && /ts[\\/]src[\\/]base[\\/](?:\.__ExchangeNoOverloads|Exchange)\.ts$/.test(String(_nullishCoalesce(_optionalChain([declaration, 'access', _26971 => _26971.getSourceFile, 'optionalCall', _26972 => _26972(), 'optionalAccess', _26973 => _26973.fileName]), () => ( ""))));
   }
   /** A constructor, or a ternary whose arms are both book constructors. */
   rustWsBookCtorLike(node) {
@@ -120908,7 +120956,7 @@ ${iden}} }`;
     const p = n.parent;
     if (!_is.isPropertyAccessExpression.call(void 0, p) || p.expression !== n || !_is.isCallExpression.call(void 0, p.parent) || p.parent.expression !== p)
       return false;
-    if (_optionalChain([p, 'access', _26962 => _26962.parent, 'access', _26963 => _26963.parent, 'optionalAccess', _26964 => _26964.kind]) !== _ast.SyntaxKind.ExpressionStatement || p.parent.arguments.some((a) => a.kind === _ast.SyntaxKind.SpreadElement))
+    if (_optionalChain([p, 'access', _26974 => _26974.parent, 'access', _26975 => _26975.parent, 'optionalAccess', _26976 => _26976.kind]) !== _ast.SyntaxKind.ExpressionStatement || p.parent.arguments.some((a) => a.kind === _ast.SyntaxKind.SpreadElement))
       return false;
     const name = String(p.name.text);
     return name === "limit" && p.parent.arguments.length === 0 || name === "reset" && p.parent.arguments.length <= 1;
@@ -120958,11 +121006,11 @@ ${iden}} }`;
     while (_is.isParenthesizedExpression.call(void 0, up.parent) || _is.isAsExpression.call(void 0, up.parent))
       up = up.parent;
     const p = up.parent;
-    return _is.isBinaryExpression.call(void 0, p) && p.right === up && p.operatorToken.kind === _ast.SyntaxKind.EqualsToken && this.rustWsBookMapEntry(p.left) && _optionalChain([p, 'access', _26965 => _26965.parent, 'optionalAccess', _26966 => _26966.kind]) === _ast.SyntaxKind.ExpressionStatement;
+    return _is.isBinaryExpression.call(void 0, p) && p.right === up && p.operatorToken.kind === _ast.SyntaxKind.EqualsToken && this.rustWsBookMapEntry(p.left) && _optionalChain([p, 'access', _26977 => _26977.parent, 'optionalAccess', _26978 => _26978.kind]) === _ast.SyntaxKind.ExpressionStatement;
   }
   /** 'opt' for a local bound to a map read, 'book' for one bound to a constructor; undefined when it stays `Value`. */
   rustWsBookLocal(declaration) {
-    if (_optionalChain([declaration, 'optionalAccess', _26967 => _26967.kind]) === _ast.SyntaxKind.Parameter)
+    if (_optionalChain([declaration, 'optionalAccess', _26979 => _26979.kind]) === _ast.SyntaxKind.Parameter)
       return this.rustBookParam(declaration) ? "opt" : void 0;
     if (declaration === void 0 || !_is.isVariableDeclaration.call(void 0, declaration) || !_is.isIdentifier.call(void 0, declaration.name))
       return void 0;
@@ -120973,7 +121021,7 @@ ${iden}} }`;
       const list = declaration.parent;
       const init = this.rustStripWrappers(declaration.initializer);
       const kind = init === void 0 || this.isTestSource(declaration) ? void 0 : this.rustWsBookOptSource(init, false) || this.rustWsCacheUndefined(init) || this.rustWsWatchResultKind(init) === "book" ? "opt" : this.rustWsBookCtorLike(init) ? "book" : void 0;
-      if (kind !== void 0 && _optionalChain([list, 'optionalAccess', _26968 => _26968.kind]) === _ast.SyntaxKind.VariableDeclarationList && list.declarations.length === 1) {
+      if (kind !== void 0 && _optionalChain([list, 'optionalAccess', _26980 => _26980.kind]) === _ast.SyntaxKind.VariableDeclarationList && list.declarations.length === 1) {
         const forms = /* @__PURE__ */ new Map();
         let reads = 0;
         let sourced = !this.rustWsCacheUndefined(init);
@@ -120983,7 +121031,7 @@ ${iden}} }`;
         try {
           ok = this.rustLocalUsesAll(declaration, String(declaration.name.text), false, (n) => {
             const p = n.parent;
-            if ((_is.isPropertyAccessExpression.call(void 0, p) || _optionalChain([p, 'optionalAccess', _26969 => _26969.kind]) === _ast.SyntaxKind.PropertyAssignment) && p.name === n)
+            if ((_is.isPropertyAccessExpression.call(void 0, p) || _optionalChain([p, 'optionalAccess', _26981 => _26981.kind]) === _ast.SyntaxKind.PropertyAssignment) && p.name === n)
               return true;
             if (!this.rustIdentifierRefersToDeclaration(n, declaration)) {
               const other = this.rustDeclarationOfIdentifier(n);
@@ -121003,7 +121051,7 @@ ${iden}} }`;
               const access = p;
               const write = access.parent;
               if (_is.isBinaryExpression.call(void 0, write) && write.left === access && write.operatorToken.kind === _ast.SyntaxKind.EqualsToken) {
-                if (!_RustTranspiler.RUST_BOOK_META_WRITES.has(key) || _optionalChain([write, 'access', _26970 => _26970.parent, 'optionalAccess', _26971 => _26971.kind]) !== _ast.SyntaxKind.ExpressionStatement)
+                if (!_RustTranspiler.RUST_BOOK_META_WRITES.has(key) || _optionalChain([write, 'access', _26982 => _26982.parent, 'optionalAccess', _26983 => _26983.kind]) !== _ast.SyntaxKind.ExpressionStatement)
                   return false;
                 forms.set(n, "meta");
                 reads++;
@@ -121028,7 +121076,7 @@ ${iden}} }`;
             if (key !== void 0 && _is.isPropertyAccessExpression.call(void 0, p))
               return false;
             if (_is.isBinaryExpression.call(void 0, p) && p.left === n && p.operatorToken.kind === _ast.SyntaxKind.EqualsToken) {
-              if (_optionalChain([p, 'access', _26972 => _26972.parent, 'optionalAccess', _26973 => _26973.kind]) !== _ast.SyntaxKind.ExpressionStatement)
+              if (_optionalChain([p, 'access', _26984 => _26984.parent, 'optionalAccess', _26985 => _26985.kind]) !== _ast.SyntaxKind.ExpressionStatement)
                 return false;
               const ok2 = kind === "opt" ? this.rustWsBookOptSource(p.right, true) : this.rustWsBookCtorLike(p.right);
               if (ok2)
@@ -121081,7 +121129,7 @@ ${iden}} }`;
     const call = access.parent;
     if (!_is.isCallExpression.call(void 0, call) || call.expression !== access || call.arguments.length !== 1 || call.arguments[0].kind === _ast.SyntaxKind.SpreadElement)
       return void 0;
-    return _optionalChain([call, 'access', _26974 => _26974.parent, 'optionalAccess', _26975 => _26975.kind]) === _ast.SyntaxKind.ExpressionStatement ? call : void 0;
+    return _optionalChain([call, 'access', _26986 => _26986.parent, 'optionalAccess', _26987 => _26987.kind]) === _ast.SyntaxKind.ExpressionStatement ? call : void 0;
   }
   // ral-84a: `n` is the sole argument of a `x.cache.push (n)` statement whose `x` is a typed book local: the book's `cache_push(v: Value)` takes the box, so a map local enters as `V...
   rust84aBookCachePushArg(n) {
@@ -121091,7 +121139,7 @@ ${iden}} }`;
     const access = this.rustStripWrappers(call.expression.expression);
     if (access === void 0 || !_is.isPropertyAccessExpression.call(void 0, access) || String(access.name.text) !== "cache" || !_is.isIdentifier.call(void 0, access.expression))
       return false;
-    if (_optionalChain([call, 'access', _26976 => _26976.parent, 'optionalAccess', _26977 => _26977.kind]) !== _ast.SyntaxKind.ExpressionStatement || String(call.expression.name.text) !== "push")
+    if (_optionalChain([call, 'access', _26988 => _26988.parent, 'optionalAccess', _26989 => _26989.kind]) !== _ast.SyntaxKind.ExpressionStatement || String(call.expression.name.text) !== "push")
       return false;
     return this.rustWsBookLocal(this.rustDeclarationOfIdentifier(access.expression)) !== void 0 && this.rustWsBookUses.get(access.expression) === "cpush";
   }
@@ -121136,7 +121184,7 @@ ${iden}} }`;
     if (form !== "bare" && form !== "box" && form !== "lend" || this.rustWsBookLocalOf(node) === void 0)
       return void 0;
     const name = super.printIdentifier(node);
-    const param = _optionalChain([this, 'access', _26978 => _26978.rustDeclarationOfIdentifier, 'call', _26979 => _26979(node), 'optionalAccess', _26980 => _26980.kind]) === _ast.SyntaxKind.Parameter;
+    const param = _optionalChain([this, 'access', _26990 => _26990.rustDeclarationOfIdentifier, 'call', _26991 => _26991(node), 'optionalAccess', _26992 => _26992.kind]) === _ast.SyntaxKind.Parameter;
     if (form === "lend")
       return param ? name : `&mut ${name}`;
     return form === "bare" ? name : `Value::from(${param ? "&*" : "&"}${name})`;
@@ -121349,6 +121397,8 @@ ${iden}} }`;
     if (cached !== void 0)
       return cached;
     const empty = { methods: /* @__PURE__ */ new Set(), watches: /* @__PURE__ */ new Set(), resolves: /* @__PURE__ */ new Set() };
+    if (this.rustWsResolveTableBuilding.has(cls))
+      return empty;
     this.rustWsListChannels.set(cls, empty);
     if (this.isTestSource(cls))
       return empty;
@@ -121364,7 +121414,20 @@ ${iden}} }`;
         if (isList)
           return _nullishCoalesce(this.rustWsHashListPatterns(this.rustStripWrappers(call.arguments[1]), 0), () => ( [[null]]));
         const arg = isFlight ? call.arguments[0] : call.arguments[1];
-        return arg === void 0 ? [[null]] : this.rustWsHashPatterns(this.rustStripWrappers(arg), 0, /* @__PURE__ */ new Set());
+        if (arg === void 0)
+          return [[null]];
+        const sites = !isFlight ? this.rustWsHelperCallSites(cls, call, [arg]) : void 0;
+        if (sites !== void 0) {
+          const out = [];
+          for (const env of sites) {
+            this.rustWsHashEnv = env;
+            for (const p of this.rustWsHashPatterns(this.rustStripWrappers(arg), 0, /* @__PURE__ */ new Set()))
+              if (out.length < 64)
+                out.push(p);
+          }
+          return out.length > 0 ? out : [[null]];
+        }
+        return this.rustWsHashPatterns(this.rustStripWrappers(arg), 0, /* @__PURE__ */ new Set());
       } finally {
         this.rustWsFoundRefine = saveRefine;
         this.rustWsHashEnv = saveEnv;
@@ -121422,7 +121485,7 @@ ${iden}} }`;
         if (!_is.isReturnStatement.call(void 0, n))
           return;
         const v = n.expression === void 0 ? void 0 : this.unwrapParens(n.expression);
-        const wc = _optionalChain([v, 'optionalAccess', _26981 => _26981.kind]) === _ast.SyntaxKind.AwaitExpression ? this.unwrapParens(v.expression) : void 0;
+        const wc = _optionalChain([v, 'optionalAccess', _26993 => _26993.kind]) === _ast.SyntaxKind.AwaitExpression ? this.unwrapParens(v.expression) : void 0;
         const w = wc === void 0 ? void 0 : waiterByCall.get(wc);
         if (w === void 0 || w.kind !== "watchMultiple" && w.kind !== "watch") {
           ok = false;
@@ -121536,7 +121599,7 @@ ${iden}} }`;
   rustWsWatchDictSlot(call, at) {
     if (at !== 2 && at !== 4)
       return false;
-    const name = String(_nullishCoalesce(_optionalChain([call, 'access', _26982 => _26982.expression, 'optionalAccess', _26983 => _26983.name, 'optionalAccess', _26984 => _26984.text]), () => ( "")));
+    const name = String(_nullishCoalesce(_optionalChain([call, 'access', _26994 => _26994.expression, 'optionalAccess', _26995 => _26995.name, 'optionalAccess', _26996 => _26996.text]), () => ( "")));
     return (name === "watch" || name === "watchMultiple") && this.rustWsWatchSlot(call, 0);
   }
   /** `client.subscriptions[k] = x`: the handle stores the boxed value, no nested container write. */
@@ -121544,15 +121607,15 @@ ${iden}} }`;
     const write = n.parent;
     if (!_is.isBinaryExpression.call(void 0, write) || write.right !== n || write.operatorToken.kind !== _ast.SyntaxKind.EqualsToken || !_is.isElementAccessExpression.call(void 0, write.left))
       return false;
-    return _optionalChain([write, 'access', _26985 => _26985.parent, 'optionalAccess', _26986 => _26986.kind]) === _ast.SyntaxKind.ExpressionStatement && _optionalChain([this, 'access', _26987 => _26987.rustClientHandleAccess, 'call', _26988 => _26988(write.left.expression), 'optionalAccess', _26989 => _26989.key]) === "subscriptions";
+    return _optionalChain([write, 'access', _26997 => _26997.parent, 'optionalAccess', _26998 => _26998.kind]) === _ast.SyntaxKind.ExpressionStatement && _optionalChain([this, 'access', _26999 => _26999.rustClientHandleAccess, 'call', _27000 => _27000(write.left.expression), 'optionalAccess', _27001 => _27001.key]) === "subscriptions";
   }
   rustBuiltListLocal(declaration) {
-    if (_optionalChain([declaration, 'access', _26990 => _26990.name, 'optionalAccess', _26991 => _26991.kind]) !== _ast.SyntaxKind.Identifier)
+    if (_optionalChain([declaration, 'access', _27002 => _27002.name, 'optionalAccess', _27003 => _27003.kind]) !== _ast.SyntaxKind.Identifier)
       return false;
     const list = declaration.parent;
-    if (_optionalChain([list, 'optionalAccess', _26992 => _26992.kind]) !== _ast.SyntaxKind.VariableDeclarationList || _optionalChain([list, 'access', _26993 => _26993.declarations, 'optionalAccess', _26994 => _26994.length]) !== 1 || _optionalChain([list, 'access', _26995 => _26995.parent, 'optionalAccess', _26996 => _26996.kind]) !== _ast.SyntaxKind.VariableStatement)
+    if (_optionalChain([list, 'optionalAccess', _27004 => _27004.kind]) !== _ast.SyntaxKind.VariableDeclarationList || _optionalChain([list, 'access', _27005 => _27005.declarations, 'optionalAccess', _27006 => _27006.length]) !== 1 || _optionalChain([list, 'access', _27007 => _27007.parent, 'optionalAccess', _27008 => _27008.kind]) !== _ast.SyntaxKind.VariableStatement)
       return false;
-    if (/[\\/]test[\\/]/.test(String(_nullishCoalesce(_optionalChain([declaration, 'access', _26997 => _26997.getSourceFile, 'optionalCall', _26998 => _26998(), 'optionalAccess', _26999 => _26999.fileName]), () => ( "")))))
+    if (/[\\/]test[\\/]/.test(String(_nullishCoalesce(_optionalChain([declaration, 'access', _27009 => _27009.getSourceFile, 'optionalCall', _27010 => _27010(), 'optionalAccess', _27011 => _27011.fileName]), () => ( "")))))
       return false;
     const init = declaration.initializer;
     const nilAssigned = this.rustNilListAssignedFirst(declaration);
@@ -121593,7 +121656,7 @@ ${iden}} }`;
     try {
       safe = this.rustLocalUsesAll(declaration, name, false, (n) => {
         if (this.rustIdentifierIsPropertyName(n))
-          return !(_optionalChain([n, 'access', _27000 => _27000.parent, 'optionalAccess', _27001 => _27001.kind]) === _ast.SyntaxKind.ShorthandPropertyAssignment && n.parent.name === n);
+          return !(_optionalChain([n, 'access', _27012 => _27012.parent, 'optionalAccess', _27013 => _27013.kind]) === _ast.SyntaxKind.ShorthandPropertyAssignment && n.parent.name === n);
         if (!this.rustIdentifierRefersToDeclaration(n, declaration)) {
           const other = this.rustDeclarationOfIdentifier(n);
           if (other !== void 0 && other !== declaration && this.rustDisjointBinding(other, declaration))
@@ -121603,7 +121666,7 @@ ${iden}} }`;
           return false;
         const up = n.parent;
         if (_is.isBinaryExpression.call(void 0, up) && up.left === n) {
-          return up.operatorToken.kind === _ast.SyntaxKind.EqualsToken && _optionalChain([up, 'access', _27002 => _27002.parent, 'optionalAccess', _27003 => _27003.kind]) === _ast.SyntaxKind.ExpressionStatement && (this.rustBuiltListSelfWrapWrite(up, declaration) || this.rustBuiltListWriteSource(up.right) || this.rustDeclaredArrayCallWriteSource(up.right) || this.rustOverloadListCallWriteSource(up.right) || this.rustTypedCoreListCallWriteSource(up.right) || this.rustBuiltHelperListWriteSource(up.right) || this.rustBuiltListSelfSort(up, name) || this.rustArrayGuardedMove(up) || this.rustArrayGuardedTernary(up.right) || this.rustSelfDefaultedListRead(up.right, declaration) || this.rustOptListGuardedMove(up) !== void 0 || this.rustDefaultedAliasMove(up) !== void 0) && String(up.parent.getText()).split("\n")[0].length <= 200;
+          return up.operatorToken.kind === _ast.SyntaxKind.EqualsToken && _optionalChain([up, 'access', _27014 => _27014.parent, 'optionalAccess', _27015 => _27015.kind]) === _ast.SyntaxKind.ExpressionStatement && (this.rustBuiltListSelfWrapWrite(up, declaration) || this.rustBuiltListWriteSource(up.right) || this.rustDeclaredArrayCallWriteSource(up.right) || this.rustOverloadListCallWriteSource(up.right) || this.rustTypedCoreListCallWriteSource(up.right) || this.rustBuiltHelperListWriteSource(up.right) || this.rustBuiltListSelfSort(up, name) || this.rustArrayGuardedMove(up) || this.rustArrayGuardedTernary(up.right) || this.rustSelfDefaultedListRead(up.right, declaration) || this.rustOptListGuardedMove(up) !== void 0 || this.rustDefaultedAliasMove(up) !== void 0) && String(up.parent.getText()).split("\n")[0].length <= 200;
         }
         if (_is.isElementAccessExpression.call(void 0, up) && up.expression === n) {
           natives++;
@@ -121612,7 +121675,7 @@ ${iden}} }`;
         if (nilAssigned && _is.isAsExpression.call(void 0, up) && up.expression === n && _is.isParenthesizedExpression.call(void 0, up.parent) && _is.isPropertyAccessExpression.call(void 0, up.parent.parent) && up.parent.parent.expression === up.parent && String(up.parent.parent.name.text) === "length") {
           const use = up.parent.parent.parent;
           natives++;
-          return _optionalChain([use, 'optionalAccess', _27004 => _27004.kind]) !== _ast.SyntaxKind.PrefixUnaryExpression && _optionalChain([use, 'optionalAccess', _27005 => _27005.kind]) !== _ast.SyntaxKind.PostfixUnaryExpression && !(_is.isBinaryExpression.call(void 0, use) && use.left === up.parent.parent && rustIsAssignmentOperator(use.operatorToken.kind));
+          return _optionalChain([use, 'optionalAccess', _27016 => _27016.kind]) !== _ast.SyntaxKind.PrefixUnaryExpression && _optionalChain([use, 'optionalAccess', _27017 => _27017.kind]) !== _ast.SyntaxKind.PostfixUnaryExpression && !(_is.isBinaryExpression.call(void 0, use) && use.left === up.parent.parent && rustIsAssignmentOperator(use.operatorToken.kind));
         }
         if (_is.isPropertyAccessExpression.call(void 0, up) && up.expression === n) {
           const member = String(up.name.text);
@@ -121622,7 +121685,7 @@ ${iden}} }`;
           if (member === "join")
             return this.vecJoinUse(up);
           const use = up.parent;
-          return member === "length" && _optionalChain([use, 'optionalAccess', _27006 => _27006.kind]) !== _ast.SyntaxKind.PrefixUnaryExpression && _optionalChain([use, 'optionalAccess', _27007 => _27007.kind]) !== _ast.SyntaxKind.PostfixUnaryExpression && !(_is.isBinaryExpression.call(void 0, use) && use.left === up && rustIsAssignmentOperator(use.operatorToken.kind));
+          return member === "length" && _optionalChain([use, 'optionalAccess', _27018 => _27018.kind]) !== _ast.SyntaxKind.PrefixUnaryExpression && _optionalChain([use, 'optionalAccess', _27019 => _27019.kind]) !== _ast.SyntaxKind.PostfixUnaryExpression && !(_is.isBinaryExpression.call(void 0, use) && use.left === up && rustIsAssignmentOperator(use.operatorToken.kind));
         }
         if (_is.isCallExpression.call(void 0, up) && up.arguments[0] === n && this.rustBorrowedAnyKeyReader(up)) {
           natives++;
@@ -121636,7 +121699,7 @@ ${iden}} }`;
           boxes.push([n, "move"]);
           return true;
         }
-        if (_optionalChain([up, 'optionalAccess', _27008 => _27008.kind]) === _ast.SyntaxKind.AsExpression && up.expression === n && _is.isReturnStatement.call(void 0, up.parent) && up.parent.expression === up) {
+        if (_optionalChain([up, 'optionalAccess', _27020 => _27020.kind]) === _ast.SyntaxKind.AsExpression && up.expression === n && _is.isReturnStatement.call(void 0, up.parent) && up.parent.expression === up) {
           boxes.push([n, "move"]);
           return true;
         }
@@ -121686,27 +121749,27 @@ ${iden}} }`;
           handOffs++;
           return true;
         }
-        if (_optionalChain([up, 'optionalAccess', _27009 => _27009.kind]) === _ast.SyntaxKind.PropertyAssignment && up.initializer === n && this.rustLocalLastUse(n, declaration) && short(n)) {
+        if (_optionalChain([up, 'optionalAccess', _27021 => _27021.kind]) === _ast.SyntaxKind.PropertyAssignment && up.initializer === n && this.rustLocalLastUse(n, declaration) && short(n)) {
           boxes.push([n, "move"]);
           handOffs++;
           return true;
         }
-        if (_is.isBinaryExpression.call(void 0, up) && up.right === n && up.operatorToken.kind === _ast.SyntaxKind.EqualsToken && _optionalChain([up, 'access', _27010 => _27010.parent, 'optionalAccess', _27011 => _27011.kind]) === _ast.SyntaxKind.ExpressionStatement && (_is.isElementAccessExpression.call(void 0, up.left) || _is.isPropertyAccessExpression.call(void 0, up.left)) && this.rustLocalKeyPlace(up.left, n) && short(n)) {
+        if (_is.isBinaryExpression.call(void 0, up) && up.right === n && up.operatorToken.kind === _ast.SyntaxKind.EqualsToken && _optionalChain([up, 'access', _27022 => _27022.parent, 'optionalAccess', _27023 => _27023.kind]) === _ast.SyntaxKind.ExpressionStatement && (_is.isElementAccessExpression.call(void 0, up.left) || _is.isPropertyAccessExpression.call(void 0, up.left)) && this.rustLocalKeyPlace(up.left, n) && short(n)) {
           boxes.push([n, "move"]);
           handOffs++;
           return true;
         }
-        if (_is.isBinaryExpression.call(void 0, up) && up.right === n && up.operatorToken.kind === _ast.SyntaxKind.EqualsToken && _optionalChain([up, 'access', _27012 => _27012.parent, 'optionalAccess', _27013 => _27013.kind]) === _ast.SyntaxKind.ExpressionStatement && _is.isElementAccessExpression.call(void 0, up.left) && _is.isIdentifier.call(void 0, up.left.expression) && up.left.expression.text !== name && _is.isStringLiteralLikeNode.call(void 0, this.rustSkipWrappers(up.left.argumentExpression)) && short(n) && !this.rustLocalLastUse(n, declaration) && !this.rust73aStoreLastUse(up.left, n, declaration) && this.rustBuiltListFrozenAfter(n, declaration, name)) {
+        if (_is.isBinaryExpression.call(void 0, up) && up.right === n && up.operatorToken.kind === _ast.SyntaxKind.EqualsToken && _optionalChain([up, 'access', _27024 => _27024.parent, 'optionalAccess', _27025 => _27025.kind]) === _ast.SyntaxKind.ExpressionStatement && _is.isElementAccessExpression.call(void 0, up.left) && _is.isIdentifier.call(void 0, up.left.expression) && up.left.expression.text !== name && _is.isStringLiteralLikeNode.call(void 0, this.rustSkipWrappers(up.left.argumentExpression)) && short(n) && !this.rustLocalLastUse(n, declaration) && !this.rust73aStoreLastUse(up.left, n, declaration) && this.rustBuiltListFrozenAfter(n, declaration, name)) {
           boxes.push([n, "clone"]);
           handOffs++;
           return true;
         }
-        if (_is.isBinaryExpression.call(void 0, up) && up.right === n && up.operatorToken.kind === _ast.SyntaxKind.EqualsToken && _optionalChain([up, 'access', _27014 => _27014.parent, 'optionalAccess', _27015 => _27015.kind]) === _ast.SyntaxKind.ExpressionStatement && (_is.isElementAccessExpression.call(void 0, up.left) || _is.isPropertyAccessExpression.call(void 0, up.left)) && short(n) && this.rust73aStoreLastUse(up.left, n, declaration)) {
+        if (_is.isBinaryExpression.call(void 0, up) && up.right === n && up.operatorToken.kind === _ast.SyntaxKind.EqualsToken && _optionalChain([up, 'access', _27026 => _27026.parent, 'optionalAccess', _27027 => _27027.kind]) === _ast.SyntaxKind.ExpressionStatement && (_is.isElementAccessExpression.call(void 0, up.left) || _is.isPropertyAccessExpression.call(void 0, up.left)) && short(n) && this.rust73aStoreLastUse(up.left, n, declaration)) {
           boxes.push([n, "move"]);
           handOffs++;
           return true;
         }
-        if (_optionalChain([up, 'optionalAccess', _27016 => _27016.kind]) === _ast.SyntaxKind.PropertyAssignment && up.initializer === n && short(n) && this.rustBuiltListFrozenAfter(n, declaration, name)) {
+        if (_optionalChain([up, 'optionalAccess', _27028 => _27028.kind]) === _ast.SyntaxKind.PropertyAssignment && up.initializer === n && short(n) && this.rustBuiltListFrozenAfter(n, declaration, name)) {
           boxes.push([n, "clone"]);
           handOffs++;
           return true;
@@ -121716,7 +121779,7 @@ ${iden}} }`;
           handOffs++;
           return true;
         }
-        if (_is.isBinaryExpression.call(void 0, up) && up.right === n && up.operatorToken.kind === _ast.SyntaxKind.EqualsToken && _optionalChain([up, 'access', _27017 => _27017.parent, 'optionalAccess', _27018 => _27018.kind]) === _ast.SyntaxKind.ExpressionStatement && _is.isIdentifier.call(void 0, up.left) && up.left.text !== name && this.rustLocalLastUse(n, declaration) && short(n) && this.rustBuiltListAliasTarget(up.left)) {
+        if (_is.isBinaryExpression.call(void 0, up) && up.right === n && up.operatorToken.kind === _ast.SyntaxKind.EqualsToken && _optionalChain([up, 'access', _27029 => _27029.parent, 'optionalAccess', _27030 => _27030.kind]) === _ast.SyntaxKind.ExpressionStatement && _is.isIdentifier.call(void 0, up.left) && up.left.text !== name && this.rustLocalLastUse(n, declaration) && short(n) && this.rustBuiltListAliasTarget(up.left)) {
           boxes.push([n, "move"]);
           handOffs++;
           return true;
@@ -121743,7 +121806,7 @@ ${iden}} }`;
       safe = false;
     this.rustBuiltListCopiedElement = false;
     this.rustDisjointShadowSeen = false;
-    if (!safe || natives === 0 && (handOffs === 0 || handOffs + boxes.filter(([b]) => _is.isReturnStatement.call(void 0, b.parent) || _optionalChain([b, 'access', _27019 => _27019.parent, 'optionalAccess', _27020 => _27020.kind]) === _ast.SyntaxKind.AsExpression && _is.isReturnStatement.call(void 0, b.parent.parent)).length !== boxes.length || boxes.some(([, form]) => form === "clone")))
+    if (!safe || natives === 0 && (handOffs === 0 || handOffs + boxes.filter(([b]) => _is.isReturnStatement.call(void 0, b.parent) || _optionalChain([b, 'access', _27031 => _27031.parent, 'optionalAccess', _27032 => _27032.kind]) === _ast.SyntaxKind.AsExpression && _is.isReturnStatement.call(void 0, b.parent.parent)).length !== boxes.length || boxes.some(([, form]) => form === "clone")))
       return false;
     for (const [n, form] of boxes)
       this.rustLentListBoxes.set(n, form);
@@ -121763,7 +121826,7 @@ ${iden}} }`;
         mentions = true;
         return;
       }
-      _optionalChain([m, 'access', _27021 => _27021.forEachChild, 'optionalCall', _27022 => _27022(visit)]);
+      _optionalChain([m, 'access', _27033 => _27033.forEachChild, 'optionalCall', _27034 => _27034(visit)]);
     };
     visit(place);
     if (mentions)
@@ -121795,13 +121858,13 @@ ${iden}} }`;
   // ral-56s: `t = x` (statement) where `t` is a nil-declared (`let t: T = undefined` / `let t;`) local of the same function that no rule types (it prints `Value`), so the write take...
   rustBuiltListValueAliasWrite(n, declaration) {
     const up = n.parent;
-    if (!_is.isBinaryExpression.call(void 0, up) || up.right !== n || up.operatorToken.kind !== _ast.SyntaxKind.EqualsToken || _optionalChain([up, 'access', _27023 => _27023.parent, 'optionalAccess', _27024 => _27024.kind]) !== _ast.SyntaxKind.ExpressionStatement || !_is.isIdentifier.call(void 0, up.left))
+    if (!_is.isBinaryExpression.call(void 0, up) || up.right !== n || up.operatorToken.kind !== _ast.SyntaxKind.EqualsToken || _optionalChain([up, 'access', _27035 => _27035.parent, 'optionalAccess', _27036 => _27036.kind]) !== _ast.SyntaxKind.ExpressionStatement || !_is.isIdentifier.call(void 0, up.left))
       return false;
     const t = this.rustDeclarationOfIdentifier(up.left);
     if (t === void 0 || t === declaration || !_is.isVariableDeclaration.call(void 0, t) || t.name === up.left || !_is.isIdentifier.call(void 0, t.name) || this.rustEnclosingFunction(t) !== this.rustEnclosingFunction(declaration))
       return false;
     const list = t.parent;
-    if (_optionalChain([list, 'optionalAccess', _27025 => _27025.kind]) !== _ast.SyntaxKind.VariableDeclarationList || _optionalChain([list, 'access', _27026 => _27026.declarations, 'optionalAccess', _27027 => _27027.length]) !== 1 || (list.flags & _ast.NodeFlags.Const) !== 0)
+    if (_optionalChain([list, 'optionalAccess', _27037 => _27037.kind]) !== _ast.SyntaxKind.VariableDeclarationList || _optionalChain([list, 'access', _27038 => _27038.declarations, 'optionalAccess', _27039 => _27039.length]) !== 1 || (list.flags & _ast.NodeFlags.Const) !== 0)
       return false;
     const init = t.initializer === void 0 ? void 0 : this.rustSkipWrappers(t.initializer);
     if (init !== void 0 && !(_is.isIdentifier.call(void 0, init) && init.text === "undefined") && init.kind !== _ast.SyntaxKind.NullKeyword)
@@ -121811,15 +121874,15 @@ ${iden}} }`;
   /** ral-56i: `x` as the only element of `x = [ x ]`, an expression statement writing the same list local. */
   rustBuiltListSelfWrap(n, declaration) {
     const literal2 = n.parent;
-    if (_optionalChain([literal2, 'optionalAccess', _27028 => _27028.kind]) !== _ast.SyntaxKind.ArrayLiteralExpression || literal2.elements.length !== 1 || literal2.elements[0] !== n)
+    if (_optionalChain([literal2, 'optionalAccess', _27040 => _27040.kind]) !== _ast.SyntaxKind.ArrayLiteralExpression || literal2.elements.length !== 1 || literal2.elements[0] !== n)
       return false;
     const write = literal2.parent;
-    return _is.isBinaryExpression.call(void 0, write) && write.right === literal2 && write.operatorToken.kind === _ast.SyntaxKind.EqualsToken && _optionalChain([write, 'access', _27029 => _27029.parent, 'optionalAccess', _27030 => _27030.kind]) === _ast.SyntaxKind.ExpressionStatement && _is.isIdentifier.call(void 0, write.left) && this.rustIdentifierRefersToDeclaration(write.left, declaration) && this.rustIdentifierRefersToDeclaration(n, declaration);
+    return _is.isBinaryExpression.call(void 0, write) && write.right === literal2 && write.operatorToken.kind === _ast.SyntaxKind.EqualsToken && _optionalChain([write, 'access', _27041 => _27041.parent, 'optionalAccess', _27042 => _27042.kind]) === _ast.SyntaxKind.ExpressionStatement && _is.isIdentifier.call(void 0, write.left) && this.rustIdentifierRefersToDeclaration(write.left, declaration) && this.rustIdentifierRefersToDeclaration(n, declaration);
   }
   /** ral-56i: the whole write `x = [ x ]` of a built-list local (printed `x = Arc::new(vec![Value::Arr(x)])`). */
   rustBuiltListSelfWrapWrite(write, declaration) {
     const literal2 = _is.isBinaryExpression.call(void 0, write) ? write.right : void 0;
-    return _optionalChain([literal2, 'optionalAccess', _27031 => _27031.kind]) === _ast.SyntaxKind.ArrayLiteralExpression && literal2.elements.length === 1 && _is.isIdentifier.call(void 0, literal2.elements[0]) && this.rustIdentifierRefersToDeclaration(literal2.elements[0], declaration) && this.rustBuiltListSelfWrap(literal2.elements[0], declaration);
+    return _optionalChain([literal2, 'optionalAccess', _27043 => _27043.kind]) === _ast.SyntaxKind.ArrayLiteralExpression && literal2.elements.length === 1 && _is.isIdentifier.call(void 0, literal2.elements[0]) && this.rustIdentifierRefersToDeclaration(literal2.elements[0], declaration) && this.rustBuiltListSelfWrap(literal2.elements[0], declaration);
   }
   /** ral-tf: no later statement of the function pushes to or writes the list, and the use is in no loop or closure. */
   rustBuiltListFrozenAfter(node, declaration, name) {
@@ -121864,7 +121927,7 @@ ${iden}} }`;
         return "arrayConcat";
       return void 0;
     }
-    if (method === "append" && at === 0 && call.arguments.length === 1 && _optionalChain([call, 'access', _27032 => _27032.parent, 'optionalAccess', _27033 => _27033.kind]) === _ast.SyntaxKind.ExpressionStatement && _is.isIdentifier.call(void 0, callee.expression) && this.rustWsCacheMethodReceiver(callee.expression))
+    if (method === "append" && at === 0 && call.arguments.length === 1 && _optionalChain([call, 'access', _27044 => _27044.parent, 'optionalAccess', _27045 => _27045.kind]) === _ast.SyntaxKind.ExpressionStatement && _is.isIdentifier.call(void 0, callee.expression) && this.rustWsCacheMethodReceiver(callee.expression))
       return "append";
     return void 0;
   }
@@ -121904,21 +121967,21 @@ ${iden}} }`;
     if (call.arguments.length < 2 || call.arguments.some((a) => a.kind === _ast.SyntaxKind.SpreadElement))
       return false;
     const member = this.rustScalarCallee(call);
-    return member !== void 0 && _RustTranspiler.RUST_BASE_TIER_FILE.test(String(_nullishCoalesce(_optionalChain([member, 'access', _27034 => _27034.getSourceFile, 'optionalCall', _27035 => _27035(), 'optionalAccess', _27036 => _27036.fileName]), () => ( "")))) && !this.rustVenueReturnTypesHas(call, "arraySlice");
+    return member !== void 0 && _RustTranspiler.RUST_BASE_TIER_FILE.test(String(_nullishCoalesce(_optionalChain([member, 'access', _27046 => _27046.getSourceFile, 'optionalCall', _27047 => _27047(), 'optionalAccess', _27048 => _27048.fileName]), () => ( "")))) && !this.rustVenueReturnTypesHas(call, "arraySlice");
   }
   /** `x = this.m(.., x, ..)` naming `x` only there and on the left: the old list moves into the call before the write. */
   rustBuiltListSelfWriteArg(n, name) {
     const call = n.parent;
-    let write = _optionalChain([call, 'optionalAccess', _27037 => _27037.parent]);
+    let write = _optionalChain([call, 'optionalAccess', _27049 => _27049.parent]);
     while (write !== void 0 && (_is.isAsExpression.call(void 0, write) || _is.isParenthesizedExpression.call(void 0, write) || _is.isNonNullExpression.call(void 0, write)))
       write = write.parent;
-    if (!_is.isBinaryExpression.call(void 0, write) || this.rustSkipWrappers(write.right) !== call || write.operatorToken.kind !== _ast.SyntaxKind.EqualsToken || !_is.isIdentifier.call(void 0, write.left) || write.left.text !== name || _optionalChain([write, 'access', _27038 => _27038.parent, 'optionalAccess', _27039 => _27039.kind]) !== _ast.SyntaxKind.ExpressionStatement)
+    if (!_is.isBinaryExpression.call(void 0, write) || this.rustSkipWrappers(write.right) !== call || write.operatorToken.kind !== _ast.SyntaxKind.EqualsToken || !_is.isIdentifier.call(void 0, write.left) || write.left.text !== name || _optionalChain([write, 'access', _27050 => _27050.parent, 'optionalAccess', _27051 => _27051.kind]) !== _ast.SyntaxKind.ExpressionStatement)
       return false;
     let count = 0;
     const visit = (m) => {
       if (m.kind === _ast.SyntaxKind.Identifier && m.text === name)
         count++;
-      _optionalChain([m, 'access', _27040 => _27040.forEachChild, 'optionalCall', _27041 => _27041(visit)]);
+      _optionalChain([m, 'access', _27052 => _27052.forEachChild, 'optionalCall', _27053 => _27053(visit)]);
     };
     visit(write);
     return count === 2;
@@ -121940,7 +122003,7 @@ ${iden}} }`;
   }
   rustDeclaredArrayCallWriteSource(right) {
     const rhs = this.rustSkipWrappers(right);
-    const awaited = _optionalChain([rhs, 'optionalAccess', _27042 => _27042.kind]) === _ast.SyntaxKind.AwaitExpression;
+    const awaited = _optionalChain([rhs, 'optionalAccess', _27054 => _27054.kind]) === _ast.SyntaxKind.AwaitExpression;
     const call = awaited ? this.rustSkipWrappers(rhs.expression) : rhs;
     if (call === void 0 || !_is.isCallExpression.call(void 0, call) || this.rustTestTierSource(call) || !_is.isPropertyAccessExpression.call(void 0, call.expression) || call.expression.expression.kind !== _ast.SyntaxKind.ThisKeyword || !_is.isIdentifier.call(void 0, call.expression.name))
       return false;
@@ -121949,12 +122012,12 @@ ${iden}} }`;
     if (declaration === void 0 || !_is.isMethodDeclaration.call(void 0, declaration) || declaration.body === void 0 || declaration.type === void 0)
       return false;
     const async = this.isAsyncFunction(declaration);
-    if (async !== awaited || _optionalChain([this, 'access', _27043 => _27043.rustVirtualDispatch, 'optionalAccess', _27044 => _27044[this.toSnakeCaseName(name)]]) !== void 0 || this.rustTypedUnified.has(name) || this.rustTypedSignature(declaration) !== void 0)
+    if (async !== awaited || _optionalChain([this, 'access', _27055 => _27055.rustVirtualDispatch, 'optionalAccess', _27056 => _27056[this.toSnakeCaseName(name)]]) !== void 0 || this.rustTypedUnified.has(name) || this.rustTypedSignature(declaration) !== void 0)
       return false;
     const own = String(declaration.type.getText()).replace(/\s+/g, "");
     if (!(async ? /^Promise<[\w.]+\[\]>$/ : /^[\w.]+\[\]$/).test(own))
       return false;
-    const file = String(_nullishCoalesce(_optionalChain([declaration, 'access', _27045 => _27045.getSourceFile, 'optionalCall', _27046 => _27046(), 'optionalAccess', _27047 => _27047.fileName]), () => ( "")));
+    const file = String(_nullishCoalesce(_optionalChain([declaration, 'access', _27057 => _27057.getSourceFile, 'optionalCall', _27058 => _27058(), 'optionalAccess', _27059 => _27059.fileName]), () => ( "")));
     if (_RustTranspiler.RUST_BASE_TIER_FILE.test(file)) {
       if (!this.rustListPassthroughCallee(call, name))
         return false;
@@ -121983,16 +122046,16 @@ ${iden}} }`;
     const overload = this.rustScalarCallee(call);
     if (overload === void 0 || !_is.isMethodDeclaration.call(void 0, overload) || overload.body !== void 0)
       return false;
-    const file = String(_nullishCoalesce(_optionalChain([overload, 'access', _27048 => _27048.getSourceFile, 'optionalCall', _27049 => _27049(), 'optionalAccess', _27050 => _27050.fileName]), () => ( "")));
+    const file = String(_nullishCoalesce(_optionalChain([overload, 'access', _27060 => _27060.getSourceFile, 'optionalCall', _27061 => _27061(), 'optionalAccess', _27062 => _27062.fileName]), () => ( "")));
     if (!_RustTranspiler.RUST_BASE_TIER_FILE.test(file) || !this.rustListPassthroughCallee(call, name))
       return false;
-    const impl = Array.from(_nullishCoalesce(_optionalChain([overload, 'access', _27051 => _27051.parent, 'optionalAccess', _27052 => _27052.members]), () => ( []))).find((m) => _is.isMethodDeclaration.call(void 0, m) && m.body !== void 0 && _is.isIdentifier.call(void 0, m.name) && String(m.name.text) === name);
-    if (impl === void 0 || this.isAsyncFunction(impl) || _optionalChain([this, 'access', _27053 => _27053.rustVirtualDispatch, 'optionalAccess', _27054 => _27054[this.toSnakeCaseName(name)]]) !== void 0 || this.rustTypedUnified.has(name) || this.rustTypedSignature(impl) !== void 0)
+    const impl = Array.from(_nullishCoalesce(_optionalChain([overload, 'access', _27063 => _27063.parent, 'optionalAccess', _27064 => _27064.members]), () => ( []))).find((m) => _is.isMethodDeclaration.call(void 0, m) && m.body !== void 0 && _is.isIdentifier.call(void 0, m.name) && String(m.name.text) === name);
+    if (impl === void 0 || this.isAsyncFunction(impl) || _optionalChain([this, 'access', _27065 => _27065.rustVirtualDispatch, 'optionalAccess', _27066 => _27066[this.toSnakeCaseName(name)]]) !== void 0 || this.rustTypedUnified.has(name) || this.rustTypedSignature(impl) !== void 0)
       return false;
     const params = Array.from(impl.parameters);
     const paramAt = (id) => _is.isIdentifier.call(void 0, id) ? params.findIndex((q) => _is.isIdentifier.call(void 0, q.name) && String(q.name.text) === String(id.text)) : -1;
     const unwritten = (i) => i >= 0 && !this.rustParamWritten(params[i]);
-    const falseArg = (i) => i >= 0 && call.arguments[i] !== void 0 && _optionalChain([this, 'access', _27055 => _27055.rustSkipWrappers, 'call', _27056 => _27056(call.arguments[i]), 'optionalAccess', _27057 => _27057.kind]) === _ast.SyntaxKind.FalseKeyword;
+    const falseArg = (i) => i >= 0 && call.arguments[i] !== void 0 && _optionalChain([this, 'access', _27067 => _27067.rustSkipWrappers, 'call', _27068 => _27068(call.arguments[i]), 'optionalAccess', _27069 => _27069.kind]) === _ast.SyntaxKind.FalseKeyword;
     const isThrowOnly = (st) => st !== void 0 && (st.kind === _ast.SyntaxKind.ThrowStatement || _is.isBlock.call(void 0, st) && st.statements.length === 1 && st.statements[0].kind === _ast.SyntaxKind.ThrowStatement);
     const deadByFlag = (ret) => {
       const block = ret.parent;
@@ -122015,9 +122078,9 @@ ${iden}} }`;
     const deadByPresent = (ret) => {
       for (let n = ret; n !== void 0 && n !== impl.body; n = n.parent) {
         const up = n.parent;
-        if (_optionalChain([up, 'optionalAccess', _27058 => _27058.kind]) === _ast.SyntaxKind.IfStatement && up.thenStatement === n) {
+        if (_optionalChain([up, 'optionalAccess', _27070 => _27070.kind]) === _ast.SyntaxKind.IfStatement && up.thenStatement === n) {
           const cond = this.rustSkipWrappers(up.expression);
-          if (_is.isBinaryExpression.call(void 0, cond) && cond.operatorToken.kind === _ast.SyntaxKind.EqualsEqualsEqualsToken && _optionalChain([this, 'access', _27059 => _27059.rustSkipWrappers, 'call', _27060 => _27060(cond.right), 'optionalAccess', _27061 => _27061.kind]) === _ast.SyntaxKind.Identifier && String(this.rustSkipWrappers(cond.right).text) === "undefined") {
+          if (_is.isBinaryExpression.call(void 0, cond) && cond.operatorToken.kind === _ast.SyntaxKind.EqualsEqualsEqualsToken && _optionalChain([this, 'access', _27071 => _27071.rustSkipWrappers, 'call', _27072 => _27072(cond.right), 'optionalAccess', _27073 => _27073.kind]) === _ast.SyntaxKind.Identifier && String(this.rustSkipWrappers(cond.right).text) === "undefined") {
             const i = paramAt(this.rustSkipWrappers(cond.left));
             if (unwritten(i) && call.arguments[i] !== void 0 && this.rustPresentListArg(call, call.arguments[i]))
               return true;
@@ -122075,12 +122138,12 @@ ${iden}} }`;
       return false;
     const same = (e, op) => {
       const c = this.rustSkipWrappers(e);
-      return _is.isBinaryExpression.call(void 0, c) && c.operatorToken.kind === op && _is.isIdentifier.call(void 0, this.rustSkipWrappers(c.left)) && String(this.rustSkipWrappers(c.left).text) === text && this.rustDeclarationOfIdentifier(this.rustSkipWrappers(c.left)) === declaration && String(_nullishCoalesce(_optionalChain([this, 'access', _27062 => _27062.rustSkipWrappers, 'call', _27063 => _27063(c.right), 'optionalAccess', _27064 => _27064.getText, 'optionalCall', _27065 => _27065()]), () => ( ""))) === "undefined";
+      return _is.isBinaryExpression.call(void 0, c) && c.operatorToken.kind === op && _is.isIdentifier.call(void 0, this.rustSkipWrappers(c.left)) && String(this.rustSkipWrappers(c.left).text) === text && this.rustDeclarationOfIdentifier(this.rustSkipWrappers(c.left)) === declaration && String(_nullishCoalesce(_optionalChain([this, 'access', _27074 => _27074.rustSkipWrappers, 'call', _27075 => _27075(c.right), 'optionalAccess', _27076 => _27076.getText, 'optionalCall', _27077 => _27077()]), () => ( ""))) === "undefined";
     };
     const fn = this.rustEnclosingFunction(call);
     for (let n = call; n !== void 0 && n !== fn; n = n.parent) {
       const up = n.parent;
-      if (_optionalChain([up, 'optionalAccess', _27066 => _27066.kind]) === _ast.SyntaxKind.IfStatement && up.thenStatement === n && same(up.expression, _ast.SyntaxKind.ExclamationEqualsEqualsToken))
+      if (_optionalChain([up, 'optionalAccess', _27078 => _27078.kind]) === _ast.SyntaxKind.IfStatement && up.thenStatement === n && same(up.expression, _ast.SyntaxKind.ExclamationEqualsEqualsToken))
         return true;
       if (up !== void 0 && _is.isBlock.call(void 0, up)) {
         for (const st of Array.from(up.statements)) {
@@ -122099,7 +122162,7 @@ ${iden}} }`;
   // ral-55i: `await this.m (..)` of a typed unified core whose typed return is `Vec<crate::types::T>`: the printer boxes it through `IntoRaw::into_raw`, which always builds a `Value...
   rustTypedCoreListCallWriteSource(right) {
     const rhs = this.rustSkipWrappers(right);
-    if (_optionalChain([rhs, 'optionalAccess', _27067 => _27067.kind]) !== _ast.SyntaxKind.AwaitExpression)
+    if (_optionalChain([rhs, 'optionalAccess', _27079 => _27079.kind]) !== _ast.SyntaxKind.AwaitExpression)
       return false;
     const call = this.rustSkipWrappers(rhs.expression);
     if (call === void 0 || !_is.isCallExpression.call(void 0, call) || this.rustTestTierSource(call) || !_is.isPropertyAccessExpression.call(void 0, call.expression) || call.expression.expression.kind !== _ast.SyntaxKind.ThisKeyword)
@@ -122112,7 +122175,7 @@ ${iden}} }`;
   }
   // ral-53i: `[await] this.m (..)` whose venue declaration the printer's typed-return table (rustVenueContainerReturnKind) proves a never-null list (`Dict[]` / `any[]` / `List` / `R...
   rustVenueListWriteSource(rhs) {
-    const call = _optionalChain([rhs, 'optionalAccess', _27068 => _27068.kind]) === _ast.SyntaxKind.AwaitExpression ? this.rustSkipWrappers(rhs.expression) : rhs;
+    const call = _optionalChain([rhs, 'optionalAccess', _27080 => _27080.kind]) === _ast.SyntaxKind.AwaitExpression ? this.rustSkipWrappers(rhs.expression) : rhs;
     if (call === void 0 || !_is.isCallExpression.call(void 0, call) || this.rustTestTierSource(call))
       return false;
     const kind = this.rustVenueContainerReturnKind(call);
@@ -122120,7 +122183,7 @@ ${iden}} }`;
   }
   // ral-yf: `await this.<endpoint> (..)` whose abstract declaration spells `Promise<List>` (a non-list answer reads as the empty list, the landed ral-kc `into_list()` behaviour), or...
   rustDeclaredListProducer(rhs) {
-    if (_optionalChain([rhs, 'optionalAccess', _27069 => _27069.kind]) === _ast.SyntaxKind.AwaitExpression) {
+    if (_optionalChain([rhs, 'optionalAccess', _27081 => _27081.kind]) === _ast.SyntaxKind.AwaitExpression) {
       const call = this.rustSkipWrappers(rhs.expression);
       return call !== void 0 && _is.isCallExpression.call(void 0, call) && !this.rustTestTierSource(call) && this.rustDeclaredEndpointKind(call) === "list";
     }
@@ -122130,13 +122193,13 @@ ${iden}} }`;
     if (!_RustTranspiler.RUST_LIST_PARSERS.has(method) || this.rustTestTierSource(rhs) || this.rustVirtualDispatch[this.toSnakeCaseName(method)] !== void 0)
       return false;
     const declaration = this.rustScalarCallee(rhs);
-    return _optionalChain([declaration, 'optionalAccess', _27070 => _27070.kind]) === _ast.SyntaxKind.MethodDeclaration && _optionalChain([declaration, 'access', _27071 => _27071.type, 'optionalAccess', _27072 => _27072.kind]) === _ast.SyntaxKind.ArrayType && (this.rustListPassthroughCallee(rhs, method) || this.rustBaseParserFamilyFree(rhs, declaration, method));
+    return _optionalChain([declaration, 'optionalAccess', _27082 => _27082.kind]) === _ast.SyntaxKind.MethodDeclaration && _optionalChain([declaration, 'access', _27083 => _27083.type, 'optionalAccess', _27084 => _27084.kind]) === _ast.SyntaxKind.ArrayType && (this.rustListPassthroughCallee(rhs, method) || this.rustBaseParserFamilyFree(rhs, declaration, method));
   }
   // ral-57i: a base plural parser (not virtually dispatched) called from a venue file whose venue family declares no method of that name: the Rust call resolves to the base body eve...
   rustBaseParserFamilyFree(call, declaration, method) {
-    if (!_RustTranspiler.RUST_BASE_TIER_FILE.test(String(_nullishCoalesce(_optionalChain([declaration, 'access', _27073 => _27073.getSourceFile, 'optionalCall', _27074 => _27074(), 'optionalAccess', _27075 => _27075.fileName]), () => ( "")))))
+    if (!_RustTranspiler.RUST_BASE_TIER_FILE.test(String(_nullishCoalesce(_optionalChain([declaration, 'access', _27085 => _27085.getSourceFile, 'optionalCall', _27086 => _27086(), 'optionalAccess', _27087 => _27087.fileName]), () => ( "")))))
       return false;
-    const file = String(_nullishCoalesce(_optionalChain([call, 'access', _27076 => _27076.getSourceFile, 'optionalCall', _27077 => _27077(), 'optionalAccess', _27078 => _27078.fileName]), () => ( ""))).replace(/\\/g, "/");
+    const file = String(_nullishCoalesce(_optionalChain([call, 'access', _27088 => _27088.getSourceFile, 'optionalCall', _27089 => _27089(), 'optionalAccess', _27090 => _27090.fileName]), () => ( ""))).replace(/\\/g, "/");
     const at = file.lastIndexOf("/ts/src/");
     if (at < 0 || _RustTranspiler.RUST_BASE_TIER_FILE.test(file))
       return false;
@@ -122144,7 +122207,7 @@ ${iden}} }`;
     const rel = file.slice(at + "/ts/src/".length);
     const { familyOf, types } = this.rustVenueFamilies(root);
     const family = familyOf.get(rel);
-    return family !== void 0 && _optionalChain([types, 'access', _27079 => _27079.get, 'call', _27080 => _27080(family), 'optionalAccess', _27081 => _27081.get, 'call', _27082 => _27082(method)]) === void 0;
+    return family !== void 0 && _optionalChain([types, 'access', _27091 => _27091.get, 'call', _27092 => _27092(family), 'optionalAccess', _27093 => _27093.get, 'call', _27094 => _27094(method)]) === void 0;
   }
   // ral-sf: `x = y` as the only statement under `if (Array.isArray (y))` (the then-branch, `y` a plain `Value` local or parameter never written after its declaration), at `y`'s last...
   rustArrayGuardedMove(write) {
@@ -122152,13 +122215,13 @@ ${iden}} }`;
     if (y === void 0 || !_is.isIdentifier.call(void 0, y))
       return false;
     const statement = write.parent;
-    let branch = _optionalChain([statement, 'optionalAccess', _27083 => _27083.parent]);
+    let branch = _optionalChain([statement, 'optionalAccess', _27095 => _27095.parent]);
     if (_is.isBlock.call(void 0, branch)) {
       if (branch.statements.length !== 1)
         return false;
     } else
       branch = statement;
-    const guard = _optionalChain([branch, 'optionalAccess', _27084 => _27084.parent]);
+    const guard = _optionalChain([branch, 'optionalAccess', _27096 => _27096.parent]);
     if (guard === void 0 || guard.kind !== _ast.SyntaxKind.IfStatement || guard.thenStatement !== branch)
       return false;
     const test = this.rustSkipWrappers(guard.expression);
@@ -122210,7 +122273,7 @@ ${iden}} }`;
     let test = this.rustSkipWrappers(rhs.condition);
     if (test !== void 0 && _is.isIdentifier.call(void 0, test)) {
       const flag = this.rustDeclarationOfIdentifier(test);
-      if (flag === void 0 || flag.name === test || !_is.isVariableDeclaration.call(void 0, flag) || (_optionalChain([flag, 'access', _27085 => _27085.parent, 'optionalAccess', _27086 => _27086.flags]) & _ast.NodeFlags.Const) === 0 || this.rustEnclosingFunction(flag) !== this.rustEnclosingFunction(rhs))
+      if (flag === void 0 || flag.name === test || !_is.isVariableDeclaration.call(void 0, flag) || (_optionalChain([flag, 'access', _27097 => _27097.parent, 'optionalAccess', _27098 => _27098.flags]) & _ast.NodeFlags.Const) === 0 || this.rustEnclosingFunction(flag) !== this.rustEnclosingFunction(rhs))
         return false;
       test = this.rustSkipWrappers(flag.initializer);
     }
@@ -122222,7 +122285,7 @@ ${iden}} }`;
     const declaration = this.rustDeclarationOfIdentifier(y);
     if (declaration === void 0 || declaration.name === y || this.rustDeclarationOfIdentifier(tested) !== declaration)
       return false;
-    if (!(_is.isVariableDeclaration.call(void 0, declaration) && (_optionalChain([declaration, 'access', _27087 => _27087.parent, 'optionalAccess', _27088 => _27088.flags]) & _ast.NodeFlags.Const) !== 0) && !_is.isParameterDeclaration.call(void 0, declaration))
+    if (!(_is.isVariableDeclaration.call(void 0, declaration) && (_optionalChain([declaration, 'access', _27099 => _27099.parent, 'optionalAccess', _27100 => _27100.flags]) & _ast.NodeFlags.Const) !== 0) && !_is.isParameterDeclaration.call(void 0, declaration))
       return false;
     if (_is.isParameterDeclaration.call(void 0, declaration) && this.rustLocalIsReassigned(declaration, String(y.text)))
       return false;
@@ -122244,7 +122307,7 @@ ${iden}} }`;
       statement = statement.parent;
     let guard = void 0;
     for (let up = statement; up !== void 0 && !_chunkI2SMUAZ2cjs.isFunctionLike.call(void 0, up); up = up.parent) {
-      if (_optionalChain([up, 'access', _27089 => _27089.parent, 'optionalAccess', _27090 => _27090.kind]) === _ast.SyntaxKind.IfStatement && up.parent.thenStatement === up) {
+      if (_optionalChain([up, 'access', _27101 => _27101.parent, 'optionalAccess', _27102 => _27102.kind]) === _ast.SyntaxKind.IfStatement && up.parent.thenStatement === up) {
         guard = up.parent;
         break;
       }
@@ -122268,7 +122331,7 @@ ${iden}} }`;
   }
   // ral-uf: every later read of `node`'s local lies in the else branch of `guard` (a path disjoint from the move) and nothing reads it after the if statement; no loop or closure sit...
   rustGuardedBranchLastUse(node, declaration, guard) {
-    const other = _optionalChain([guard, 'optionalAccess', _27091 => _27091.elseStatement]);
+    const other = _optionalChain([guard, 'optionalAccess', _27103 => _27103.elseStatement]);
     const own = this.rustSymbolOf(node);
     const scope = this.rustEnclosingFunction(declaration);
     if (other === void 0 || own === void 0 || scope === void 0 || !(guard.thenStatement.pos <= node.pos && node.end <= guard.thenStatement.end))
@@ -122300,7 +122363,7 @@ ${iden}} }`;
       const up = n.parent;
       if (_is.isBinaryExpression.call(void 0, up) && up.left === n && rustIsAssignmentOperator(up.operatorToken.kind) && up.pos > write.pos)
         return false;
-      if ((_optionalChain([up, 'optionalAccess', _27092 => _27092.kind]) === _ast.SyntaxKind.PrefixUnaryExpression || _optionalChain([up, 'optionalAccess', _27093 => _27093.kind]) === _ast.SyntaxKind.PostfixUnaryExpression) && n.pos > write.pos)
+      if ((_optionalChain([up, 'optionalAccess', _27104 => _27104.kind]) === _ast.SyntaxKind.PrefixUnaryExpression || _optionalChain([up, 'optionalAccess', _27105 => _27105.kind]) === _ast.SyntaxKind.PostfixUnaryExpression) && n.pos > write.pos)
         return false;
     }
     return true;
@@ -122319,16 +122382,16 @@ ${iden}} }`;
     const nnList = this.rustDefaultedListRead(this.rustSkipWrappers(declaration.initializer)) && (this.rustBorrowedPending.has(declaration) || this.rustBorrowedLocalKind(declaration) === "list");
     if (!nnList && !this.rustDefaultedListValue(declaration, y))
       return void 0;
-    let branch = _optionalChain([write, 'access', _27094 => _27094.parent, 'optionalAccess', _27095 => _27095.parent]);
+    let branch = _optionalChain([write, 'access', _27106 => _27106.parent, 'optionalAccess', _27107 => _27107.parent]);
     if (!_is.isBlock.call(void 0, branch))
       branch = write.parent;
-    const guard = _optionalChain([branch, 'optionalAccess', _27096 => _27096.parent, 'optionalAccess', _27097 => _27097.kind]) === _ast.SyntaxKind.IfStatement && branch.parent.thenStatement === branch ? branch.parent : void 0;
+    const guard = _optionalChain([branch, 'optionalAccess', _27108 => _27108.parent, 'optionalAccess', _27109 => _27109.kind]) === _ast.SyntaxKind.IfStatement && branch.parent.thenStatement === branch ? branch.parent : void 0;
     return this.rustLocalLastUse(y, declaration) || guard !== void 0 && this.rustGuardedBranchLastUse(y, declaration, guard) ? declaration : void 0;
   }
   /** ral-62i: `y = x` (statement), y a built list local of x's function (not x itself): the never-null list x hands over. */
   rustNnListHandOff(n, declaration) {
     const up = n.parent;
-    if (!_is.isBinaryExpression.call(void 0, up) || up.right !== n || up.operatorToken.kind !== _ast.SyntaxKind.EqualsToken || _optionalChain([up, 'access', _27098 => _27098.parent, 'optionalAccess', _27099 => _27099.kind]) !== _ast.SyntaxKind.ExpressionStatement || !_is.isIdentifier.call(void 0, up.left))
+    if (!_is.isBinaryExpression.call(void 0, up) || up.right !== n || up.operatorToken.kind !== _ast.SyntaxKind.EqualsToken || _optionalChain([up, 'access', _27110 => _27110.parent, 'optionalAccess', _27111 => _27111.kind]) !== _ast.SyntaxKind.ExpressionStatement || !_is.isIdentifier.call(void 0, up.left))
       return false;
     const target = this.rustDeclarationOfIdentifier(up.left);
     if (target === void 0 || target === declaration || target.name === up.left || !_is.isVariableDeclaration.call(void 0, target) || this.rustBorrowedPending.has(target))
@@ -122338,7 +122401,7 @@ ${iden}} }`;
     if (!this.rustNnGuardedWrite(up, n) || this.rustDefaultedAliasMove(up) === void 0)
       return false;
     const guardIf = _chunkI2SMUAZ2cjs.findAncestor.call(void 0, up, (a) => a.kind === _ast.SyntaxKind.IfStatement);
-    const guardTest = this.rustSkipWrappers(_optionalChain([guardIf, 'optionalAccess', _27100 => _27100.expression]));
+    const guardTest = this.rustSkipWrappers(_optionalChain([guardIf, 'optionalAccess', _27112 => _27112.expression]));
     const scope = this.rustEnclosingFunction(declaration);
     const nameNodes = this.rustScopeNameNodes(scope, String(declaration.name.text));
     for (const m of nameNodes) {
@@ -122353,13 +122416,13 @@ ${iden}} }`;
   /** ral-62i: `y = x` is the only statement of the then-branch of `if (x !== undefined)` (or `!=`). */
   rustNnGuardedWrite(write, x) {
     const statement = write.parent;
-    let branch = _optionalChain([statement, 'optionalAccess', _27101 => _27101.parent]);
+    let branch = _optionalChain([statement, 'optionalAccess', _27113 => _27113.parent]);
     if (_is.isBlock.call(void 0, branch)) {
       if (branch.statements.length !== 1)
         return false;
     } else
       branch = statement;
-    const guard = _optionalChain([branch, 'optionalAccess', _27102 => _27102.parent]);
+    const guard = _optionalChain([branch, 'optionalAccess', _27114 => _27114.parent]);
     if (guard === void 0 || guard.kind !== _ast.SyntaxKind.IfStatement || guard.thenStatement !== branch)
       return false;
     const test = this.rustSkipWrappers(guard.expression);
@@ -122443,7 +122506,7 @@ ${iden}} }`;
   }
   // ral-xf: a literal with bare local elements, exactly as its `Value` box printed it (`Value::from(vec![a.clone(), ..])`): the native `vec![..]` holds the same element texts, so ea...
   rustBuiltListBoxedLiteral(node) {
-    if (_optionalChain([node, 'access', _27103 => _27103.elements, 'optionalAccess', _27104 => _27104.some, 'call', _27105 => _27105((e) => e.kind === _ast.SyntaxKind.SpreadElement)]))
+    if (_optionalChain([node, 'access', _27115 => _27115.elements, 'optionalAccess', _27116 => _27116.some, 'call', _27117 => _27117((e) => e.kind === _ast.SyntaxKind.SpreadElement)]))
       return void 0;
     const m = /^Value::from\(vec!\[([\s\S]*)\]\)$/.exec(this.printNode(node, 0).trim());
     if (m === null)
@@ -122477,7 +122540,7 @@ ${iden}} }`;
     return `vec![${parts.join(", ")}]`;
   }
   printBuiltListLiteral(node) {
-    if (_optionalChain([node, 'access', _27106 => _27106.elements, 'optionalAccess', _27107 => _27107.some, 'call', _27108 => _27108((e) => _is.isIdentifier.call(void 0, this.rustSkipWrappers(e)))])) {
+    if (_optionalChain([node, 'access', _27118 => _27118.elements, 'optionalAccess', _27119 => _27119.some, 'call', _27120 => _27120((e) => _is.isIdentifier.call(void 0, this.rustSkipWrappers(e)))])) {
       const allMoved = node.elements.every((e) => !_is.isIdentifier.call(void 0, this.rustSkipWrappers(e)) || this.rustBuiltListMovedElement(e));
       const moved = _nullishCoalesce((allMoved ? this.rustBuiltListMovedLiteral(node) : void 0), () => ( this.rustBuiltListBoxedLiteral(node)));
       if (moved !== void 0)
@@ -122498,10 +122561,10 @@ ${iden}} }`;
     if (method !== "parseOrderBookBidAsk")
       return false;
     const decl = this.rustScalarCallee(call);
-    return _optionalChain([decl, 'optionalAccess', _27109 => _27109.kind]) === _ast.SyntaxKind.MethodDeclaration && _optionalChain([decl, 'access', _27110 => _27110.type, 'optionalAccess', _27111 => _27111.kind]) === _ast.SyntaxKind.ArrayType && (this.rustListPassthroughCallee(call, method) || this.rustBaseParserFamilyFree(call, decl, method) || !String(_nullishCoalesce(_optionalChain([decl, 'access', _27112 => _27112.getSourceFile, 'optionalCall', _27113 => _27113(), 'optionalAccess', _27114 => _27114.fileName]), () => ( ""))).includes("/ts/src/"));
+    return _optionalChain([decl, 'optionalAccess', _27121 => _27121.kind]) === _ast.SyntaxKind.MethodDeclaration && _optionalChain([decl, 'access', _27122 => _27122.type, 'optionalAccess', _27123 => _27123.kind]) === _ast.SyntaxKind.ArrayType && (this.rustListPassthroughCallee(call, method) || this.rustBaseParserFamilyFree(call, decl, method) || !String(_nullishCoalesce(_optionalChain([decl, 'access', _27124 => _27124.getSourceFile, 'optionalCall', _27125 => _27125(), 'optionalAccess', _27126 => _27126.fileName]), () => ( ""))).includes("/ts/src/"));
   }
   rustSafeDictListSlotPending(declaration) {
-    const access = this.rustSkipWrappers(_optionalChain([declaration, 'optionalAccess', _27115 => _27115.initializer]));
+    const access = this.rustSkipWrappers(_optionalChain([declaration, 'optionalAccess', _27127 => _27127.initializer]));
     if (access === void 0 || !_is.isElementAccessExpression.call(void 0, access) || !_is.isIdentifier.call(void 0, access.expression))
       return false;
     const dictDecl = this.rustDeclarationOfIdentifier(access.expression);
@@ -122566,10 +122629,10 @@ ${iden}} }`;
     if (!_is.isVariableDeclaration.call(void 0, declaration) || !_is.isIdentifier.call(void 0, declaration.name))
       return false;
     const list = declaration.parent;
-    if (_optionalChain([list, 'optionalAccess', _27116 => _27116.kind]) !== _ast.SyntaxKind.VariableDeclarationList || _optionalChain([list, 'access', _27117 => _27117.declarations, 'optionalAccess', _27118 => _27118.length]) !== 1 || (list.flags & _ast.NodeFlags.Const) !== 0)
+    if (_optionalChain([list, 'optionalAccess', _27128 => _27128.kind]) !== _ast.SyntaxKind.VariableDeclarationList || _optionalChain([list, 'access', _27129 => _27129.declarations, 'optionalAccess', _27130 => _27130.length]) !== 1 || (list.flags & _ast.NodeFlags.Const) !== 0)
       return false;
     const statement = list.parent;
-    if (_optionalChain([statement, 'optionalAccess', _27119 => _27119.kind]) !== _ast.SyntaxKind.VariableStatement || !_is.isBlock.call(void 0, statement.parent) || this.rustTestTierSource(declaration))
+    if (_optionalChain([statement, 'optionalAccess', _27131 => _27131.kind]) !== _ast.SyntaxKind.VariableStatement || !_is.isBlock.call(void 0, statement.parent) || this.rustTestTierSource(declaration))
       return false;
     const init = this.rustSkipWrappers(declaration.initializer);
     if (init !== void 0 && this.literalKindOfNode(init) !== "null")
@@ -122585,7 +122648,7 @@ ${iden}} }`;
       visit(root);
       return out;
     };
-    const isWrite = (n) => _is.isBinaryExpression.call(void 0, n.parent) && n.parent.left === n && n.parent.operatorToken.kind === _ast.SyntaxKind.EqualsToken && _optionalChain([n, 'access', _27120 => _27120.parent, 'access', _27121 => _27121.parent, 'optionalAccess', _27122 => _27122.kind]) === _ast.SyntaxKind.ExpressionStatement;
+    const isWrite = (n) => _is.isBinaryExpression.call(void 0, n.parent) && n.parent.left === n && n.parent.operatorToken.kind === _ast.SyntaxKind.EqualsToken && _optionalChain([n, 'access', _27132 => _27132.parent, 'access', _27133 => _27133.parent, 'optionalAccess', _27134 => _27134.kind]) === _ast.SyntaxKind.ExpressionStatement;
     const statements = Array.from(statement.parent.statements);
     const at = statements.indexOf(statement);
     let first = void 0;
@@ -122634,13 +122697,13 @@ ${iden}} }`;
     if (y === void 0 || !_is.isIdentifier.call(void 0, y))
       return void 0;
     const statement = write.parent;
-    let branch = _optionalChain([statement, 'optionalAccess', _27123 => _27123.parent]);
+    let branch = _optionalChain([statement, 'optionalAccess', _27135 => _27135.parent]);
     if (_is.isBlock.call(void 0, branch)) {
       if (branch.statements.length !== 1)
         return void 0;
     } else
       branch = statement;
-    const guard = _optionalChain([branch, 'optionalAccess', _27124 => _27124.parent]);
+    const guard = _optionalChain([branch, 'optionalAccess', _27136 => _27136.parent]);
     if (guard === void 0 || guard.kind !== _ast.SyntaxKind.IfStatement || guard.thenStatement !== branch)
       return void 0;
     const test = this.rustSkipWrappers(guard.expression);
@@ -122650,7 +122713,7 @@ ${iden}} }`;
     const r = this.rustSkipWrappers(test.right);
     const tested = _is.isIdentifier.call(void 0, l) && l.text === y.text ? l : _is.isIdentifier.call(void 0, r) && r.text === y.text ? r : void 0;
     const other = tested === l ? r : l;
-    if (tested === void 0 || !(_optionalChain([other, 'optionalAccess', _27125 => _27125.kind]) === _ast.SyntaxKind.UndefinedKeyword || _is.isIdentifier.call(void 0, other) && other.text === "undefined" || _optionalChain([other, 'optionalAccess', _27126 => _27126.kind]) === _ast.SyntaxKind.NullKeyword))
+    if (tested === void 0 || !(_optionalChain([other, 'optionalAccess', _27137 => _27137.kind]) === _ast.SyntaxKind.UndefinedKeyword || _is.isIdentifier.call(void 0, other) && other.text === "undefined" || _optionalChain([other, 'optionalAccess', _27138 => _27138.kind]) === _ast.SyntaxKind.NullKeyword))
       return void 0;
     const declaration = this.rustDeclarationOfIdentifier(y);
     if (declaration === void 0 || declaration.name === y || !_is.isVariableDeclaration.call(void 0, declaration) || this.rustDeclarationOfIdentifier(tested) !== declaration)
@@ -122709,15 +122772,15 @@ ${iden}} }`;
     return `${this.printNode(left, 0).trim()} = ${value}`;
   }
   printBuiltListPush(node, name, parsedArg) {
-    if (name === void 0 || parsedArg === void 0 || this.rustBuiltListOf(_optionalChain([node, 'optionalAccess', _27127 => _27127.expression, 'optionalAccess', _27128 => _27128.expression])) === void 0)
+    if (name === void 0 || parsedArg === void 0 || this.rustBuiltListOf(_optionalChain([node, 'optionalAccess', _27139 => _27139.expression, 'optionalAccess', _27140 => _27140.expression])) === void 0)
       return void 0;
-    const arg = _optionalChain([node, 'optionalAccess', _27129 => _27129.arguments, 'optionalAccess', _27130 => _27130[0]]);
+    const arg = _optionalChain([node, 'optionalAccess', _27141 => _27141.arguments, 'optionalAccess', _27142 => _27142[0]]);
     const decl = arg !== void 0 && _is.isIdentifier.call(void 0, arg) ? this.rustDeclarationOfIdentifier(arg) : void 0;
     const moves = decl !== void 0 && decl.name !== arg && (_is.isVariableDeclaration.call(void 0, decl) || _is.isParameterDeclaration.call(void 0, decl)) && this.rustEnclosingFunction(decl) === this.rustEnclosingFunction(arg) && this.rustLocalLastUse(arg, decl);
     return `std::sync::Arc::make_mut(&mut ${name}).push(${moves ? parsedArg.trim() : _RustTranspiler.cloneIfBareLocal(parsedArg.trim())})`;
   }
   rustOptListLocal(declaration) {
-    if (_optionalChain([declaration, 'optionalAccess', _27131 => _27131.kind]) !== _ast.SyntaxKind.VariableDeclaration)
+    if (_optionalChain([declaration, 'optionalAccess', _27143 => _27143.kind]) !== _ast.SyntaxKind.VariableDeclaration)
       return false;
     return this.rustCachedBool(this.rustOptListDecisions, declaration, () => this.rustOptListLocalUncached(declaration));
   }
@@ -122740,21 +122803,21 @@ ${iden}} }`;
     return String(call.getText()).split("\n")[0].length <= 240;
   }
   rustOptListLocalUncached(declaration) {
-    if (_optionalChain([declaration, 'access', _27132 => _27132.name, 'optionalAccess', _27133 => _27133.kind]) !== _ast.SyntaxKind.Identifier)
+    if (_optionalChain([declaration, 'access', _27144 => _27144.name, 'optionalAccess', _27145 => _27145.kind]) !== _ast.SyntaxKind.Identifier)
       return false;
     const list = declaration.parent;
-    if (_optionalChain([list, 'optionalAccess', _27134 => _27134.kind]) !== _ast.SyntaxKind.VariableDeclarationList || _optionalChain([list, 'access', _27135 => _27135.declarations, 'optionalAccess', _27136 => _27136.length]) !== 1 || _optionalChain([list, 'access', _27137 => _27137.parent, 'optionalAccess', _27138 => _27138.kind]) !== _ast.SyntaxKind.VariableStatement)
+    if (_optionalChain([list, 'optionalAccess', _27146 => _27146.kind]) !== _ast.SyntaxKind.VariableDeclarationList || _optionalChain([list, 'access', _27147 => _27147.declarations, 'optionalAccess', _27148 => _27148.length]) !== 1 || _optionalChain([list, 'access', _27149 => _27149.parent, 'optionalAccess', _27150 => _27150.kind]) !== _ast.SyntaxKind.VariableStatement)
       return false;
-    if (/[\\/]test[\\/]/.test(String(_nullishCoalesce(_optionalChain([declaration, 'access', _27139 => _27139.getSourceFile, 'optionalCall', _27140 => _27140(), 'optionalAccess', _27141 => _27141.fileName]), () => ( "")))))
+    if (/[\\/]test[\\/]/.test(String(_nullishCoalesce(_optionalChain([declaration, 'access', _27151 => _27151.getSourceFile, 'optionalCall', _27152 => _27152(), 'optionalAccess', _27153 => _27153.fileName]), () => ( "")))))
       return false;
     let init = this.rustSkipWrappers(declaration.initializer);
-    if (_optionalChain([init, 'optionalAccess', _27142 => _27142.kind]) === _ast.SyntaxKind.AwaitExpression)
+    if (_optionalChain([init, 'optionalAccess', _27154 => _27154.kind]) === _ast.SyntaxKind.AwaitExpression)
       init = this.rustSkipWrappers(init.expression);
     const nil = this.rustOptListNilInit(declaration);
     const strVecAlias = !nil && this.rust80cStrVecParamAlias(init);
     const listTernary = !nil && !strVecAlias && this.rustStrListTernary(init);
     const split0 = !nil && !strVecAlias && !this.rustOptListSource(init) && (list.flags & _ast.NodeFlags.Const) !== 0 && init !== void 0 && (this.rustSafeValueKeyReadSource(init) || this.rust87rfEndpointSplitSource(declaration, init)) && String(init.getText()).split("\n")[0].length <= 240;
-    const declaredList = !nil && !strVecAlias && (list.flags & _ast.NodeFlags.Const) !== 0 && init !== void 0 && _is.isCallExpression.call(void 0, init) && !this.rust90rfArrayTested(declaration) && _optionalChain([this, 'access', _27143 => _27143.rustSkipWrappers, 'call', _27144 => _27144(declaration.initializer), 'optionalAccess', _27145 => _27145.kind]) === _ast.SyntaxKind.AwaitExpression && !this.rustTestTierSource(init) && this.rustDeclaredEndpointKind(init) === "list" && String(init.getText()).split("\n")[0].length <= 240;
+    const declaredList = !nil && !strVecAlias && (list.flags & _ast.NodeFlags.Const) !== 0 && init !== void 0 && _is.isCallExpression.call(void 0, init) && !this.rust90rfArrayTested(declaration) && _optionalChain([this, 'access', _27155 => _27155.rustSkipWrappers, 'call', _27156 => _27156(declaration.initializer), 'optionalAccess', _27157 => _27157.kind]) === _ast.SyntaxKind.AwaitExpression && !this.rustTestTierSource(init) && this.rustDeclaredEndpointKind(init) === "list" && String(init.getText()).split("\n")[0].length <= 240;
     const split = split0 && !declaredList;
     if (!nil && !strVecAlias && !split && !declaredList && !listTernary && !this.rustOptListSource(init))
       return false;
@@ -122811,11 +122874,11 @@ ${iden}} }`;
         }
         if (!this.rust80dInListArm(n, declaration, fn, endpointSplit) && !(endpointSplit && this.rust90rfArmOf(n, declaration, fn) === "list"))
           return false;
-        if (endpointSplit && (_is.isConditionalExpression.call(void 0, use) && use.whenTrue === n && use.condition !== n || _is.isBinaryExpression.call(void 0, use) && use.right === n && use.operatorToken.kind === _ast.SyntaxKind.EqualsToken && _optionalChain([use, 'access', _27146 => _27146.parent, 'optionalAccess', _27147 => _27147.kind]) === _ast.SyntaxKind.ExpressionStatement && _is.isIdentifier.call(void 0, use.left) && use.left.text !== n.text && this.rustOptListAliasTarget(use.left) && this.rustBuiltListOf(use.left) === void 0)) {
+        if (endpointSplit && (_is.isConditionalExpression.call(void 0, use) && use.whenTrue === n && use.condition !== n || _is.isBinaryExpression.call(void 0, use) && use.right === n && use.operatorToken.kind === _ast.SyntaxKind.EqualsToken && _optionalChain([use, 'access', _27158 => _27158.parent, 'optionalAccess', _27159 => _27159.kind]) === _ast.SyntaxKind.ExpressionStatement && _is.isIdentifier.call(void 0, use.left) && use.left.text !== n.text && this.rustOptListAliasTarget(use.left) && this.rustBuiltListOf(use.left) === void 0)) {
           boxes.push([n, "clone"]);
           return true;
         }
-        if (_is.isBinaryExpression.call(void 0, use) && use.right === n && use.operatorToken.kind === _ast.SyntaxKind.EqualsToken && _optionalChain([use, 'access', _27148 => _27148.parent, 'optionalAccess', _27149 => _27149.kind]) === _ast.SyntaxKind.ExpressionStatement && _is.isIdentifier.call(void 0, use.left) && this.rust87rfEndpointSplitSource(declaration, init) && this.rustBuiltListOf(use.left) !== void 0) {
+        if (_is.isBinaryExpression.call(void 0, use) && use.right === n && use.operatorToken.kind === _ast.SyntaxKind.EqualsToken && _optionalChain([use, 'access', _27160 => _27160.parent, 'optionalAccess', _27161 => _27161.kind]) === _ast.SyntaxKind.ExpressionStatement && _is.isIdentifier.call(void 0, use.left) && this.rust87rfEndpointSplitSource(declaration, init) && this.rustBuiltListOf(use.left) !== void 0) {
           natives++;
           this.rustOptListBoxes.set(n, this.rustLocalLastUse(n, declaration) ? "take" : "takeClone");
           return true;
@@ -122824,7 +122887,7 @@ ${iden}} }`;
           return false;
       }
       if (this.rustIdentifierIsPropertyName(n))
-        return !(_optionalChain([n, 'access', _27150 => _27150.parent, 'optionalAccess', _27151 => _27151.kind]) === _ast.SyntaxKind.ShorthandPropertyAssignment && n.parent.name === n);
+        return !(_optionalChain([n, 'access', _27162 => _27162.parent, 'optionalAccess', _27163 => _27163.kind]) === _ast.SyntaxKind.ShorthandPropertyAssignment && n.parent.name === n);
       if (!this.rustIdentifierRefersToDeclaration(n, declaration) || this.rustEnclosingFunction(n) !== fn)
         return false;
       let at = n;
@@ -122842,7 +122905,7 @@ ${iden}} }`;
           return false;
         if (nil)
           writes++;
-        return _optionalChain([up, 'access', _27152 => _27152.parent, 'optionalAccess', _27153 => _27153.kind]) === _ast.SyntaxKind.ExpressionStatement && (this.rustOptListSource(up.right) || this.rustOptListLiteralWrite(up.right) || nil && this.rustDefaultedListRead(this.rustSkipWrappers(up.right), true) || strVecAlias && this.rust80cBaseStrListField(up.right));
+        return _optionalChain([up, 'access', _27164 => _27164.parent, 'optionalAccess', _27165 => _27165.kind]) === _ast.SyntaxKind.ExpressionStatement && (this.rustOptListSource(up.right) || this.rustOptListLiteralWrite(up.right) || nil && this.rustDefaultedListRead(this.rustSkipWrappers(up.right), true) || strVecAlias && this.rust80cBaseStrListField(up.right));
       }
       if (strVecAlias && _is.isPropertyAccessExpression.call(void 0, up) && up.expression === n && String(up.name.text) === "push" && _is.isCallExpression.call(void 0, up.parent) && up.parent.expression === up) {
         natives++;
@@ -122859,7 +122922,7 @@ ${iden}} }`;
       if (_is.isPropertyAccessExpression.call(void 0, up) && up.expression === at && String(up.name.text) === "length") {
         const use = up.parent;
         natives++;
-        return _optionalChain([use, 'optionalAccess', _27154 => _27154.kind]) !== _ast.SyntaxKind.PrefixUnaryExpression && _optionalChain([use, 'optionalAccess', _27155 => _27155.kind]) !== _ast.SyntaxKind.PostfixUnaryExpression && !(_is.isBinaryExpression.call(void 0, use) && use.left === up && rustIsAssignmentOperator(use.operatorToken.kind));
+        return _optionalChain([use, 'optionalAccess', _27166 => _27166.kind]) !== _ast.SyntaxKind.PrefixUnaryExpression && _optionalChain([use, 'optionalAccess', _27167 => _27167.kind]) !== _ast.SyntaxKind.PostfixUnaryExpression && !(_is.isBinaryExpression.call(void 0, use) && use.left === up && rustIsAssignmentOperator(use.operatorToken.kind));
       }
       if (at === n && _is.isCallExpression.call(void 0, up) && (up.arguments[0] === n && this.rustBorrowedAnyKeyReader(up) || this.rustTypedFilterLentSlot(up, n))) {
         natives++;
@@ -122936,7 +122999,7 @@ ${iden}} }`;
     if (declaration === void 0 || !_is.isMethodDeclaration.call(void 0, declaration) || !/ts[\\/]src[\\/]abstract[\\/]/.test(String(declaration.getSourceFile().fileName)))
       return false;
     const ret = declaration.type;
-    if (ret === void 0 || !_is.isTypeReferenceNode.call(void 0, ret) || !_is.isIdentifier.call(void 0, ret.typeName) || ret.typeName.text !== "Promise" || _optionalChain([ret, 'access', _27156 => _27156.typeArguments, 'optionalAccess', _27157 => _27157.length]) !== 1)
+    if (ret === void 0 || !_is.isTypeReferenceNode.call(void 0, ret) || !_is.isIdentifier.call(void 0, ret.typeName) || ret.typeName.text !== "Promise" || _optionalChain([ret, 'access', _27168 => _27168.typeArguments, 'optionalAccess', _27169 => _27169.length]) !== 1)
       return false;
     const arg = ret.typeArguments[0];
     const parts = _is.isUnionTypeNode.call(void 0, arg) ? arg.types : [arg];
@@ -123056,7 +123119,7 @@ ${iden}} }`;
     if (param === void 0 || !_is.isParameterDeclaration.call(void 0, param) || !_is.isIdentifier.call(void 0, param.name) || !_is.isMethodDeclaration.call(void 0, param.parent))
       return false;
     const method = param.parent;
-    const entry = _optionalChain([this, 'access', _27158 => _27158.rustTypedSignature, 'call', _27159 => _27159(method), 'optionalAccess', _27160 => _27160.params, 'access', _27161 => _27161[Array.from(method.parameters).indexOf(param)]]);
+    const entry = _optionalChain([this, 'access', _27170 => _27170.rustTypedSignature, 'call', _27171 => _27171(method), 'optionalAccess', _27172 => _27172.params, 'access', _27173 => _27173[Array.from(method.parameters).indexOf(param)]]);
     const type = param.type;
     const declaredList = type !== void 0 && (_is.isTypeReferenceNode.call(void 0, type) && _is.isIdentifier.call(void 0, type.typeName) && type.typeName.text === "Strings" || _is.isArrayTypeNode.call(void 0, type) && type.elementType.kind === _ast.SyntaxKind.StringKeyword);
     if (entry === void 0 ? !declaredList : entry.rustType !== "Option<Vec<String>>" && entry.rustType !== "Vec<String>")
@@ -123090,7 +123153,7 @@ ${iden}} }`;
     const read = this.rustSkipWrappers(node);
     if (read === void 0 || !_is.isPropertyAccessExpression.call(void 0, read) || read.expression.kind !== _ast.SyntaxKind.ThisKeyword)
       return false;
-    const declaration = _chunkI2SMUAZ2cjs.symbolDeclarations.call(void 0, _optionalChain([this, 'access', _27162 => _27162.checkerOrUndefined, 'call', _27163 => _27163(), 'optionalAccess', _27164 => _27164.getSymbolAtLocation, 'call', _27165 => _27165(read.name)]))[0];
+    const declaration = _chunkI2SMUAZ2cjs.symbolDeclarations.call(void 0, _optionalChain([this, 'access', _27174 => _27174.checkerOrUndefined, 'call', _27175 => _27175(), 'optionalAccess', _27176 => _27176.getSymbolAtLocation, 'call', _27177 => _27177(read.name)]))[0];
     if (declaration === void 0 || !_is.isPropertyDeclaration.call(void 0, declaration) || !_RustTranspiler.RUST_BASE_TIER_FILE.test(String(declaration.getSourceFile().fileName)))
       return false;
     const type = declaration.type;
@@ -123099,7 +123162,7 @@ ${iden}} }`;
   /** ral-80c R1: `x.push(v)` statement on an optional list alias. */
   print80cOptListPush(node, parsedArg) {
     const access = node.expression;
-    if (parsedArg === void 0 || !_is.isPropertyAccessExpression.call(void 0, access) || node.arguments.length !== 1 || _optionalChain([node, 'access', _27166 => _27166.parent, 'optionalAccess', _27167 => _27167.kind]) !== _ast.SyntaxKind.ExpressionStatement)
+    if (parsedArg === void 0 || !_is.isPropertyAccessExpression.call(void 0, access) || node.arguments.length !== 1 || _optionalChain([node, 'access', _27178 => _27178.parent, 'optionalAccess', _27179 => _27179.kind]) !== _ast.SyntaxKind.ExpressionStatement)
       return void 0;
     const declaration = this.rustOptListOf(access.expression);
     if (declaration === void 0 || !this.rust80cStrVecParamAlias(declaration.initializer))
@@ -123109,7 +123172,7 @@ ${iden}} }`;
   /** `xs[N]` on a `string[]` parameter the body re-binds as its slice (`xs.get(N)`). */
   rustOptListParamRead(node) {
     const key = this.rustSkipWrappers(node.argumentExpression);
-    if (key === void 0 || !_is.isNumericLiteral.call(void 0, key) || !/^\d+$/.test(String(key.text)) || _optionalChain([this, 'access', _27168 => _27168.rustParamShadowOf, 'call', _27169 => _27169(node.expression), 'optionalAccess', _27170 => _27170.kind]) !== "list")
+    if (key === void 0 || !_is.isNumericLiteral.call(void 0, key) || !/^\d+$/.test(String(key.text)) || _optionalChain([this, 'access', _27180 => _27180.rustParamShadowOf, 'call', _27181 => _27181(node.expression), 'optionalAccess', _27182 => _27182.kind]) !== "list")
       return false;
     const declaration = node.parent;
     if (!_is.isVariableDeclaration.call(void 0, declaration) || declaration.initializer !== node || !_is.isIdentifier.call(void 0, declaration.name))
@@ -123178,7 +123241,7 @@ ${iden}} }`;
   /** ral-58i: `let x: T = undefined` / `let x: T;` (one `let` declarator, nil or no initializer). */
   rustOptListNilInit(declaration) {
     const list = declaration.parent;
-    if ((_optionalChain([list, 'optionalAccess', _27171 => _27171.flags]) & _ast.NodeFlags.Const) !== 0)
+    if ((_optionalChain([list, 'optionalAccess', _27183 => _27183.flags]) & _ast.NodeFlags.Const) !== 0)
       return false;
     const init = declaration.initializer === void 0 ? void 0 : this.rustSkipWrappers(declaration.initializer);
     return init === void 0 || _is.isIdentifier.call(void 0, init) && init.text === "undefined" || init.kind === _ast.SyntaxKind.NullKeyword;
@@ -123205,7 +123268,7 @@ ${iden}} }`;
     if (!_is.isCallExpression.call(void 0, call) || call.arguments.length !== 2)
       return void 0;
     const callee = call.expression;
-    if (!_is.isPropertyAccessExpression.call(void 0, callee) || String(_nullishCoalesce(_optionalChain([callee, 'access', _27172 => _27172.name, 'optionalAccess', _27173 => _27173.text]), () => ( ""))) !== "safeList" || this.printProHandlerShadowRead(call, true) === void 0)
+    if (!_is.isPropertyAccessExpression.call(void 0, callee) || String(_nullishCoalesce(_optionalChain([callee, 'access', _27184 => _27184.name, 'optionalAccess', _27185 => _27185.text]), () => ( ""))) !== "safeList" || this.printProHandlerShadowRead(call, true) === void 0)
       return void 0;
     const key = this.escapeRustStringLiteral(call.arguments[1].text);
     return `(match ${_RustTranspiler.PRO_HANDLER_SHADOW_NAME}.get("${key}").cloned() { Some(Value::Arr(__l)) => Some(__l), _ => None })`;
@@ -123225,7 +123288,7 @@ ${iden}} }`;
     return `${this.rustOptListName(self)}.${equal ? "is_none" : "is_some"}()`;
   }
   printOptListIsArray(node) {
-    const arg = _optionalChain([node, 'optionalAccess', _27174 => _27174.arguments, 'optionalAccess', _27175 => _27175[0]]);
+    const arg = _optionalChain([node, 'optionalAccess', _27186 => _27186.arguments, 'optionalAccess', _27187 => _27187[0]]);
     if (arg === void 0 || this.rustOptListOf(arg) === void 0)
       return void 0;
     return `Value::Bool(${this.rustOptListName(arg)}.is_some())`;
@@ -123309,15 +123372,15 @@ ${iden}} }`;
       const checker = this.checkerOrUndefined();
       const type = checker === void 0 ? void 0 : this.typeOfNodeIfAny(n);
       const list = type === void 0 ? void 0 : type.flags & _sync.TypeFlags.Union ? (_nullishCoalesce(_chunkI2SMUAZ2cjs.typeParts.call(void 0, type), () => ( []))).find((t) => checker.isArrayType(t)) : type;
-      if (list === void 0 || !checker.isArrayType(list) || this.primitiveKindOfType(_optionalChain([checker, 'access', _27176 => _27176.getTypeArguments, 'optionalCall', _27177 => _27177(list), 'optionalAccess', _27178 => _27178[0]])) !== "string") {
+      if (list === void 0 || !checker.isArrayType(list) || this.primitiveKindOfType(_optionalChain([checker, 'access', _27188 => _27188.getTypeArguments, 'optionalCall', _27189 => _27189(list), 'optionalAccess', _27190 => _27190[0]])) !== "string") {
         return this.rust64iStringSliceDeclaration(declaration) ? "join" : void 0;
       }
       return "join";
     }
-    if (_optionalChain([up, 'optionalAccess', _27179 => _27179.kind]) === _ast.SyntaxKind.PropertyAssignment && up.initializer === n && _optionalChain([up, 'access', _27180 => _27180.parent, 'optionalAccess', _27181 => _27181.kind]) === _ast.SyntaxKind.ObjectLiteralExpression) {
+    if (_optionalChain([up, 'optionalAccess', _27191 => _27191.kind]) === _ast.SyntaxKind.PropertyAssignment && up.initializer === n && _optionalChain([up, 'access', _27192 => _27192.parent, 'optionalAccess', _27193 => _27193.kind]) === _ast.SyntaxKind.ObjectLiteralExpression) {
       return this.rustLocalLastUse(n, declaration) ? "move" : "clone";
     }
-    if (_is.isBinaryExpression.call(void 0, up) && up.right === n && up.operatorToken.kind === _ast.SyntaxKind.EqualsToken && _optionalChain([up, 'access', _27182 => _27182.parent, 'optionalAccess', _27183 => _27183.kind]) === _ast.SyntaxKind.ExpressionStatement && !this.rustScalarInNestedWrite(n, true) && !this.rustInDestructureWrite(n)) {
+    if (_is.isBinaryExpression.call(void 0, up) && up.right === n && up.operatorToken.kind === _ast.SyntaxKind.EqualsToken && _optionalChain([up, 'access', _27194 => _27194.parent, 'optionalAccess', _27195 => _27195.kind]) === _ast.SyntaxKind.ExpressionStatement && !this.rustScalarInNestedWrite(n, true) && !this.rustInDestructureWrite(n)) {
       const place = up.left;
       const keyed = (_is.isElementAccessExpression.call(void 0, place) || _is.isPropertyAccessExpression.call(void 0, place)) && (this.rustThisRootedPlace(place) || this.rustLocalKeyPlace(place, n, true));
       const alias = _is.isIdentifier.call(void 0, place) && place.text !== n.text && this.rustOptListAliasTarget(place);
@@ -123334,16 +123397,16 @@ ${iden}} }`;
     return this.rustEnclosingFunction(d) === this.rustEnclosingFunction(place);
   }
   printOptListJoin(node) {
-    const access = _optionalChain([node, 'optionalAccess', _27184 => _27184.expression]);
+    const access = _optionalChain([node, 'optionalAccess', _27196 => _27196.expression]);
     if (!_is.isPropertyAccessExpression.call(void 0, access) || this.rustOptListOf(access.expression) === void 0)
       return void 0;
-    const literal2 = this.rustNativeStringLiteralArg(_optionalChain([node, 'access', _27185 => _27185.arguments, 'optionalAccess', _27186 => _27186[0]]));
+    const literal2 = this.rustNativeStringLiteralArg(_optionalChain([node, 'access', _27197 => _27197.arguments, 'optionalAccess', _27198 => _27198[0]]));
     if (literal2 === void 0)
       return void 0;
     return `Value::Str(${this.rustOptListSlice(access.expression)}.iter().map(Value::to_string).collect::<Vec<String>>().join("${literal2}").into())`;
   }
   rustHandedDictLocal(declaration) {
-    if (_optionalChain([declaration, 'optionalAccess', _27187 => _27187.kind]) !== _ast.SyntaxKind.VariableDeclaration && _optionalChain([declaration, 'optionalAccess', _27188 => _27188.kind]) !== _ast.SyntaxKind.BindingElement)
+    if (_optionalChain([declaration, 'optionalAccess', _27199 => _27199.kind]) !== _ast.SyntaxKind.VariableDeclaration && _optionalChain([declaration, 'optionalAccess', _27200 => _27200.kind]) !== _ast.SyntaxKind.BindingElement)
       return false;
     let decision = this.rustHandedDictDecisions.get(declaration);
     if (decision === void 0) {
@@ -123365,20 +123428,20 @@ ${iden}} }`;
   }
   /** `this.m (..)` resolved to the base tier, `m` in `names`. */
   rustBaseCallNamed(call, names) {
-    const callee = _optionalChain([call, 'optionalAccess', _27189 => _27189.expression]);
+    const callee = _optionalChain([call, 'optionalAccess', _27201 => _27201.expression]);
     return _is.isCallExpression.call(void 0, call) && _is.isPropertyAccessExpression.call(void 0, callee) && callee.expression.kind === _ast.SyntaxKind.ThisKeyword && names.has(String(callee.name.text)) && this.rustCalleeIsRuntimeBase(call);
   }
   rustHandedDictLocalUncached(declaration) {
-    if (_optionalChain([declaration, 'access', _27190 => _27190.name, 'optionalAccess', _27191 => _27191.kind]) !== _ast.SyntaxKind.Identifier)
+    if (_optionalChain([declaration, 'access', _27202 => _27202.name, 'optionalAccess', _27203 => _27203.kind]) !== _ast.SyntaxKind.Identifier)
       return false;
     const nilSlot = this.rustNilSlotDictCandidate(declaration);
-    const source = _optionalChain([declaration, 'access', _27192 => _27192.getSourceFile, 'optionalCall', _27193 => _27193(), 'optionalAccess', _27194 => _27194.fileName]);
+    const source = _optionalChain([declaration, 'access', _27204 => _27204.getSourceFile, 'optionalCall', _27205 => _27205(), 'optionalAccess', _27206 => _27206.fileName]);
     if (typeof source === "string" && /[\\/]test[\\/]/.test(source))
       return false;
     if (declaration.kind === _ast.SyntaxKind.BindingElement) {
       const pattern = declaration.parent;
-      const owner = _optionalChain([pattern, 'optionalAccess', _27195 => _27195.parent]);
-      if (_optionalChain([pattern, 'optionalAccess', _27196 => _27196.kind]) !== _ast.SyntaxKind.ArrayBindingPattern || !_is.isVariableDeclaration.call(void 0, owner) || owner.name !== pattern || _optionalChain([owner, 'access', _27197 => _27197.parent, 'optionalAccess', _27198 => _27198.declarations, 'optionalAccess', _27199 => _27199.length]) !== 1)
+      const owner = _optionalChain([pattern, 'optionalAccess', _27207 => _27207.parent]);
+      if (_optionalChain([pattern, 'optionalAccess', _27208 => _27208.kind]) !== _ast.SyntaxKind.ArrayBindingPattern || !_is.isVariableDeclaration.call(void 0, owner) || owner.name !== pattern || _optionalChain([owner, 'access', _27209 => _27209.parent, 'optionalAccess', _27210 => _27210.declarations, 'optionalAccess', _27211 => _27211.length]) !== 1)
         return false;
       const at = pattern.elements.indexOf(declaration);
       const allSlot = at >= 0 && (this.rustPromiseAllDictSlot(declaration) || at === 0 && this.rustUntilRequestSlot(declaration) || this.rustTernaryDictSlot(declaration));
@@ -123387,15 +123450,15 @@ ${iden}} }`;
       if (declaration.dotDotDotToken !== void 0 || declaration.initializer !== void 0 || this.rustTupleSlotKind(declaration) !== void 0)
         return false;
       const init = this.rustAwaitedCall(owner.initializer);
-      const callee = _optionalChain([init, 'optionalAccess', _27200 => _27200.expression]);
+      const callee = _optionalChain([init, 'optionalAccess', _27212 => _27212.expression]);
       if (!allSlot && !this.rust66s1SuperHandleParamsSlot(declaration) && (!_is.isCallExpression.call(void 0, init) || !_is.isPropertyAccessExpression.call(void 0, callee) || callee.expression.kind !== _ast.SyntaxKind.ThisKeyword || !/^handle\w*AndParams\d*$/.test(String(callee.name.text)) && !this.rustLentSlotSource(init, declaration) && !this.rustDeclaredDictSlot(declaration) && !this.rustBaseHandleLastDictSlot(declaration)))
         return false;
     } else {
       const list = declaration.parent;
-      if (_optionalChain([list, 'optionalAccess', _27201 => _27201.kind]) !== _ast.SyntaxKind.VariableDeclarationList || _optionalChain([list, 'access', _27202 => _27202.declarations, 'optionalAccess', _27203 => _27203.length]) !== 1)
+      if (_optionalChain([list, 'optionalAccess', _27213 => _27213.kind]) !== _ast.SyntaxKind.VariableDeclarationList || _optionalChain([list, 'access', _27214 => _27214.declarations, 'optionalAccess', _27215 => _27215.length]) !== 1)
         return false;
       let init = this.rustSkipWrappers(declaration.initializer);
-      if (_optionalChain([init, 'optionalAccess', _27204 => _27204.kind]) === _ast.SyntaxKind.AwaitExpression)
+      if (_optionalChain([init, 'optionalAccess', _27216 => _27216.kind]) === _ast.SyntaxKind.AwaitExpression)
         init = this.rustSkipWrappers(init.expression);
       if (nilSlot) {
         if (this.rustBorrowedLocalKind(declaration) !== void 0 || this.rustNilMapLocal(declaration) || this.rustOptListLocal(declaration) || this.rustCurrencyLocalKind(declaration) !== false)
@@ -123419,7 +123482,7 @@ ${iden}} }`;
     const walk = declaration.kind === _ast.SyntaxKind.BindingElement ? this.rustSlotUsesAll.bind(this) : this.rustLocalUsesAll.bind(this);
     const safe = walk(declaration, name, false, (n) => {
       if (this.rustIdentifierIsPropertyName(n))
-        return !(_optionalChain([n, 'access', _27205 => _27205.parent, 'optionalAccess', _27206 => _27206.kind]) === _ast.SyntaxKind.ShorthandPropertyAssignment && n.parent.name === n);
+        return !(_optionalChain([n, 'access', _27217 => _27217.parent, 'optionalAccess', _27218 => _27218.kind]) === _ast.SyntaxKind.ShorthandPropertyAssignment && n.parent.name === n);
       if (this.rustDeclaredNode(n) !== declaration || this.rustEnclosingFunction(n) !== fn)
         return false;
       const call = n.parent;
@@ -123533,7 +123596,7 @@ ${iden}} }`;
   /** `n = <map>` as a statement: an always-map helper, an omit of `n` itself, or an omit of a proven map. */
   rustHandedMapWrite(n, declaration) {
     const up = n.parent;
-    if (!_is.isBinaryExpression.call(void 0, up) || up.left !== n || up.operatorToken.kind !== _ast.SyntaxKind.EqualsToken || _optionalChain([up, 'access', _27207 => _27207.parent, 'optionalAccess', _27208 => _27208.kind]) !== _ast.SyntaxKind.ExpressionStatement)
+    if (!_is.isBinaryExpression.call(void 0, up) || up.left !== n || up.operatorToken.kind !== _ast.SyntaxKind.EqualsToken || _optionalChain([up, 'access', _27219 => _27219.parent, 'optionalAccess', _27220 => _27220.kind]) !== _ast.SyntaxKind.ExpressionStatement)
       return false;
     const rhs = this.rustSkipWrappers(up.right);
     if (rhs !== void 0 && this.rustHandedSlotIdentifier(rhs) && this.rustLocalLastUse(rhs, this.rustDeclaredNode(rhs)))
@@ -123593,11 +123656,11 @@ ${iden}} }`;
     if (!this.rustNativeListSource(call))
       return false;
     const declaration = this.rustCalleeDeclaration(call);
-    let type = _optionalChain([declaration, 'optionalAccess', _27209 => _27209.type]);
-    const named = (t, name) => _optionalChain([t, 'optionalAccess', _27210 => _27210.kind]) === _ast.SyntaxKind.TypeReference && _is.isIdentifier.call(void 0, t.typeName) && t.typeName.text === name;
-    if (named(type, "Promise") && _optionalChain([type, 'access', _27211 => _27211.typeArguments, 'optionalAccess', _27212 => _27212.length]) === 1)
+    let type = _optionalChain([declaration, 'optionalAccess', _27221 => _27221.type]);
+    const named = (t, name) => _optionalChain([t, 'optionalAccess', _27222 => _27222.kind]) === _ast.SyntaxKind.TypeReference && _is.isIdentifier.call(void 0, t.typeName) && t.typeName.text === name;
+    if (named(type, "Promise") && _optionalChain([type, 'access', _27223 => _27223.typeArguments, 'optionalAccess', _27224 => _27224.length]) === 1)
       type = type.typeArguments[0];
-    return _optionalChain([type, 'optionalAccess', _27213 => _27213.kind]) === _ast.SyntaxKind.TupleType && named(_optionalChain([type, 'access', _27214 => _27214.elements, 'optionalAccess', _27215 => _27215[at]]), "Dict") && type.elements[at].typeArguments === void 0;
+    return _optionalChain([type, 'optionalAccess', _27225 => _27225.kind]) === _ast.SyntaxKind.TupleType && named(_optionalChain([type, 'access', _27226 => _27226.elements, 'optionalAccess', _27227 => _27227[at]]), "Dict") && type.elements[at].typeArguments === void 0;
   }
   // ral-87rg R1: `[ v, x ] = this.handleParamBool|String|Integer[2] (x, ..)` on the base runtime helper, whose first argument is the very local the slot writes back (so slot 1 is th...
   rust87rgParamSlotCall(call, n) {
@@ -123608,13 +123671,13 @@ ${iden}} }`;
   }
   rustNilSlotDictCandidateUncached(declaration) {
     const list = declaration.parent;
-    const statement = _optionalChain([list, 'optionalAccess', _27216 => _27216.parent]);
-    if (!_is.isIdentifier.call(void 0, declaration.name) || _optionalChain([list, 'optionalAccess', _27217 => _27217.kind]) !== _ast.SyntaxKind.VariableDeclarationList || list.declarations.length !== 1 || (list.flags & _ast.NodeFlags.Const) !== 0 || _optionalChain([statement, 'optionalAccess', _27218 => _27218.kind]) !== _ast.SyntaxKind.VariableStatement)
+    const statement = _optionalChain([list, 'optionalAccess', _27228 => _27228.parent]);
+    if (!_is.isIdentifier.call(void 0, declaration.name) || _optionalChain([list, 'optionalAccess', _27229 => _27229.kind]) !== _ast.SyntaxKind.VariableDeclarationList || list.declarations.length !== 1 || (list.flags & _ast.NodeFlags.Const) !== 0 || _optionalChain([statement, 'optionalAccess', _27230 => _27230.kind]) !== _ast.SyntaxKind.VariableStatement)
       return false;
     const deadEmpty = declaration.initializer !== void 0 && _is.isObjectLiteralExpression.call(void 0, this.rustSkipWrappers(declaration.initializer)) && this.rustSkipWrappers(declaration.initializer).properties.length === 0;
     if (declaration.initializer !== void 0 && this.literalKindOfNode(declaration.initializer) !== "null" && !deadEmpty)
       return false;
-    const source = _optionalChain([declaration, 'access', _27219 => _27219.getSourceFile, 'optionalCall', _27220 => _27220(), 'optionalAccess', _27221 => _27221.fileName]);
+    const source = _optionalChain([declaration, 'access', _27231 => _27231.getSourceFile, 'optionalCall', _27232 => _27232(), 'optionalAccess', _27233 => _27233.fileName]);
     if (typeof source === "string" && /[\\/]test[\\/]/.test(source))
       return false;
     if (declaration.type !== void 0) {
@@ -123625,12 +123688,12 @@ ${iden}} }`;
     const name = String(declaration.name.text);
     const mentions = (m) => _is.isIdentifier.call(void 0, m) && m.text === name || (_nullishCoalesce(m.forEachChild(mentions), () => ( false)));
     const block = statement.parent;
-    const statements = Array.from(_nullishCoalesce(_optionalChain([block, 'optionalAccess', _27222 => _27222.statements]), () => ( [])));
+    const statements = Array.from(_nullishCoalesce(_optionalChain([block, 'optionalAccess', _27234 => _27234.statements]), () => ( [])));
     let at = statements.indexOf(statement) + 1;
     while (at < statements.length && !mentions(statements[at]))
       at++;
     const first = statements[at];
-    const write = _optionalChain([first, 'optionalAccess', _27223 => _27223.kind]) === _ast.SyntaxKind.ExpressionStatement ? first.expression : void 0;
+    const write = _optionalChain([first, 'optionalAccess', _27235 => _27235.kind]) === _ast.SyntaxKind.ExpressionStatement ? first.expression : void 0;
     if (write === void 0 || !_is.isBinaryExpression.call(void 0, write) || !_is.isArrayLiteralExpression.call(void 0, write.left) || write.operatorToken.kind !== _ast.SyntaxKind.EqualsToken || mentions(write.right))
       return false;
     const slot = write.left.elements.find((e) => _is.isIdentifier.call(void 0, e) && e.text === name);
@@ -123648,7 +123711,7 @@ ${iden}} }`;
         return this.rustDictSlotOfWrite(id);
       const up = id.parent;
       if (_is.isBinaryExpression.call(void 0, up) && up.left === id) {
-        if (up.operatorToken.kind !== _ast.SyntaxKind.EqualsToken || _optionalChain([up, 'access', _27224 => _27224.parent, 'optionalAccess', _27225 => _27225.kind]) !== _ast.SyntaxKind.ExpressionStatement)
+        if (up.operatorToken.kind !== _ast.SyntaxKind.EqualsToken || _optionalChain([up, 'access', _27236 => _27236.parent, 'optionalAccess', _27237 => _27237.kind]) !== _ast.SyntaxKind.ExpressionStatement)
           return false;
         const rhs = this.rustSkipWrappers(up.right);
         return _is.isCallExpression.call(void 0, rhs) && (rhs.arguments.length === 2 && _is.isIdentifier.call(void 0, rhs.arguments[0]) && rhs.arguments[0].text === name && this.rustBaseCallNamed(rhs, _RustTranspiler.RUST_HANDED_DICT_OMIT) || this.rustBaseCallNamed(rhs, _RustTranspiler.RUST_ALWAYS_MAP_HELPERS) && String(up.getText()).length <= 240);
@@ -123716,7 +123779,7 @@ ${iden}} }`;
             return;
           if (_is.isIdentifier.call(void 0, x) && String(x.text) === name && x !== d.name) {
             const up = x.parent;
-            const cond = up.kind === _ast.SyntaxKind.IfStatement && up.expression === x || up.kind === _ast.SyntaxKind.PrefixUnaryExpression && up.operator === _ast.SyntaxKind.ExclamationToken || _is.isBinaryExpression.call(void 0, up) && (up.operatorToken.kind === _ast.SyntaxKind.AmpersandAmpersandToken || up.operatorToken.kind === _ast.SyntaxKind.BarBarToken) && _optionalChain([up, 'access', _27226 => _27226.parent, 'optionalAccess', _27227 => _27227.kind]) === _ast.SyntaxKind.IfStatement || _is.isArrayLiteralExpression.call(void 0, up) && _is.isBinaryExpression.call(void 0, up.parent) && up.parent.left === up;
+            const cond = up.kind === _ast.SyntaxKind.IfStatement && up.expression === x || up.kind === _ast.SyntaxKind.PrefixUnaryExpression && up.operator === _ast.SyntaxKind.ExclamationToken || _is.isBinaryExpression.call(void 0, up) && (up.operatorToken.kind === _ast.SyntaxKind.AmpersandAmpersandToken || up.operatorToken.kind === _ast.SyntaxKind.BarBarToken) && _optionalChain([up, 'access', _27238 => _27238.parent, 'optionalAccess', _27239 => _27239.kind]) === _ast.SyntaxKind.IfStatement || _is.isArrayLiteralExpression.call(void 0, up) && _is.isBinaryExpression.call(void 0, up.parent) && up.parent.left === up;
             if (!cond)
               ok = false;
           }
@@ -123738,7 +123801,7 @@ ${iden}} }`;
   }
   // ral-54f: a typed params map boxed whole (`Value::Dict(x)`, +13 over the `x.clone()` it replaces) as an argument of a `[a, b] = this.m (.., x)` destructure write: admitted when t...
   rustDestrBoxLineOk(n) {
-    const source = _optionalChain([n, 'access', _27228 => _27228.getSourceFile, 'optionalCall', _27229 => _27229(), 'optionalAccess', _27230 => _27230.fileName]);
+    const source = _optionalChain([n, 'access', _27240 => _27240.getSourceFile, 'optionalCall', _27241 => _27241(), 'optionalAccess', _27242 => _27242.fileName]);
     if (typeof source !== "string" || /[\\/]test[\\/]/.test(source))
       return false;
     return this.rustNilSlotLineOk(n);
@@ -123774,7 +123837,7 @@ ${iden}} }`;
   }
   /** The sole extra operand of a base `this.extend (a, x)` / `this.deepExtend (a, x)` when it is a bare identifier. */
   rustHandedDictExtendOperand(call) {
-    if (_optionalChain([call, 'access', _27231 => _27231.arguments, 'optionalAccess', _27232 => _27232.length]) !== 2 || !_is.isIdentifier.call(void 0, call.arguments[1]) || _is.isIdentifier.call(void 0, call.arguments[0]) && call.arguments[0].text === call.arguments[1].text)
+    if (_optionalChain([call, 'access', _27243 => _27243.arguments, 'optionalAccess', _27244 => _27244.length]) !== 2 || !_is.isIdentifier.call(void 0, call.arguments[1]) || _is.isIdentifier.call(void 0, call.arguments[0]) && call.arguments[0].text === call.arguments[1].text)
       return void 0;
     return this.rustBaseCallNamed(call, _RustTranspiler.RUST_HANDED_DICT_EXTEND) ? call.arguments[1] : void 0;
   }
@@ -123794,7 +123857,7 @@ ${iden}} }`;
   }
   /** ral-40a: `n` is the sole extra operand of a base `this.extend (a, n)` (not `deepExtend`, which merges a list too). */
   rustOptExtendOperandUse(n) {
-    const call = _optionalChain([n, 'optionalAccess', _27233 => _27233.parent]);
+    const call = _optionalChain([n, 'optionalAccess', _27245 => _27245.parent]);
     return _is.isCallExpression.call(void 0, call) && this.rustHandedDictExtendOperand(call) === n && this.rustBaseCallNamed(call, _RustTranspiler.RUST_OPT_EXTEND);
   }
   /** `self.extend(a, &[&x])` / `self.omit(&x, keys, &[])` lending a handed dict local. */
@@ -123846,8 +123909,8 @@ ${iden}} }`;
   }
   // qe: slot 0 of `const [ x, p ] = this.handleUntilOption (k, r, ..)` with `r` a map literal or a typed map local: the base helper hands `r` back (inserting the until key), so the ...
   rustUntilRequestSlot(element) {
-    const owner = _optionalChain([element, 'optionalAccess', _27234 => _27234.parent, 'optionalAccess', _27235 => _27235.parent]);
-    if (_optionalChain([element, 'optionalAccess', _27236 => _27236.parent, 'optionalAccess', _27237 => _27237.kind]) !== _ast.SyntaxKind.ArrayBindingPattern || !_is.isVariableDeclaration.call(void 0, owner) || owner.name !== element.parent)
+    const owner = _optionalChain([element, 'optionalAccess', _27246 => _27246.parent, 'optionalAccess', _27247 => _27247.parent]);
+    if (_optionalChain([element, 'optionalAccess', _27248 => _27248.parent, 'optionalAccess', _27249 => _27249.kind]) !== _ast.SyntaxKind.ArrayBindingPattern || !_is.isVariableDeclaration.call(void 0, owner) || owner.name !== element.parent)
       return false;
     const init = this.rustSkipWrappers(owner.initializer);
     if (!this.rustBaseCallNamed(init, _RustTranspiler.RUST_REQUEST_TUPLE_HELPERS) || !this.rustNativeListSource(init))
@@ -123864,17 +123927,17 @@ ${iden}} }`;
     return !head || element.kind === _ast.SyntaxKind.BindingElement && !this.rustUntilHeadSlot(element);
   }
   rustUntilHeadSlot(element) {
-    if (_optionalChain([element, 'optionalAccess', _27238 => _27238.kind]) !== _ast.SyntaxKind.BindingElement)
+    if (_optionalChain([element, 'optionalAccess', _27250 => _27250.kind]) !== _ast.SyntaxKind.BindingElement)
       return false;
     return this.rustCachedBool(this.rustUntilHeadDecisions, element, () => this.rustUntilHeadSlotUncached(element));
   }
   // Slot 0 of `const [ x, p ] = this.handleUntilOption (k, r, ..)` with `r` a map literal or a typed map local, used only as an extend head or written at literal keys (`Arc::make_mu...
   rustUntilHeadSlotUncached(element) {
     const pattern = element.parent;
-    const owner = _optionalChain([pattern, 'optionalAccess', _27239 => _27239.parent]);
-    if (_optionalChain([element, 'access', _27240 => _27240.name, 'optionalAccess', _27241 => _27241.kind]) !== _ast.SyntaxKind.Identifier || _optionalChain([pattern, 'optionalAccess', _27242 => _27242.kind]) !== _ast.SyntaxKind.ArrayBindingPattern || pattern.elements.indexOf(element) !== 0 || element.dotDotDotToken !== void 0 || element.initializer !== void 0 || !_is.isVariableDeclaration.call(void 0, owner) || owner.name !== pattern)
+    const owner = _optionalChain([pattern, 'optionalAccess', _27251 => _27251.parent]);
+    if (_optionalChain([element, 'access', _27252 => _27252.name, 'optionalAccess', _27253 => _27253.kind]) !== _ast.SyntaxKind.Identifier || _optionalChain([pattern, 'optionalAccess', _27254 => _27254.kind]) !== _ast.SyntaxKind.ArrayBindingPattern || pattern.elements.indexOf(element) !== 0 || element.dotDotDotToken !== void 0 || element.initializer !== void 0 || !_is.isVariableDeclaration.call(void 0, owner) || owner.name !== pattern)
       return false;
-    const source = _optionalChain([element, 'access', _27243 => _27243.getSourceFile, 'optionalCall', _27244 => _27244(), 'optionalAccess', _27245 => _27245.fileName]);
+    const source = _optionalChain([element, 'access', _27255 => _27255.getSourceFile, 'optionalCall', _27256 => _27256(), 'optionalAccess', _27257 => _27257.fileName]);
     if (typeof source === "string" && /[\\/]test[\\/]/.test(source))
       return false;
     const init = this.rustSkipWrappers(owner.initializer);
@@ -123890,7 +123953,7 @@ ${iden}} }`;
     let heads = 0;
     const safe = this.rustSlotUsesAll(element, name, false, (n) => {
       if (this.rustIdentifierIsPropertyName(n))
-        return !(_optionalChain([n, 'access', _27246 => _27246.parent, 'optionalAccess', _27247 => _27247.kind]) === _ast.SyntaxKind.ShorthandPropertyAssignment && n.parent.name === n);
+        return !(_optionalChain([n, 'access', _27258 => _27258.parent, 'optionalAccess', _27259 => _27259.kind]) === _ast.SyntaxKind.ShorthandPropertyAssignment && n.parent.name === n);
       if (this.rustDeclaredNode(n) !== element || this.rustEnclosingFunction(n) !== fn)
         return false;
       if (this.rustExtendHeadUse(n))
@@ -123933,8 +123996,8 @@ ${iden}} }`;
   /** The literal key of a statement write `n['k'] = v` (one level, not a book-meta or replaced key). */
   rustUntilHeadKeyWrite(n) {
     const access = n.parent;
-    const write = _optionalChain([access, 'optionalAccess', _27248 => _27248.parent]);
-    if (!_is.isElementAccessExpression.call(void 0, access) || access.expression !== n || !_is.isBinaryExpression.call(void 0, write) || write.left !== access || write.operatorToken.kind !== _ast.SyntaxKind.EqualsToken || _optionalChain([write, 'access', _27249 => _27249.parent, 'optionalAccess', _27250 => _27250.kind]) !== _ast.SyntaxKind.ExpressionStatement)
+    const write = _optionalChain([access, 'optionalAccess', _27260 => _27260.parent]);
+    if (!_is.isElementAccessExpression.call(void 0, access) || access.expression !== n || !_is.isBinaryExpression.call(void 0, write) || write.left !== access || write.operatorToken.kind !== _ast.SyntaxKind.EqualsToken || _optionalChain([write, 'access', _27261 => _27261.parent, 'optionalAccess', _27262 => _27262.kind]) !== _ast.SyntaxKind.ExpressionStatement)
       return void 0;
     const key = this.rustSkipWrappers(access.argumentExpression);
     if (key === void 0 || !_is.isStringLiteralLikeNode.call(void 0, key) || String(key.text) in this.StringLiteralReplacements || /^\d+$/.test(String(key.text)))
@@ -123960,7 +124023,7 @@ ${iden}} }`;
       access = access.parent;
     }
     const write = access;
-    if (keys.length < 2 || keys.length > 4 || !_is.isBinaryExpression.call(void 0, write) || write.left !== inner || write.operatorToken.kind !== _ast.SyntaxKind.EqualsToken || _optionalChain([write, 'access', _27251 => _27251.parent, 'optionalAccess', _27252 => _27252.kind]) !== _ast.SyntaxKind.ExpressionStatement)
+    if (keys.length < 2 || keys.length > 4 || !_is.isBinaryExpression.call(void 0, write) || write.left !== inner || write.operatorToken.kind !== _ast.SyntaxKind.EqualsToken || _optionalChain([write, 'access', _27263 => _27263.parent, 'optionalAccess', _27264 => _27264.kind]) !== _ast.SyntaxKind.ExpressionStatement)
       return void 0;
     const reads = (x) => _is.isIdentifier.call(void 0, x) && x.text === n.text || (_nullishCoalesce(x.forEachChild(reads), () => ( false)));
     if (reads(write.right))
@@ -123976,7 +124039,7 @@ ${iden}} }`;
     if (!_is.isIdentifier.call(void 0, recv) || this.rustSlotNestedInsertKeys(recv) === void 0)
       return false;
     const declaration = this.rustDeclaredNode(recv);
-    return declaration !== recv && _optionalChain([declaration, 'optionalAccess', _27253 => _27253.kind]) === _ast.SyntaxKind.BindingElement && this.rustHandedDictLocal(declaration) && !this.rustOptContainerLocals.has(declaration);
+    return declaration !== recv && _optionalChain([declaration, 'optionalAccess', _27265 => _27265.kind]) === _ast.SyntaxKind.BindingElement && this.rustHandedDictLocal(declaration) && !this.rustOptContainerLocals.has(declaration);
   }
   // ral-40f: `p['k1']..['kN'] = v` on a typed params slot (`crate::value::Dict`), in place, no copy: the first hop is the map's own `entry("k1").or_insert(Value::Null)` (the very ar...
   printSlotNestedInsert(left, right, valueText) {
@@ -123987,7 +124050,7 @@ ${iden}} }`;
       return void 0;
     const keys = this.rustSlotNestedInsertKeys(recv);
     const declaration = this.rustDeclaredNode(recv);
-    if (keys === void 0 || declaration === recv || _optionalChain([declaration, 'optionalAccess', _27254 => _27254.kind]) !== _ast.SyntaxKind.BindingElement || !this.rustMutableDictSlot(declaration) || this.rustOptContainerLocals.has(declaration))
+    if (keys === void 0 || declaration === recv || _optionalChain([declaration, 'optionalAccess', _27266 => _27266.kind]) !== _ast.SyntaxKind.BindingElement || !this.rustMutableDictSlot(declaration) || this.rustOptContainerLocals.has(declaration))
       return void 0;
     const name = super.transformIdentifier(recv, _nullishCoalesce(this.ReservedKeywordsReplacements[recv.text], () => ( recv.text)));
     const key = (k) => `&Value::Str(${this.quotedStringLiteral(k)}.into())`;
@@ -123998,8 +124061,8 @@ ${iden}} }`;
     return out.length + 36 > 400 ? void 0 : out;
   }
   rustHeadSeedParam(param) {
-    const fn = _optionalChain([param, 'optionalAccess', _27255 => _27255.parent]);
-    if (_optionalChain([fn, 'optionalAccess', _27256 => _27256.body]) === void 0 || this.rustHeadSeedParams.has(param))
+    const fn = _optionalChain([param, 'optionalAccess', _27267 => _27267.parent]);
+    if (_optionalChain([fn, 'optionalAccess', _27268 => _27268.body]) === void 0 || this.rustHeadSeedParams.has(param))
       return this.rustHeadSeedParams.has(param);
     for (const st of _nullishCoalesce(fn.body.statements, () => ( [])))
       if (st.kind === _ast.SyntaxKind.VariableStatement)
@@ -124023,16 +124086,16 @@ ${iden}} }`;
     return _nullishCoalesce(this.rustHeadSeedCache.get(declaration), () => ( void 0));
   }
   rustHeadSeedUncached(declaration) {
-    if (!_is.isVariableDeclaration.call(void 0, declaration) || !_is.isIdentifier.call(void 0, declaration.name) || String(_nullishCoalesce(_optionalChain([declaration, 'access', _27257 => _27257.type, 'optionalAccess', _27258 => _27258.getText, 'call', _27259 => _27259()]), () => ( ""))) !== "Dict")
+    if (!_is.isVariableDeclaration.call(void 0, declaration) || !_is.isIdentifier.call(void 0, declaration.name) || String(_nullishCoalesce(_optionalChain([declaration, 'access', _27269 => _27269.type, 'optionalAccess', _27270 => _27270.getText, 'call', _27271 => _27271()]), () => ( ""))) !== "Dict")
       return void 0;
-    const list = declaration.parent, statement = _optionalChain([list, 'optionalAccess', _27260 => _27260.parent]);
-    if (_optionalChain([list, 'optionalAccess', _27261 => _27261.declarations, 'optionalAccess', _27262 => _27262.length]) !== 1 || (list.flags & _ast.NodeFlags.Const) !== 0 || _optionalChain([statement, 'optionalAccess', _27263 => _27263.kind]) !== _ast.SyntaxKind.VariableStatement || !_is.isBlock.call(void 0, statement.parent))
+    const list = declaration.parent, statement = _optionalChain([list, 'optionalAccess', _27272 => _27272.parent]);
+    if (_optionalChain([list, 'optionalAccess', _27273 => _27273.declarations, 'optionalAccess', _27274 => _27274.length]) !== 1 || (list.flags & _ast.NodeFlags.Const) !== 0 || _optionalChain([statement, 'optionalAccess', _27275 => _27275.kind]) !== _ast.SyntaxKind.VariableStatement || !_is.isBlock.call(void 0, statement.parent))
       return void 0;
     const init = declaration.initializer;
     if (init === void 0 || !_is.isIdentifier.call(void 0, init))
       return void 0;
     const param = this.rustDeclaredNode(init);
-    if (_optionalChain([param, 'optionalAccess', _27264 => _27264.kind]) !== _ast.SyntaxKind.Parameter || !_is.isIdentifier.call(void 0, param.name) || String(_nullishCoalesce(_optionalChain([param, 'access', _27265 => _27265.type, 'optionalAccess', _27266 => _27266.getText, 'call', _27267 => _27267()]), () => ( ""))) !== "Dict" || param.initializer !== void 0 || param.questionToken !== void 0)
+    if (_optionalChain([param, 'optionalAccess', _27276 => _27276.kind]) !== _ast.SyntaxKind.Parameter || !_is.isIdentifier.call(void 0, param.name) || String(_nullishCoalesce(_optionalChain([param, 'access', _27277 => _27277.type, 'optionalAccess', _27278 => _27278.getText, 'call', _27279 => _27279()]), () => ( ""))) !== "Dict" || param.initializer !== void 0 || param.questionToken !== void 0)
       return void 0;
     const fn = param.parent;
     if (!_is.isMethodDeclaration.call(void 0, fn) || fn.body !== statement.parent || !_RustTranspiler.RUST_BASE_TIER_FILE.test(String(param.getSourceFile().fileName)) || this.rustTestTierSource(param))
@@ -124081,7 +124144,7 @@ ${iden}} }`;
       return void 0;
     const key = String(access.argumentExpression.text);
     const write = access.parent;
-    if (key.startsWith("__") || !_is.isBinaryExpression.call(void 0, write) || write.left !== access || write.operatorToken.kind !== _ast.SyntaxKind.EqualsToken || _optionalChain([write, 'access', _27268 => _27268.parent, 'optionalAccess', _27269 => _27269.kind]) !== _ast.SyntaxKind.ExpressionStatement)
+    if (key.startsWith("__") || !_is.isBinaryExpression.call(void 0, write) || write.left !== access || write.operatorToken.kind !== _ast.SyntaxKind.EqualsToken || _optionalChain([write, 'access', _27280 => _27280.parent, 'optionalAccess', _27281 => _27281.kind]) !== _ast.SyntaxKind.ExpressionStatement)
       return void 0;
     const reads = (n) => _is.isIdentifier.call(void 0, n) && n.text === x.text || (_nullishCoalesce(n.forEachChild(reads), () => ( false)));
     return reads(write.right) ? void 0 : key;
@@ -124125,7 +124188,7 @@ ${iden}} }`;
     return _is.isIdentifier.call(void 0, bare2) ? insert(_RustTranspiler.cloneIfBareLocal(value)) : insert(value);
   }
   rustParamIsLentList(param) {
-    if (_optionalChain([param, 'optionalAccess', _27270 => _27270.kind]) !== _ast.SyntaxKind.Parameter)
+    if (_optionalChain([param, 'optionalAccess', _27282 => _27282.kind]) !== _ast.SyntaxKind.Parameter)
       return false;
     let decision = this.rustLentListParamDecisions.get(param);
     if (decision === void 0) {
@@ -124140,11 +124203,11 @@ ${iden}} }`;
   }
   rustParamIsLentListUncached(param) {
     const method = param.parent;
-    if (!_is.isMethodDeclaration.call(void 0, method) || method.body === void 0 || !_is.isIdentifier.call(void 0, method.name) || _optionalChain([method, 'access', _27271 => _27271.parameters, 'optionalAccess', _27272 => _27272[0]]) !== param)
+    if (!_is.isMethodDeclaration.call(void 0, method) || method.body === void 0 || !_is.isIdentifier.call(void 0, method.name) || _optionalChain([method, 'access', _27283 => _27283.parameters, 'optionalAccess', _27284 => _27284[0]]) !== param)
       return false;
     const name = String(method.name.text);
     const record = name === "parseOrderBook";
-    if (!(/^parse[A-Z]\w*s$/.test(name) || _RustTranspiler.RUST_LENT_RESPONSE_READERS.has(name) || record) || _optionalChain([param, 'access', _27273 => _27273.name, 'optionalAccess', _27274 => _27274.kind]) !== _ast.SyntaxKind.Identifier || param.initializer !== void 0 || param.questionToken !== void 0)
+    if (!(/^parse[A-Z]\w*s$/.test(name) || _RustTranspiler.RUST_LENT_RESPONSE_READERS.has(name) || record) || _optionalChain([param, 'access', _27285 => _27285.name, 'optionalAccess', _27286 => _27286.kind]) !== _ast.SyntaxKind.Identifier || param.initializer !== void 0 || param.questionToken !== void 0)
       return false;
     if (!_is.isClassDeclaration.call(void 0, method.parent) || (_nullishCoalesce(method.modifiers, () => ( []))).some((m) => m.kind === _ast.SyntaxKind.StaticKeyword) || this.rustTypedSignature(method) !== void 0 || this.rustMethodReferencedAsValue(method))
       return false;
@@ -124155,16 +124218,16 @@ ${iden}} }`;
       if (!(_nullishCoalesce(method.modifiers, () => ( []))).some((m) => m.kind === _ast.SyntaxKind.OverrideKeyword))
         return this.rust92rfVenueRowsParam(method, param, file);
       const overridden = this.getMethodOverride(method);
-      return overridden !== void 0 && overridden !== method && this.rustParamIsLentList(_optionalChain([overridden, 'access', _27275 => _27275.parameters, 'optionalAccess', _27276 => _27276[0]]));
+      return overridden !== void 0 && overridden !== method && this.rustParamIsLentList(_optionalChain([overridden, 'access', _27287 => _27287.parameters, 'optionalAccess', _27288 => _27288[0]]));
     }
     const marker = String(_nullishCoalesce(method.getSourceFile().text, () => ( ""))).indexOf("METHODS BELOW THIS LINE ARE TRANSPILED FROM TYPESCRIPT");
-    if (marker < 0 || (_nullishCoalesce(_optionalChain([method, 'access', _27277 => _27277.getStart, 'optionalCall', _27278 => _27278()]), () => ( method.pos))) < marker)
+    if (marker < 0 || (_nullishCoalesce(_optionalChain([method, 'access', _27289 => _27289.getStart, 'optionalCall', _27290 => _27290()]), () => ( method.pos))) < marker)
       return false;
     const type = param.type;
-    const typeName = _optionalChain([type, 'optionalAccess', _27279 => _27279.kind]) === _ast.SyntaxKind.TypeReference && _is.isIdentifier.call(void 0, type.typeName) && type.typeArguments === void 0 ? String(type.typeName.text) : "";
+    const typeName = _optionalChain([type, 'optionalAccess', _27291 => _27291.kind]) === _ast.SyntaxKind.TypeReference && _is.isIdentifier.call(void 0, type.typeName) && type.typeArguments === void 0 ? String(type.typeName.text) : "";
     if (record)
       return this.rustLentRecordTypeNode(type);
-    return _RustTranspiler.RUST_LENT_LIST_TYPES.has(typeName) || this.rustRowListTypeNode(type) || _optionalChain([type, 'optionalAccess', _27280 => _27280.kind]) === _ast.SyntaxKind.AnyKeyword || _optionalChain([type, 'optionalAccess', _27281 => _27281.kind]) === _ast.SyntaxKind.ObjectKeyword || name === "convertTradingViewToOHLCV" && typeName === "NullableDict";
+    return _RustTranspiler.RUST_LENT_LIST_TYPES.has(typeName) || this.rustRowListTypeNode(type) || _optionalChain([type, 'optionalAccess', _27292 => _27292.kind]) === _ast.SyntaxKind.AnyKeyword || _optionalChain([type, 'optionalAccess', _27293 => _27293.kind]) === _ast.SyntaxKind.ObjectKeyword || name === "convertTradingViewToOHLCV" && typeName === "NullableDict";
   }
   // ral-92rf R4: `parseXs (rows: any[] | Dict[] | List, ..)` declared in a REST venue file (`ts/src/<id>.ts`), not async, not overriding and not overridden by a ws subclass method o...
   rust92rfVenueRowsParam(method, param, file) {
@@ -124177,28 +124240,28 @@ ${iden}} }`;
   }
   /** `object`, `Dict` or `any`, optionally `| undefined`: the parser reads its input as a `Value` of any shape. */
   rustLentRecordTypeNode(type) {
-    const members = _optionalChain([type, 'optionalAccess', _27282 => _27282.kind]) === _ast.SyntaxKind.UnionType ? Array.from(type.types) : [type];
-    const rest = members.filter((t2) => _optionalChain([t2, 'optionalAccess', _27283 => _27283.kind]) !== _ast.SyntaxKind.UndefinedKeyword);
+    const members = _optionalChain([type, 'optionalAccess', _27294 => _27294.kind]) === _ast.SyntaxKind.UnionType ? Array.from(type.types) : [type];
+    const rest = members.filter((t2) => _optionalChain([t2, 'optionalAccess', _27295 => _27295.kind]) !== _ast.SyntaxKind.UndefinedKeyword);
     if (rest.length !== 1)
       return false;
     const t = rest[0];
-    return _optionalChain([t, 'optionalAccess', _27284 => _27284.kind]) === _ast.SyntaxKind.ObjectKeyword || _optionalChain([t, 'optionalAccess', _27285 => _27285.kind]) === _ast.SyntaxKind.AnyKeyword || _optionalChain([t, 'optionalAccess', _27286 => _27286.kind]) === _ast.SyntaxKind.TypeReference && _is.isIdentifier.call(void 0, t.typeName) && t.typeArguments === void 0 && (String(t.typeName.text) === "Dict" || String(t.typeName.text) === "NullableDict");
+    return _optionalChain([t, 'optionalAccess', _27296 => _27296.kind]) === _ast.SyntaxKind.ObjectKeyword || _optionalChain([t, 'optionalAccess', _27297 => _27297.kind]) === _ast.SyntaxKind.AnyKeyword || _optionalChain([t, 'optionalAccess', _27298 => _27298.kind]) === _ast.SyntaxKind.TypeReference && _is.isIdentifier.call(void 0, t.typeName) && t.typeArguments === void 0 && (String(t.typeName.text) === "Dict" || String(t.typeName.text) === "NullableDict");
   }
   /** `Dict[]` / `object[]`, optionally `| undefined`: a list of rows, the same Value list a `List` holds. */
   rustRowListTypeNode(type) {
-    const members = _optionalChain([type, 'optionalAccess', _27287 => _27287.kind]) === _ast.SyntaxKind.UnionType ? Array.from(type.types) : [type];
-    const rows = members.filter((t) => _optionalChain([t, 'optionalAccess', _27288 => _27288.kind]) !== _ast.SyntaxKind.UndefinedKeyword && !(_optionalChain([t, 'optionalAccess', _27289 => _27289.kind]) === _ast.SyntaxKind.LiteralType && _optionalChain([t, 'access', _27290 => _27290.literal, 'optionalAccess', _27291 => _27291.kind]) === _ast.SyntaxKind.NullKeyword));
-    if (rows.length !== 1 || _optionalChain([rows, 'access', _27292 => _27292[0], 'optionalAccess', _27293 => _27293.kind]) !== _ast.SyntaxKind.ArrayType)
+    const members = _optionalChain([type, 'optionalAccess', _27299 => _27299.kind]) === _ast.SyntaxKind.UnionType ? Array.from(type.types) : [type];
+    const rows = members.filter((t) => _optionalChain([t, 'optionalAccess', _27300 => _27300.kind]) !== _ast.SyntaxKind.UndefinedKeyword && !(_optionalChain([t, 'optionalAccess', _27301 => _27301.kind]) === _ast.SyntaxKind.LiteralType && _optionalChain([t, 'access', _27302 => _27302.literal, 'optionalAccess', _27303 => _27303.kind]) === _ast.SyntaxKind.NullKeyword));
+    if (rows.length !== 1 || _optionalChain([rows, 'access', _27304 => _27304[0], 'optionalAccess', _27305 => _27305.kind]) !== _ast.SyntaxKind.ArrayType)
       return false;
     const element = rows[0].elementType;
-    return _optionalChain([element, 'optionalAccess', _27294 => _27294.kind]) === _ast.SyntaxKind.ObjectKeyword || _optionalChain([element, 'optionalAccess', _27295 => _27295.kind]) === _ast.SyntaxKind.TypeReference && _is.isIdentifier.call(void 0, element.typeName) && element.typeArguments === void 0 && String(element.typeName.text) === "Dict";
+    return _optionalChain([element, 'optionalAccess', _27306 => _27306.kind]) === _ast.SyntaxKind.ObjectKeyword || _optionalChain([element, 'optionalAccess', _27307 => _27307.kind]) === _ast.SyntaxKind.TypeReference && _is.isIdentifier.call(void 0, element.typeName) && element.typeArguments === void 0 && String(element.typeName.text) === "Dict";
   }
   /** ral-tf: `string[]` / `Str[]` / `any[]` (a hash, topic or channel list): a required per-venue list slot like `Dict[]`. */
   rustScalarListTypeNode(type) {
-    if (_optionalChain([type, 'optionalAccess', _27296 => _27296.kind]) !== _ast.SyntaxKind.ArrayType)
+    if (_optionalChain([type, 'optionalAccess', _27308 => _27308.kind]) !== _ast.SyntaxKind.ArrayType)
       return false;
     const element = type.elementType;
-    return _optionalChain([element, 'optionalAccess', _27297 => _27297.kind]) === _ast.SyntaxKind.StringKeyword || _optionalChain([element, 'optionalAccess', _27298 => _27298.kind]) === _ast.SyntaxKind.AnyKeyword || _optionalChain([element, 'optionalAccess', _27299 => _27299.kind]) === _ast.SyntaxKind.TypeReference && _is.isIdentifier.call(void 0, element.typeName) && element.typeArguments === void 0 && String(element.typeName.text) === "Str";
+    return _optionalChain([element, 'optionalAccess', _27309 => _27309.kind]) === _ast.SyntaxKind.StringKeyword || _optionalChain([element, 'optionalAccess', _27310 => _27310.kind]) === _ast.SyntaxKind.AnyKeyword || _optionalChain([element, 'optionalAccess', _27311 => _27311.kind]) === _ast.SyntaxKind.TypeReference && _is.isIdentifier.call(void 0, element.typeName) && element.typeArguments === void 0 && String(element.typeName.text) === "Str";
   }
   /** A call argument landing in a lent list parameter of the callee. */
   rustLentListSlot(call, arg) {
@@ -124206,7 +124269,7 @@ ${iden}} }`;
       return false;
     if (this.rustTypedFilterSymbolSlot(call, arg))
       return true;
-    if (_optionalChain([call, 'access', _27300 => _27300.arguments, 'optionalAccess', _27301 => _27301[0]]) !== arg)
+    if (_optionalChain([call, 'access', _27312 => _27312.arguments, 'optionalAccess', _27313 => _27313[0]]) !== arg)
       return false;
     const params = this.rustTranspiledCalleeParams(call, String(call.expression.name.text));
     return params !== void 0 && params.length > 0 && this.rustParamIsLentList(params[0]);
@@ -124223,15 +124286,15 @@ ${iden}} }`;
     return `&${text}`;
   }
   rustParamIsLentResponse(param) {
-    if (_optionalChain([param, 'optionalAccess', _27302 => _27302.kind]) !== _ast.SyntaxKind.Parameter)
+    if (_optionalChain([param, 'optionalAccess', _27314 => _27314.kind]) !== _ast.SyntaxKind.Parameter)
       return false;
     return this.rustCachedBool(this.rustLentResponseDecisions, param, () => this.rustParamIsLentResponseUncached(param));
   }
   rustParamIsLentResponseUncached(param) {
     const method = param.parent;
-    if (!_is.isMethodDeclaration.call(void 0, method) || method.body === void 0 || !_is.isIdentifier.call(void 0, method.name) || _optionalChain([method, 'access', _27303 => _27303.parameters, 'optionalAccess', _27304 => _27304[0]]) !== param)
+    if (!_is.isMethodDeclaration.call(void 0, method) || method.body === void 0 || !_is.isIdentifier.call(void 0, method.name) || _optionalChain([method, 'access', _27315 => _27315.parameters, 'optionalAccess', _27316 => _27316[0]]) !== param)
       return false;
-    if (!/^parse[A-Z]/.test(String(method.name.text)) || _optionalChain([param, 'access', _27305 => _27305.name, 'optionalAccess', _27306 => _27306.kind]) !== _ast.SyntaxKind.Identifier || param.initializer !== void 0 || param.questionToken !== void 0 || param.dotDotDotToken !== void 0)
+    if (!/^parse[A-Z]/.test(String(method.name.text)) || _optionalChain([param, 'access', _27317 => _27317.name, 'optionalAccess', _27318 => _27318.kind]) !== _ast.SyntaxKind.Identifier || param.initializer !== void 0 || param.questionToken !== void 0 || param.dotDotDotToken !== void 0)
       return false;
     if (!_is.isClassDeclaration.call(void 0, method.parent) || (_nullishCoalesce(method.modifiers, () => ( []))).some((m) => m.kind === _ast.SyntaxKind.StaticKeyword) || !(_nullishCoalesce(method.modifiers, () => ( []))).some((m) => m.kind === _ast.SyntaxKind.OverrideKeyword))
       return false;
@@ -124246,10 +124309,10 @@ ${iden}} }`;
     if (base === void 0 || base.body === void 0 || !_RustTranspiler.RUST_BASE_TIER_FILE.test(String(base.getSourceFile().fileName)))
       return false;
     const marker = String(_nullishCoalesce(base.getSourceFile().text, () => ( ""))).indexOf("METHODS BELOW THIS LINE ARE TRANSPILED FROM TYPESCRIPT");
-    if (marker < 0 || (_nullishCoalesce(_optionalChain([base, 'access', _27307 => _27307.getStart, 'optionalCall', _27308 => _27308()]), () => ( base.pos))) < marker)
+    if (marker < 0 || (_nullishCoalesce(_optionalChain([base, 'access', _27319 => _27319.getStart, 'optionalCall', _27320 => _27320()]), () => ( base.pos))) < marker)
       return false;
-    const type = _optionalChain([base, 'access', _27309 => _27309.parameters, 'optionalAccess', _27310 => _27310[0], 'optionalAccess', _27311 => _27311.type]);
-    const typeName = _optionalChain([type, 'optionalAccess', _27312 => _27312.kind]) === _ast.SyntaxKind.TypeReference && _is.isIdentifier.call(void 0, type.typeName) && type.typeArguments === void 0 ? String(type.typeName.text) : "";
+    const type = _optionalChain([base, 'access', _27321 => _27321.parameters, 'optionalAccess', _27322 => _27322[0], 'optionalAccess', _27323 => _27323.type]);
+    const typeName = _optionalChain([type, 'optionalAccess', _27324 => _27324.kind]) === _ast.SyntaxKind.TypeReference && _is.isIdentifier.call(void 0, type.typeName) && type.typeArguments === void 0 ? String(type.typeName.text) : "";
     if (!_RustTranspiler.RUST_LENT_RESPONSE_TYPES.has(typeName))
       return false;
     const checker = this.getChecker();
@@ -124261,7 +124324,7 @@ ${iden}} }`;
     return this.rustVenueLentKind(param) !== void 0;
   }
   rustVenueLentKind(param) {
-    if (_optionalChain([param, 'optionalAccess', _27313 => _27313.kind]) !== _ast.SyntaxKind.Parameter)
+    if (_optionalChain([param, 'optionalAccess', _27325 => _27325.kind]) !== _ast.SyntaxKind.Parameter)
       return void 0;
     let decision = this.rustLentVenueDecisions.get(param);
     if (decision === void 0) {
@@ -124295,9 +124358,9 @@ ${iden}} }`;
     if (this.rustVenueDictParam(param) || this.rustBookSideListShape(param) && this.rustVenueStrListParam(param))
       return void 0;
     const type = param.type;
-    const typeName = _optionalChain([type, 'optionalAccess', _27314 => _27314.kind]) === _ast.SyntaxKind.TypeReference && _is.isIdentifier.call(void 0, type.typeName) && type.typeArguments === void 0 ? String(type.typeName.text) : "";
-    const keysList = !_RustTranspiler.RUST_LENT_HASH_LIST_METHODS.has(name) && _optionalChain([type, 'optionalAccess', _27315 => _27315.kind]) === _ast.SyntaxKind.ArrayType && _optionalChain([type, 'access', _27316 => _27316.elementType, 'optionalAccess', _27317 => _27317.kind]) === _ast.SyntaxKind.StringKeyword;
-    const anyList = _optionalChain([type, 'optionalAccess', _27318 => _27318.kind]) === _ast.SyntaxKind.ArrayType && _optionalChain([type, 'access', _27319 => _27319.elementType, 'optionalAccess', _27320 => _27320.kind]) === _ast.SyntaxKind.AnyKeyword;
+    const typeName = _optionalChain([type, 'optionalAccess', _27326 => _27326.kind]) === _ast.SyntaxKind.TypeReference && _is.isIdentifier.call(void 0, type.typeName) && type.typeArguments === void 0 ? String(type.typeName.text) : "";
+    const keysList = !_RustTranspiler.RUST_LENT_HASH_LIST_METHODS.has(name) && _optionalChain([type, 'optionalAccess', _27327 => _27327.kind]) === _ast.SyntaxKind.ArrayType && _optionalChain([type, 'access', _27328 => _27328.elementType, 'optionalAccess', _27329 => _27329.kind]) === _ast.SyntaxKind.StringKeyword;
+    const anyList = _optionalChain([type, 'optionalAccess', _27330 => _27330.kind]) === _ast.SyntaxKind.ArrayType && _optionalChain([type, 'access', _27331 => _27331.elementType, 'optionalAccess', _27332 => _27332.kind]) === _ast.SyntaxKind.AnyKeyword;
     const kind = _RustTranspiler.RUST_LENT_LIST_TYPES.has(typeName) || this.rustRowListTypeNode(type) || _RustTranspiler.RUST_LENT_HASH_LIST_METHODS.has(name) && this.rustScalarListTypeNode(type) || keysList || anyList ? "list" : this.rustLentRecordTypeNode(type) ? "dict" : void 0;
     if (kind === void 0)
       return void 0;
@@ -124313,7 +124376,7 @@ ${iden}} }`;
       if (top === n)
         return true;
       const up = top.parent;
-      if (_is.isDeleteExpression.call(void 0, up) || _optionalChain([up, 'optionalAccess', _27321 => _27321.kind]) === _ast.SyntaxKind.PrefixUnaryExpression || _optionalChain([up, 'optionalAccess', _27322 => _27322.kind]) === _ast.SyntaxKind.PostfixUnaryExpression)
+      if (_is.isDeleteExpression.call(void 0, up) || _optionalChain([up, 'optionalAccess', _27333 => _27333.kind]) === _ast.SyntaxKind.PrefixUnaryExpression || _optionalChain([up, 'optionalAccess', _27334 => _27334.kind]) === _ast.SyntaxKind.PostfixUnaryExpression)
         return false;
       return !(_is.isBinaryExpression.call(void 0, up) && up.left === top && rustIsAssignmentOperator(up.operatorToken.kind));
     });
@@ -124339,9 +124402,9 @@ ${iden}} }`;
         const decl = arg !== void 0 && _is.isIdentifier.call(void 0, arg) ? this.rustDeclaredNode(arg) : void 0;
         return decl !== void 0 && _is.isVariableDeclaration.call(void 0, decl) && decl.initializer !== void 0 && this.rustExactStrListInit(decl.initializer) && !_is.isArrayLiteralExpression.call(void 0, this.unwrapParens(decl.initializer));
       };
-      return sites.length > 0 && sites.every((call) => keysLocal(_optionalChain([call, 'access', _27323 => _27323.arguments, 'optionalAccess', _27324 => _27324[at]]))) ? kind : void 0;
+      return sites.length > 0 && sites.every((call) => keysLocal(_optionalChain([call, 'access', _27335 => _27335.arguments, 'optionalAccess', _27336 => _27336[at]]))) ? kind : void 0;
     }
-    return this.rustVenueStrCallSites(method).some((call) => lends(call, _optionalChain([call, 'access', _27325 => _27325.arguments, 'optionalAccess', _27326 => _27326[at]]))) ? kind : void 0;
+    return this.rustVenueStrCallSites(method).some((call) => lends(call, _optionalChain([call, 'access', _27337 => _27337.arguments, 'optionalAccess', _27338 => _27338[at]]))) ? kind : void 0;
   }
   // A method of a venue source (REST, pro or prediction) whose name the base tier never declares: each venue's Rust method is an inherent one, so its signature is its own (a same-na...
   rustVenueOnlyMethod(method, name) {
@@ -124375,7 +124438,7 @@ ${iden}} }`;
     const at = Array.from(_nullishCoalesce(call.arguments, () => ( []))).indexOf(arg);
     if (at < 0)
       return void 0;
-    const param = _optionalChain([this, 'access', _27327 => _27327.rustTranspiledCalleeParams, 'call', _27328 => _27328(call, String(call.expression.name.text)), 'optionalAccess', _27329 => _27329[at]]);
+    const param = _optionalChain([this, 'access', _27339 => _27339.rustTranspiledCalleeParams, 'call', _27340 => _27340(call, String(call.expression.name.text)), 'optionalAccess', _27341 => _27341[at]]);
     return param === void 0 ? void 0 : this.rustVenueLentKind(param);
   }
   /** `&x` for a typed container local (plain or optional form) lent to a per-venue lent slot. */
@@ -124394,9 +124457,9 @@ ${iden}} }`;
   }
   /** The response argument of a call to the class's own lent override (an inherited one is the `Value` trait method). */
   rustLentResponseSlot(call, arg) {
-    if (!_is.isCallExpression.call(void 0, call) || !_is.isPropertyAccessExpression.call(void 0, call.expression) || call.expression.expression.kind !== _ast.SyntaxKind.ThisKeyword || _optionalChain([call, 'access', _27330 => _27330.arguments, 'optionalAccess', _27331 => _27331[0]]) !== arg)
+    if (!_is.isCallExpression.call(void 0, call) || !_is.isPropertyAccessExpression.call(void 0, call.expression) || call.expression.expression.kind !== _ast.SyntaxKind.ThisKeyword || _optionalChain([call, 'access', _27342 => _27342.arguments, 'optionalAccess', _27343 => _27343[0]]) !== arg)
       return false;
-    const param = _optionalChain([this, 'access', _27332 => _27332.rustTranspiledCalleeParams, 'call', _27333 => _27333(call, String(call.expression.name.text)), 'optionalAccess', _27334 => _27334[0]]);
+    const param = _optionalChain([this, 'access', _27344 => _27344.rustTranspiledCalleeParams, 'call', _27345 => _27345(call, String(call.expression.name.text)), 'optionalAccess', _27346 => _27346[0]]);
     if (param === void 0 || !this.rustParamIsLentResponse(param))
       return false;
     let owner = call.parent;
@@ -124454,11 +124517,11 @@ ${iden}} }`;
   }
   /** A lent first parameter not declared a list (`any` / `object` / `Dict`): a dict lends there as well. */
   rustLentAnyShapeSlot(call) {
-    const param = _optionalChain([this, 'access', _27335 => _27335.rustTranspiledCalleeParams, 'call', _27336 => _27336(call, String(call.expression.name.text)), 'optionalAccess', _27337 => _27337[0]]);
-    let base = _optionalChain([param, 'optionalAccess', _27338 => _27338.parent]);
+    const param = _optionalChain([this, 'access', _27347 => _27347.rustTranspiledCalleeParams, 'call', _27348 => _27348(call, String(call.expression.name.text)), 'optionalAccess', _27349 => _27349[0]]);
+    let base = _optionalChain([param, 'optionalAccess', _27350 => _27350.parent]);
     for (let hops = 0; base !== void 0 && hops < 8 && !_RustTranspiler.RUST_BASE_TIER_FILE.test(String(base.getSourceFile().fileName)); hops++)
       base = this.getMethodOverride(base);
-    const type = _optionalChain([base, 'optionalAccess', _27339 => _27339.parameters, 'optionalAccess', _27340 => _27340[0], 'optionalAccess', _27341 => _27341.type]);
+    const type = _optionalChain([base, 'optionalAccess', _27351 => _27351.parameters, 'optionalAccess', _27352 => _27352[0], 'optionalAccess', _27353 => _27353.type]);
     return type !== void 0 && (this.rustLentRecordTypeNode(type) || type.kind === _ast.SyntaxKind.ObjectKeyword);
   }
   /** `&x` for a shared dict local lent to a lent response slot; a container local boxes explicitly there (no `.into()`). */
@@ -124508,13 +124571,13 @@ ${iden}} }`;
       return base !== void 0 && base.positional <= method.parameters.length ? base : void 0;
     }
     const marker = String(_nullishCoalesce(method.getSourceFile().text, () => ( ""))).indexOf("METHODS BELOW THIS LINE ARE TRANSPILED FROM TYPESCRIPT");
-    if (marker < 0 || (_nullishCoalesce(_optionalChain([method, 'access', _27342 => _27342.getStart, 'optionalCall', _27343 => _27343()]), () => ( method.pos))) < marker)
+    if (marker < 0 || (_nullishCoalesce(_optionalChain([method, 'access', _27354 => _27354.getStart, 'optionalCall', _27355 => _27355()]), () => ( method.pos))) < marker)
       return void 0;
     const params = Array.from(method.parameters);
     if (params.some((p) => p.dotDotDotToken !== void 0 || !_is.isIdentifier.call(void 0, p.name)))
       return void 0;
     const typed = /* @__PURE__ */ new Map();
-    if (String(method.name.text) === "filterByLimit" && params[0] !== void 0 && params[0].initializer === void 0 && params[0].questionToken === void 0 && _optionalChain([params, 'access', _27344 => _27344[0], 'access', _27345 => _27345.type, 'optionalAccess', _27346 => _27346.kind]) === _ast.SyntaxKind.ArrayType) {
+    if (String(method.name.text) === "filterByLimit" && params[0] !== void 0 && params[0].initializer === void 0 && params[0].questionToken === void 0 && _optionalChain([params, 'access', _27356 => _27356[0], 'access', _27357 => _27357.type, 'optionalAccess', _27358 => _27358.kind]) === _ast.SyntaxKind.ArrayType) {
       typed.set(0, "crate::value::List");
       return { typed, positional: 1 };
     }
@@ -124524,14 +124587,14 @@ ${iden}} }`;
       if (typed.has(i))
         return;
       const optional = p.initializer !== void 0 || p.questionToken !== void 0;
-      const declared = _optionalChain([p, 'access', _27347 => _27347.type, 'optionalAccess', _27348 => _27348.kind]) === _ast.SyntaxKind.TypeReference && _is.isIdentifier.call(void 0, p.type.typeName) && p.type.typeArguments === void 0 ? String(p.type.typeName.text) : "";
+      const declared = _optionalChain([p, 'access', _27359 => _27359.type, 'optionalAccess', _27360 => _27360.kind]) === _ast.SyntaxKind.TypeReference && _is.isIdentifier.call(void 0, p.type.typeName) && p.type.typeArguments === void 0 ? String(p.type.typeName.text) : "";
       const rustType = _RustTranspiler.RUST_TYPED_FILTER_TYPES[declared];
       const absent = p.initializer === void 0 || this.literalKindOfNode(this.unwrapParens(p.initializer)) === "null";
       if (optional && rustType !== void 0 && absent)
         typed.set(i, rustType);
-      else if (optional && absent && (declared === "Strings" || _optionalChain([p, 'access', _27349 => _27349.type, 'optionalAccess', _27350 => _27350.kind]) === _ast.SyntaxKind.AnyKeyword && String(method.name.text) !== "filterByValueSinceLimit"))
+      else if (optional && absent && (declared === "Strings" || _optionalChain([p, 'access', _27361 => _27361.type, 'optionalAccess', _27362 => _27362.kind]) === _ast.SyntaxKind.AnyKeyword && String(method.name.text) !== "filterByValueSinceLimit"))
         typed.set(i, lent);
-      else if (i === 0 && !optional && _optionalChain([p, 'access', _27351 => _27351.type, 'optionalAccess', _27352 => _27352.kind]) === _ast.SyntaxKind.AnyKeyword && String(method.name.text) === "filterByArray")
+      else if (i === 0 && !optional && _optionalChain([p, 'access', _27363 => _27363.type, 'optionalAccess', _27364 => _27364.kind]) === _ast.SyntaxKind.AnyKeyword && String(method.name.text) === "filterByArray")
         typed.set(i, lent);
     });
     if (![...typed.values()].some((t) => t !== lent && t !== _RustTranspiler.RUST_FILTER_ROWS)) {
@@ -124562,7 +124625,7 @@ ${iden}} }`;
   /** A call argument landing in a lent symbol-list slot of a typed filter method. */
   rustTypedFilterLentSlot(call, arg) {
     const at = _is.isCallExpression.call(void 0, call) ? Array.from(call.arguments).indexOf(arg) : -1;
-    return at >= 0 && _optionalChain([this, 'access', _27353 => _27353.rustTypedFilterSlot, 'call', _27354 => _27354(call, at), 'optionalAccess', _27355 => _27355.startsWith, 'call', _27356 => _27356("impl")]) === true;
+    return at >= 0 && _optionalChain([this, 'access', _27365 => _27365.rustTypedFilterSlot, 'call', _27366 => _27366(call, at), 'optionalAccess', _27367 => _27367.startsWith, 'call', _27368 => _27368("impl")]) === true;
   }
   // A lent symbol-list slot of a typed filter method other than the `impl Rows` rows slot (ral-ib). `rustLentListSlot` asks this one: the rows slot then falls through to the callee'...
   rustTypedFilterSymbolSlot(call, arg) {
@@ -124593,7 +124656,7 @@ ${iden}} }`;
     if (param === void 0 || !_is.isParameterDeclaration.call(void 0, param) || param.name === node)
       return void 0;
     const owner = param.parent;
-    const rustType = _optionalChain([this, 'access', _27357 => _27357.rustTypedFilterParams, 'call', _27358 => _27358(owner), 'optionalAccess', _27359 => _27359.typed, 'access', _27360 => _27360.get, 'call', _27361 => _27361(Array.from(owner.parameters).indexOf(param))]);
+    const rustType = _optionalChain([this, 'access', _27369 => _27369.rustTypedFilterParams, 'call', _27370 => _27370(owner), 'optionalAccess', _27371 => _27371.typed, 'access', _27372 => _27372.get, 'call', _27373 => _27373(Array.from(owner.parameters).indexOf(param))]);
     return rustType === void 0 || rustType.startsWith("impl") ? void 0 : { param, rustType };
   }
   /** A read of a typed filter parameter in a `Value` position boxes it (both types are `Copy`). */
@@ -124620,7 +124683,7 @@ ${iden}} }`;
   printFilterListParamElemRead(node) {
     if (!_is.isElementAccessExpression.call(void 0, node) || !_is.isIdentifier.call(void 0, node.expression) || this.isNativeWriteTargetBase(node))
       return void 0;
-    if (_optionalChain([this, 'access', _27362 => _27362.rustTypedFilterParamOf, 'call', _27363 => _27363(node.expression), 'optionalAccess', _27364 => _27364.rustType]) !== "crate::value::List")
+    if (_optionalChain([this, 'access', _27374 => _27374.rustTypedFilterParamOf, 'call', _27375 => _27375(node.expression), 'optionalAccess', _27376 => _27376.rustType]) !== "crate::value::List")
       return void 0;
     const name = super.printIdentifier(node.expression);
     const native = this.printReadBearerAccess("list", name, node.argumentExpression);
@@ -124634,18 +124697,18 @@ ${iden}} }`;
     const d = this.rustDeclarationOfIdentifier(init);
     if (d === void 0 || d === declaration || !_is.isVariableDeclaration.call(void 0, d) || d.name === init)
       return false;
-    if ((_optionalChain([d, 'access', _27365 => _27365.parent, 'optionalAccess', _27366 => _27366.flags]) & _ast.NodeFlags.Const) === 0 || this.rustEnclosingFunction(d) !== this.rustEnclosingFunction(declaration))
+    if ((_optionalChain([d, 'access', _27377 => _27377.parent, 'optionalAccess', _27378 => _27378.flags]) & _ast.NodeFlags.Const) === 0 || this.rustEnclosingFunction(d) !== this.rustEnclosingFunction(declaration))
       return false;
     const src = d.initializer === void 0 ? void 0 : this.rustSkipWrappers(d.initializer);
     return src !== void 0 && this.rustAlwaysListProducer(src) && !this.rustBorrowedPending.has(d) && (this.rustReadBearerKindOfDeclaration(d) === "list" || this.rustBorrowedLocalKind(d) === "list" && !this.rustOptContainerLocals.has(d));
   }
   /** The Rust type of a typed slot of a `this.filterBy*` call, else undefined. */
   rustTypedFilterSlot(call, at) {
-    const callee = _optionalChain([call, 'optionalAccess', _27367 => _27367.expression]);
+    const callee = _optionalChain([call, 'optionalAccess', _27379 => _27379.expression]);
     if (!_is.isCallExpression.call(void 0, call) || !_is.isPropertyAccessExpression.call(void 0, callee) || callee.expression.kind !== _ast.SyntaxKind.ThisKeyword || !_RustTranspiler.RUST_TYPED_FILTER_METHODS.has(String(callee.name.text)))
       return void 0;
     const params = this.rustTranspiledCalleeParams(call, String(callee.name.text));
-    return params === void 0 || params.length === 0 ? void 0 : _optionalChain([this, 'access', _27368 => _27368.rustTypedFilterParams, 'call', _27369 => _27369(params[0].parent), 'optionalAccess', _27370 => _27370.typed, 'access', _27371 => _27371.get, 'call', _27372 => _27372(at)]);
+    return params === void 0 || params.length === 0 ? void 0 : _optionalChain([this, 'access', _27380 => _27380.rustTypedFilterParams, 'call', _27381 => _27381(params[0].parent), 'optionalAccess', _27382 => _27382.typed, 'access', _27383 => _27383.get, 'call', _27384 => _27384(at)]);
   }
   rustTypedFilterArgText(arg, rustType, identation) {
     const node = this.unwrapParens(arg);
@@ -124702,22 +124765,22 @@ ${iden}} }`;
     return `self.${callee.name.text}(${printed.join(", ")}${tail})`;
   }
   rustFilterRowsParamOk(param) {
-    if (_optionalChain([param, 'optionalAccess', _27373 => _27373.kind]) !== _ast.SyntaxKind.Parameter)
+    if (_optionalChain([param, 'optionalAccess', _27385 => _27385.kind]) !== _ast.SyntaxKind.Parameter)
       return false;
     return this.rustCachedBool(this.rustFilterRowsDecisions, param, () => this.rustFilterRowsParamOkUncached(param));
   }
   /** `object[]`, `Dict[]` or a union of those with `Dictionary<..>` / `undefined` (never `any`). */
   rustFilterRowsTypeNode(type) {
-    const members = _optionalChain([type, 'optionalAccess', _27374 => _27374.kind]) === _ast.SyntaxKind.UnionType ? Array.from(type.types) : [type];
+    const members = _optionalChain([type, 'optionalAccess', _27386 => _27386.kind]) === _ast.SyntaxKind.UnionType ? Array.from(type.types) : [type];
     let rows = 0;
     for (const t of members) {
-      if (_optionalChain([t, 'optionalAccess', _27375 => _27375.kind]) === _ast.SyntaxKind.UndefinedKeyword)
+      if (_optionalChain([t, 'optionalAccess', _27387 => _27387.kind]) === _ast.SyntaxKind.UndefinedKeyword)
         continue;
-      if (_optionalChain([t, 'optionalAccess', _27376 => _27376.kind]) === _ast.SyntaxKind.ArrayType && (_optionalChain([t, 'access', _27377 => _27377.elementType, 'optionalAccess', _27378 => _27378.kind]) === _ast.SyntaxKind.ObjectKeyword || this.rustRowListTypeNode(t))) {
+      if (_optionalChain([t, 'optionalAccess', _27388 => _27388.kind]) === _ast.SyntaxKind.ArrayType && (_optionalChain([t, 'access', _27389 => _27389.elementType, 'optionalAccess', _27390 => _27390.kind]) === _ast.SyntaxKind.ObjectKeyword || this.rustRowListTypeNode(t))) {
         rows++;
         continue;
       }
-      if (_optionalChain([t, 'optionalAccess', _27379 => _27379.kind]) === _ast.SyntaxKind.TypeReference && _is.isIdentifier.call(void 0, t.typeName) && String(t.typeName.text) === "Dictionary")
+      if (_optionalChain([t, 'optionalAccess', _27391 => _27391.kind]) === _ast.SyntaxKind.TypeReference && _is.isIdentifier.call(void 0, t.typeName) && String(t.typeName.text) === "Dictionary")
         continue;
       return false;
     }
@@ -124725,7 +124788,7 @@ ${iden}} }`;
   }
   rustFilterRowsParamOkUncached(param) {
     const method = param.parent;
-    if (!_is.isMethodDeclaration.call(void 0, method) || method.body === void 0 || _optionalChain([method, 'access', _27380 => _27380.parameters, 'optionalAccess', _27381 => _27381[0]]) !== param || !_is.isIdentifier.call(void 0, param.name))
+    if (!_is.isMethodDeclaration.call(void 0, method) || method.body === void 0 || _optionalChain([method, 'access', _27392 => _27392.parameters, 'optionalAccess', _27393 => _27393[0]]) !== param || !_is.isIdentifier.call(void 0, param.name))
       return false;
     if (param.initializer !== void 0 || param.questionToken !== void 0 || param.dotDotDotToken !== void 0)
       return false;
@@ -124756,7 +124819,7 @@ ${iden}} }`;
     if (param === void 0 || !_is.isParameterDeclaration.call(void 0, param) || param.name === node)
       return void 0;
     const sig = this.rustTypedFilterParams(param.parent);
-    return _optionalChain([sig, 'optionalAccess', _27382 => _27382.typed, 'access', _27383 => _27383.get, 'call', _27384 => _27384(Array.from(param.parent.parameters).indexOf(param))]) === _RustTranspiler.RUST_FILTER_ROWS ? param : void 0;
+    return _optionalChain([sig, 'optionalAccess', _27394 => _27394.typed, 'access', _27395 => _27395.get, 'call', _27396 => _27396(Array.from(param.parent.parameters).indexOf(param))]) === _RustTranspiler.RUST_FILTER_ROWS ? param : void 0;
   }
   /** A rows slot argument: an own rows parameter moves on, a typed cache field / local or a lent list is lent. */
   rustFilterRowsArgText(node) {
@@ -124790,7 +124853,7 @@ ${iden}} }`;
     return `${equal ? "" : "!"}Rows::absent(&${super.printIdentifier(subject)})`;
   }
   rustParamIsLentDict(param) {
-    if (_optionalChain([param, 'optionalAccess', _27385 => _27385.kind]) !== _ast.SyntaxKind.Parameter)
+    if (_optionalChain([param, 'optionalAccess', _27397 => _27397.kind]) !== _ast.SyntaxKind.Parameter)
       return false;
     const program = this.getProgram();
     let decisions = this.rustLentParamDecisions.get(program);
@@ -124812,14 +124875,14 @@ ${iden}} }`;
   }
   /** A required venue `params: Dict` of a sync method: the borrowed-map rule decides it before the lent-`Value` form. */
   rustVenueLentDictYields(param) {
-    const method = _optionalChain([param, 'optionalAccess', _27386 => _27386.parent]);
+    const method = _optionalChain([param, 'optionalAccess', _27398 => _27398.parent]);
     if (!_is.isMethodDeclaration.call(void 0, method) || this.isAsyncFunction(method) || _RustTranspiler.RUST_BASE_TIER_FILE.test(String(param.getSourceFile().fileName)))
       return false;
-    return String(_nullishCoalesce(_optionalChain([param, 'access', _27387 => _27387.type, 'optionalAccess', _27388 => _27388.getText, 'optionalCall', _27389 => _27389()]), () => ( ""))).replace(/\s+/g, "") === "Dict";
+    return String(_nullishCoalesce(_optionalChain([param, 'access', _27399 => _27399.type, 'optionalAccess', _27400 => _27400.getText, 'optionalCall', _27401 => _27401()]), () => ( ""))).replace(/\s+/g, "") === "Dict";
   }
   rustParamIsLentDictUncached(param) {
     const method = param.parent;
-    if (!_is.isMethodDeclaration.call(void 0, method) || method.body === void 0 || !_is.isIdentifier.call(void 0, method.name) || _optionalChain([param, 'access', _27390 => _27390.name, 'optionalAccess', _27391 => _27391.kind]) !== _ast.SyntaxKind.Identifier || String(param.name.text) !== "params" || param.dotDotDotToken !== void 0)
+    if (!_is.isMethodDeclaration.call(void 0, method) || method.body === void 0 || !_is.isIdentifier.call(void 0, method.name) || _optionalChain([param, 'access', _27402 => _27402.name, 'optionalAccess', _27403 => _27403.kind]) !== _ast.SyntaxKind.Identifier || String(param.name.text) !== "params" || param.dotDotDotToken !== void 0)
       return false;
     if (param.initializer !== void 0 || param.questionToken !== void 0 || (_nullishCoalesce(method.modifiers, () => ( []))).some((m) => m.kind === _ast.SyntaxKind.StaticKeyword))
       return false;
@@ -124835,9 +124898,9 @@ ${iden}} }`;
     } else if (!/^handle\w+$/.test(name))
       return false;
     const marker = String(_nullishCoalesce(file.text, () => ( ""))).indexOf("METHODS BELOW THIS LINE ARE TRANSPILED FROM TYPESCRIPT");
-    if (_RustTranspiler.RUST_BASE_TIER_FILE.test(String(file.fileName)) && (marker < 0 || (_nullishCoalesce(_optionalChain([method, 'access', _27392 => _27392.getStart, 'optionalCall', _27393 => _27393()]), () => ( method.pos))) < marker))
+    if (_RustTranspiler.RUST_BASE_TIER_FILE.test(String(file.fileName)) && (marker < 0 || (_nullishCoalesce(_optionalChain([method, 'access', _27404 => _27404.getStart, 'optionalCall', _27405 => _27405()]), () => ( method.pos))) < marker))
       return false;
-    const declared = String(_nullishCoalesce(_optionalChain([param, 'access', _27394 => _27394.type, 'optionalAccess', _27395 => _27395.getText, 'optionalCall', _27396 => _27396()]), () => ( ""))).replace(/\s+/g, "");
+    const declared = String(_nullishCoalesce(_optionalChain([param, 'access', _27406 => _27406.type, 'optionalAccess', _27407 => _27407.getText, 'optionalCall', _27408 => _27408()]), () => ( ""))).replace(/\s+/g, "");
     if (declared !== "Dict" && declared !== "object" && declared !== "any" || this.rustMethodReferencedAsValue(method) || _RustTranspiler.RUST_BASE_TIER_FILE.test(String(file.fileName)) && this.rustLentOverridden(name))
       return false;
     if (this.rustLocalIsReassigned(param, "params"))
@@ -124860,7 +124923,7 @@ ${iden}} }`;
     if (names === void 0) {
       names = /* @__PURE__ */ new Set();
       let srcRoot;
-      for (const fileName of _nullishCoalesce(_optionalChain([program, 'access', _27397 => _27397.getSourceFileNames, 'optionalCall', _27398 => _27398()]), () => ( []))) {
+      for (const fileName of _nullishCoalesce(_optionalChain([program, 'access', _27409 => _27409.getSourceFileNames, 'optionalCall', _27410 => _27410()]), () => ( []))) {
         const sf = program.getSourceFile(fileName);
         if (sf === void 0 || sf.isDeclarationFile)
           continue;
@@ -125029,7 +125092,7 @@ ${iden}} }`;
   }
   // A base `handleUntilOption` / `handleParam*` call, or any `this.handle*` call whose slot 1 the checker types as a dict: that slot is the params dict, like a `handle*AndParams` one.
   rustLentSlotSource(init, element) {
-    const callee = _optionalChain([init, 'optionalAccess', _27399 => _27399.expression]);
+    const callee = _optionalChain([init, 'optionalAccess', _27411 => _27411.expression]);
     if (!_is.isCallExpression.call(void 0, init) || !_is.isPropertyAccessExpression.call(void 0, callee) || callee.expression.kind !== _ast.SyntaxKind.ThisKeyword)
       return false;
     const name = String(callee.name.text);
@@ -125044,19 +125107,19 @@ ${iden}} }`;
   /** The call a slot destructures, past parentheses, casts and one `await`. */
   rustAwaitedCall(node) {
     const init = this.rustSkipWrappers(node);
-    return _optionalChain([init, 'optionalAccess', _27400 => _27400.kind]) === _ast.SyntaxKind.AwaitExpression ? this.rustSkipWrappers(init.expression) : init;
+    return _optionalChain([init, 'optionalAccess', _27412 => _27412.kind]) === _ast.SyntaxKind.AwaitExpression ? this.rustSkipWrappers(init.expression) : init;
   }
   rustHandedSlotBoxUse(n, declaration) {
     const up = n.parent;
     if (up !== void 0 && this.rustOmitAliasSource(declaration)) {
       if (_is.isVariableDeclaration.call(void 0, up) && up.initializer === n)
         return this.rustEnclosingFunction(up) === this.rustEnclosingFunction(declaration) && this.rustAliasInitOutsideLoop(up, declaration) && this.rustSlotTargetStaysValue(up);
-      if (_is.isBinaryExpression.call(void 0, up) && up.right === n && up.operatorToken.kind === _ast.SyntaxKind.EqualsToken && _optionalChain([up, 'access', _27401 => _27401.parent, 'optionalAccess', _27402 => _27402.kind]) === _ast.SyntaxKind.ExpressionStatement && _is.isIdentifier.call(void 0, up.left)) {
+      if (_is.isBinaryExpression.call(void 0, up) && up.right === n && up.operatorToken.kind === _ast.SyntaxKind.EqualsToken && _optionalChain([up, 'access', _27413 => _27413.parent, 'optionalAccess', _27414 => _27414.kind]) === _ast.SyntaxKind.ExpressionStatement && _is.isIdentifier.call(void 0, up.left)) {
         const target = this.rustDeclaredNode(up.left);
         return target !== void 0 && target !== up.left && _is.isVariableDeclaration.call(void 0, target) && target !== declaration && this.rustEnclosingFunction(up) === this.rustEnclosingFunction(declaration) && this.rustAliasInitOutsideLoop(up, declaration) && this.rustSlotTargetStaysValue(target);
       }
     }
-    if (_optionalChain([declaration, 'optionalAccess', _27403 => _27403.kind]) !== _ast.SyntaxKind.BindingElement && !this.rustHandedTernaryLocal(declaration) && !this.rustNilSlotDictCandidate(declaration) && !this.rustHandedReassignedMap(declaration) || up === void 0 || this.rustScalarInNestedWrite(n, true))
+    if (_optionalChain([declaration, 'optionalAccess', _27415 => _27415.kind]) !== _ast.SyntaxKind.BindingElement && !this.rustHandedTernaryLocal(declaration) && !this.rustNilSlotDictCandidate(declaration) && !this.rustHandedReassignedMap(declaration) || up === void 0 || this.rustScalarInNestedWrite(n, true))
       return false;
     if (up.kind === _ast.SyntaxKind.PropertyAssignment)
       return up.initializer === n;
@@ -125064,9 +125127,9 @@ ${iden}} }`;
       return true;
     if (_is.isArrayLiteralExpression.call(void 0, up) && _is.isReturnStatement.call(void 0, up.parent) && this.rustHandedReassignedMap(declaration))
       return true;
-    if (_is.isArrayLiteralExpression.call(void 0, up) && _is.isReturnStatement.call(void 0, up.parent) && _optionalChain([declaration, 'optionalAccess', _27404 => _27404.kind]) === _ast.SyntaxKind.BindingElement && _optionalChain([declaration, 'access', _27405 => _27405.parent, 'optionalAccess', _27406 => _27406.elements, 'optionalAccess', _27407 => _27407.indexOf, 'call', _27408 => _27408(declaration)]) === 1)
+    if (_is.isArrayLiteralExpression.call(void 0, up) && _is.isReturnStatement.call(void 0, up.parent) && _optionalChain([declaration, 'optionalAccess', _27416 => _27416.kind]) === _ast.SyntaxKind.BindingElement && _optionalChain([declaration, 'access', _27417 => _27417.parent, 'optionalAccess', _27418 => _27418.elements, 'optionalAccess', _27419 => _27419.indexOf, 'call', _27420 => _27420(declaration)]) === 1)
       return true;
-    if (_is.isReturnStatement.call(void 0, up) && up.expression === n && _optionalChain([declaration, 'optionalAccess', _27409 => _27409.kind]) === _ast.SyntaxKind.BindingElement && _optionalChain([declaration, 'access', _27410 => _27410.parent, 'optionalAccess', _27411 => _27411.elements, 'optionalAccess', _27412 => _27412.indexOf, 'call', _27413 => _27413(declaration)]) === 1 && this.rustEnclosingFunction(up) === this.rustEnclosingFunction(declaration) && this.rust68dReturnedParamsSlot(declaration))
+    if (_is.isReturnStatement.call(void 0, up) && up.expression === n && _optionalChain([declaration, 'optionalAccess', _27421 => _27421.kind]) === _ast.SyntaxKind.BindingElement && _optionalChain([declaration, 'access', _27422 => _27422.parent, 'optionalAccess', _27423 => _27423.elements, 'optionalAccess', _27424 => _27424.indexOf, 'call', _27425 => _27425(declaration)]) === 1 && this.rustEnclosingFunction(up) === this.rustEnclosingFunction(declaration) && this.rust68dReturnedParamsSlot(declaration))
       return true;
     if (_is.isVariableDeclaration.call(void 0, up) && up.initializer === n && _is.isVariableDeclaration.call(void 0, declaration) && this.rustHandedTernaryLocal(declaration) && this.rustEnclosingFunction(up) === this.rustEnclosingFunction(declaration) && this.rustAliasInitOutsideLoop(up, declaration))
       return this.rustSlotTargetStaysValue(up);
@@ -125085,7 +125148,7 @@ ${iden}} }`;
   }
   // ral-68d: a params slot of `const [ a, p ] = this.handle*AndParams (x, ..)` returned whole: `x` is an identifier the checker types a `Dict` (the base helper hands back that map o...
   rust68dReturnedParamsSlot(declaration) {
-    const owner = _optionalChain([declaration, 'access', _27414 => _27414.parent, 'optionalAccess', _27415 => _27415.parent]);
+    const owner = _optionalChain([declaration, 'access', _27426 => _27426.parent, 'optionalAccess', _27427 => _27427.parent]);
     const init = _is.isVariableDeclaration.call(void 0, owner) ? this.rustAwaitedCall(owner.initializer) : void 0;
     if (init === void 0 || !_is.isCallExpression.call(void 0, init) || !_is.isPropertyAccessExpression.call(void 0, init.expression) || init.expression.expression.kind !== _ast.SyntaxKind.ThisKeyword || !/^handle\w*AndParams\d*$/.test(String(init.expression.name.text)) || !this.rustCalleeIsRuntimeBase(init))
       return false;
@@ -125140,7 +125203,7 @@ ${iden}} }`;
   }
   /** No loop or closure between the destructure and this use: a box there copies the slot once. */
   rustSlotUseOutsideLoop(node, element) {
-    const owner = _optionalChain([element, 'access', _27416 => _27416.parent, 'optionalAccess', _27417 => _27417.parent]);
+    const owner = _optionalChain([element, 'access', _27428 => _27428.parent, 'optionalAccess', _27429 => _27429.parent]);
     for (let up = node.parent; up !== void 0 && !(up.pos <= owner.pos && owner.end <= up.end); up = up.parent) {
       if (_chunkI2SMUAZ2cjs.isFunctionLike.call(void 0, up) || up.kind === _ast.SyntaxKind.ForStatement || up.kind === _ast.SyntaxKind.ForOfStatement || up.kind === _ast.SyntaxKind.ForInStatement || up.kind === _ast.SyntaxKind.WhileStatement || up.kind === _ast.SyntaxKind.DoStatement)
         return false;
@@ -125153,7 +125216,7 @@ ${iden}} }`;
       return void 0;
     const declaration = this.rustDeclarationOfIdentifier(node);
     const local = declaration !== void 0 && _is.isVariableDeclaration.call(void 0, declaration) && declaration.name !== node && (this.rustDictTernaryArmPlace(node, declaration) || (this.rustHandedTernaryLocal(declaration) || this.rustNilSlotDictCandidate(declaration) || this.rustHandedReassignedMap(declaration) || this.rustOmitAliasSource(declaration)) && this.rustHandedSlotBoxUse(node, declaration));
-    if (!local && (_optionalChain([declaration, 'optionalAccess', _27418 => _27418.kind]) !== _ast.SyntaxKind.BindingElement || declaration.name === node || !(this.rustHandedSlotBoxUse(node, declaration) || this.rustMutableSlotUse(node, declaration) === "box")))
+    if (!local && (_optionalChain([declaration, 'optionalAccess', _27430 => _27430.kind]) !== _ast.SyntaxKind.BindingElement || declaration.name === node || !(this.rustHandedSlotBoxUse(node, declaration) || this.rustMutableSlotUse(node, declaration) === "box")))
       return void 0;
     if (!this.rustHandedDictLocal(declaration))
       return void 0;
@@ -125164,20 +125227,20 @@ ${iden}} }`;
   rustMutableSlotUse(n, declaration) {
     if (_is.isVariableDeclaration.call(void 0, declaration) && this.rustDeclaredNode(n) === declaration && n !== declaration.name && this.rustNilSlotDictCandidate(declaration))
       return this.rustDictKeyReadUse(n) || this.rustUntilHeadKeyWrite(n) !== void 0 ? "native" : void 0;
-    if (_optionalChain([declaration, 'optionalAccess', _27419 => _27419.kind]) !== _ast.SyntaxKind.BindingElement || this.rustDeclaredNode(n) !== declaration)
+    if (_optionalChain([declaration, 'optionalAccess', _27431 => _27431.kind]) !== _ast.SyntaxKind.BindingElement || this.rustDeclaredNode(n) !== declaration)
       return void 0;
     const up = n.parent;
     if (this.rustDictKeyReadUse(n) || this.rustUntilHeadKeyWrite(n) !== void 0 || this.rustSlotNestedInsertKeys(n) !== void 0)
       return "native";
     if (_is.isBinaryExpression.call(void 0, up) && up.operatorToken.kind === _ast.SyntaxKind.InKeyword && up.right === n) {
       const key = this.rustSkipWrappers(up.left);
-      return key !== void 0 && _is.isStringLiteral.call(void 0, key) && _optionalChain([this, 'access', _27420 => _27420.rustBorrowedInOpKey, 'call', _27421 => _27421(key), 'optionalAccess', _27422 => _27422.literal]) === true ? "native" : void 0;
+      return key !== void 0 && _is.isStringLiteral.call(void 0, key) && _optionalChain([this, 'access', _27432 => _27432.rustBorrowedInOpKey, 'call', _27433 => _27433(key), 'optionalAccess', _27434 => _27434.literal]) === true ? "native" : void 0;
     }
     if (_is.isConditionalExpression.call(void 0, up) && up.condition !== n)
       return "box";
     if (_is.isVariableDeclaration.call(void 0, up) && up.initializer === n && _is.isIdentifier.call(void 0, up.name))
       return this.rustSlotTargetStaysValue(up) ? "box" : void 0;
-    if (_is.isBinaryExpression.call(void 0, up) && up.right === n && up.operatorToken.kind === _ast.SyntaxKind.EqualsToken && _optionalChain([up, 'access', _27423 => _27423.parent, 'optionalAccess', _27424 => _27424.kind]) === _ast.SyntaxKind.ExpressionStatement && _is.isIdentifier.call(void 0, up.left)) {
+    if (_is.isBinaryExpression.call(void 0, up) && up.right === n && up.operatorToken.kind === _ast.SyntaxKind.EqualsToken && _optionalChain([up, 'access', _27435 => _27435.parent, 'optionalAccess', _27436 => _27436.kind]) === _ast.SyntaxKind.ExpressionStatement && _is.isIdentifier.call(void 0, up.left)) {
       const target = this.rustDeclaredNode(up.left);
       return target !== void 0 && target !== up.left && _is.isVariableDeclaration.call(void 0, target) && this.rustSlotTargetStaysValue(target) ? "box" : void 0;
     }
@@ -125185,14 +125248,14 @@ ${iden}} }`;
   }
   /** A `let` the slot is copied into that no typed-local rule claims (it keeps its `Value` box). */
   rustSlotTargetStaysValue(target) {
-    if (!_is.isIdentifier.call(void 0, target.name) || _optionalChain([target, 'access', _27425 => _27425.parent, 'optionalAccess', _27426 => _27426.declarations, 'optionalAccess', _27427 => _27427.length]) !== 1)
+    if (!_is.isIdentifier.call(void 0, target.name) || _optionalChain([target, 'access', _27437 => _27437.parent, 'optionalAccess', _27438 => _27438.declarations, 'optionalAccess', _27439 => _27439.length]) !== 1)
       return false;
     return this.rustBorrowedLocalKind(target) === void 0 && !this.rustHandedDictLocal(target) && this.rustScalarLocalKind(target) === void 0 && this.rustNilLocalKind(target) === void 0 && !this.rustDictLocalIsTyped(target) && !this.rustVecLocalIsTyped(target) && !this.rustNestedDictLocalIsTyped(target) && this.rustReadBearerKindOfDeclaration(target) === false && this.rustMarketLocalKind(target) === false;
   }
   rustMutableDictSlot(declaration) {
-    if (_optionalChain([declaration, 'optionalAccess', _27428 => _27428.kind]) === _ast.SyntaxKind.VariableDeclaration)
+    if (_optionalChain([declaration, 'optionalAccess', _27440 => _27440.kind]) === _ast.SyntaxKind.VariableDeclaration)
       return this.rustBorrowedLocalKind(declaration) === "dict" && this.rustMutableBuiltLocals.has(declaration) || this.rustNilSlotDictLocal(declaration);
-    return _optionalChain([declaration, 'optionalAccess', _27429 => _27429.kind]) === _ast.SyntaxKind.BindingElement && this.rustHandedDictLocal(declaration);
+    return _optionalChain([declaration, 'optionalAccess', _27441 => _27441.kind]) === _ast.SyntaxKind.BindingElement && this.rustHandedDictLocal(declaration);
   }
   // `ostr` for a string slot read through the scalar forms: tests, `format!` concats, string methods, typed writes, and boxes (alias, ternary arm, `Value` slots) that re-box through...
   rustStrSlotKind(element, scope) {
@@ -125323,9 +125386,9 @@ ${iden}} }`;
   }
   // pb: a checker-string slot of a native tuple in a method, read whole as the initializer or the statement write of another local of the same function: the slot and that local are ...
   rustSlotJoinsSolve(element) {
-    if (_optionalChain([element, 'optionalAccess', _27430 => _27430.kind]) !== _ast.SyntaxKind.BindingElement || element.name === void 0 || !_is.isIdentifier.call(void 0, element.name) || this.rustTestTierSource(element))
+    if (_optionalChain([element, 'optionalAccess', _27442 => _27442.kind]) !== _ast.SyntaxKind.BindingElement || element.name === void 0 || !_is.isIdentifier.call(void 0, element.name) || this.rustTestTierSource(element))
       return false;
-    const owner = _optionalChain([element, 'access', _27431 => _27431.parent, 'optionalAccess', _27432 => _27432.parent]);
+    const owner = _optionalChain([element, 'access', _27443 => _27443.parent, 'optionalAccess', _27444 => _27444.parent]);
     if (owner === void 0 || !_is.isVariableDeclaration.call(void 0, owner) || owner.initializer === void 0 || !this.rustNativeListSource(owner.initializer))
       return false;
     const scope = this.rustEnclosingFunction(owner);
@@ -125339,7 +125402,7 @@ ${iden}} }`;
       while (_is.isParenthesizedExpression.call(void 0, top.parent))
         top = top.parent;
       const up = top.parent;
-      if (_is.isVariableDeclaration.call(void 0, up) && up.initializer === top && _is.isIdentifier.call(void 0, up.name) || _is.isBinaryExpression.call(void 0, up) && up.right === top && up.operatorToken.kind === _ast.SyntaxKind.EqualsToken && _is.isIdentifier.call(void 0, up.left) && _optionalChain([up, 'access', _27433 => _27433.parent, 'optionalAccess', _27434 => _27434.kind]) === _ast.SyntaxKind.ExpressionStatement)
+      if (_is.isVariableDeclaration.call(void 0, up) && up.initializer === top && _is.isIdentifier.call(void 0, up.name) || _is.isBinaryExpression.call(void 0, up) && up.right === top && up.operatorToken.kind === _ast.SyntaxKind.EqualsToken && _is.isIdentifier.call(void 0, up.left) && _optionalChain([up, 'access', _27445 => _27445.parent, 'optionalAccess', _27446 => _27446.kind]) === _ast.SyntaxKind.ExpressionStatement)
         alias = true;
       if (_is.isConditionalExpression.call(void 0, up) && up.condition !== top && this.rustStrTernaryArmSolved(up, element))
         alias = true;
@@ -125350,9 +125413,9 @@ ${iden}} }`;
   // ── declared dict slots ────────────────────────────────────────────────── A transpiled venue method declaring a `[.., Dict, ..]` (or `Promise<[..]>`) return builds that tuple on...
   // qe: slot `i` of `await Promise.all ([ .., x, .. ])` whose operand `x` is a local printed `crate::value::Dict` (never the optional form): `promise_all` hands each operand back as...
   rustPromiseAllDictSlot(element) {
-    const owner = _optionalChain([element, 'optionalAccess', _27435 => _27435.parent, 'optionalAccess', _27436 => _27436.parent]);
-    const awaited = this.rustSkipWrappers(_optionalChain([owner, 'optionalAccess', _27437 => _27437.initializer]));
-    if (_optionalChain([awaited, 'optionalAccess', _27438 => _27438.kind]) !== _ast.SyntaxKind.AwaitExpression)
+    const owner = _optionalChain([element, 'optionalAccess', _27447 => _27447.parent, 'optionalAccess', _27448 => _27448.parent]);
+    const awaited = this.rustSkipWrappers(_optionalChain([owner, 'optionalAccess', _27449 => _27449.initializer]));
+    if (_optionalChain([awaited, 'optionalAccess', _27450 => _27450.kind]) !== _ast.SyntaxKind.AwaitExpression)
       return false;
     const call = this.rustSkipWrappers(awaited.expression);
     if (!_is.isCallExpression.call(void 0, call) || call.arguments.length !== 1 || !_is.isPropertyAccessExpression.call(void 0, call.expression) || !_is.isIdentifier.call(void 0, call.expression.expression) || call.expression.expression.text !== "Promise" || String(call.expression.name.text) !== "all")
@@ -125371,12 +125434,12 @@ ${iden}} }`;
   }
   // xi: the awaited call behind slot `i` of `const [ .. ] = await Promise.all (x)`: `x` an array literal (or a never-written local bound to one, read only by this call) of exactly t...
   rustPromiseAllOperandProducer(element) {
-    const pattern = _optionalChain([element, 'optionalAccess', _27439 => _27439.parent]);
-    const owner = _optionalChain([pattern, 'optionalAccess', _27440 => _27440.parent]);
-    if (_optionalChain([pattern, 'optionalAccess', _27441 => _27441.kind]) !== _ast.SyntaxKind.ArrayBindingPattern || owner === void 0 || !_is.isVariableDeclaration.call(void 0, owner) || owner.name !== pattern)
+    const pattern = _optionalChain([element, 'optionalAccess', _27451 => _27451.parent]);
+    const owner = _optionalChain([pattern, 'optionalAccess', _27452 => _27452.parent]);
+    if (_optionalChain([pattern, 'optionalAccess', _27453 => _27453.kind]) !== _ast.SyntaxKind.ArrayBindingPattern || owner === void 0 || !_is.isVariableDeclaration.call(void 0, owner) || owner.name !== pattern)
       return void 0;
     const awaited = this.rustSkipWrappers(owner.initializer);
-    if (_optionalChain([awaited, 'optionalAccess', _27442 => _27442.kind]) !== _ast.SyntaxKind.AwaitExpression)
+    if (_optionalChain([awaited, 'optionalAccess', _27454 => _27454.kind]) !== _ast.SyntaxKind.AwaitExpression)
       return void 0;
     const call = this.rustSkipWrappers(awaited.expression);
     if (!_is.isCallExpression.call(void 0, call) || call.arguments.length !== 1 || !_is.isPropertyAccessExpression.call(void 0, call.expression) || !_is.isIdentifier.call(void 0, call.expression.expression) || call.expression.expression.text !== "Promise" || String(call.expression.name.text) !== "all")
@@ -125399,13 +125462,13 @@ ${iden}} }`;
         return void 0;
       operand = this.rustSkipWrappers(d.initializer);
     }
-    if (_optionalChain([operand, 'optionalAccess', _27443 => _27443.kind]) === _ast.SyntaxKind.AwaitExpression)
+    if (_optionalChain([operand, 'optionalAccess', _27455 => _27455.kind]) === _ast.SyntaxKind.AwaitExpression)
       operand = this.rustSkipWrappers(operand.expression);
     return operand !== void 0 && _is.isCallExpression.call(void 0, operand) ? operand : void 0;
   }
   // zf: the awaited producer behind a `Promise.all` slot when it answers a list on every path (a declared `Promise<List>` endpoint, a non-overridden venue method declared `Promise<L...
   rustPromiseAllListProducer(element) {
-    if (_optionalChain([element, 'optionalAccess', _27444 => _27444.kind]) !== _ast.SyntaxKind.BindingElement || element.dotDotDotToken !== void 0 || element.initializer !== void 0 || !_is.isIdentifier.call(void 0, element.name))
+    if (_optionalChain([element, 'optionalAccess', _27456 => _27456.kind]) !== _ast.SyntaxKind.BindingElement || element.dotDotDotToken !== void 0 || element.initializer !== void 0 || !_is.isIdentifier.call(void 0, element.name))
       return void 0;
     const call = this.rustPromiseAllOperandProducer(element);
     if (call === void 0 || this.rustTestTierSource(call))
@@ -125440,13 +125503,13 @@ ${iden}} }`;
   printPromiseAllDictLocals(declaration, names, indent) {
     const elements = Array.from(declaration.name.elements);
     const awaited = this.rustSkipWrappers(declaration.initializer);
-    if (_optionalChain([awaited, 'optionalAccess', _27445 => _27445.kind]) !== _ast.SyntaxKind.AwaitExpression)
+    if (_optionalChain([awaited, 'optionalAccess', _27457 => _27457.kind]) !== _ast.SyntaxKind.AwaitExpression)
       return void 0;
     const call = this.rustSkipWrappers(awaited.expression);
     if (call === void 0 || !_is.isCallExpression.call(void 0, call) || call.arguments.length !== 1 || !_is.isPropertyAccessExpression.call(void 0, call.expression) || !_is.isIdentifier.call(void 0, call.expression.expression) || call.expression.expression.text !== "Promise" || String(call.expression.name.text) !== "all")
       return void 0;
     const list = this.rustSkipWrappers(call.arguments[0]);
-    if (list === void 0 || !_is.isArrayLiteralExpression.call(void 0, list) || list.elements.length !== elements.length || _optionalChain([declaration, 'access', _27446 => _27446.parent, 'optionalAccess', _27447 => _27447.declarations, 'optionalAccess', _27448 => _27448.length]) !== 1)
+    if (list === void 0 || !_is.isArrayLiteralExpression.call(void 0, list) || list.elements.length !== elements.length || _optionalChain([declaration, 'access', _27458 => _27458.parent, 'optionalAccess', _27459 => _27459.declarations, 'optionalAccess', _27460 => _27460.length]) !== 1)
       return void 0;
     const fn = this.rustEnclosingFunction(declaration);
     const operands = [];
@@ -125466,7 +125529,7 @@ ${iden}} }`;
   printPromiseAllListLocals(declaration, names, indent) {
     const elements = Array.from(declaration.name.elements);
     const awaited = this.rustSkipWrappers(declaration.initializer);
-    if (_optionalChain([awaited, 'optionalAccess', _27449 => _27449.kind]) !== _ast.SyntaxKind.AwaitExpression || _optionalChain([declaration, 'access', _27450 => _27450.parent, 'optionalAccess', _27451 => _27451.declarations, 'optionalAccess', _27452 => _27452.length]) !== 1)
+    if (_optionalChain([awaited, 'optionalAccess', _27461 => _27461.kind]) !== _ast.SyntaxKind.AwaitExpression || _optionalChain([declaration, 'access', _27462 => _27462.parent, 'optionalAccess', _27463 => _27463.declarations, 'optionalAccess', _27464 => _27464.length]) !== 1)
       return void 0;
     const call = this.rustSkipWrappers(awaited.expression);
     if (call === void 0 || !_is.isCallExpression.call(void 0, call) || call.arguments.length !== 1 || !_is.isPropertyAccessExpression.call(void 0, call.expression) || !_is.isIdentifier.call(void 0, call.expression.expression) || call.expression.expression.text !== "Promise" || String(call.expression.name.text) !== "all")
@@ -125499,9 +125562,9 @@ ${iden}} }`;
     return `${indent}let mut ${printedName}: crate::value::List = ${read}.into_list()`;
   }
   rustDeclaredDictSlot(element) {
-    const owner = _optionalChain([element, 'optionalAccess', _27453 => _27453.parent, 'optionalAccess', _27454 => _27454.parent]);
-    let init = this.rustSkipWrappers(_optionalChain([owner, 'optionalAccess', _27455 => _27455.initializer]));
-    if (_optionalChain([init, 'optionalAccess', _27456 => _27456.kind]) === _ast.SyntaxKind.AwaitExpression)
+    const owner = _optionalChain([element, 'optionalAccess', _27465 => _27465.parent, 'optionalAccess', _27466 => _27466.parent]);
+    let init = this.rustSkipWrappers(_optionalChain([owner, 'optionalAccess', _27467 => _27467.initializer]));
+    if (_optionalChain([init, 'optionalAccess', _27468 => _27468.kind]) === _ast.SyntaxKind.AwaitExpression)
       init = this.rustSkipWrappers(init.expression);
     if (!_is.isCallExpression.call(void 0, init) || !this.rustNativeListSource(init))
       return false;
@@ -125509,11 +125572,11 @@ ${iden}} }`;
   }
   // zi: `const [ a, b ] = c ? this.f (..) : this.g (..)`: slot `at` is a map when each arm's own callee declares it one (the venue-pair form of `rustDeclaredDictSlot`; the temp keep...
   rustTernaryDictSlot(element) {
-    const owner = _optionalChain([element, 'optionalAccess', _27457 => _27457.parent, 'optionalAccess', _27458 => _27458.parent]);
-    if (_optionalChain([element, 'optionalAccess', _27459 => _27459.parent, 'optionalAccess', _27460 => _27460.kind]) !== _ast.SyntaxKind.ArrayBindingPattern || !_is.isVariableDeclaration.call(void 0, owner) || owner.name !== element.parent)
+    const owner = _optionalChain([element, 'optionalAccess', _27469 => _27469.parent, 'optionalAccess', _27470 => _27470.parent]);
+    if (_optionalChain([element, 'optionalAccess', _27471 => _27471.parent, 'optionalAccess', _27472 => _27472.kind]) !== _ast.SyntaxKind.ArrayBindingPattern || !_is.isVariableDeclaration.call(void 0, owner) || owner.name !== element.parent)
       return false;
     const init = this.rustSkipWrappers(owner.initializer);
-    if (_optionalChain([init, 'optionalAccess', _27461 => _27461.kind]) !== _ast.SyntaxKind.ConditionalExpression || !this.rustNativeListSource(owner.initializer))
+    if (_optionalChain([init, 'optionalAccess', _27473 => _27473.kind]) !== _ast.SyntaxKind.ConditionalExpression || !this.rustNativeListSource(owner.initializer))
       return false;
     const at = element.parent.elements.indexOf(element);
     const arm = (n) => {
@@ -125524,51 +125587,51 @@ ${iden}} }`;
   }
   // The last slot of a base-tier `this.handle* (..)` reader whose own tuple return declares it a bare `Dict` (`[Str, Dict]`, `[Str, Str, Str, Dict]`) is that map (the readers the po...
   rustBaseHandleLastDictSlot(element) {
-    const owner = _optionalChain([element, 'optionalAccess', _27462 => _27462.parent, 'optionalAccess', _27463 => _27463.parent]);
-    if (_optionalChain([element, 'optionalAccess', _27464 => _27464.parent, 'optionalAccess', _27465 => _27465.kind]) !== _ast.SyntaxKind.ArrayBindingPattern || !_is.isVariableDeclaration.call(void 0, owner) || owner.name !== element.parent)
+    const owner = _optionalChain([element, 'optionalAccess', _27474 => _27474.parent, 'optionalAccess', _27475 => _27475.parent]);
+    if (_optionalChain([element, 'optionalAccess', _27476 => _27476.parent, 'optionalAccess', _27477 => _27477.kind]) !== _ast.SyntaxKind.ArrayBindingPattern || !_is.isVariableDeclaration.call(void 0, owner) || owner.name !== element.parent)
       return false;
     const init = this.rustAwaitedCall(owner.initializer);
-    const callee = _optionalChain([init, 'optionalAccess', _27466 => _27466.expression]);
+    const callee = _optionalChain([init, 'optionalAccess', _27478 => _27478.expression]);
     if (!_is.isCallExpression.call(void 0, init) || !_is.isPropertyAccessExpression.call(void 0, callee) || callee.expression.kind !== _ast.SyntaxKind.ThisKeyword || !/^handle\w+$/.test(String(callee.name.text)) || !this.rustNativeListSource(init))
       return false;
     const declaration = this.rustCalleeDeclaration(init);
-    if (declaration === void 0 || !_RustTranspiler.RUST_BASE_TIER_FILE.test(String(_optionalChain([declaration, 'access', _27467 => _27467.getSourceFile, 'optionalCall', _27468 => _27468(), 'optionalAccess', _27469 => _27469.fileName]))))
+    if (declaration === void 0 || !_RustTranspiler.RUST_BASE_TIER_FILE.test(String(_optionalChain([declaration, 'access', _27479 => _27479.getSourceFile, 'optionalCall', _27480 => _27480(), 'optionalAccess', _27481 => _27481.fileName]))))
       return false;
     const type = declaration.type;
-    if (_optionalChain([type, 'optionalAccess', _27470 => _27470.kind]) !== _ast.SyntaxKind.TupleType)
+    if (_optionalChain([type, 'optionalAccess', _27482 => _27482.kind]) !== _ast.SyntaxKind.TupleType)
       return false;
     const at = element.parent.elements.indexOf(element);
-    const slot = _optionalChain([type, 'access', _27471 => _27471.elements, 'optionalAccess', _27472 => _27472[at]]);
-    return at >= 1 && at === type.elements.length - 1 && _optionalChain([slot, 'optionalAccess', _27473 => _27473.kind]) === _ast.SyntaxKind.TypeReference && _is.isIdentifier.call(void 0, slot.typeName) && slot.typeName.text === "Dict" && slot.typeArguments === void 0;
+    const slot = _optionalChain([type, 'access', _27483 => _27483.elements, 'optionalAccess', _27484 => _27484[at]]);
+    return at >= 1 && at === type.elements.length - 1 && _optionalChain([slot, 'optionalAccess', _27485 => _27485.kind]) === _ast.SyntaxKind.TypeReference && _is.isIdentifier.call(void 0, slot.typeName) && slot.typeName.text === "Dict" && slot.typeArguments === void 0;
   }
   // ── ral-66s1: tuple slots handed straight on ───────────────────────────── A slot stored once and handed back to a `Value` place is typed at the destructure and boxed at the hand...
   // ral-66s1: slot 1 of `const [ a, p ] = super.handle*AndParams (..)` inside a venue override, the base helper's own tuple return declaring that slot a bare `Dict`: the params map ...
   rust66s1SuperHandleParamsSlot(element) {
-    const owner = _optionalChain([element, 'optionalAccess', _27474 => _27474.parent, 'optionalAccess', _27475 => _27475.parent]);
-    if (_optionalChain([element, 'optionalAccess', _27476 => _27476.parent, 'optionalAccess', _27477 => _27477.kind]) !== _ast.SyntaxKind.ArrayBindingPattern || !_is.isVariableDeclaration.call(void 0, owner) || owner.name !== element.parent || element.parent.elements.indexOf(element) !== 1)
+    const owner = _optionalChain([element, 'optionalAccess', _27486 => _27486.parent, 'optionalAccess', _27487 => _27487.parent]);
+    if (_optionalChain([element, 'optionalAccess', _27488 => _27488.parent, 'optionalAccess', _27489 => _27489.kind]) !== _ast.SyntaxKind.ArrayBindingPattern || !_is.isVariableDeclaration.call(void 0, owner) || owner.name !== element.parent || element.parent.elements.indexOf(element) !== 1)
       return false;
     const init = this.rustAwaitedCall(owner.initializer);
-    const callee = _optionalChain([init, 'optionalAccess', _27478 => _27478.expression]);
+    const callee = _optionalChain([init, 'optionalAccess', _27490 => _27490.expression]);
     if (!_is.isCallExpression.call(void 0, init) || !_is.isPropertyAccessExpression.call(void 0, callee) || callee.expression.kind !== _ast.SyntaxKind.SuperKeyword || !/^handle\w*AndParams\d*$/.test(String(callee.name.text)) || !this.rustNativeListSource(init) || !this.rustCalleeIsRuntimeBase(init))
       return false;
     const declaration = this.rustCalleeDeclaration(init);
-    const type = _optionalChain([declaration, 'optionalAccess', _27479 => _27479.type]);
-    const slot = _optionalChain([type, 'optionalAccess', _27480 => _27480.kind]) === _ast.SyntaxKind.TupleType ? _optionalChain([type, 'access', _27481 => _27481.elements, 'optionalAccess', _27482 => _27482[1]]) : void 0;
-    return _optionalChain([type, 'optionalAccess', _27483 => _27483.elements, 'optionalAccess', _27484 => _27484.length]) === 2 && _optionalChain([slot, 'optionalAccess', _27485 => _27485.kind]) === _ast.SyntaxKind.TypeReference && _is.isIdentifier.call(void 0, slot.typeName) && slot.typeName.text === "Dict" && slot.typeArguments === void 0;
+    const type = _optionalChain([declaration, 'optionalAccess', _27491 => _27491.type]);
+    const slot = _optionalChain([type, 'optionalAccess', _27492 => _27492.kind]) === _ast.SyntaxKind.TupleType ? _optionalChain([type, 'access', _27493 => _27493.elements, 'optionalAccess', _27494 => _27494[1]]) : void 0;
+    return _optionalChain([type, 'optionalAccess', _27495 => _27495.elements, 'optionalAccess', _27496 => _27496.length]) === 2 && _optionalChain([slot, 'optionalAccess', _27497 => _27497.kind]) === _ast.SyntaxKind.TypeReference && _is.isIdentifier.call(void 0, slot.typeName) && slot.typeName.text === "Dict" && slot.typeArguments === void 0;
   }
   rustCallDeclaresDictSlot(init, at) {
     const declaration = this.rustCalleeDeclaration(init);
     if (declaration === void 0 || declaration.body === void 0 || _RustTranspiler.RUST_BASE_TIER_FILE.test(String(declaration.getSourceFile().fileName)))
       return false;
     let type = declaration.type;
-    const named = (t, name) => _optionalChain([t, 'optionalAccess', _27486 => _27486.kind]) === _ast.SyntaxKind.TypeReference && _is.isIdentifier.call(void 0, t.typeName) && t.typeName.text === name;
-    if (named(type, "Promise") && _optionalChain([type, 'access', _27487 => _27487.typeArguments, 'optionalAccess', _27488 => _27488.length]) === 1)
+    const named = (t, name) => _optionalChain([t, 'optionalAccess', _27498 => _27498.kind]) === _ast.SyntaxKind.TypeReference && _is.isIdentifier.call(void 0, t.typeName) && t.typeName.text === name;
+    if (named(type, "Promise") && _optionalChain([type, 'access', _27499 => _27499.typeArguments, 'optionalAccess', _27500 => _27500.length]) === 1)
       type = type.typeArguments[0];
     if (type === void 0 || type.kind === _ast.SyntaxKind.AnyKeyword)
       return this.rustReturnsBuildMapSlot(declaration, at);
-    if (_optionalChain([type, 'optionalAccess', _27489 => _27489.kind]) !== _ast.SyntaxKind.TupleType)
+    if (_optionalChain([type, 'optionalAccess', _27501 => _27501.kind]) !== _ast.SyntaxKind.TupleType)
       return false;
-    const slot = _optionalChain([type, 'access', _27490 => _27490.elements, 'optionalAccess', _27491 => _27491[at]]);
+    const slot = _optionalChain([type, 'access', _27502 => _27502.elements, 'optionalAccess', _27503 => _27503[at]]);
     return named(slot, "Dict") && slot.typeArguments === void 0;
   }
   // Every `return` of the callee's own body is an array literal whose element `at` is a map literal or a `const` local initialised with one (a map on every path, whatever keys are w...
@@ -125587,7 +125650,7 @@ ${iden}} }`;
       const list = d.parent;
       if (this.rustNilSlotDictLocal(d))
         return true;
-      return _optionalChain([list, 'optionalAccess', _27492 => _27492.kind]) === _ast.SyntaxKind.VariableDeclarationList && (list.flags & _ast.NodeFlags.Const) !== 0 && _is.isObjectLiteralExpression.call(void 0, this.rustSkipWrappers(d.initializer));
+      return _optionalChain([list, 'optionalAccess', _27504 => _27504.kind]) === _ast.SyntaxKind.VariableDeclarationList && (list.flags & _ast.NodeFlags.Const) !== 0 && _is.isObjectLiteralExpression.call(void 0, this.rustSkipWrappers(d.initializer));
     };
     const visit = (node) => {
       if (!all || node !== declaration.body && _chunkI2SMUAZ2cjs.isFunctionLike.call(void 0, node))
@@ -125631,7 +125694,7 @@ ${iden}} }`;
     if (!_is.isPropertyAccessExpression.call(void 0, up) || up.expression !== access || String(up.name.text) !== "length")
       return false;
     const top = up.parent;
-    return !(_is.isCallExpression.call(void 0, top) && top.expression === up) && _optionalChain([top, 'optionalAccess', _27493 => _27493.kind]) !== _ast.SyntaxKind.PrefixUnaryExpression && _optionalChain([top, 'optionalAccess', _27494 => _27494.kind]) !== _ast.SyntaxKind.PostfixUnaryExpression && !(_is.isBinaryExpression.call(void 0, top) && top.left === up && rustIsAssignmentOperator(top.operatorToken.kind));
+    return !(_is.isCallExpression.call(void 0, top) && top.expression === up) && _optionalChain([top, 'optionalAccess', _27505 => _27505.kind]) !== _ast.SyntaxKind.PrefixUnaryExpression && _optionalChain([top, 'optionalAccess', _27506 => _27506.kind]) !== _ast.SyntaxKind.PostfixUnaryExpression && !(_is.isBinaryExpression.call(void 0, top) && top.left === up && rustIsAssignmentOperator(top.operatorToken.kind));
   }
   // Key a read-only bearer serves natively: a literal string for a map, a literal (or proven-number `Value`) index for a list.
   rustReadBearerKeyOk(kind, keyNode) {
@@ -125721,7 +125784,7 @@ ${iden}} }`;
     if (!_is.isCallExpression.call(void 0, node))
       return void 0;
     const callee = node.expression;
-    if (this.rustDynamicListCallLocal(_optionalChain([node, 'access', _27495 => _27495.parent, 'optionalAccess', _27496 => _27496.parent])))
+    if (this.rustDynamicListCallLocal(_optionalChain([node, 'access', _27507 => _27507.parent, 'optionalAccess', _27508 => _27508.parent])))
       return "list";
     if (!_is.isPropertyAccessExpression.call(void 0, callee))
       return void 0;
@@ -125780,7 +125843,7 @@ ${iden}} }`;
     return this.rustNestedDictLocalIsTyped(declaration) ? declaration : void 0;
   }
   rustNestedDictLocalIsTyped(declaration) {
-    if (_optionalChain([declaration, 'optionalAccess', _27497 => _27497.kind]) !== _ast.SyntaxKind.VariableDeclaration)
+    if (_optionalChain([declaration, 'optionalAccess', _27509 => _27509.kind]) !== _ast.SyntaxKind.VariableDeclaration)
       return false;
     return this.rustCachedBool(this.rustNestedBearerDecisions, declaration, () => this.rustNestedDictLocalIsTypedUncached(declaration));
   }
@@ -125807,20 +125870,20 @@ ${iden}} }`;
     return literal2;
   }
   rustNestedDictLocalIsTypedUncached(declaration) {
-    if (_optionalChain([declaration, 'optionalAccess', _27498 => _27498.kind]) !== _ast.SyntaxKind.VariableDeclaration || _optionalChain([declaration, 'access', _27499 => _27499.name, 'optionalAccess', _27500 => _27500.kind]) !== _ast.SyntaxKind.Identifier || declaration.initializer === void 0 || this.rustNestedDictLiteral(declaration.initializer) === void 0)
+    if (_optionalChain([declaration, 'optionalAccess', _27510 => _27510.kind]) !== _ast.SyntaxKind.VariableDeclaration || _optionalChain([declaration, 'access', _27511 => _27511.name, 'optionalAccess', _27512 => _27512.kind]) !== _ast.SyntaxKind.Identifier || declaration.initializer === void 0 || this.rustNestedDictLiteral(declaration.initializer) === void 0)
       return false;
     const name = String(declaration.name.text);
     const fn = this.rustEnclosingFunction(declaration);
     if (fn === void 0 || _is.isSourceFile.call(void 0, fn))
       return false;
-    const source = _optionalChain([declaration, 'access', _27501 => _27501.getSourceFile, 'optionalCall', _27502 => _27502(), 'optionalAccess', _27503 => _27503.fileName]);
+    const source = _optionalChain([declaration, 'access', _27513 => _27513.getSourceFile, 'optionalCall', _27514 => _27514(), 'optionalAccess', _27515 => _27515.fileName]);
     if (typeof source === "string" && /\/test\//.test(source))
       return false;
     const escapes = [];
     let nestedUses = 0;
     const safe = this.rustLocalUsesAll(declaration, name, false, (n) => {
       if (this.rustIdentifierIsPropertyName(n)) {
-        return !(_optionalChain([n, 'access', _27504 => _27504.parent, 'optionalAccess', _27505 => _27505.kind]) === _ast.SyntaxKind.ShorthandPropertyAssignment && n.parent.name === n);
+        return !(_optionalChain([n, 'access', _27516 => _27516.parent, 'optionalAccess', _27517 => _27517.kind]) === _ast.SyntaxKind.ShorthandPropertyAssignment && n.parent.name === n);
       }
       if (!this.rustIdentifierRefersToDeclaration(n, declaration) || this.rustEnclosingFunction(n) !== fn)
         return false;
@@ -125839,7 +125902,7 @@ ${iden}} }`;
         nestedUses += 1;
         return true;
       }
-      if (parent.kind === _ast.SyntaxKind.PropertyAssignment && parent.initializer === n && _optionalChain([parent, 'access', _27506 => _27506.parent, 'optionalAccess', _27507 => _27507.parent]) !== void 0 && _is.isObjectLiteralExpression.call(void 0, parent.parent)) {
+      if (parent.kind === _ast.SyntaxKind.PropertyAssignment && parent.initializer === n && _optionalChain([parent, 'access', _27518 => _27518.parent, 'optionalAccess', _27519 => _27519.parent]) !== void 0 && _is.isObjectLiteralExpression.call(void 0, parent.parent)) {
         escapes.push(n);
         return true;
       }
@@ -125874,7 +125937,7 @@ ${iden}} }`;
     if (write) {
       if (up.operatorToken.kind !== _ast.SyntaxKind.EqualsToken)
         return false;
-      return !new RegExp(`\\b${name}\\b`).test(String(_nullishCoalesce(_optionalChain([up, 'access', _27508 => _27508.right, 'access', _27509 => _27509.getText, 'optionalCall', _27510 => _27510()]), () => ( ""))));
+      return !new RegExp(`\\b${name}\\b`).test(String(_nullishCoalesce(_optionalChain([up, 'access', _27520 => _27520.right, 'access', _27521 => _27521.getText, 'optionalCall', _27522 => _27522()]), () => ( ""))));
     }
     if (up !== void 0 && (_is.isDeleteExpression.call(void 0, up) || _is.isCallExpression.call(void 0, up) && up.expression === root || up.kind === _ast.SyntaxKind.PrefixUnaryExpression || up.kind === _ast.SyntaxKind.PostfixUnaryExpression))
       return false;
@@ -125955,8 +126018,8 @@ ${this.getIden(identation)}}`;
   // Native IndexMap ops for `k in X`, `delete X[k]`, `Object.keys/values(X)`.
   /** Source path of a node (forward slashes). */
   provenDictFieldPath(node) {
-    const src = _optionalChain([node, 'optionalAccess', _27511 => _27511.getSourceFile, 'optionalCall', _27512 => _27512()]);
-    return typeof _optionalChain([src, 'optionalAccess', _27513 => _27513.fileName]) === "string" ? src.fileName.replace(/\\/g, "/") : "";
+    const src = _optionalChain([node, 'optionalAccess', _27523 => _27523.getSourceFile, 'optionalCall', _27524 => _27524()]);
+    return typeof _optionalChain([src, 'optionalAccess', _27525 => _27525.fileName]) === "string" ? src.fileName.replace(/\\/g, "/") : "";
   }
   /** Test sources keep the helpers: tests-pipeline post-passes match `in_op(` text. */
   isTestSource(node) {
@@ -125981,7 +126044,7 @@ ${this.getIden(identation)}}`;
   // `Dict`-annotated parameter of a non-override method whose same-file callers never pass a tagged `client.subscriptions|futures|rejections` snapshot.
   rustUntaggedDictDeleteParam(base) {
     const decl = _is.isIdentifier.call(void 0, base) ? this.rustSingleLocalDeclaration(base) : void 0;
-    if (decl === void 0 || !_is.isParameterDeclaration.call(void 0, decl) || _optionalChain([decl, 'access', _27514 => _27514.type, 'optionalAccess', _27515 => _27515.getText, 'optionalCall', _27516 => _27516(), 'access', _27517 => _27517.trim, 'call', _27518 => _27518()]) !== "Dict")
+    if (decl === void 0 || !_is.isParameterDeclaration.call(void 0, decl) || _optionalChain([decl, 'access', _27526 => _27526.type, 'optionalAccess', _27527 => _27527.getText, 'optionalCall', _27528 => _27528(), 'access', _27529 => _27529.trim, 'call', _27530 => _27530()]) !== "Dict")
       return false;
     const method = decl.parent;
     if (method === void 0 || !_is.isMethodDeclaration.call(void 0, method) || !_is.isIdentifier.call(void 0, method.name) || !_is.isClassDeclaration.call(void 0, method.parent))
@@ -126005,20 +126068,20 @@ ${this.getIden(identation)}}`;
         return;
       if (_is.isCallExpression.call(void 0, n) && _is.isPropertyAccessExpression.call(void 0, n.expression) && n.expression.expression.kind === _ast.SyntaxKind.ThisKeyword && String(n.expression.name.text) === name) {
         sawCall = true;
-        const arg = _optionalChain([n, 'access', _27519 => _27519.arguments, 'optionalAccess', _27520 => _27520[idx]]);
+        const arg = _optionalChain([n, 'access', _27531 => _27531.arguments, 'optionalAccess', _27532 => _27532[idx]]);
         if (arg === void 0 || isTaggedArg(arg)) {
           tagged = true;
           return;
         }
       }
-      _optionalChain([n, 'access', _27521 => _27521.forEachChild, 'optionalCall', _27522 => _27522(visit)]);
+      _optionalChain([n, 'access', _27533 => _27533.forEachChild, 'optionalCall', _27534 => _27534(visit)]);
     };
     visit(method.parent);
     return sawCall && !tagged;
   }
   // `delete X[k]` on a receiver the native-insert proof admits (never a ws subscriptions snapshot, so `try_ws_subs_remove` is dead): `shift_remove`.
   provenDictFieldDelete(node) {
-    const target = _optionalChain([node, 'optionalAccess', _27523 => _27523.expression]);
+    const target = _optionalChain([node, 'optionalAccess', _27535 => _27535.expression]);
     if (target === void 0 || !_is.isElementAccessExpression.call(void 0, target) || this.isTestSource(node)) {
       return void 0;
     }
@@ -126028,8 +126091,8 @@ ${this.getIden(identation)}}`;
       return callLocal;
     const receiver = this.rustNativeInsertReceiver(base);
     const restTier = /\/ts\/src\/[^/]+\.ts$/.test(this.provenDictFieldPath(node));
-    const declaredLocal = !_optionalChain([receiver, 'optionalAccess', _27524 => _27524.isField]) && this.rustDeclaredLocalEntry(base) !== void 0 && !this.rustLocalInitReadsTaggedContainer(base);
-    const dictParam = !_optionalChain([receiver, 'optionalAccess', _27525 => _27525.isField]) && this.rustUntaggedDictDeleteParam(base);
+    const declaredLocal = !_optionalChain([receiver, 'optionalAccess', _27536 => _27536.isField]) && this.rustDeclaredLocalEntry(base) !== void 0 && !this.rustLocalInitReadsTaggedContainer(base);
+    const dictParam = !_optionalChain([receiver, 'optionalAccess', _27537 => _27537.isField]) && this.rustUntaggedDictDeleteParam(base);
     if (receiver !== void 0 && !receiver.isField && !restTier && receiver.plain !== true && !declaredLocal && !dictParam) {
       return void 0;
     }
@@ -126061,7 +126124,7 @@ ${this.getIden(identation)}}`;
   rust59pDeleteKeyText(keyNode) {
     if (keyNode === void 0 || !_is.isIdentifier.call(void 0, keyNode) || this.rustScalarUseForms.get(keyNode) !== "dkey")
       return void 0;
-    const kind = _optionalChain([this, 'access', _27526 => _27526.rustScalarLocalOf, 'call', _27527 => _27527(keyNode), 'optionalAccess', _27528 => _27528.kind]);
+    const kind = _optionalChain([this, 'access', _27538 => _27538.rustScalarLocalOf, 'call', _27539 => _27539(keyNode), 'optionalAccess', _27540 => _27540.kind]);
     if (kind !== "str" && kind !== "ostr")
       return void 0;
     const name = super.printIdentifier(keyNode);
@@ -126070,14 +126133,14 @@ ${this.getIden(identation)}}`;
   // A key the native `if let` can borrow beside `&mut RECV`: one expression (no statement), naming neither the receiver nor its owner — the tuple would borrow `self` twice — and nev...
   // `delete x['lit']` (statement) on a REST-tier `const x = this.m (..)` local where `m` is `extend` or a method whose every return is `this.extend (..)` or a never-reassigned liter...
   rustRestCallLocalDelete(node, base, key) {
-    if (!_is.isIdentifier.call(void 0, base) || !_is.isStringLiteral.call(void 0, key) || _optionalChain([node, 'access', _27529 => _27529.parent, 'optionalAccess', _27530 => _27530.kind]) !== _ast.SyntaxKind.ExpressionStatement)
+    if (!_is.isIdentifier.call(void 0, base) || !_is.isStringLiteral.call(void 0, key) || _optionalChain([node, 'access', _27541 => _27541.parent, 'optionalAccess', _27542 => _27542.kind]) !== _ast.SyntaxKind.ExpressionStatement)
       return void 0;
     const path4 = this.provenDictFieldPath(node);
     const prediction = /\/ts\/src\/prediction\/[^/]+\.ts$/.test(path4);
     if (!prediction && !/\/ts\/src\/[^/]+\.ts$/.test(path4))
       return void 0;
     const decl = this.rustSingleLocalDeclaration(base);
-    if (decl === void 0 || !_is.isVariableDeclaration.call(void 0, decl) || (_optionalChain([decl, 'access', _27531 => _27531.parent, 'optionalAccess', _27532 => _27532.flags]) & _ast.NodeFlags.Const) === 0 || !this.rustFreshMapCall(decl.initializer, 0))
+    if (decl === void 0 || !_is.isVariableDeclaration.call(void 0, decl) || (_optionalChain([decl, 'access', _27543 => _27543.parent, 'optionalAccess', _27544 => _27544.flags]) & _ast.NodeFlags.Const) === 0 || !this.rustFreshMapCall(decl.initializer, 0))
       return void 0;
     if (prediction && !this.rustPredictionHeadIsLiteral(this.rustStripWrappers(decl.initializer)))
       return void 0;
@@ -126090,7 +126153,7 @@ ${this.getIden(identation)}}`;
     if (String(call.expression.name.text) === "extend")
       return true;
     const target = _chunkI2SMUAZ2cjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(call));
-    const first = _optionalChain([target, 'optionalAccess', _27533 => _27533.parameters, 'optionalAccess', _27534 => _27534[0], 'optionalAccess', _27535 => _27535.name]);
+    const first = _optionalChain([target, 'optionalAccess', _27545 => _27545.parameters, 'optionalAccess', _27546 => _27546[0], 'optionalAccess', _27547 => _27547.name]);
     const rets = [];
     this.rustWalkScope(target.body, (n) => {
       if (_is.isReturnStatement.call(void 0, n) && this.rustEnclosingFunction(n) === target)
@@ -126125,7 +126188,7 @@ ${this.getIden(identation)}}`;
       if (this.rustFreshMapCall(e, depth + 1))
         return;
       const d = e !== void 0 && _is.isIdentifier.call(void 0, e) ? this.rustSingleLocalDeclaration(e) : void 0;
-      fresh = d !== void 0 && _is.isVariableDeclaration.call(void 0, d) && (_optionalChain([d, 'access', _27536 => _27536.parent, 'optionalAccess', _27537 => _27537.flags]) & _ast.NodeFlags.Const) !== 0 && this.rustPlainDictLiteral(this.rustStripWrappers(d.initializer));
+      fresh = d !== void 0 && _is.isVariableDeclaration.call(void 0, d) && (_optionalChain([d, 'access', _27548 => _27548.parent, 'optionalAccess', _27549 => _27549.flags]) & _ast.NodeFlags.Const) !== 0 && this.rustPlainDictLiteral(this.rustStripWrappers(d.initializer));
     });
     return fresh && returns > 0;
   }
@@ -126153,7 +126216,7 @@ ${this.getIden(identation)}}`;
   }
   // `Object.keys/values(X)` in REST-tier sources (`ts/src/<id>.ts`): no ws client there, so X never carries the `__ws_subs_url`/`__ws_sub_ref` tags the helper filters.
   provenDictFieldEnum(node, parsedArg, kind) {
-    const arg = this.rustStripWrappers(_optionalChain([node, 'optionalAccess', _27538 => _27538.arguments, 'optionalAccess', _27539 => _27539[0]]));
+    const arg = this.rustStripWrappers(_optionalChain([node, 'optionalAccess', _27550 => _27550.arguments, 'optionalAccess', _27551 => _27551[0]]));
     if (arg === void 0 || parsedArg === void 0 || !(/\/ts\/src\/[^/]+\.ts$/.test(this.provenDictFieldPath(node)) || this.untaggedDictField(arg)) || !(_is.isIdentifier.call(void 0, arg) || _is.isPropertyAccessExpression.call(void 0, arg) || _is.isElementAccessExpression.call(void 0, arg) || _is.isCallExpression.call(void 0, arg)) || this.rustParamShadowOf(arg) !== void 0) {
       return void 0;
     }
@@ -126190,7 +126253,7 @@ ${this.getIden(identation)}}`;
   // `x.toUpperCase()` / `x.toLowerCase()`: the helper's `Value::Str` arm, Null otherwise.
   printNativeStringCase(node, receiverText, method) {
     const receiver = this.rustNativeStringReceiver(node, receiverText);
-    if (receiver === void 0 || (_nullishCoalesce(_optionalChain([node, 'access', _27540 => _27540.arguments, 'optionalAccess', _27541 => _27541.length]), () => ( 0))) !== 0)
+    if (receiver === void 0 || (_nullishCoalesce(_optionalChain([node, 'access', _27552 => _27552.arguments, 'optionalAccess', _27553 => _27553.length]), () => ( 0))) !== 0)
       return void 0;
     return this.rustStrCaseConvert(receiver, method);
   }
@@ -126204,7 +126267,7 @@ ${this.getIden(identation)}}`;
   // `x.startsWith("lit")` / `x.endsWith("lit")` → a bool (false for a non-`Str` receiver).
   printNativeStringAffixTest(node, receiverText, method) {
     const receiver = this.rustNativeStringReceiver(node, receiverText);
-    if (receiver === void 0 || _optionalChain([node, 'access', _27542 => _27542.arguments, 'optionalAccess', _27543 => _27543.length]) !== 1)
+    if (receiver === void 0 || _optionalChain([node, 'access', _27554 => _27554.arguments, 'optionalAccess', _27555 => _27555.length]) !== 1)
       return void 0;
     const literal2 = this.rustNativeStringLiteralArg(node.arguments[0]);
     if (literal2 === void 0)
@@ -126216,7 +126279,7 @@ ${this.getIden(identation)}}`;
   // `x.split("lit")`: an array of the parts, the empty array for a non-`Str` receiver.
   printNativeStringSplit(node, receiverText) {
     const receiver = this.rustNativeStringReceiver(node, receiverText);
-    if (receiver === void 0 || _optionalChain([node, 'access', _27544 => _27544.arguments, 'optionalAccess', _27545 => _27545.length]) !== 1)
+    if (receiver === void 0 || _optionalChain([node, 'access', _27556 => _27556.arguments, 'optionalAccess', _27557 => _27557.length]) !== 1)
       return void 0;
     const literal2 = this.rustNativeStringLiteralArg(node.arguments[0]);
     if (literal2 === void 0)
@@ -126229,7 +126292,7 @@ ${this.getIden(identation)}}`;
   // `x.replace("a", "b")`: the helper replaces every occurrence (`str::replace`), else the receiver.
   printNativeStringReplace(node, receiverText) {
     const receiver = this.rustNativeStringReceiver(node, receiverText);
-    if (receiver === void 0 || _optionalChain([node, 'access', _27546 => _27546.arguments, 'optionalAccess', _27547 => _27547.length]) !== 2)
+    if (receiver === void 0 || _optionalChain([node, 'access', _27558 => _27558.arguments, 'optionalAccess', _27559 => _27559.length]) !== 2)
       return void 0;
     const from = this.rustNativeStringLiteralArg(node.arguments[0]);
     const to = this.rustNativeStringLiteralArg(node.arguments[1]);
@@ -126240,7 +126303,7 @@ ${this.getIden(identation)}}`;
   // `x.padStart(N, "c")` with a one-char alphanumeric pad: `format!` width counts chars and never truncates, which is the helper's arm for a one-char pad.
   printNativeStringPad(node, receiverText, dir) {
     const receiver = this.rustNativeStringReceiver(node, receiverText);
-    if (receiver === void 0 || _optionalChain([node, 'access', _27548 => _27548.arguments, 'optionalAccess', _27549 => _27549.length]) !== 2)
+    if (receiver === void 0 || _optionalChain([node, 'access', _27560 => _27560.arguments, 'optionalAccess', _27561 => _27561.length]) !== 2)
       return void 0;
     const width = this.rustSliceLiteralBound(node.arguments[0]);
     const pad = node.arguments[1];
@@ -126257,7 +126320,7 @@ ${this.getIden(identation)}}`;
   }
   // `x.toFixed(N)` on a checker-proven number and a literal digit count: the helper's Int/Float arms are exactly `format!("{:.*}")` over the f64 payload. A string payload (which the...
   printNativeToFixed(node, receiverText) {
-    if (node === void 0 || !_is.isCallExpression.call(void 0, node) || !_is.isPropertyAccessExpression.call(void 0, node.expression) || _optionalChain([node, 'access', _27550 => _27550.arguments, 'optionalAccess', _27551 => _27551.length]) !== 1 || this.primitiveKindOfType(this.typeOfNodeIfAny(node.expression.expression)) !== "number")
+    if (node === void 0 || !_is.isCallExpression.call(void 0, node) || !_is.isPropertyAccessExpression.call(void 0, node.expression) || _optionalChain([node, 'access', _27562 => _27562.arguments, 'optionalAccess', _27563 => _27563.length]) !== 1 || this.primitiveKindOfType(this.typeOfNodeIfAny(node.expression.expression)) !== "number")
       return void 0;
     const receiver = this.rustNativeStringReceiver(node, receiverText, "number");
     if (receiver === void 0)
@@ -126290,7 +126353,7 @@ ${this.getIden(identation)}}`;
   // `x.indexOf(y)` with a proven-string needle: `-1` when either side is not a `Str` (byte index).
   printNativeStringIndexOfString(node, receiverText) {
     const receiver = this.rustNativeStringReceiver(node, receiverText);
-    if (receiver === void 0 || _optionalChain([node, 'access', _27552 => _27552.arguments, 'optionalAccess', _27553 => _27553.length]) !== 1)
+    if (receiver === void 0 || _optionalChain([node, 'access', _27564 => _27564.arguments, 'optionalAccess', _27565 => _27565.length]) !== 1)
       return void 0;
     const needle = node.arguments[0];
     const typed = _is.isIdentifier.call(void 0, needle) ? this.rustScalarLocalOf(needle) : void 0;
@@ -126308,7 +126371,7 @@ ${this.getIden(identation)}}`;
   // `xs.join("lit")` on a `string[]`: `Display` renders `Str`/`Null` like the helper does.
   printNativeStringJoin(node, receiverText) {
     const receiver = this.rustNativeStringReceiver(node, receiverText, "array");
-    if (receiver === void 0 || _optionalChain([node, 'access', _27554 => _27554.arguments, 'optionalAccess', _27555 => _27555.length]) !== 1)
+    if (receiver === void 0 || _optionalChain([node, 'access', _27566 => _27566.arguments, 'optionalAccess', _27567 => _27567.length]) !== 1)
       return void 0;
     const literal2 = this.rustNativeStringLiteralArg(node.arguments[0]);
     if (literal2 === void 0)
@@ -126317,7 +126380,7 @@ ${this.getIden(identation)}}`;
     const type = this.typeOfNodeIfAny(node.expression.expression);
     if (checker === void 0 || type === void 0 || !checker.isArrayType(type))
       return void 0;
-    const element = _optionalChain([checker, 'access', _27556 => _27556.getTypeArguments, 'optionalCall', _27557 => _27557(type), 'optionalAccess', _27558 => _27558[0]]);
+    const element = _optionalChain([checker, 'access', _27568 => _27568.getTypeArguments, 'optionalCall', _27569 => _27569(type), 'optionalAccess', _27570 => _27570[0]]);
     if (this.primitiveKindOfType(element) !== "string")
       return void 0;
     return `Value::Str(${receiver}.as_array().map(|__a| __a.iter().map(|__v| __v.to_string()).collect::<Vec<String>>().join("${literal2}")).unwrap_or_default().into())`;
@@ -126334,11 +126397,11 @@ ${this.getIden(identation)}}`;
   }
   // `x.toString()` on a number/string: the `Display` text. Typed `Option<String>` receivers have no `Display`, so they take the later arms.
   printRustNativeToString(node, name) {
-    const receiver = _optionalChain([node, 'optionalAccess', _27559 => _27559.expression, 'optionalAccess', _27560 => _27560.expression]);
+    const receiver = _optionalChain([node, 'optionalAccess', _27571 => _27571.expression, 'optionalAccess', _27572 => _27572.expression]);
     const intLocal = receiver !== void 0 && _is.isIdentifier.call(void 0, receiver) && this.rust93reIntToStringRecv(receiver) && this.rustScalarUseForms.get(receiver) === "native" ? this.rustScalarLocalOf(receiver) : void 0;
-    if (_optionalChain([intLocal, 'optionalAccess', _27561 => _27561.kind]) === "int")
+    if (_optionalChain([intLocal, 'optionalAccess', _27573 => _27573.kind]) === "int")
       return this.rustRecordFormatToString(node, super.printIdentifier(receiver));
-    if (_optionalChain([intLocal, 'optionalAccess', _27562 => _27562.kind]) === "oint")
+    if (_optionalChain([intLocal, 'optionalAccess', _27574 => _27574.kind]) === "oint")
       return `Value::Str((match ${super.printIdentifier(receiver)} { Some(__n) => __n.to_string(), None => "null".to_string() }).into())`;
     const sbLocal = receiver !== void 0 && _is.isIdentifier.call(void 0, receiver) ? this.rustScalarLocalOf(receiver) : void 0;
     if (sbLocal !== void 0 && this.rustScalarUseForms.get(receiver) === "xbox" && this.rustSbCopyBoxUse(receiver, sbLocal.kind))
@@ -126357,7 +126420,7 @@ ${this.getIden(identation)}}`;
   }
   // `Math.floor|round|ceil(n)`: the helper answers `Float(op(x))` for a numeric box, `Null` otherwise.
   printRustNativeMathCall(node, op, parsedArg) {
-    if (this.rustOperandKind(_optionalChain([node, 'optionalAccess', _27563 => _27563.arguments, 'optionalAccess', _27564 => _27564[0]])) !== "number")
+    if (this.rustOperandKind(_optionalChain([node, 'optionalAccess', _27575 => _27575.arguments, 'optionalAccess', _27576 => _27576[0]])) !== "number")
       return void 0;
     return `(${parsedArg}).as_f64().map(|__x| Value::Float(__x.${op}())).unwrap_or(Value::Null)`;
   }
@@ -126383,7 +126446,7 @@ ${this.getIden(identation)}}`;
     if (!_is.isIdentifier.call(void 0, inner))
       return false;
     const declaration = this.rustSingleLocalDeclaration(inner);
-    if (declaration === void 0 || !_is.isVariableDeclaration.call(void 0, declaration) || _optionalChain([declaration, 'access', _27565 => _27565.name, 'optionalAccess', _27566 => _27566.kind]) !== _ast.SyntaxKind.Identifier || (_optionalChain([declaration, 'access', _27567 => _27567.parent, 'optionalAccess', _27568 => _27568.flags]) & _ast.NodeFlags.Const) === 0)
+    if (declaration === void 0 || !_is.isVariableDeclaration.call(void 0, declaration) || _optionalChain([declaration, 'access', _27577 => _27577.name, 'optionalAccess', _27578 => _27578.kind]) !== _ast.SyntaxKind.Identifier || (_optionalChain([declaration, 'access', _27579 => _27579.parent, 'optionalAccess', _27580 => _27580.flags]) & _ast.NodeFlags.Const) === 0)
       return false;
     const init = this.rustStripWrappers(declaration.initializer);
     return init !== void 0 && _is.isPropertyAccessExpression.call(void 0, init) && String(init.name.text) === "length";
@@ -126493,7 +126556,7 @@ ${this.getIden(identation)}}`;
       const visit = (m) => {
         if (m.kind === _ast.SyntaxKind.Identifier && m.text === n.text)
           mentions++;
-        _optionalChain([m, 'access', _27569 => _27569.forEachChild, 'optionalCall', _27570 => _27570(visit)]);
+        _optionalChain([m, 'access', _27581 => _27581.forEachChild, 'optionalCall', _27582 => _27582(visit)]);
       };
       parent.arguments.forEach(visit);
       if (mentions !== 1)
@@ -126537,8 +126600,8 @@ ${this.getIden(identation)}}`;
     return this.isRustValueIndexKey(key);
   }
   printElementAccessExpressionExceptionIfAny(node) {
-    const receiver = _optionalChain([node, 'optionalAccess', _27571 => _27571.expression]);
-    if (_optionalChain([receiver, 'optionalAccess', _27572 => _27572.kind]) !== _ast.SyntaxKind.Identifier || this.rustVecLocalDeclarationOf(receiver) === void 0 || !this.vecReadShape(node))
+    const receiver = _optionalChain([node, 'optionalAccess', _27583 => _27583.expression]);
+    if (_optionalChain([receiver, 'optionalAccess', _27584 => _27584.kind]) !== _ast.SyntaxKind.Identifier || this.rustVecLocalDeclarationOf(receiver) === void 0 || !this.vecReadShape(node))
       return super.printElementAccessExpressionExceptionIfAny(node);
     const name = this.printNode(receiver, 0).trim();
     const key = this.rustStripWrappers(node.argumentExpression);
@@ -126590,7 +126653,7 @@ ${this.getIden(identation)}}`;
       return false;
     if (_is.isParameterDeclaration.call(void 0, declaration))
       return true;
-    if (!_is.isVariableDeclaration.call(void 0, declaration) || (_optionalChain([declaration, 'access', _27573 => _27573.parent, 'optionalAccess', _27574 => _27574.flags]) & _ast.NodeFlags.Const) === 0 || declaration.initializer === void 0)
+    if (!_is.isVariableDeclaration.call(void 0, declaration) || (_optionalChain([declaration, 'access', _27585 => _27585.parent, 'optionalAccess', _27586 => _27586.flags]) & _ast.NodeFlags.Const) === 0 || declaration.initializer === void 0)
       return false;
     let clean = true;
     const visit = (n) => {
@@ -126679,7 +126742,7 @@ ${this.getIden(identation)}}`;
   }
   rustMethodImpl(call, baseOnly = false) {
     const checker = this.checkerOrUndefined();
-    const callee = _optionalChain([call, 'optionalAccess', _27575 => _27575.expression]);
+    const callee = _optionalChain([call, 'optionalAccess', _27587 => _27587.expression]);
     if (checker === void 0 || !_is.isPropertyAccessExpression.call(void 0, callee) || callee.expression.kind !== _ast.SyntaxKind.ThisKeyword) {
       return void 0;
     }
@@ -126772,7 +126835,7 @@ ${this.getIden(identation)}}`;
       return false;
     return this.rustEveryReturn(call, depth, (e) => {
       const tuple = this.rustStripWrappers(e);
-      if (_optionalChain([tuple, 'optionalAccess', _27576 => _27576.kind]) === _ast.SyntaxKind.ArrayLiteralExpression) {
+      if (_optionalChain([tuple, 'optionalAccess', _27588 => _27588.kind]) === _ast.SyntaxKind.ArrayLiteralExpression) {
         const element = tuple.elements[index];
         return element !== void 0 && element.kind !== _ast.SyntaxKind.SpreadElement && this.rustBoolValue(element, depth + 1);
       }
@@ -126792,12 +126855,12 @@ ${this.getIden(identation)}}`;
     let variable;
     if (declaration.kind === _ast.SyntaxKind.BindingElement) {
       const pattern = declaration.parent;
-      variable = _optionalChain([pattern, 'optionalAccess', _27577 => _27577.parent]);
-      if (_optionalChain([pattern, 'optionalAccess', _27578 => _27578.kind]) !== _ast.SyntaxKind.ArrayBindingPattern || variable === void 0 || !_is.isVariableDeclaration.call(void 0, variable) || declaration.initializer !== void 0 || declaration.dotDotDotToken !== void 0 || _optionalChain([declaration, 'access', _27579 => _27579.name, 'optionalAccess', _27580 => _27580.kind]) !== _ast.SyntaxKind.Identifier || !this.rustBoolTupleElement(variable.initializer, pattern.elements.indexOf(declaration), depth)) {
+      variable = _optionalChain([pattern, 'optionalAccess', _27589 => _27589.parent]);
+      if (_optionalChain([pattern, 'optionalAccess', _27590 => _27590.kind]) !== _ast.SyntaxKind.ArrayBindingPattern || variable === void 0 || !_is.isVariableDeclaration.call(void 0, variable) || declaration.initializer !== void 0 || declaration.dotDotDotToken !== void 0 || _optionalChain([declaration, 'access', _27591 => _27591.name, 'optionalAccess', _27592 => _27592.kind]) !== _ast.SyntaxKind.Identifier || !this.rustBoolTupleElement(variable.initializer, pattern.elements.indexOf(declaration), depth)) {
         return false;
       }
       nameNode = declaration.name;
-    } else if (_is.isVariableDeclaration.call(void 0, declaration) && _optionalChain([declaration, 'access', _27581 => _27581.name, 'optionalAccess', _27582 => _27582.kind]) === _ast.SyntaxKind.Identifier) {
+    } else if (_is.isVariableDeclaration.call(void 0, declaration) && _optionalChain([declaration, 'access', _27593 => _27593.name, 'optionalAccess', _27594 => _27594.kind]) === _ast.SyntaxKind.Identifier) {
       const init = this.rustStripWrappers(declaration.initializer);
       if (init !== void 0 && (this.rustNodeIsBoolExpression(init) || !(this.rustTypeIsUndefinedish(init) || _is.isIdentifier.call(void 0, init) && init.text === "undefined" || this.rustBoolValue(init, depth)))) {
         return false;
@@ -126824,11 +126887,11 @@ ${this.getIden(identation)}}`;
       if (_is.isBinaryExpression.call(void 0, parent) && parent.left === target && rustIsAssignmentOperator(parent.operatorToken.kind)) {
         if (parent.operatorToken.kind !== _ast.SyntaxKind.EqualsToken || this.rustNodeIsBoolExpression(this.rustStripWrappers(parent.right)) || !this.rustBoolValue(parent.right, depth))
           return false;
-      } else if (_optionalChain([parent, 'optionalAccess', _27583 => _27583.kind]) === _ast.SyntaxKind.ArrayLiteralExpression) {
+      } else if (_optionalChain([parent, 'optionalAccess', _27595 => _27595.kind]) === _ast.SyntaxKind.ArrayLiteralExpression) {
         const assign = parent.parent;
         if (assign !== void 0 && _is.isBinaryExpression.call(void 0, assign) && assign.left === parent && !this.rustBoolTupleElement(assign.right, parent.elements.indexOf(target), depth))
           return false;
-      } else if (_optionalChain([parent, 'optionalAccess', _27584 => _27584.kind]) === _ast.SyntaxKind.PrefixUnaryExpression && parent.operator !== _ast.SyntaxKind.ExclamationToken || _optionalChain([parent, 'optionalAccess', _27585 => _27585.kind]) === _ast.SyntaxKind.PostfixUnaryExpression || _optionalChain([parent, 'optionalAccess', _27586 => _27586.kind]) === _ast.SyntaxKind.DeleteExpression || (_is.isForOfStatement.call(void 0, parent) || _is.isForInStatement.call(void 0, parent)) && parent.initializer === target) {
+      } else if (_optionalChain([parent, 'optionalAccess', _27596 => _27596.kind]) === _ast.SyntaxKind.PrefixUnaryExpression && parent.operator !== _ast.SyntaxKind.ExclamationToken || _optionalChain([parent, 'optionalAccess', _27597 => _27597.kind]) === _ast.SyntaxKind.PostfixUnaryExpression || _optionalChain([parent, 'optionalAccess', _27598 => _27598.kind]) === _ast.SyntaxKind.DeleteExpression || (_is.isForOfStatement.call(void 0, parent) || _is.isForInStatement.call(void 0, parent)) && parent.initializer === target) {
         return false;
       }
     }
@@ -126851,7 +126914,7 @@ ${this.getIden(identation)}}`;
     let current = node;
     while (current.parent !== void 0 && _is.isParenthesizedExpression.call(void 0, current.parent))
       current = current.parent;
-    const negated = _optionalChain([current, 'access', _27587 => _27587.parent, 'optionalAccess', _27588 => _27588.kind]) === _ast.SyntaxKind.PrefixUnaryExpression && current.parent.operator === _ast.SyntaxKind.ExclamationToken;
+    const negated = _optionalChain([current, 'access', _27599 => _27599.parent, 'optionalAccess', _27600 => _27600.kind]) === _ast.SyntaxKind.PrefixUnaryExpression && current.parent.operator === _ast.SyntaxKind.ExclamationToken;
     return negated ? `(${text})` : text;
   }
   // `x === true|false` with `x` proven a bool value: `is_equal` against a `Value::Bool` is the payload compare there (Null matches neither).
@@ -126864,7 +126927,7 @@ ${this.getIden(identation)}}`;
     const inner = this.unwrapParens(other);
     if (literal2.kind === _ast.SyntaxKind.TrueKeyword && _is.isIdentifier.call(void 0, inner) && this.rustBoolSlotTrueTest(inner)) {
       const slot = this.rustDeclaredNode(inner);
-      if (_optionalChain([slot, 'optionalAccess', _27589 => _27589.kind]) === _ast.SyntaxKind.BindingElement && slot.name !== inner && this.rustTupleSlotKind(slot) === "bool") {
+      if (_optionalChain([slot, 'optionalAccess', _27601 => _27601.kind]) === _ast.SyntaxKind.BindingElement && slot.name !== inner && this.rustTupleSlotKind(slot) === "bool") {
         const name = this.printNode(inner, 0).trim();
         return op === _ast.SyntaxKind.EqualsEqualsToken || op === _ast.SyntaxKind.EqualsEqualsEqualsToken ? name : `!${name}`;
       }
@@ -126874,7 +126937,7 @@ ${this.getIden(identation)}}`;
       const name = this.printNode(inner, 0).trim();
       return (op === _ast.SyntaxKind.EqualsEqualsToken || op === _ast.SyntaxKind.EqualsEqualsEqualsToken) === (literal2.kind === _ast.SyntaxKind.TrueKeyword) ? name : `!${name}`;
     }
-    if (_optionalChain([flagDecl, 'optionalAccess', _27590 => _27590.kind]) === _ast.SyntaxKind.Parameter && this.rustParamPrintsBool(flagDecl)) {
+    if (_optionalChain([flagDecl, 'optionalAccess', _27602 => _27602.kind]) === _ast.SyntaxKind.Parameter && this.rustParamPrintsBool(flagDecl)) {
       const name = this.printNode(inner, 0).trim();
       return (op === _ast.SyntaxKind.EqualsEqualsToken || op === _ast.SyntaxKind.EqualsEqualsEqualsToken) === (literal2.kind === _ast.SyntaxKind.TrueKeyword) ? name : `!${name}`;
     }
@@ -126911,14 +126974,14 @@ ${this.getIden(identation)}}`;
     if (declarations.length !== 1 || !_is.isVariableDeclaration.call(void 0, declarations[0]))
       return false;
     const declaration = declarations[0];
-    if (_optionalChain([declaration, 'access', _27591 => _27591.name, 'optionalAccess', _27592 => _27592.kind]) !== _ast.SyntaxKind.Identifier || !this.rustProvenStrSource(declaration.initializer))
+    if (_optionalChain([declaration, 'access', _27603 => _27603.name, 'optionalAccess', _27604 => _27604.kind]) !== _ast.SyntaxKind.Identifier || !this.rustProvenStrSource(declaration.initializer))
       return false;
     return this.rustLocalUsesAll(declaration, declaration.name.text, true, (n) => {
       if (this.rustWriteTarget(n))
         return false;
       const parent = n.parent;
-      if (_optionalChain([parent, 'optionalAccess', _27593 => _27593.kind]) !== _ast.SyntaxKind.BinaryExpression || parent.left !== n)
-        return !(_optionalChain([parent, 'optionalAccess', _27594 => _27594.kind]) === _ast.SyntaxKind.PrefixUnaryExpression || _optionalChain([parent, 'optionalAccess', _27595 => _27595.kind]) === _ast.SyntaxKind.PostfixUnaryExpression) || parent.operator === _ast.SyntaxKind.ExclamationToken;
+      if (_optionalChain([parent, 'optionalAccess', _27605 => _27605.kind]) !== _ast.SyntaxKind.BinaryExpression || parent.left !== n)
+        return !(_optionalChain([parent, 'optionalAccess', _27606 => _27606.kind]) === _ast.SyntaxKind.PrefixUnaryExpression || _optionalChain([parent, 'optionalAccess', _27607 => _27607.kind]) === _ast.SyntaxKind.PostfixUnaryExpression) || parent.operator === _ast.SyntaxKind.ExclamationToken;
       const op = parent.operatorToken.kind;
       if (op < _ast.SyntaxKind.FirstAssignment || op > _ast.SyntaxKind.LastAssignment)
         return true;
@@ -126992,7 +127055,7 @@ ${this.getIden(identation)}}`;
     const lent = this.rustStrParamAffixText(node);
     if (lent !== void 0)
       return lent;
-    if (_optionalChain([node, 'optionalAccess', _27596 => _27596.arguments, 'optionalAccess', _27597 => _27597.length]) !== 2)
+    if (_optionalChain([node, 'optionalAccess', _27608 => _27608.arguments, 'optionalAccess', _27609 => _27609.length]) !== 2)
       return void 0;
     const receiver = _nullishCoalesce(this.rustReceiver(node, receiverText), () => ( this.rustCheckerStrReceiver(node, receiverText)));
     const to = this.rustNativeStringLiteralArg(node.arguments[1]);
@@ -127005,7 +127068,7 @@ ${this.getIden(identation)}}`;
   }
   // `s.split(d)` with a proven/checker string delimiter: the parts, `[]` unless both are `Str`.
   printRustSplit(node, receiverText) {
-    if (_optionalChain([node, 'optionalAccess', _27598 => _27598.arguments, 'optionalAccess', _27599 => _27599.length]) !== 1 || this.rustNativeStringLiteralArg(node.arguments[0]) !== void 0)
+    if (_optionalChain([node, 'optionalAccess', _27610 => _27610.arguments, 'optionalAccess', _27611 => _27611.length]) !== 1 || this.rustNativeStringLiteralArg(node.arguments[0]) !== void 0)
       return void 0;
     const receiver = _nullishCoalesce(this.rustReceiver(node, receiverText), () => ( this.rustCheckerStrReceiver(node, receiverText)));
     const delim = receiver === void 0 ? void 0 : this.rustStrOperand(node.arguments[0], true);
@@ -127016,24 +127079,24 @@ ${this.getIden(identation)}}`;
   // `x.toString()` on a proven-`Str` local: `stringify_simple` of `Str`/`Null` is `Display`.
   printRustToString(node, receiverText) {
     const receiver = this.rustReceiver(node, receiverText);
-    return receiver === void 0 || (_nullishCoalesce(_optionalChain([node, 'access', _27600 => _27600.arguments, 'optionalAccess', _27601 => _27601.length]), () => ( 0))) !== 0 ? void 0 : this.rustRecordFormatToString(node, receiver);
+    return receiver === void 0 || (_nullishCoalesce(_optionalChain([node, 'access', _27612 => _27612.arguments, 'optionalAccess', _27613 => _27613.length]), () => ( 0))) !== 0 ? void 0 : this.rustRecordFormatToString(node, receiver);
   }
   // `x.toUpperCase()` / `x.toLowerCase()` on a proven-`Str` local (any TS type).
   printRustCase(node, receiverText, method) {
     const receiver = this.rustReceiver(node, receiverText);
-    return receiver === void 0 || (_nullishCoalesce(_optionalChain([node, 'access', _27602 => _27602.arguments, 'optionalAccess', _27603 => _27603.length]), () => ( 0))) !== 0 ? void 0 : this.rustStrCaseConvert(receiver, method);
+    return receiver === void 0 || (_nullishCoalesce(_optionalChain([node, 'access', _27614 => _27614.arguments, 'optionalAccess', _27615 => _27615.length]), () => ( 0))) !== 0 ? void 0 : this.rustStrCaseConvert(receiver, method);
   }
   // The plain-dict source proof reaches overloaded base readers (`safeDict` declares bodiless overload signatures; the implementation in the same class is what runs).
   /** A bodiless overload signature whose class also holds the bodied implementation. */
   baseOverload(declaration) {
-    if (_optionalChain([declaration, 'optionalAccess', _27604 => _27604.kind]) === _ast.SyntaxKind.FunctionDeclaration && declaration.body === void 0 && _is.isIdentifier.call(void 0, declaration.name)) {
+    if (_optionalChain([declaration, 'optionalAccess', _27616 => _27616.kind]) === _ast.SyntaxKind.FunctionDeclaration && declaration.body === void 0 && _is.isIdentifier.call(void 0, declaration.name)) {
       const fname = String(declaration.name.text);
-      return (_nullishCoalesce(_optionalChain([declaration, 'access', _27605 => _27605.parent, 'optionalAccess', _27606 => _27606.statements]), () => ( []))).some((m) => m.kind === _ast.SyntaxKind.FunctionDeclaration && m.body !== void 0 && _is.isIdentifier.call(void 0, m.name) && String(m.name.text) === fname);
+      return (_nullishCoalesce(_optionalChain([declaration, 'access', _27617 => _27617.parent, 'optionalAccess', _27618 => _27618.statements]), () => ( []))).some((m) => m.kind === _ast.SyntaxKind.FunctionDeclaration && m.body !== void 0 && _is.isIdentifier.call(void 0, m.name) && String(m.name.text) === fname);
     }
-    if (_optionalChain([declaration, 'optionalAccess', _27607 => _27607.kind]) !== _ast.SyntaxKind.MethodDeclaration || declaration.body !== void 0 || !_is.isIdentifier.call(void 0, declaration.name))
+    if (_optionalChain([declaration, 'optionalAccess', _27619 => _27619.kind]) !== _ast.SyntaxKind.MethodDeclaration || declaration.body !== void 0 || !_is.isIdentifier.call(void 0, declaration.name))
       return false;
     const name = String(declaration.name.text);
-    return (_nullishCoalesce(_optionalChain([declaration, 'access', _27608 => _27608.parent, 'optionalAccess', _27609 => _27609.members]), () => ( []))).some((m) => m.kind === _ast.SyntaxKind.MethodDeclaration && m.body !== void 0 && _is.isIdentifier.call(void 0, m.name) && String(m.name.text) === name);
+    return (_nullishCoalesce(_optionalChain([declaration, 'access', _27620 => _27620.parent, 'optionalAccess', _27621 => _27621.members]), () => ( []))).some((m) => m.kind === _ast.SyntaxKind.MethodDeclaration && m.body !== void 0 && _is.isIdentifier.call(void 0, m.name) && String(m.name.text) === name);
   }
   // `x[a ± b]` on a checker-proven list, each operand a numeric literal, a `Value` loop counter or a `const n = y.length` local: the key prints as a `Value` number, so the list arm ...
   listArithIndex(receiverText, receiverNode, keyNode) {
@@ -127060,7 +127123,7 @@ ${this.getIden(identation)}}`;
     if (this.rustParamShadowOf(operand) !== void 0 || this.rustStringLocalIdentifierIsTyped(operand))
       return false;
     const declaration = this.rustDeclarationOfIdentifier(operand);
-    if (declaration === void 0 || !_is.isVariableDeclaration.call(void 0, declaration) || (_optionalChain([declaration, 'access', _27610 => _27610.parent, 'optionalAccess', _27611 => _27611.flags]) & _ast.NodeFlags.Const) === 0)
+    if (declaration === void 0 || !_is.isVariableDeclaration.call(void 0, declaration) || (_optionalChain([declaration, 'access', _27622 => _27622.parent, 'optionalAccess', _27623 => _27623.flags]) & _ast.NodeFlags.Const) === 0)
       return false;
     const init = this.rustSkipWrappers(declaration.initializer);
     return init !== void 0 && _is.isPropertyAccessExpression.call(void 0, init) && String(init.name.text) === "length";
@@ -127071,13 +127134,13 @@ ${this.getIden(identation)}}`;
     if (!_is.isCallExpression.call(void 0, call) || call.expression !== access || String(access.name.text) !== "join" || call.arguments.length !== 1 || this.rustNativeStringLiteralArg(call.arguments[0]) === void 0)
       return false;
     const checker = this.checkerOrUndefined();
-    const type = _optionalChain([checker, 'optionalAccess', _27612 => _27612.getTypeAtLocation, 'call', _27613 => _27613(access.expression)]);
+    const type = _optionalChain([checker, 'optionalAccess', _27624 => _27624.getTypeAtLocation, 'call', _27625 => _27625(access.expression)]);
     if (type === void 0 || !checker.isArrayType(type))
       return false;
-    return this.primitiveKindOfType(_optionalChain([checker, 'access', _27614 => _27614.getTypeArguments, 'optionalCall', _27615 => _27615(type), 'optionalAccess', _27616 => _27616[0]])) === "string";
+    return this.primitiveKindOfType(_optionalChain([checker, 'access', _27626 => _27626.getTypeArguments, 'optionalCall', _27627 => _27627(type), 'optionalAccess', _27628 => _27628[0]])) === "string";
   }
   printVecJoin(node) {
-    const access = _optionalChain([node, 'optionalAccess', _27617 => _27617.expression]);
+    const access = _optionalChain([node, 'optionalAccess', _27629 => _27629.expression]);
     if (!_is.isPropertyAccessExpression.call(void 0, access) || !_is.isIdentifier.call(void 0, access.expression) || this.rustVecLocalDeclarationOf(access.expression) === void 0 || !this.vecJoinUse(access))
       return void 0;
     const literal2 = this.rustNativeStringLiteralArg(node.arguments[0]);
@@ -127087,7 +127150,7 @@ ${this.getIden(identation)}}`;
   // `{ 'k': x }` with `x` named once in the statement, outside any loop the declaration is not in, and no `x.push` after it: the clone is the array's final contents, as the aliased ...
   vecPropertyUse(n) {
     const parent = n.parent;
-    if (_optionalChain([parent, 'optionalAccess', _27618 => _27618.kind]) !== _ast.SyntaxKind.PropertyAssignment || parent.initializer !== n || this.loopBetween(n))
+    if (_optionalChain([parent, 'optionalAccess', _27630 => _27630.kind]) !== _ast.SyntaxKind.PropertyAssignment || parent.initializer !== n || this.loopBetween(n))
       return false;
     const name = String(n.text);
     let statement = parent;
@@ -127099,14 +127162,14 @@ ${this.getIden(identation)}}`;
     const visit = (m) => {
       if (m.kind === _ast.SyntaxKind.Identifier && m.text === name)
         count++;
-      _optionalChain([m, 'access', _27619 => _27619.forEachChild, 'optionalCall', _27620 => _27620(visit)]);
+      _optionalChain([m, 'access', _27631 => _27631.forEachChild, 'optionalCall', _27632 => _27632(visit)]);
     };
     visit(statement);
     if (count !== 1)
       return false;
     const fn = this.rustEnclosingFunction(n);
-    const end = _nullishCoalesce(_optionalChain([n, 'access', _27621 => _27621.getEnd, 'optionalCall', _27622 => _27622()]), () => ( n.end));
-    return !this.rustScopeNameNodes(fn, name).some((m) => m.kind === _ast.SyntaxKind.Identifier && m !== n && (_nullishCoalesce(_optionalChain([m, 'access', _27623 => _27623.getStart, 'optionalCall', _27624 => _27624()]), () => ( m.pos))) >= end && _is.isPropertyAccessExpression.call(void 0, m.parent) && m.parent.expression === m && String(m.parent.name.text) === "push");
+    const end = _nullishCoalesce(_optionalChain([n, 'access', _27633 => _27633.getEnd, 'optionalCall', _27634 => _27634()]), () => ( n.end));
+    return !this.rustScopeNameNodes(fn, name).some((m) => m.kind === _ast.SyntaxKind.Identifier && m !== n && (_nullishCoalesce(_optionalChain([m, 'access', _27635 => _27635.getStart, 'optionalCall', _27636 => _27636()]), () => ( m.pos))) >= end && _is.isPropertyAccessExpression.call(void 0, m.parent) && m.parent.expression === m && String(m.parent.name.text) === "push");
   }
   rustNumericKind(node, depth = 0) {
     const inner = this.rustStripWrappers(node);
@@ -127168,7 +127231,7 @@ ${this.getIden(identation)}}`;
     } catch (e) {
       return void 0;
     }
-    if (_optionalChain([declaration, 'optionalAccess', _27625 => _27625.kind]) !== _ast.SyntaxKind.MethodDeclaration || declaration.body === void 0 || declaration.getSourceFile() !== call.getSourceFile())
+    if (_optionalChain([declaration, 'optionalAccess', _27637 => _27637.kind]) !== _ast.SyntaxKind.MethodDeclaration || declaration.body === void 0 || declaration.getSourceFile() !== call.getSourceFile())
       return void 0;
     const kinds = [];
     const visit = (n) => {
@@ -127176,7 +127239,7 @@ ${this.getIden(identation)}}`;
         return;
       if (_is.isReturnStatement.call(void 0, n))
         kinds.push(n.expression === void 0 ? void 0 : this.rustNumericKind(n.expression, depth + 1));
-      _optionalChain([n, 'access', _27626 => _27626.forEachChild, 'optionalCall', _27627 => _27627(visit)]);
+      _optionalChain([n, 'access', _27638 => _27638.forEachChild, 'optionalCall', _27639 => _27639(visit)]);
     };
     declaration.body.forEachChild(visit);
     return this.rustCombine(kinds) === void 0 ? void 0 : "number";
@@ -127185,7 +127248,7 @@ ${this.getIden(identation)}}`;
     if (this.rustParamShadowOf(ident) !== void 0 || !this.printsValueExpression(ident))
       return void 0;
     const declaration = this.rustSingleLocalDeclaration(ident);
-    if (declaration === void 0 || _optionalChain([declaration, 'access', _27628 => _27628.name, 'optionalAccess', _27629 => _27629.kind]) !== _ast.SyntaxKind.Identifier)
+    if (declaration === void 0 || _optionalChain([declaration, 'access', _27640 => _27640.name, 'optionalAccess', _27641 => _27641.kind]) !== _ast.SyntaxKind.Identifier)
       return void 0;
     const here = this.typeOfNodeIfAny(ident);
     const declared = this.typeOfNodeIfAny(declaration.name);
@@ -127222,7 +127285,7 @@ ${this.getIden(identation)}}`;
           kinds.push(right === void 0 ? void 0 : "number");
         else
           kinds.push(void 0);
-      } else if ((_optionalChain([parent, 'optionalAccess', _27630 => _27630.kind]) === _ast.SyntaxKind.PrefixUnaryExpression || _optionalChain([parent, 'optionalAccess', _27631 => _27631.kind]) === _ast.SyntaxKind.PostfixUnaryExpression) && (parent.operator === _ast.SyntaxKind.PlusPlusToken || parent.operator === _ast.SyntaxKind.MinusMinusToken)) {
+      } else if ((_optionalChain([parent, 'optionalAccess', _27642 => _27642.kind]) === _ast.SyntaxKind.PrefixUnaryExpression || _optionalChain([parent, 'optionalAccess', _27643 => _27643.kind]) === _ast.SyntaxKind.PostfixUnaryExpression) && (parent.operator === _ast.SyntaxKind.PlusPlusToken || parent.operator === _ast.SyntaxKind.MinusMinusToken)) {
         continue;
       } else if (parent !== void 0 && (_is.isArrayLiteralExpression.call(void 0, parent) && _is.isBinaryExpression.call(void 0, parent.parent) && parent.parent.left === parent || (_is.isForOfStatement.call(void 0, parent) || _is.isForInStatement.call(void 0, parent)) && parent.initializer === m)) {
         kinds.push(void 0);
@@ -127239,7 +127302,7 @@ ${this.getIden(identation)}}`;
       const parent = m.parent;
       if (m.kind !== _ast.SyntaxKind.Identifier || m === declaration.name)
         return false;
-      return _is.isBinaryExpression.call(void 0, parent) && parent.left === m && rustIsAssignmentOperator(parent.operatorToken.kind) || _optionalChain([parent, 'optionalAccess', _27632 => _27632.kind]) === _ast.SyntaxKind.PrefixUnaryExpression && (parent.operator === _ast.SyntaxKind.PlusPlusToken || parent.operator === _ast.SyntaxKind.MinusMinusToken) || _optionalChain([parent, 'optionalAccess', _27633 => _27633.kind]) === _ast.SyntaxKind.PostfixUnaryExpression;
+      return _is.isBinaryExpression.call(void 0, parent) && parent.left === m && rustIsAssignmentOperator(parent.operatorToken.kind) || _optionalChain([parent, 'optionalAccess', _27644 => _27644.kind]) === _ast.SyntaxKind.PrefixUnaryExpression && (parent.operator === _ast.SyntaxKind.PlusPlusToken || parent.operator === _ast.SyntaxKind.MinusMinusToken) || _optionalChain([parent, 'optionalAccess', _27645 => _27645.kind]) === _ast.SyntaxKind.PostfixUnaryExpression;
     });
   }
   // Both sides Int/Float/Null: `<`/`>` are f64 compares with Null false; `<=`/`>=` also OR in `is_equal` (Null == Null), so they need one never-null side.
@@ -127269,9 +127332,9 @@ ${this.getIden(identation)}}`;
       return true;
     if (_is.isBinaryExpression.call(void 0, inner) && inner.operatorToken.kind === _ast.SyntaxKind.PlusToken)
       return this.alwaysStr(inner.left) || this.alwaysStr(inner.right);
-    if (_is.isIdentifier.call(void 0, inner) && _optionalChain([this, 'access', _27634 => _27634.rustScalarLocalOf, 'call', _27635 => _27635(inner), 'optionalAccess', _27636 => _27636.kind]) === "str")
+    if (_is.isIdentifier.call(void 0, inner) && _optionalChain([this, 'access', _27646 => _27646.rustScalarLocalOf, 'call', _27647 => _27647(inner), 'optionalAccess', _27648 => _27648.kind]) === "str")
       return true;
-    return _is.isCallExpression.call(void 0, inner) && _is.isPropertyAccessExpression.call(void 0, inner.expression) && inner.expression.name.text === "toString" && (_nullishCoalesce(_optionalChain([inner, 'access', _27637 => _27637.arguments, 'optionalAccess', _27638 => _27638.length]), () => ( 0))) === 0 && this.printsValueExpression(inner.expression.expression);
+    return _is.isCallExpression.call(void 0, inner) && _is.isPropertyAccessExpression.call(void 0, inner.expression) && inner.expression.name.text === "toString" && (_nullishCoalesce(_optionalChain([inner, 'access', _27649 => _27649.arguments, 'optionalAccess', _27650 => _27650.length]), () => ( 0))) === 0 && this.printsValueExpression(inner.expression.expression);
   }
   concatOperandSafe(node, type) {
     if (this.alwaysStr(node))
@@ -127282,7 +127345,7 @@ ${this.getIden(identation)}}`;
     if (_is.isIdentifier.call(void 0, inner) && (this.rustStringLocalIdentifierIsTyped(inner) || this.rustVecLocalDeclarationOf(inner) !== void 0))
       return false;
     const parts = type === void 0 ? [] : type.flags & _sync.TypeFlags.Union ? _nullishCoalesce(_chunkI2SMUAZ2cjs.typeParts.call(void 0, type), () => ( [])) : [type];
-    return parts.length > 0 && parts.every((t) => String(_nullishCoalesce(_nullishCoalesce(_optionalChain([t, 'optionalAccess', _27639 => _27639.symbol, 'optionalAccess', _27640 => _27640.escapedName]), () => ( _optionalChain([t, 'optionalAccess', _27641 => _27641.symbol, 'optionalAccess', _27642 => _27642.name]))), () => ( ""))) !== "Precise");
+    return parts.length > 0 && parts.every((t) => String(_nullishCoalesce(_nullishCoalesce(_optionalChain([t, 'optionalAccess', _27651 => _27651.symbol, 'optionalAccess', _27652 => _27652.escapedName]), () => ( _optionalChain([t, 'optionalAccess', _27653 => _27653.symbol, 'optionalAccess', _27654 => _27654.name]))), () => ( ""))) !== "Precise");
   }
   concatIsAnchored(left, right, leftType, rightType) {
     return this.alwaysStr(left) && this.concatOperandSafe(right, rightType) || this.alwaysStr(right) && this.concatOperandSafe(left, leftType);
@@ -127294,7 +127357,7 @@ ${this.getIden(identation)}}`;
   // `x.trim()`: the helper's `Str` arm is `str::trim`, Null otherwise.
   printTrim(node, receiverText) {
     const receiver = this.strReceiverText(node, receiverText);
-    if (receiver === void 0 || (_nullishCoalesce(_optionalChain([node, 'access', _27643 => _27643.arguments, 'optionalAccess', _27644 => _27644.length]), () => ( 0))) !== 0)
+    if (receiver === void 0 || (_nullishCoalesce(_optionalChain([node, 'access', _27655 => _27655.arguments, 'optionalAccess', _27656 => _27656.length]), () => ( 0))) !== 0)
       return void 0;
     return `${receiver}.as_str().map(|__s| Value::Str(__s.trim().to_string().into())).unwrap_or(Value::Null)`;
   }
@@ -127305,7 +127368,7 @@ ${this.getIden(identation)}}`;
       if (lent !== void 0)
         return lent;
     }
-    if (_optionalChain([node, 'optionalAccess', _27645 => _27645.arguments, 'optionalAccess', _27646 => _27646.length]) !== 1)
+    if (_optionalChain([node, 'optionalAccess', _27657 => _27657.arguments, 'optionalAccess', _27658 => _27658.length]) !== 1)
       return void 0;
     const receiver = this.strReceiverText(node, receiverText);
     const needle = node.arguments[0];
@@ -127321,7 +127384,7 @@ ${this.getIden(identation)}}`;
   }
   // `x.replace(p, r)` / `x.replaceAll(p, r)`: both helpers replace every occurrence when all three are `Str`, else return the receiver; `p`/`r` are literals or proven/checker string...
   printReplace(node, receiverText) {
-    if (_optionalChain([node, 'optionalAccess', _27647 => _27647.arguments, 'optionalAccess', _27648 => _27648.length]) !== 2)
+    if (_optionalChain([node, 'optionalAccess', _27659 => _27659.arguments, 'optionalAccess', _27660 => _27660.length]) !== 2)
       return void 0;
     const receiver = this.strReceiverText(node, receiverText);
     if (receiver === void 0 || !/^[A-Za-z_][A-Za-z0-9_.]*$/.test(receiver))
@@ -127332,7 +127395,7 @@ ${this.getIden(identation)}}`;
     };
     const view = (arg) => {
       const id = this.rustPeelCast(arg);
-      if (id !== void 0 && _is.isIdentifier.call(void 0, id) && _optionalChain([this, 'access', _27649 => _27649.rustScalarLocalOf, 'call', _27650 => _27650(id), 'optionalAccess', _27651 => _27651.kind]) === "ostr" && this.rust70fReaderLocal(this.rustDeclaredNode(id), true))
+      if (id !== void 0 && _is.isIdentifier.call(void 0, id) && _optionalChain([this, 'access', _27661 => _27661.rustScalarLocalOf, 'call', _27662 => _27662(id), 'optionalAccess', _27663 => _27663.kind]) === "ostr" && this.rust70fReaderLocal(this.rustDeclaredNode(id), true))
         return `${super.printIdentifier(id)}.as_deref()`;
       const text = operand(arg);
       return text === void 0 ? void 0 : `${text}.as_str()`;
@@ -127358,7 +127421,7 @@ ${this.getIden(identation)}}`;
   }
   /** `Object.keys/values(x)` in `ts/src/prediction/<id>.ts` on a proven plain local. */
   predictionEnum(node, parsedArg, kind) {
-    const arg = this.rustStripWrappers(_optionalChain([node, 'optionalAccess', _27652 => _27652.arguments, 'optionalAccess', _27653 => _27653[0]]));
+    const arg = this.rustStripWrappers(_optionalChain([node, 'optionalAccess', _27664 => _27664.arguments, 'optionalAccess', _27665 => _27665[0]]));
     if (arg === void 0 || parsedArg === void 0 || !_is.isIdentifier.call(void 0, arg) || !/\/ts\/src\/prediction\/[^/]+\.ts$/.test(this.provenDictFieldPath(node)) || this.rustPlainReceiver(arg) !== "local")
       return void 0;
     const body = kind === "keys" ? "__m.keys().map(|__k| Value::from(__k.as_str())).collect()" : "__m.values().cloned().collect()";
@@ -127433,7 +127496,7 @@ ${this.getIden(identation)}}`;
     if (!this.arrLocal(ident, true))
       return false;
     const declaration = this.rustSingleLocalDeclaration(ident);
-    const initializer = _optionalChain([declaration, 'optionalAccess', _27654 => _27654.initializer]);
+    const initializer = _optionalChain([declaration, 'optionalAccess', _27666 => _27666.initializer]);
     if (initializer === void 0)
       return false;
     return !this.ownedArrayInitializer(initializer);
@@ -127456,21 +127519,21 @@ ${this.getIden(identation)}}`;
   }
   /** `x.length` on an Arr-only local: `get_array_length`'s marker arms need a Dict. */
   arrLength(node, receiver) {
-    const recv = this.rustStripWrappers(_optionalChain([node, 'optionalAccess', _27655 => _27655.expression]));
+    const recv = this.rustStripWrappers(_optionalChain([node, 'optionalAccess', _27667 => _27667.expression]));
     if (!this.arrLocal(recv, true))
       return void 0;
     return this.printNativeLength(node, receiver);
   }
   /** `x.push(v)` statement on an Arr-only local: `append_to_array`'s cache-push arm needs a Dict. */
   arrPush(node, name, parsedArg) {
-    const recv = _optionalChain([node, 'optionalAccess', _27656 => _27656.expression, 'optionalAccess', _27657 => _27657.expression]);
-    if (name !== void 0 && parsedArg !== void 0 && this.bearerReadLocal(recv) && !this.isWriteBackBindRead(this.rustSkipWrappers(_optionalChain([this, 'access', _27658 => _27658.rustSingleLocalDeclaration, 'call', _27659 => _27659(recv), 'optionalAccess', _27660 => _27660.initializer]))) && _optionalChain([node, 'optionalAccess', _27661 => _27661.arguments, 'optionalAccess', _27662 => _27662.length]) === 1 && node.arguments[0].kind !== _ast.SyntaxKind.SpreadElement && _optionalChain([node, 'access', _27663 => _27663.parent, 'optionalAccess', _27664 => _27664.kind]) === _ast.SyntaxKind.ExpressionStatement && name.trim() === this.printNode(recv, 0).trim() && this.rustVecPushShape(node, String(recv.text))) {
+    const recv = _optionalChain([node, 'optionalAccess', _27668 => _27668.expression, 'optionalAccess', _27669 => _27669.expression]);
+    if (name !== void 0 && parsedArg !== void 0 && this.bearerReadLocal(recv) && !this.isWriteBackBindRead(this.rustSkipWrappers(_optionalChain([this, 'access', _27670 => _27670.rustSingleLocalDeclaration, 'call', _27671 => _27671(recv), 'optionalAccess', _27672 => _27672.initializer]))) && _optionalChain([node, 'optionalAccess', _27673 => _27673.arguments, 'optionalAccess', _27674 => _27674.length]) === 1 && node.arguments[0].kind !== _ast.SyntaxKind.SpreadElement && _optionalChain([node, 'access', _27675 => _27675.parent, 'optionalAccess', _27676 => _27676.kind]) === _ast.SyntaxKind.ExpressionStatement && name.trim() === this.printNode(recv, 0).trim() && this.rustVecPushShape(node, String(recv.text))) {
       const bareArg = parsedArg.trim();
       const bareValue = _RustTranspiler.cloneIfBareLocal(bareArg);
       return `if let Value::Arr(__a) = &mut ${name} { std::sync::Arc::make_mut(__a).push(${bareValue}); }`;
     }
-    const ownedBind = this.rustSkipWrappers(_optionalChain([this, 'access', _27665 => _27665.rustSingleLocalDeclaration, 'call', _27666 => _27666(recv), 'optionalAccess', _27667 => _27667.initializer]));
-    if (name !== void 0 && parsedArg !== void 0 && recv !== void 0 && _is.isIdentifier.call(void 0, recv) && ownedBind !== void 0 && _is.isElementAccessExpression.call(void 0, ownedBind) && _optionalChain([node, 'access', _27668 => _27668.parent, 'optionalAccess', _27669 => _27669.kind]) === _ast.SyntaxKind.ExpressionStatement && name.trim() === this.printNode(recv, 0).trim() && this.rustOwnedWriteBackPushBind(ownedBind) && _optionalChain([this, 'access', _27670 => _27670.rustSingleLocalDeclaration, 'call', _27671 => _27671(recv), 'optionalAccess', _27672 => _27672.parent, 'optionalAccess', _27673 => _27673.parent, 'optionalAccess', _27674 => _27674.parent]) === node.parent.parent) {
+    const ownedBind = this.rustSkipWrappers(_optionalChain([this, 'access', _27677 => _27677.rustSingleLocalDeclaration, 'call', _27678 => _27678(recv), 'optionalAccess', _27679 => _27679.initializer]));
+    if (name !== void 0 && parsedArg !== void 0 && recv !== void 0 && _is.isIdentifier.call(void 0, recv) && ownedBind !== void 0 && _is.isElementAccessExpression.call(void 0, ownedBind) && _optionalChain([node, 'access', _27680 => _27680.parent, 'optionalAccess', _27681 => _27681.kind]) === _ast.SyntaxKind.ExpressionStatement && name.trim() === this.printNode(recv, 0).trim() && this.rustOwnedWriteBackPushBind(ownedBind) && _optionalChain([this, 'access', _27682 => _27682.rustSingleLocalDeclaration, 'call', _27683 => _27683(recv), 'optionalAccess', _27684 => _27684.parent, 'optionalAccess', _27685 => _27685.parent, 'optionalAccess', _27686 => _27686.parent]) === node.parent.parent) {
       const keyRead = this.rustBearerTypedStrReadKey(ownedBind);
       const key = this.rustSkipWrappers(ownedBind.argumentExpression);
       const keyText = keyRead === void 0 ? void 0 : keyRead.endsWith(".as_str()") ? `Some(${super.printIdentifier(key)}.as_str())` : `${super.printIdentifier(key)}.as_deref()`;
@@ -127483,10 +127546,10 @@ ${this.getIden(identation)}}`;
         return `if let Value::Arr(__a) = &mut ${name} { std::sync::Arc::make_mut(__a).push(${_RustTranspiler.cloneIfBareLocal(parsedArg.trim())}); } if let Some(__k) = ${keyText} { ${mapText}.insert(__k.to_string(), ${moved}); }`;
       }
     }
-    if (name !== void 0 && parsedArg !== void 0 && this.rustLitKeyBearerReadLocal(recv) && _optionalChain([node, 'optionalAccess', _27675 => _27675.arguments, 'optionalAccess', _27676 => _27676.length]) === 1 && node.arguments[0].kind !== _ast.SyntaxKind.SpreadElement && _optionalChain([node, 'access', _27677 => _27677.parent, 'optionalAccess', _27678 => _27678.kind]) === _ast.SyntaxKind.ExpressionStatement && name.trim() === this.printNode(recv, 0).trim() && this.rustVecPushShape(node, String(recv.text))) {
+    if (name !== void 0 && parsedArg !== void 0 && this.rustLitKeyBearerReadLocal(recv) && _optionalChain([node, 'optionalAccess', _27687 => _27687.arguments, 'optionalAccess', _27688 => _27688.length]) === 1 && node.arguments[0].kind !== _ast.SyntaxKind.SpreadElement && _optionalChain([node, 'access', _27689 => _27689.parent, 'optionalAccess', _27690 => _27690.kind]) === _ast.SyntaxKind.ExpressionStatement && name.trim() === this.printNode(recv, 0).trim() && this.rustVecPushShape(node, String(recv.text))) {
       return `if let Value::Arr(__a) = &mut ${name} { std::sync::Arc::make_mut(__a).push(${_RustTranspiler.cloneIfBareLocal(parsedArg.trim())}); }`;
     }
-    if (name === void 0 || parsedArg === void 0 || _optionalChain([node, 'optionalAccess', _27679 => _27679.arguments, 'optionalAccess', _27680 => _27680.length]) !== 1 || node.arguments[0].kind === _ast.SyntaxKind.SpreadElement || _optionalChain([node, 'access', _27681 => _27681.parent, 'optionalAccess', _27682 => _27682.kind]) !== _ast.SyntaxKind.ExpressionStatement || !this.arrLocal(recv, false) || name.trim() !== this.printNode(recv, 0).trim())
+    if (name === void 0 || parsedArg === void 0 || _optionalChain([node, 'optionalAccess', _27691 => _27691.arguments, 'optionalAccess', _27692 => _27692.length]) !== 1 || node.arguments[0].kind === _ast.SyntaxKind.SpreadElement || _optionalChain([node, 'access', _27693 => _27693.parent, 'optionalAccess', _27694 => _27694.kind]) !== _ast.SyntaxKind.ExpressionStatement || !this.arrLocal(recv, false) || name.trim() !== this.printNode(recv, 0).trim())
       return void 0;
     if (!this.rustVecPushShape(node, String(recv.text)))
       return void 0;
@@ -127515,7 +127578,7 @@ ${this.getIden(identation)}}`;
     if (ident === void 0 || !_is.isIdentifier.call(void 0, ident))
       return false;
     const declaration = this.rustSingleLocalDeclaration(ident);
-    const init = this.rustSkipWrappers(_optionalChain([declaration, 'optionalAccess', _27683 => _27683.initializer]));
+    const init = this.rustSkipWrappers(_optionalChain([declaration, 'optionalAccess', _27695 => _27695.initializer]));
     if (declaration === void 0 || !_is.isVariableDeclaration.call(void 0, declaration) || init === void 0 || !_is.isElementAccessExpression.call(void 0, init))
       return false;
     let root = init;
@@ -127533,7 +127596,7 @@ ${this.getIden(identation)}}`;
   boolCallEquality(left, right, op) {
     const l = this.unwrapParensNode(left);
     const r = this.unwrapParensNode(right);
-    const isBoolLit = (n) => _optionalChain([n, 'optionalAccess', _27684 => _27684.kind]) === _ast.SyntaxKind.TrueKeyword || _optionalChain([n, 'optionalAccess', _27685 => _27685.kind]) === _ast.SyntaxKind.FalseKeyword;
+    const isBoolLit = (n) => _optionalChain([n, 'optionalAccess', _27696 => _27696.kind]) === _ast.SyntaxKind.TrueKeyword || _optionalChain([n, 'optionalAccess', _27697 => _27697.kind]) === _ast.SyntaxKind.FalseKeyword;
     if (isBoolLit(l) === isBoolLit(r))
       return void 0;
     const literal2 = isBoolLit(l) ? l : r;
@@ -127582,7 +127645,7 @@ ${this.getIden(identation)}}`;
   // `Object.keys/values` on a proven plain local in the base tier (the helper's ws-tag filter is a no-op on a map built from literals), and native map reads that are the receiver of...
   /** Base-tier (`ts/src/base/**`) `Object.keys/values(x)` on a proven plain local. */
   baseEnum(node, parsedArg, kind) {
-    const arg = this.rustStripWrappers(_optionalChain([node, 'optionalAccess', _27686 => _27686.arguments, 'optionalAccess', _27687 => _27687[0]]));
+    const arg = this.rustStripWrappers(_optionalChain([node, 'optionalAccess', _27698 => _27698.arguments, 'optionalAccess', _27699 => _27699[0]]));
     if (arg === void 0 || parsedArg === void 0 || !_is.isIdentifier.call(void 0, arg) || !_RustTranspiler.RUST_BASE_TIER_FILE.test(this.provenDictFieldPath(node)) || this.rustPlainReceiver(arg) !== "local")
       return void 0;
     const body = kind === "keys" ? "__m.keys().map(|__k| Value::Str(__k.clone().into())).collect()" : "__m.values().cloned().collect()";
@@ -127590,8 +127653,8 @@ ${this.getIden(identation)}}`;
   }
   // `x['k'].m (…)` with `m` a non-mutating string method on a checker-`string` read: no ccxt pass rewrites that target (only `.push` / calls of the read itself).
   pureStringMethodReceiver(node) {
-    const access = _optionalChain([node, 'optionalAccess', _27688 => _27688.parent]);
-    const call = _optionalChain([access, 'optionalAccess', _27689 => _27689.parent]);
+    const access = _optionalChain([node, 'optionalAccess', _27700 => _27700.parent]);
+    const call = _optionalChain([access, 'optionalAccess', _27701 => _27701.parent]);
     if (!_is.isElementAccessExpression.call(void 0, node) || access === void 0 || !_is.isPropertyAccessExpression.call(void 0, access) || access.expression !== node || call === void 0 || !_is.isCallExpression.call(void 0, call) || call.expression !== access || !_RustTranspiler.RUST_PURE_STRING_METHODS.has(String(access.name.text)))
       return false;
     const type = this.typeOfNodeIfAny(node);
@@ -127664,7 +127727,7 @@ ${this.getIden(identation)}}`;
     const narrowed = allowNull || here !== void 0 && this.isStringLikeType(here);
     const nullish = (e) => {
       const n = this.unwrapParensNode(e);
-      return _optionalChain([n, 'optionalAccess', _27690 => _27690.kind]) === _ast.SyntaxKind.NullKeyword || _is.isIdentifier.call(void 0, n) && String(n.text) === "undefined";
+      return _optionalChain([n, 'optionalAccess', _27702 => _27702.kind]) === _ast.SyntaxKind.NullKeyword || _is.isIdentifier.call(void 0, n) && String(n.text) === "undefined";
     };
     const local = (e) => {
       const n = this.unwrapParensNode(e);
@@ -127679,7 +127742,7 @@ ${this.getIden(identation)}}`;
         if (this.rustEnclosingFunction(n) !== fn || this.rustWriteTarget(n))
           return false;
         const parent = n.parent;
-        if ((_optionalChain([parent, 'optionalAccess', _27691 => _27691.kind]) === _ast.SyntaxKind.PrefixUnaryExpression || _optionalChain([parent, 'optionalAccess', _27692 => _27692.kind]) === _ast.SyntaxKind.PostfixUnaryExpression) && parent.operator !== _ast.SyntaxKind.ExclamationToken)
+        if ((_optionalChain([parent, 'optionalAccess', _27703 => _27703.kind]) === _ast.SyntaxKind.PrefixUnaryExpression || _optionalChain([parent, 'optionalAccess', _27704 => _27704.kind]) === _ast.SyntaxKind.PostfixUnaryExpression) && parent.operator !== _ast.SyntaxKind.ExclamationToken)
           return false;
         if (!_is.isBinaryExpression.call(void 0, parent) || parent.left !== n || !rustIsAssignmentOperator(parent.operatorToken.kind))
           return true;
@@ -127861,7 +127924,7 @@ ${this.getIden(identation)}}`;
     return `(match &(${name}) { Value::Str(__s) => Value::Str(__s.${method}().into()), _ => Value::Null })`;
   }
   rustVenueStrParamType(param) {
-    if (_optionalChain([param, 'optionalAccess', _27693 => _27693.kind]) !== _ast.SyntaxKind.Parameter)
+    if (_optionalChain([param, 'optionalAccess', _27705 => _27705.kind]) !== _ast.SyntaxKind.Parameter)
       return void 0;
     let decision = this.rustVenueStrDecisions.get(param);
     if (decision === void 0) {
@@ -127988,7 +128051,7 @@ ${this.getIden(identation)}}`;
   }
   // A sync ws request builder (declared `Dict` return, no override, no trait slot) whose required `string` parameter only seeds the request: its by-name / handler arm decodes the te...
   rust93raWsDictBuilder(method, param) {
-    if (param.initializer !== void 0 || param.questionToken !== void 0 || _optionalChain([param, 'access', _27694 => _27694.type, 'optionalAccess', _27695 => _27695.kind]) !== _ast.SyntaxKind.StringKeyword || !_is.isIdentifier.call(void 0, param.name))
+    if (param.initializer !== void 0 || param.questionToken !== void 0 || _optionalChain([param, 'access', _27706 => _27706.type, 'optionalAccess', _27707 => _27707.kind]) !== _ast.SyntaxKind.StringKeyword || !_is.isIdentifier.call(void 0, param.name))
       return false;
     if (!_is.isIdentifier.call(void 0, method.name) || this.toSnakeCaseName(String(method.name.text)) in (_nullishCoalesce(this.rustVirtualDispatch, () => ( {}))))
       return false;
@@ -128005,7 +128068,7 @@ ${this.getIden(identation)}}`;
   }
   // A required `string` slot of a sync ws method (no override, no trait slot) some caller fills with one of its own locals: typed, so that local's hand-off reads natively (the arm d...
   rust93raWsLocalStrSlot(method, param) {
-    if (param.initializer !== void 0 || param.questionToken !== void 0 || _optionalChain([param, 'access', _27696 => _27696.type, 'optionalAccess', _27697 => _27697.kind]) !== _ast.SyntaxKind.StringKeyword || !_is.isIdentifier.call(void 0, param.name))
+    if (param.initializer !== void 0 || param.questionToken !== void 0 || _optionalChain([param, 'access', _27708 => _27708.type, 'optionalAccess', _27709 => _27709.kind]) !== _ast.SyntaxKind.StringKeyword || !_is.isIdentifier.call(void 0, param.name))
       return false;
     if (!_is.isIdentifier.call(void 0, method.name) || this.toSnakeCaseName(String(method.name.text)) in (_nullishCoalesce(this.rustVirtualDispatch, () => ( {}))))
       return false;
@@ -128054,15 +128117,15 @@ ${this.getIden(identation)}}`;
     return at >= 0 && this.rustVenueStrSlot(this.rustCalleeParams(call), at) === "Option<i64>";
   }
   rustListGroupParam(param) {
-    const method = _optionalChain([param, 'optionalAccess', _27698 => _27698.parent]);
-    if (_optionalChain([param, 'optionalAccess', _27699 => _27699.kind]) !== _ast.SyntaxKind.Parameter || !_is.isMethodDeclaration.call(void 0, method) || method.body === void 0 || !_is.isIdentifier.call(void 0, method.name) || !_is.isIdentifier.call(void 0, param.name))
+    const method = _optionalChain([param, 'optionalAccess', _27710 => _27710.parent]);
+    if (_optionalChain([param, 'optionalAccess', _27711 => _27711.kind]) !== _ast.SyntaxKind.Parameter || !_is.isMethodDeclaration.call(void 0, method) || method.body === void 0 || !_is.isIdentifier.call(void 0, method.name) || !_is.isIdentifier.call(void 0, param.name))
       return false;
     const name = String(method.name.text);
     const index = Array.from(method.parameters).indexOf(param);
-    const pname = _optionalChain([_RustTranspiler, 'access', _27700 => _27700.RUST_INHERENT_GROUP_LIST_PARAMS, 'access', _27701 => _27701[name], 'optionalAccess', _27702 => _27702[index]]);
+    const pname = _optionalChain([_RustTranspiler, 'access', _27712 => _27712.RUST_INHERENT_GROUP_LIST_PARAMS, 'access', _27713 => _27713[name], 'optionalAccess', _27714 => _27714[index]]);
     if (!pname || String(param.name.text) !== pname || param.initializer !== void 0 || param.questionToken !== void 0)
       return false;
-    if (String(_nullishCoalesce(_optionalChain([param, 'access', _27703 => _27703.type, 'optionalAccess', _27704 => _27704.getText, 'optionalCall', _27705 => _27705()]), () => ( ""))) !== "List" || this.toSnakeCaseName(name) in (_nullishCoalesce(this.rustVirtualDispatch, () => ( {}))) || this.rustLocalIsReassigned(param, pname))
+    if (String(_nullishCoalesce(_optionalChain([param, 'access', _27715 => _27715.type, 'optionalAccess', _27716 => _27716.getText, 'optionalCall', _27717 => _27717()]), () => ( ""))) !== "List" || this.toSnakeCaseName(name) in (_nullishCoalesce(this.rustVirtualDispatch, () => ( {}))) || this.rustLocalIsReassigned(param, pname))
       return false;
     const file = String(method.getSourceFile().fileName).replace(/\\/g, "/");
     const at = file.indexOf("ts/src/");
@@ -128083,17 +128146,17 @@ ${this.getIden(identation)}}`;
     const name = String(method.name.text);
     const inherent = _RustTranspiler.RUST_INHERENT_GROUP_OSTR_PARAMS[name];
     const index = Array.from(method.parameters).indexOf(param);
-    const map = inherent === void 0 ? _optionalChain([_RustTranspiler, 'access', _27706 => _27706.RUST_OVERRIDE_GROUP_MAP_PARAMS, 'access', _27707 => _27707[name], 'optionalAccess', _27708 => _27708[index]]) : void 0;
+    const map = inherent === void 0 ? _optionalChain([_RustTranspiler, 'access', _27718 => _27718.RUST_OVERRIDE_GROUP_MAP_PARAMS, 'access', _27719 => _27719[name], 'optionalAccess', _27720 => _27720[index]]) : void 0;
     const ostr = map === void 0 && inherent === void 0 && (_nullishCoalesce(_RustTranspiler.RUST_OVERRIDE_GROUP_OSTR_PARAMS[name], () => ( []))).includes(index);
     const int = map !== void 0 || ostr || inherent === void 0 && (_nullishCoalesce(_RustTranspiler.RUST_OVERRIDE_GROUP_INT_PARAMS[name], () => ( []))).includes(index);
-    const inherentNum = inherent === void 0 && !int ? _optionalChain([_RustTranspiler, 'access', _27709 => _27709.RUST_INHERENT_GROUP_NUM_PARAMS, 'access', _27710 => _27710[name], 'optionalAccess', _27711 => _27711[index]]) || void 0 : void 0;
-    const inherentStr = inherent === void 0 && !int ? _nullishCoalesce(inherentNum, () => ( _optionalChain([_RustTranspiler, 'access', _27712 => _27712.RUST_INHERENT_GROUP_STR_PARAMS, 'access', _27713 => _27713[name], 'optionalAccess', _27714 => _27714[index]]))) : void 0;
-    const pname = int ? String(param.name.text) : _nullishCoalesce(_nullishCoalesce(inherent, () => ( inherentStr)), () => ( _optionalChain([_RustTranspiler, 'access', _27715 => _27715.RUST_OVERRIDE_GROUP_STR_PARAMS, 'access', _27716 => _27716[name], 'optionalAccess', _27717 => _27717[index]])));
+    const inherentNum = inherent === void 0 && !int ? _optionalChain([_RustTranspiler, 'access', _27721 => _27721.RUST_INHERENT_GROUP_NUM_PARAMS, 'access', _27722 => _27722[name], 'optionalAccess', _27723 => _27723[index]]) || void 0 : void 0;
+    const inherentStr = inherent === void 0 && !int ? _nullishCoalesce(inherentNum, () => ( _optionalChain([_RustTranspiler, 'access', _27724 => _27724.RUST_INHERENT_GROUP_STR_PARAMS, 'access', _27725 => _27725[name], 'optionalAccess', _27726 => _27726[index]]))) : void 0;
+    const pname = int ? String(param.name.text) : _nullishCoalesce(_nullishCoalesce(inherent, () => ( inherentStr)), () => ( _optionalChain([_RustTranspiler, 'access', _27727 => _27727.RUST_OVERRIDE_GROUP_STR_PARAMS, 'access', _27728 => _27728[name], 'optionalAccess', _27729 => _27729[index]])));
     if (!pname || inherent !== void 0 && index !== 0 || String(param.name.text) !== pname)
       return false;
     const slot = this.toSnakeCaseName(name) in (_nullishCoalesce(this.rustVirtualDispatch, () => ( {})));
     const inherentMap = map !== void 0 && _RustTranspiler.RUST_INHERENT_GROUP_STR_PARAMS[name] !== void 0;
-    if ((inherent !== void 0 || inherentStr || inherentMap ? slot : !slot) || _optionalChain([this, 'access', _27718 => _27718.rustNonVirtualShims, 'optionalAccess', _27719 => _27719.has, 'call', _27720 => _27720(this.toSnakeCaseName(name))]))
+    if ((inherent !== void 0 || inherentStr || inherentMap ? slot : !slot) || _optionalChain([this, 'access', _27730 => _27730.rustNonVirtualShims, 'optionalAccess', _27731 => _27731.has, 'call', _27732 => _27732(this.toSnakeCaseName(name))]))
       return false;
     const spelled = `${int ? "" : pname}:${_nullishCoalesce(map, () => ( (inherent !== void 0 || ostr ? "Str" : int ? "int" : inherentNum ? "number" : "string")))}`;
     const at = file.indexOf("ts/src/");
@@ -128104,10 +128167,10 @@ ${this.getIden(identation)}}`;
   }
   // A `Dict` / `NullableDict` override-group parameter (handleErrors `headers` / `requestHeaders`): a lent map / an optional lent map when every declaration spells it alike; the bod...
   rustGroupMapParamType(param) {
-    const method = _optionalChain([param, 'optionalAccess', _27721 => _27721.parent]);
-    if (_optionalChain([param, 'optionalAccess', _27722 => _27722.kind]) !== _ast.SyntaxKind.Parameter || !_is.isIdentifier.call(void 0, param.name) || !_is.isMethodDeclaration.call(void 0, method) || !_is.isIdentifier.call(void 0, method.name))
+    const method = _optionalChain([param, 'optionalAccess', _27733 => _27733.parent]);
+    if (_optionalChain([param, 'optionalAccess', _27734 => _27734.kind]) !== _ast.SyntaxKind.Parameter || !_is.isIdentifier.call(void 0, param.name) || !_is.isMethodDeclaration.call(void 0, method) || !_is.isIdentifier.call(void 0, method.name))
       return void 0;
-    const spelled = _optionalChain([_RustTranspiler, 'access', _27723 => _27723.RUST_OVERRIDE_GROUP_MAP_PARAMS, 'access', _27724 => _27724[String(method.name.text)], 'optionalAccess', _27725 => _27725[Array.from(method.parameters).indexOf(param)]]);
+    const spelled = _optionalChain([_RustTranspiler, 'access', _27735 => _27735.RUST_OVERRIDE_GROUP_MAP_PARAMS, 'access', _27736 => _27736[String(method.name.text)], 'optionalAccess', _27737 => _27737[Array.from(method.parameters).indexOf(param)]]);
     if (spelled === void 0 || this.rustLocalIsReassigned(param, String(param.name.text)) || !this.rustOverrideGroupParam(method, param, String(method.getSourceFile().fileName).replace(/\\/g, "/")))
       return void 0;
     return spelled === "Dict" ? RUST_MAPREF_TYPE : RUST_OPTMAPREF_TYPE;
@@ -128144,7 +128207,7 @@ ${this.getIden(identation)}}`;
     const name = String(method.name.text);
     if (!listed && !(this.isAsyncFunction(method) ? _RustTranspiler.RUST_BASE_ASYNC_SCALAR_PARAM_METHODS : _RustTranspiler.RUST_BASE_SCALAR_PARAM_METHODS).includes(name))
       return false;
-    if (this.toSnakeCaseName(name) in (_nullishCoalesce(this.rustVirtualDispatch, () => ( {}))) || _optionalChain([this, 'access', _27726 => _27726.rustNonVirtualShims, 'optionalAccess', _27727 => _27727.has, 'call', _27728 => _27728(this.toSnakeCaseName(name))]))
+    if (this.toSnakeCaseName(name) in (_nullishCoalesce(this.rustVirtualDispatch, () => ( {}))) || _optionalChain([this, 'access', _27738 => _27738.rustNonVirtualShims, 'optionalAccess', _27739 => _27739.has, 'call', _27740 => _27740(this.toSnakeCaseName(name))]))
       return false;
     const root = file.slice(0, file.indexOf("ts/src/", at)) + "ts/src";
     let predictionOverride = false;
@@ -128196,7 +128259,7 @@ ${this.getIden(identation)}}`;
       return nil > 0 ? "Option<&str>" : "&str";
     if (flag > 0)
       return nil > 0 ? void 0 : "bool";
-    const alias = _optionalChain([typeNode, 'optionalAccess', _27729 => _27729.kind]) === _ast.SyntaxKind.TypeReference && _is.isIdentifier.call(void 0, typeNode.typeName) ? String(typeNode.typeName.text) : "";
+    const alias = _optionalChain([typeNode, 'optionalAccess', _27741 => _27741.kind]) === _ast.SyntaxKind.TypeReference && _is.isIdentifier.call(void 0, typeNode.typeName) ? String(typeNode.typeName.text) : "";
     const scalar = alias === "int" || alias === "Int" ? "i64" : "f64";
     return nil > 0 ? `Option<${scalar}>` : scalar;
   }
@@ -128217,17 +128280,17 @@ ${this.getIden(identation)}}`;
     if (_is.isIdentifier.call(void 0, inner) && ["int", "oint"].includes(_nullishCoalesce(this.rustOptParamKind(inner), () => ( ""))))
       return this.rustOptParamKind(inner) === "int" || rustType === "Option<i64>";
     const slot = _is.isIdentifier.call(void 0, inner) ? this.rustDeclaredNode(inner) : void 0;
-    if (_optionalChain([slot, 'optionalAccess', _27730 => _27730.kind]) === _ast.SyntaxKind.BindingElement && slot.name !== inner && this.rustExactCopySlotSeed(slot) === "oint")
+    if (_optionalChain([slot, 'optionalAccess', _27742 => _27742.kind]) === _ast.SyntaxKind.BindingElement && slot.name !== inner && this.rustExactCopySlotSeed(slot) === "oint")
       return rustType === "Option<i64>";
     const declaration = _is.isIdentifier.call(void 0, inner) ? this.rustDeclaredNode(inner) : void 0;
-    const typeNode = _optionalChain([declaration, 'optionalAccess', _27731 => _27731.type]);
-    const alias = _optionalChain([typeNode, 'optionalAccess', _27732 => _27732.kind]) === _ast.SyntaxKind.TypeReference && _is.isIdentifier.call(void 0, typeNode.typeName) ? String(typeNode.typeName.text) : "";
+    const typeNode = _optionalChain([declaration, 'optionalAccess', _27743 => _27743.type]);
+    const alias = _optionalChain([typeNode, 'optionalAccess', _27744 => _27744.kind]) === _ast.SyntaxKind.TypeReference && _is.isIdentifier.call(void 0, typeNode.typeName) ? String(typeNode.typeName.text) : "";
     return alias === "int" || alias === "Int" && rustType === "Option<i64>";
   }
   // ral-64x: `arg` is the caller's own required `&str` parameter, and every read of it is either a ws url / hash slot or the argument at `at` of a call to `method` (syntactic, so de...
   rust64xLentStrParamArg(arg, method, at) {
     const param = this.rustDeclaredNode(arg);
-    if (_optionalChain([param, 'optionalAccess', _27733 => _27733.kind]) !== _ast.SyntaxKind.Parameter || param.name === arg || !_is.isIdentifier.call(void 0, param.name) || param.parent === method || this.rustVenueStrParamType(param) !== "&str")
+    if (_optionalChain([param, 'optionalAccess', _27745 => _27745.kind]) !== _ast.SyntaxKind.Parameter || param.name === arg || !_is.isIdentifier.call(void 0, param.name) || param.parent === method || this.rustVenueStrParamType(param) !== "&str")
       return false;
     return this.rust64xStrParamReadsLent(param, (call, i) => i === at && this.rustScalarCallee(call) === method);
   }
@@ -128289,18 +128352,18 @@ ${this.getIden(identation)}}`;
     if (declaration === void 0 || !_is.isVariableDeclaration.call(void 0, declaration) || declaration.name === inner || !_is.isIdentifier.call(void 0, declaration.name))
       return false;
     const list = declaration.parent;
-    return _optionalChain([list, 'optionalAccess', _27734 => _27734.kind]) === _ast.SyntaxKind.VariableDeclarationList && list.declarations.length === 1 && (list.flags & _ast.NodeFlags.Const) !== 0 && this.rustWsUrlRead(declaration.initializer);
+    return _optionalChain([list, 'optionalAccess', _27746 => _27746.kind]) === _ast.SyntaxKind.VariableDeclarationList && list.declarations.length === 1 && (list.flags & _ast.NodeFlags.Const) !== 0 && this.rustWsUrlRead(declaration.initializer);
   }
   // ral-ve: a required `string` parameter of a per-venue ws method that every caller in its file fills with a `this.urls[..]` read: the url of a ws client (requestId / subscriptionE...
   rustVenueUrlParam(method, param) {
-    if (param.initializer !== void 0 || param.questionToken !== void 0 || _optionalChain([param, 'access', _27735 => _27735.type, 'optionalAccess', _27736 => _27736.kind]) !== _ast.SyntaxKind.StringKeyword)
+    if (param.initializer !== void 0 || param.questionToken !== void 0 || _optionalChain([param, 'access', _27747 => _27747.type, 'optionalAccess', _27748 => _27748.kind]) !== _ast.SyntaxKind.StringKeyword)
       return false;
     const at = Array.from(method.parameters).indexOf(param);
     const calls = this.rustVenueStrCallSites(method);
     return calls.length > 0 && calls.every((call) => this.rustWsUrlReadIdent(call.arguments[at]));
   }
   rustVenueStrParamUnbound(param) {
-    if (_optionalChain([param, 'optionalAccess', _27737 => _27737.kind]) !== _ast.SyntaxKind.Parameter || !_is.isIdentifier.call(void 0, param.name))
+    if (_optionalChain([param, 'optionalAccess', _27749 => _27749.kind]) !== _ast.SyntaxKind.Parameter || !_is.isIdentifier.call(void 0, param.name))
       return false;
     return this.rustCachedBool(this.rustVenueStrUnbound, param, () => this.rustVenueStrParamUnboundUncached(param));
   }
@@ -128327,7 +128390,7 @@ ${this.getIden(identation)}}`;
   }
   /** `p.endsWith (n)` / `p.replace (n, lit)` on the identifier `p`: the call, else undefined. */
   rustStrParamAffixCall(n) {
-    const access = _optionalChain([n, 'optionalAccess', _27738 => _27738.parent]);
+    const access = _optionalChain([n, 'optionalAccess', _27750 => _27750.parent]);
     if (!_is.isPropertyAccessExpression.call(void 0, access) || access.expression !== n || !_is.isCallExpression.call(void 0, access.parent) || access.parent.expression !== access)
       return void 0;
     const call = access.parent;
@@ -128342,7 +128405,7 @@ ${this.getIden(identation)}}`;
   }
   // Native text of `p.endsWith (n)` / `p.replace (n, lit)` on an unbound `&str` parameter: a literal needle reads as is, a typed `Str` local (`Option<String>` / a borrowed element) ...
   rustStrParamAffixText(node) {
-    const access = _optionalChain([node, 'optionalAccess', _27739 => _27739.expression]);
+    const access = _optionalChain([node, 'optionalAccess', _27751 => _27751.expression]);
     if (!_is.isPropertyAccessExpression.call(void 0, access) || !_is.isIdentifier.call(void 0, access.expression) || !this.rustVenueStrParamUnboundRead(access.expression) || this.rustStrParamAffixCall(access.expression) !== node)
       return void 0;
     const s = super.printIdentifier(access.expression);
@@ -128389,14 +128452,14 @@ ${this.getIden(identation)}}`;
   }
   /** A per-venue `f64` parameter read only as a whole argument of typed unified `f64` slots: no `Value` binding. */
   rustVenueF64ParamUnbound(param) {
-    if (_optionalChain([param, 'optionalAccess', _27740 => _27740.kind]) !== _ast.SyntaxKind.Parameter || !_is.isIdentifier.call(void 0, param.name) || this.rustVenueStrParamType(param) !== "f64")
+    if (_optionalChain([param, 'optionalAccess', _27752 => _27752.kind]) !== _ast.SyntaxKind.Parameter || !_is.isIdentifier.call(void 0, param.name) || this.rustVenueStrParamType(param) !== "f64")
       return false;
     const uses = this.rustScopeNameNodes(param.parent, String(param.name.text)).filter((n) => n !== param.name && this.rustDeclaredNode(n) === param);
     return uses.length > 0 && uses.every((n) => _is.isCallExpression.call(void 0, n.parent) && n.parent.expression !== n && this.rustScalarTypedParamType(n.parent, Array.from(n.parent.arguments).indexOf(n)) === "f64");
   }
   // An `int` override-group slot (`handleErrors` code, printed `i64`) the body never writes: no `Value` binding; a native scalar operand reads the `i64` as is, any other read boxes ...
   rustGroupIntParamUnbound(param) {
-    if (_optionalChain([param, 'optionalAccess', _27741 => _27741.kind]) !== _ast.SyntaxKind.Parameter || !_is.isIdentifier.call(void 0, param.name) || !["i64", "f64"].includes(_nullishCoalesce(this.rustVenueStrParamType(param), () => ( ""))))
+    if (_optionalChain([param, 'optionalAccess', _27753 => _27753.kind]) !== _ast.SyntaxKind.Parameter || !_is.isIdentifier.call(void 0, param.name) || !["i64", "f64"].includes(_nullishCoalesce(this.rustVenueStrParamType(param), () => ( ""))))
       return false;
     const method = param.parent;
     const file = String(method.getSourceFile().fileName).replace(/\\/g, "/");
@@ -128431,13 +128494,13 @@ ${this.getIden(identation)}}`;
   }
   rustGroupIntParamUnboundRead(node) {
     const param = this.rustDeclaredNode(node);
-    return _optionalChain([param, 'optionalAccess', _27742 => _27742.kind]) === _ast.SyntaxKind.Parameter && param.name !== node && this.rustGroupIntParamUnbound(param);
+    return _optionalChain([param, 'optionalAccess', _27754 => _27754.kind]) === _ast.SyntaxKind.Parameter && param.name !== node && this.rustGroupIntParamUnbound(param);
   }
   // A required `string` parameter of an async pro method that is only named as the first argument of statement `this.spawn (this.m, ..)` calls (by-name dispatch, the arm decodes the...
   rustSpawnKeyParam(method, param) {
     if (!_is.isMethodDeclaration.call(void 0, method) || !_is.isIdentifier.call(void 0, method.name) || !this.isAsyncFunction(method) || method.body === void 0)
       return false;
-    if (param.initializer !== void 0 || param.questionToken !== void 0 || _optionalChain([param, 'access', _27743 => _27743.type, 'optionalAccess', _27744 => _27744.kind]) !== _ast.SyntaxKind.StringKeyword || !_is.isIdentifier.call(void 0, param.name))
+    if (param.initializer !== void 0 || param.questionToken !== void 0 || _optionalChain([param, 'access', _27755 => _27755.type, 'optionalAccess', _27756 => _27756.kind]) !== _ast.SyntaxKind.StringKeyword || !_is.isIdentifier.call(void 0, param.name))
       return false;
     const file = method.getSourceFile();
     if (!/(?:^|\/)ts\/src\/pro\/[^/]+\.ts$/.test(String(file.fileName).replace(/\\/g, "/")))
@@ -128450,7 +128513,7 @@ ${this.getIden(identation)}}`;
       const call = n.parent;
       if (_is.isCallExpression.call(void 0, call) && call.expression === n)
         continue;
-      if (!_is.isCallExpression.call(void 0, call) || call.arguments[0] !== n || !_is.isPropertyAccessExpression.call(void 0, call.expression) || call.expression.expression.kind !== _ast.SyntaxKind.ThisKeyword || String(call.expression.name.text) !== "spawn" || _optionalChain([call, 'access', _27745 => _27745.parent, 'optionalAccess', _27746 => _27746.kind]) !== _ast.SyntaxKind.ExpressionStatement)
+      if (!_is.isCallExpression.call(void 0, call) || call.arguments[0] !== n || !_is.isPropertyAccessExpression.call(void 0, call.expression) || call.expression.expression.kind !== _ast.SyntaxKind.ThisKeyword || String(call.expression.name.text) !== "spawn" || _optionalChain([call, 'access', _27757 => _27757.parent, 'optionalAccess', _27758 => _27758.kind]) !== _ast.SyntaxKind.ExpressionStatement)
         return false;
       refs++;
     }
@@ -128483,7 +128546,7 @@ ${this.getIden(identation)}}`;
   }
   rustVenueStrParamUnboundRead(node) {
     const param = this.rustDeclaredNode(node);
-    return _optionalChain([param, 'optionalAccess', _27747 => _27747.kind]) === _ast.SyntaxKind.Parameter && param.name !== node && this.rustVenueStrParamUnbound(param);
+    return _optionalChain([param, 'optionalAccess', _27759 => _27759.kind]) === _ast.SyntaxKind.Parameter && param.name !== node && this.rustVenueStrParamUnbound(param);
   }
   /** Scalar-local kind of a per-venue string parameter read through its `Value` binding. */
   rustVenueStrParamKind(param) {
@@ -128510,15 +128573,15 @@ ${this.getIden(identation)}}`;
   }
   /** A string local initialised from a string method or alias over a per-venue string parameter. */
   rustVenueStrParamLocal(node) {
-    const declaration = _optionalChain([this, 'access', _27748 => _27748.rustScalarLocalOf, 'call', _27749 => _27749(node), 'optionalAccess', _27750 => _27750.declaration]);
-    const init = _optionalChain([declaration, 'optionalAccess', _27751 => _27751.initializer]) === void 0 ? void 0 : this.unwrapParens(declaration.initializer);
+    const declaration = _optionalChain([this, 'access', _27760 => _27760.rustScalarLocalOf, 'call', _27761 => _27761(node), 'optionalAccess', _27762 => _27762.declaration]);
+    const init = _optionalChain([declaration, 'optionalAccess', _27763 => _27763.initializer]) === void 0 ? void 0 : this.unwrapParens(declaration.initializer);
     const recv = init === void 0 ? void 0 : _is.isIdentifier.call(void 0, init) ? init : _is.isCallExpression.call(void 0, init) && _is.isPropertyAccessExpression.call(void 0, init.expression) ? init.expression.expression : void 0;
     const param = recv !== void 0 && _is.isIdentifier.call(void 0, recv) ? this.rustDeclaredNode(recv) : void 0;
-    return _optionalChain([param, 'optionalAccess', _27752 => _27752.kind]) === _ast.SyntaxKind.Parameter && this.rustVenueStrParamType(param) !== void 0;
+    return _optionalChain([param, 'optionalAccess', _27764 => _27764.kind]) === _ast.SyntaxKind.Parameter && this.rustVenueStrParamType(param) !== void 0;
   }
   /** `Option<String>` text of a typed string local returned from a native-`Str` method. */
   rustVenueStrReturnLocal(node) {
-    const kind = node !== void 0 && _is.isIdentifier.call(void 0, node) ? _optionalChain([this, 'access', _27753 => _27753.rustScalarLocalOf, 'call', _27754 => _27754(node), 'optionalAccess', _27755 => _27755.kind]) : void 0;
+    const kind = node !== void 0 && _is.isIdentifier.call(void 0, node) ? _optionalChain([this, 'access', _27765 => _27765.rustScalarLocalOf, 'call', _27766 => _27766(node), 'optionalAccess', _27767 => _27767.kind]) : void 0;
     return kind === "str" ? `Some(${super.printIdentifier(node)})` : kind === "ostr" ? super.printIdentifier(node) : void 0;
   }
   /** Another read of the same local inside the call the argument belongs to, not itself a borrowing slot. */
@@ -128577,7 +128640,7 @@ ${this.getIden(identation)}}`;
       return void 0;
     const printed = this.printNode(recv, 0).trim();
     const lent = /^Some\(([A-Za-z_]\w*)\)$/.exec(printed);
-    const s = this.rustVenueStrParamUnboundRead(recv) ? super.printIdentifier(recv) : lent !== null ? lent[1] : _optionalChain([this, 'access', _27756 => _27756.rustScalarLocalOf, 'call', _27757 => _27757(recv), 'optionalAccess', _27758 => _27758.kind]) === "str" ? `${printed}.as_str()` : this.rustOptParamKind(recv) === "str" && /^[A-Za-z_]\w*$/.test(printed) ? `${printed}.as_str().unwrap_or_default()` : void 0;
+    const s = this.rustVenueStrParamUnboundRead(recv) ? super.printIdentifier(recv) : lent !== null ? lent[1] : _optionalChain([this, 'access', _27768 => _27768.rustScalarLocalOf, 'call', _27769 => _27769(recv), 'optionalAccess', _27770 => _27770.kind]) === "str" ? `${printed}.as_str()` : this.rustOptParamKind(recv) === "str" && /^[A-Za-z_]\w*$/.test(printed) ? `${printed}.as_str().unwrap_or_default()` : void 0;
     if (s === void 0)
       return void 0;
     const n = this.rustSliceLiteralBound(this.unwrapParens(arg).arguments[0]);
@@ -128588,7 +128651,7 @@ ${this.getIden(identation)}}`;
   // `(x as string)` over a simple operand the checker already types `string` / `Str`: a string slot takes the operand as it is (the cast changes no value), so the caller converts it...
   rustVenueStrCastOperand(arg) {
     const inner = arg === void 0 ? void 0 : this.unwrapParens(arg);
-    if (inner === void 0 || !_is.isAsExpression.call(void 0, inner) || _optionalChain([inner, 'access', _27759 => _27759.type, 'optionalAccess', _27760 => _27760.kind]) !== _ast.SyntaxKind.StringKeyword)
+    if (inner === void 0 || !_is.isAsExpression.call(void 0, inner) || _optionalChain([inner, 'access', _27771 => _27771.type, 'optionalAccess', _27772 => _27772.kind]) !== _ast.SyntaxKind.StringKeyword)
       return void 0;
     const operand = this.unwrapParens(inner.expression);
     if (!this.rustVenueStrSimpleArg(operand))
@@ -128599,7 +128662,7 @@ ${this.getIden(identation)}}`;
   }
   /** The argument node lands in a per-venue string slot of its call. */
   rustVenueStrArgSlot(arg) {
-    const call = _optionalChain([arg, 'optionalAccess', _27761 => _27761.parent]);
+    const call = _optionalChain([arg, 'optionalAccess', _27773 => _27773.parent]);
     if (!_is.isCallExpression.call(void 0, call) || call.expression === arg)
       return false;
     const at = Array.from(call.arguments).indexOf(arg);
@@ -128627,7 +128690,7 @@ ${this.getIden(identation)}}`;
     if (_is.isIdentifier.call(void 0, inner) && this.rustWsUrlLocalOf(inner))
       return type === "&str" ? `${super.printIdentifier(inner)}.as_deref().unwrap_or_default()` : `${super.printIdentifier(inner)}.as_deref()`;
     const slot = _is.isIdentifier.call(void 0, inner) ? this.rustDeclaredNode(inner) : void 0;
-    const optional = _is.isIdentifier.call(void 0, inner) ? this.rustScalarIdentifierKind(inner) === "ostr" || _optionalChain([slot, 'optionalAccess', _27762 => _27762.kind]) === _ast.SyntaxKind.BindingElement && slot.name !== inner && this.rustTupleSlotKind(slot) === "str" : _is.isCallExpression.call(void 0, inner) && this.rustNativeStrCalleeKind(inner) === "str";
+    const optional = _is.isIdentifier.call(void 0, inner) ? this.rustScalarIdentifierKind(inner) === "ostr" || _optionalChain([slot, 'optionalAccess', _27774 => _27774.kind]) === _ast.SyntaxKind.BindingElement && slot.name !== inner && this.rustTupleSlotKind(slot) === "str" : _is.isCallExpression.call(void 0, inner) && this.rustNativeStrCalleeKind(inner) === "str";
     if (optional) {
       const text = _is.isIdentifier.call(void 0, inner) ? super.printIdentifier(inner) : this.printNode(inner, identation).trim();
       return type === "&str" ? `${text}.as_deref().unwrap_or_default()` : `${text}.as_deref()`;
@@ -128736,7 +128799,7 @@ ${this.getIden(identation)}}`;
     if (!_is.isIdentifier.call(void 0, arg))
       return false;
     const param = this.rustDeclaredNode(arg);
-    return _optionalChain([param, 'optionalAccess', _27763 => _27763.kind]) === _ast.SyntaxKind.Parameter && ["f64", "i64"].includes(_nullishCoalesce(this.rustVenueStrParamType(param), () => ( "")));
+    return _optionalChain([param, 'optionalAccess', _27775 => _27775.kind]) === _ast.SyntaxKind.Parameter && ["f64", "i64"].includes(_nullishCoalesce(this.rustVenueStrParamType(param), () => ( "")));
   }
   // An optional parameter may print positionally when its default is absent and every optional parameter before it does too (they form the positional prefix of the optional tail).
   rustVenueOptionalSlotOpen(method, param) {
@@ -128750,10 +128813,10 @@ ${this.getIden(identation)}}`;
   rustVenuePositional(param) {
     if (this.rustMarketSlotParam(param) || this.rustPositionalValueParam(param) || this.rustSafeMarketIdParam(param) === true || this.rustCurrencySlotParam(param))
       return true;
-    return _optionalChain([param, 'optionalAccess', _27764 => _27764.kind]) === _ast.SyntaxKind.Parameter && (param.initializer !== void 0 || param.questionToken !== void 0) && this.rustVenueStrParamType(param) !== void 0;
+    return _optionalChain([param, 'optionalAccess', _27776 => _27776.kind]) === _ast.SyntaxKind.Parameter && (param.initializer !== void 0 || param.questionToken !== void 0) && this.rustVenueStrParamType(param) !== void 0;
   }
   rustCurrencySlotParam(param) {
-    if (_optionalChain([param, 'optionalAccess', _27765 => _27765.kind]) !== _ast.SyntaxKind.Parameter)
+    if (_optionalChain([param, 'optionalAccess', _27777 => _27777.kind]) !== _ast.SyntaxKind.Parameter)
       return false;
     return this.rustCachedBool(this.rustCurrencySlotDecisions, param, () => this.rustCurrencySlotParamUncached(param));
   }
@@ -128769,7 +128832,7 @@ ${this.getIden(identation)}}`;
     const file = String(method.getSourceFile().fileName).replace(/\\/g, "/");
     if (!_RustTranspiler.RUST_BASE_TIER_FILE.test(file)) {
       const hidden = this.getMethodOverride(method);
-      if (hidden === void 0 || !_RustTranspiler.RUST_BASE_TIER_FILE.test(String(_nullishCoalesce(_optionalChain([hidden, 'access', _27766 => _27766.getSourceFile, 'optionalCall', _27767 => _27767(), 'optionalAccess', _27768 => _27768.fileName]), () => ( "")))))
+      if (hidden === void 0 || !_RustTranspiler.RUST_BASE_TIER_FILE.test(String(_nullishCoalesce(_optionalChain([hidden, 'access', _27778 => _27778.getSourceFile, 'optionalCall', _27779 => _27779(), 'optionalAccess', _27780 => _27780.fileName]), () => ( "")))))
         return false;
     }
     const params = Array.from(method.parameters);
@@ -128779,12 +128842,12 @@ ${this.getIden(identation)}}`;
     if (first.initializer !== void 0 || first.questionToken !== void 0 || first.dotDotDotToken !== void 0 || param.initializer === void 0 || this.literalKindOfNode(this.unwrapParens(param.initializer)) !== "null")
       return false;
     const type = param.type;
-    if (_optionalChain([type, 'optionalAccess', _27769 => _27769.kind]) !== _ast.SyntaxKind.TypeReference || !_is.isIdentifier.call(void 0, type.typeName) || String(type.typeName.text) !== "Currency")
+    if (_optionalChain([type, 'optionalAccess', _27781 => _27781.kind]) !== _ast.SyntaxKind.TypeReference || !_is.isIdentifier.call(void 0, type.typeName) || String(type.typeName.text) !== "Currency")
       return false;
     const name = String(param.name.text);
     if (this.rustMethodReferencedAsValue(method) || this.rustLocalIsReassigned(param, name))
       return false;
-    return this.rustLocalUsesAll(param, name, true, (n) => this.rustEnclosingFunction(n) === method && !this.isNativeWriteTargetBase(n) && !_is.isDeleteExpression.call(void 0, _optionalChain([n, 'access', _27770 => _27770.parent, 'optionalAccess', _27771 => _27771.parent])));
+    return this.rustLocalUsesAll(param, name, true, (n) => this.rustEnclosingFunction(n) === method && !this.isNativeWriteTargetBase(n) && !_is.isDeleteExpression.call(void 0, _optionalChain([n, 'access', _27782 => _27782.parent, 'optionalAccess', _27783 => _27783.parent])));
   }
   // A `Currency = undefined` parameter of a listed currency parser: every parameter before it required (or itself a lent currency), never written.
   rustParseCurrencyParam(method, param) {
@@ -128796,7 +128859,7 @@ ${this.getIden(identation)}}`;
     if (param.initializer === void 0 || this.literalKindOfNode(this.unwrapParens(param.initializer)) !== "null")
       return false;
     const type = param.type;
-    if (_optionalChain([type, 'optionalAccess', _27772 => _27772.kind]) !== _ast.SyntaxKind.TypeReference || !_is.isIdentifier.call(void 0, type.typeName) || String(type.typeName.text) !== "Currency")
+    if (_optionalChain([type, 'optionalAccess', _27784 => _27784.kind]) !== _ast.SyntaxKind.TypeReference || !_is.isIdentifier.call(void 0, type.typeName) || String(type.typeName.text) !== "Currency")
       return false;
     const params = Array.from(method.parameters);
     const at = params.indexOf(param);
@@ -128805,7 +128868,7 @@ ${this.getIden(identation)}}`;
     const name = String(param.name.text);
     if (this.rustMethodReferencedAsValue(method) || this.rustLocalIsReassigned(param, name))
       return false;
-    return this.rustLocalUsesAll(param, name, true, (n) => this.rustEnclosingFunction(n) === method && !this.isNativeWriteTargetBase(n) && !_is.isDeleteExpression.call(void 0, _optionalChain([n, 'access', _27773 => _27773.parent, 'optionalAccess', _27774 => _27774.parent])));
+    return this.rustLocalUsesAll(param, name, true, (n) => this.rustEnclosingFunction(n) === method && !this.isNativeWriteTargetBase(n) && !_is.isDeleteExpression.call(void 0, _optionalChain([n, 'access', _27785 => _27785.parent, 'optionalAccess', _27786 => _27786.parent])));
   }
   /** The callee parameter at `at` is a lent currency slot. */
   rustCurrencySlot(params, at) {
@@ -128863,10 +128926,10 @@ ${this.getIden(identation)}}`;
       return false;
     if (!_RustTranspiler.RUST_CURRENCY_RETURN_METHODS.has(String(node.name.text)) || !_is.isClassDeclaration.call(void 0, node.parent) || (_nullishCoalesce(node.modifiers, () => ( []))).some((m) => m.kind === _ast.SyntaxKind.StaticKeyword))
       return false;
-    if (!_RustTranspiler.RUST_BASE_TIER_FILE.test(String(_nullishCoalesce(_optionalChain([node, 'access', _27775 => _27775.getSourceFile, 'optionalCall', _27776 => _27776(), 'optionalAccess', _27777 => _27777.fileName]), () => ( "")))))
+    if (!_RustTranspiler.RUST_BASE_TIER_FILE.test(String(_nullishCoalesce(_optionalChain([node, 'access', _27787 => _27787.getSourceFile, 'optionalCall', _27788 => _27788(), 'optionalAccess', _27789 => _27789.fileName]), () => ( "")))))
       return false;
     const ret = node.type;
-    return _optionalChain([ret, 'optionalAccess', _27778 => _27778.kind]) === _ast.SyntaxKind.TypeReference && _is.isIdentifier.call(void 0, ret.typeName) && String(ret.typeName.text) === "CurrencyInterface";
+    return _optionalChain([ret, 'optionalAccess', _27790 => _27790.kind]) === _ast.SyntaxKind.TypeReference && _is.isIdentifier.call(void 0, ret.typeName) && String(ret.typeName.text) === "CurrencyInterface";
   }
   /** `this.currency (..)` / `this.safeCurrency (..)` resolving to a typed producer. */
   rustIsTypedCurrencyCall(init) {
@@ -128922,14 +128985,14 @@ ${this.getIden(identation)}}`;
     return `crate::types::IntoRaw::into_raw(${this.printCurrencyCallRaw(node, identation)})`;
   }
   rustCurrencyLocalKind(declaration) {
-    if (_optionalChain([declaration, 'optionalAccess', _27779 => _27779.kind]) !== _ast.SyntaxKind.VariableDeclaration)
+    if (_optionalChain([declaration, 'optionalAccess', _27791 => _27791.kind]) !== _ast.SyntaxKind.VariableDeclaration)
       return false;
     return this.rustCachedBool(this.rustCurrencyLocalDecisions, declaration, () => this.rustCurrencyLocalKindUncached(declaration));
   }
   /** `c = <typed currency call>` / `c = undefined` as its own statement. */
   rustCurrencyWriteOf(n) {
     const up = n.parent;
-    if (up === void 0 || !_is.isBinaryExpression.call(void 0, up) || up.left !== n || up.operatorToken.kind !== _ast.SyntaxKind.EqualsToken || _optionalChain([up, 'access', _27780 => _27780.parent, 'optionalAccess', _27781 => _27781.kind]) !== _ast.SyntaxKind.ExpressionStatement)
+    if (up === void 0 || !_is.isBinaryExpression.call(void 0, up) || up.left !== n || up.operatorToken.kind !== _ast.SyntaxKind.EqualsToken || _optionalChain([up, 'access', _27792 => _27792.parent, 'optionalAccess', _27793 => _27793.kind]) !== _ast.SyntaxKind.ExpressionStatement)
       return void 0;
     if (this.rustIsTypedCurrencyCall(up.right))
       return "call";
@@ -128940,9 +129003,9 @@ ${this.getIden(identation)}}`;
     return this.rustMarketValueUse(n);
   }
   rustCurrencyLocalKindUncached(declaration) {
-    if (!_is.isIdentifier.call(void 0, declaration.name) || _optionalChain([declaration, 'access', _27782 => _27782.parent, 'optionalAccess', _27783 => _27783.declarations, 'optionalAccess', _27784 => _27784.length]) !== 1)
+    if (!_is.isIdentifier.call(void 0, declaration.name) || _optionalChain([declaration, 'access', _27794 => _27794.parent, 'optionalAccess', _27795 => _27795.declarations, 'optionalAccess', _27796 => _27796.length]) !== 1)
       return false;
-    const file = String(_nullishCoalesce(_optionalChain([declaration, 'access', _27785 => _27785.getSourceFile, 'optionalCall', _27786 => _27786(), 'optionalAccess', _27787 => _27787.fileName]), () => ( "")));
+    const file = String(_nullishCoalesce(_optionalChain([declaration, 'access', _27797 => _27797.getSourceFile, 'optionalCall', _27798 => _27798(), 'optionalAccess', _27799 => _27799.fileName]), () => ( "")));
     if (!/ts[/]src[/]/.test(file) || /ts[/]src[/](pro[/])?test[/]/.test(file))
       return false;
     const fromSlot = _is.isIdentifier.call(void 0, this.rustSkipWrappers(declaration.initializer)) && this.rustCurrencySlotParamOf(this.rustSkipWrappers(declaration.initializer)) !== void 0;
@@ -128955,7 +129018,7 @@ ${this.getIden(identation)}}`;
       return false;
     let writes = 0;
     const ok = this.rustBlockLocalUsesAll(declaration, name, (n) => {
-      if (this.rustIdentifierIsPropertyName(n) && _optionalChain([n, 'access', _27788 => _27788.parent, 'optionalAccess', _27789 => _27789.kind]) !== _ast.SyntaxKind.ShorthandPropertyAssignment)
+      if (this.rustIdentifierIsPropertyName(n) && _optionalChain([n, 'access', _27800 => _27800.parent, 'optionalAccess', _27801 => _27801.kind]) !== _ast.SyntaxKind.ShorthandPropertyAssignment)
         return true;
       if (this.rustEnclosingFunction(n) !== scope)
         return false;
@@ -128966,7 +129029,7 @@ ${this.getIden(identation)}}`;
       }
       if (write === "null")
         return empty;
-      if (this.isNativeWriteTargetBase(n) || _is.isDeleteExpression.call(void 0, _optionalChain([n, 'access', _27790 => _27790.parent, 'optionalAccess', _27791 => _27791.parent])))
+      if (this.isNativeWriteTargetBase(n) || _is.isDeleteExpression.call(void 0, _optionalChain([n, 'access', _27802 => _27802.parent, 'optionalAccess', _27803 => _27803.parent])))
         return false;
       if (this.rustCurrencyKeyReadKey(n) !== void 0)
         return true;
@@ -129090,7 +129153,7 @@ ${this.getIden(identation)}}`;
     let n = this.rustSkipWrappers(node);
     if (n !== void 0 && _is.isIdentifier.call(void 0, n)) {
       const d = this.rustDeclarationOfIdentifier(n);
-      if (_optionalChain([d, 'optionalAccess', _27792 => _27792.kind]) !== _ast.SyntaxKind.VariableDeclaration || d.name === n || (d.parent.flags & _ast.NodeFlags.Const) === 0)
+      if (_optionalChain([d, 'optionalAccess', _27804 => _27804.kind]) !== _ast.SyntaxKind.VariableDeclaration || d.name === n || (d.parent.flags & _ast.NodeFlags.Const) === 0)
         return void 0;
       n = this.rustSkipWrappers(d.initializer);
     }
@@ -129124,20 +129187,20 @@ ${this.getIden(identation)}}`;
   rustReturnsMarket(node) {
     if (node === void 0 || node.kind !== _ast.SyntaxKind.MethodDeclaration || node.body === void 0 || !_is.isIdentifier.call(void 0, node.name) || !_is.isClassDeclaration.call(void 0, node.parent))
       return false;
-    const file = String(_nullishCoalesce(_optionalChain([node, 'access', _27793 => _27793.getSourceFile, 'optionalCall', _27794 => _27794(), 'optionalAccess', _27795 => _27795.fileName]), () => ( "")));
+    const file = String(_nullishCoalesce(_optionalChain([node, 'access', _27805 => _27805.getSourceFile, 'optionalCall', _27806 => _27806(), 'optionalAccess', _27807 => _27807.fileName]), () => ( "")));
     if (!/ts[/]src[/]/.test(file) || /ts[/]src[/](?:pro[/])?test[/]/.test(file))
       return false;
     const ret = node.type;
     if (String(node.name.text) !== "safeMarket")
       return this.rustVenueReturnsMarket(node, file);
-    return _optionalChain([ret, 'optionalAccess', _27796 => _27796.kind]) === _ast.SyntaxKind.TypeReference && _is.isIdentifier.call(void 0, ret.typeName) && String(ret.typeName.text) === "MarketInterface";
+    return _optionalChain([ret, 'optionalAccess', _27808 => _27808.kind]) === _ast.SyntaxKind.TypeReference && _is.isIdentifier.call(void 0, ret.typeName) && String(ret.typeName.text) === "MarketInterface";
   }
   // ral-43e: a venue (not base-tier) method declared `Market` / `MarketInterface`, not async, whose every return is a `safeMarket` record (the call itself or a `const` struct local ...
   rustVenueReturnsMarket(node, file) {
     if (_RustTranspiler.RUST_BASE_TIER_FILE.test(file) || /ts[/]src[/]base[/]/.test(file))
       return false;
     const ret = node.type;
-    if (_optionalChain([ret, 'optionalAccess', _27797 => _27797.kind]) !== _ast.SyntaxKind.TypeReference || !_is.isIdentifier.call(void 0, ret.typeName) || !/^(?:Market|MarketInterface)$/.test(String(ret.typeName.text)))
+    if (_optionalChain([ret, 'optionalAccess', _27809 => _27809.kind]) !== _ast.SyntaxKind.TypeReference || !_is.isIdentifier.call(void 0, ret.typeName) || !/^(?:Market|MarketInterface)$/.test(String(ret.typeName.text)))
       return false;
     if ((_nullishCoalesce(node.modifiers, () => ( []))).some((m) => m.kind === _ast.SyntaxKind.AsyncKeyword || m.kind === _ast.SyntaxKind.OverrideKeyword))
       return false;
@@ -129161,7 +129224,7 @@ ${this.getIden(identation)}}`;
           return;
         if (_is.isIdentifier.call(void 0, inner)) {
           const declaration = this.rustDeclarationOfIdentifier(inner);
-          if (_optionalChain([declaration, 'optionalAccess', _27798 => _27798.kind]) === _ast.SyntaxKind.VariableDeclaration && (declaration.parent.flags & _ast.NodeFlags.Const) !== 0 && this.rustIsSafeMarketCall(declaration.initializer))
+          if (_optionalChain([declaration, 'optionalAccess', _27810 => _27810.kind]) === _ast.SyntaxKind.VariableDeclaration && (declaration.parent.flags & _ast.NodeFlags.Const) !== 0 && this.rustIsSafeMarketCall(declaration.initializer))
             return;
         }
         if (this.rust92rgLoadedMarketReturn(node, n))
@@ -129220,7 +129283,7 @@ ${this.getIden(identation)}}`;
   }
   /** The `market` parameter of a base market-slot reader, read only by key readers, null tests or `Value` hand-offs. */
   rustMarketSlotParam(param) {
-    if (_optionalChain([param, 'optionalAccess', _27799 => _27799.kind]) !== _ast.SyntaxKind.Parameter)
+    if (_optionalChain([param, 'optionalAccess', _27811 => _27811.kind]) !== _ast.SyntaxKind.Parameter)
       return false;
     let decision = this.rustMarketSlotDecisions.get(param);
     if (decision === void 0) {
@@ -129268,7 +129331,7 @@ ${this.getIden(identation)}}`;
     if (!_RustTranspiler.RUST_BASE_TIER_FILE.test(String(method.getSourceFile().fileName)) || !_is.isIdentifier.call(void 0, param.name) || String(param.name.text) !== "market" || param.initializer === void 0)
       return false;
     const type = param.type;
-    if (_optionalChain([type, 'optionalAccess', _27800 => _27800.kind]) !== _ast.SyntaxKind.TypeReference || !_is.isIdentifier.call(void 0, type.typeName) || String(type.typeName.text) !== "Market")
+    if (_optionalChain([type, 'optionalAccess', _27812 => _27812.kind]) !== _ast.SyntaxKind.TypeReference || !_is.isIdentifier.call(void 0, type.typeName) || String(type.typeName.text) !== "Market")
       return false;
     const params = Array.from(method.parameters);
     if (params.slice(0, params.indexOf(param)).some((p) => p.initializer !== void 0 || p.questionToken !== void 0) || this.rustMethodReferencedAsValue(method))
@@ -129344,13 +129407,13 @@ ${this.getIden(identation)}}`;
       return false;
     if (!this.rustIsMarketTypeNode(param.type, param.initializer === void 0) || this.rustMethodReferencedAsValue(method) || this.rustLocalIsReassigned(param, String(param.name.text)))
       return false;
-    return this.rustLocalUsesAll(param, String(param.name.text), true, (n) => !this.isNativeWriteTargetBase(n) && !_is.isDeleteExpression.call(void 0, _optionalChain([n, 'access', _27801 => _27801.parent, 'optionalAccess', _27802 => _27802.parent])));
+    return this.rustLocalUsesAll(param, String(param.name.text), true, (n) => !this.isNativeWriteTargetBase(n) && !_is.isDeleteExpression.call(void 0, _optionalChain([n, 'access', _27813 => _27813.parent, 'optionalAccess', _27814 => _27814.parent])));
   }
   /** A `Market` type reference (or `MarketInterface` when `iface` is set). */
   rustIsMarketTypeNode(type, iface) {
-    if (iface && _optionalChain([type, 'optionalAccess', _27803 => _27803.kind]) === _ast.SyntaxKind.UnionType && type.types.length === 2 && type.types[1].kind === _ast.SyntaxKind.UndefinedKeyword)
+    if (iface && _optionalChain([type, 'optionalAccess', _27815 => _27815.kind]) === _ast.SyntaxKind.UnionType && type.types.length === 2 && type.types[1].kind === _ast.SyntaxKind.UndefinedKeyword)
       type = type.types[0];
-    if (_optionalChain([type, 'optionalAccess', _27804 => _27804.kind]) !== _ast.SyntaxKind.TypeReference || !_is.isIdentifier.call(void 0, type.typeName))
+    if (_optionalChain([type, 'optionalAccess', _27816 => _27816.kind]) !== _ast.SyntaxKind.TypeReference || !_is.isIdentifier.call(void 0, type.typeName))
       return false;
     const name = String(type.typeName.text);
     return name === "Market" || iface && name === "MarketInterface";
@@ -129365,7 +129428,7 @@ ${this.getIden(identation)}}`;
     if (param.initializer === void 0 || this.literalKindOfNode(this.unwrapParens(param.initializer)) !== "null")
       return false;
     const type = param.type;
-    if (_optionalChain([type, 'optionalAccess', _27805 => _27805.kind]) !== _ast.SyntaxKind.TypeReference || !_is.isIdentifier.call(void 0, type.typeName) || String(type.typeName.text) !== "Market")
+    if (_optionalChain([type, 'optionalAccess', _27817 => _27817.kind]) !== _ast.SyntaxKind.TypeReference || !_is.isIdentifier.call(void 0, type.typeName) || String(type.typeName.text) !== "Market")
       return false;
     const params = Array.from(method.parameters);
     const before = params.slice(0, params.indexOf(param));
@@ -129374,7 +129437,7 @@ ${this.getIden(identation)}}`;
       return false;
     if (this.rustMethodReferencedAsValue(method) || this.rustLocalIsReassigned(param, "market"))
       return false;
-    return this.rustLocalUsesAll(param, "market", true, (n) => !this.isNativeWriteTargetBase(n) && !_is.isDeleteExpression.call(void 0, _optionalChain([n, 'access', _27806 => _27806.parent, 'optionalAccess', _27807 => _27807.parent])));
+    return this.rustLocalUsesAll(param, "market", true, (n) => !this.isNativeWriteTargetBase(n) && !_is.isDeleteExpression.call(void 0, _optionalChain([n, 'access', _27818 => _27818.parent, 'optionalAccess', _27819 => _27819.parent])));
   }
   // A per-venue helper's `market: Market` parameter that it forwards to a lent market slot: lent itself when every caller in its file lends a typed market (or passes `undefined`), s...
   rustVenueMarketParam(method, param) {
@@ -129400,7 +129463,7 @@ ${this.getIden(identation)}}`;
     let others = 0;
     let literalSlots = 0;
     const ok = this.rustLocalUsesAll(param, name, true, (n) => {
-      if (this.isNativeWriteTargetBase(n) || _is.isDeleteExpression.call(void 0, _optionalChain([n, 'access', _27808 => _27808.parent, 'optionalAccess', _27809 => _27809.parent])))
+      if (this.isNativeWriteTargetBase(n) || _is.isDeleteExpression.call(void 0, _optionalChain([n, 'access', _27820 => _27820.parent, 'optionalAccess', _27821 => _27821.parent])))
         return false;
       if (this.rustMarketSlotUse(n))
         forwards++;
@@ -129444,7 +129507,7 @@ ${this.getIden(identation)}}`;
       const file = String(method.getSourceFile().fileName).replace(/\\/g, "/");
       const m = file.match(/^(.*(?:^|\/)ts\/src\/)([^/]+\.ts)$/);
       const program = this.getProgram();
-      const sibling = m === null ? void 0 : _nullishCoalesce(_optionalChain([program, 'access', _27810 => _27810.getSourceFile, 'optionalCall', _27811 => _27811(m[1] + "pro/" + m[2])]), () => ( Array.from(_nullishCoalesce(_optionalChain([program, 'access', _27812 => _27812.getSourceFileNames, 'optionalCall', _27813 => _27813()]), () => ( []))).map((n) => String(n).replace(/\\/g, "/")).filter((n) => n.endsWith("/ts/src/pro/" + m[2])).map((n) => program.getSourceFile(n))[0]));
+      const sibling = m === null ? void 0 : _nullishCoalesce(_optionalChain([program, 'access', _27822 => _27822.getSourceFile, 'optionalCall', _27823 => _27823(m[1] + "pro/" + m[2])]), () => ( Array.from(_nullishCoalesce(_optionalChain([program, 'access', _27824 => _27824.getSourceFileNames, 'optionalCall', _27825 => _27825()]), () => ( []))).map((n) => String(n).replace(/\\/g, "/")).filter((n) => n.endsWith("/ts/src/pro/" + m[2])).map((n) => program.getSourceFile(n))[0]));
       if (sibling === void 0) {
         res = void 0;
       } else {
@@ -129497,8 +129560,8 @@ ${this.getIden(identation)}}`;
   }
   // The leading `marketId: Str` of base `safeMarket` / `safeSymbol` / every venue `safeMarket`, or `code: Str` of `currency`: a borrowed `Option<&str>` (callers lend their string, t...
   rustSafeMarketIdParam(param) {
-    const method = _optionalChain([param, 'optionalAccess', _27814 => _27814.parent]);
-    if (_optionalChain([param, 'optionalAccess', _27815 => _27815.kind]) !== _ast.SyntaxKind.Parameter || !_is.isMethodDeclaration.call(void 0, method) || !_is.isIdentifier.call(void 0, method.name) || !_is.isIdentifier.call(void 0, param.name))
+    const method = _optionalChain([param, 'optionalAccess', _27826 => _27826.parent]);
+    if (_optionalChain([param, 'optionalAccess', _27827 => _27827.kind]) !== _ast.SyntaxKind.Parameter || !_is.isMethodDeclaration.call(void 0, method) || !_is.isIdentifier.call(void 0, method.name) || !_is.isIdentifier.call(void 0, param.name))
       return void 0;
     const name = String(method.name.text);
     const precision = _RustTranspiler.RUST_LENT_SYMBOL_PRECISION.has(name) && method.parameters[0] === param;
@@ -129510,14 +129573,14 @@ ${this.getIden(identation)}}`;
       return false;
     const file = String(method.getSourceFile().fileName).replace(/\\/g, "/");
     if (outcomeKey)
-      return /(?:^|\/)ts\/src\/base\/PredictionExchange\.ts$/.test(file) && method.body !== void 0 && String(_nullishCoalesce(_optionalChain([param, 'access', _27816 => _27816.type, 'optionalAccess', _27817 => _27817.getText, 'optionalCall', _27818 => _27818()]), () => ( ""))) === "Str" && !this.rustLocalIsReassigned(param, pname);
+      return /(?:^|\/)ts\/src\/base\/PredictionExchange\.ts$/.test(file) && method.body !== void 0 && String(_nullishCoalesce(_optionalChain([param, 'access', _27828 => _27828.type, 'optionalAccess', _27829 => _27829.getText, 'optionalCall', _27830 => _27830()]), () => ( ""))) === "Str" && !this.rustLocalIsReassigned(param, pname);
     if (!/(?:^|\/)ts\/src\/(?:base\/(?:Exchange|\.__ExchangeNoOverloads)|[^/]+)\.ts$/.test(file) || method.body === void 0)
       return false;
-    return String(_nullishCoalesce(_optionalChain([param, 'access', _27819 => _27819.type, 'optionalAccess', _27820 => _27820.getText, 'optionalCall', _27821 => _27821()]), () => ( ""))) === "Str" && !this.rustLocalIsReassigned(param, pname);
+    return String(_nullishCoalesce(_optionalChain([param, 'access', _27831 => _27831.type, 'optionalAccess', _27832 => _27832.getText, 'optionalCall', _27833 => _27833()]), () => ( ""))) === "Str" && !this.rustLocalIsReassigned(param, pname);
   }
   /** `n` is the first argument of a call landing in a borrowed `marketId` slot (rustSafeMarketIdParam). */
   rustSafeMarketIdArg(n) {
-    const call = _optionalChain([n, 'optionalAccess', _27822 => _27822.parent]);
+    const call = _optionalChain([n, 'optionalAccess', _27834 => _27834.parent]);
     if (!_is.isCallExpression.call(void 0, call) || call.arguments[0] !== n)
       return false;
     const params = this.rustCalleeParams(call);
@@ -129525,8 +129588,8 @@ ${this.getIden(identation)}}`;
   }
   /** `safeMarket`'s first parameter `marketId: Str = undefined`: a positional `Value` (padded with `Value::Null`). */
   rustPositionalValueParam(param) {
-    const method = _optionalChain([param, 'optionalAccess', _27823 => _27823.parent]);
-    if (this.rustSafeMarketIdParam(param) === true || _optionalChain([param, 'optionalAccess', _27824 => _27824.kind]) !== _ast.SyntaxKind.Parameter || !_is.isMethodDeclaration.call(void 0, method) || !_is.isIdentifier.call(void 0, method.name) || String(method.name.text) !== "safeMarket")
+    const method = _optionalChain([param, 'optionalAccess', _27835 => _27835.parent]);
+    if (this.rustSafeMarketIdParam(param) === true || _optionalChain([param, 'optionalAccess', _27836 => _27836.kind]) !== _ast.SyntaxKind.Parameter || !_is.isMethodDeclaration.call(void 0, method) || !_is.isIdentifier.call(void 0, method.name) || String(method.name.text) !== "safeMarket")
       return false;
     if (method.parameters[0] !== param || !_is.isIdentifier.call(void 0, param.name) || String(param.name.text) !== "marketId" || method.parameters.length < 2)
       return false;
@@ -129534,7 +129597,7 @@ ${this.getIden(identation)}}`;
   }
   // A required `string[]` parameter of a venue-only method whose body only indexes it, reads its length or hands it to another such slot: a lent `&[crate::Value]` (callers lend thei...
   rustVenueStrListParam(param) {
-    if (_optionalChain([param, 'optionalAccess', _27825 => _27825.kind]) !== _ast.SyntaxKind.Parameter)
+    if (_optionalChain([param, 'optionalAccess', _27837 => _27837.kind]) !== _ast.SyntaxKind.Parameter)
       return false;
     let decision = this.rustVenueStrListDecisions.get(param);
     if (decision === void 0 && this.rustStrListGroupParam(param)) {
@@ -129563,7 +129626,7 @@ ${this.getIden(identation)}}`;
     return decision;
   }
   rustVenueDictParam(param) {
-    if (_optionalChain([param, 'optionalAccess', _27826 => _27826.kind]) !== _ast.SyntaxKind.Parameter)
+    if (_optionalChain([param, 'optionalAccess', _27838 => _27838.kind]) !== _ast.SyntaxKind.Parameter)
       return false;
     let decision = this.rustVenueDictDecisions.get(param);
     if (decision === void 0) {
@@ -129576,7 +129639,7 @@ ${this.getIden(identation)}}`;
         decision = false;
       }
       this.rustVenueDictPending.delete(param);
-      if ((this.rustVenueDictPending.size > 0 || _optionalChain([this, 'access', _27827 => _27827.rustP21Pending, 'optionalAccess', _27828 => _27828.size]) > 0) && this.rustVenueDictGuardHits !== hits)
+      if ((this.rustVenueDictPending.size > 0 || _optionalChain([this, 'access', _27839 => _27839.rustP21Pending, 'optionalAccess', _27840 => _27840.size]) > 0) && this.rustVenueDictGuardHits !== hits)
         this.rustVenueDictDecisions.delete(param);
       else
         this.rustVenueDictDecisions.set(param, decision);
@@ -129587,8 +129650,8 @@ ${this.getIden(identation)}}`;
   }
   /** `bidAsks: any[]` beside a leading book-side handle (`handleBidAsks (bookSide, bidAsks)`). */
   rustBookSideListShape(param) {
-    const method = _optionalChain([param, 'optionalAccess', _27829 => _27829.parent]);
-    if (!_is.isMethodDeclaration.call(void 0, method) || _optionalChain([param, 'access', _27830 => _27830.type, 'optionalAccess', _27831 => _27831.kind]) !== _ast.SyntaxKind.ArrayType || _optionalChain([param, 'access', _27832 => _27832.type, 'access', _27833 => _27833.elementType, 'optionalAccess', _27834 => _27834.kind]) !== _ast.SyntaxKind.AnyKeyword)
+    const method = _optionalChain([param, 'optionalAccess', _27841 => _27841.parent]);
+    if (!_is.isMethodDeclaration.call(void 0, method) || _optionalChain([param, 'access', _27842 => _27842.type, 'optionalAccess', _27843 => _27843.kind]) !== _ast.SyntaxKind.ArrayType || _optionalChain([param, 'access', _27844 => _27844.type, 'access', _27845 => _27845.elementType, 'optionalAccess', _27846 => _27846.kind]) !== _ast.SyntaxKind.AnyKeyword)
       return false;
     return method.parameters[0] !== param && this.rustBookSideParam(method.parameters[0]);
   }
@@ -129596,10 +129659,10 @@ ${this.getIden(identation)}}`;
     const method = param.parent;
     if (!_is.isMethodDeclaration.call(void 0, method) || method.body === void 0 || !_is.isIdentifier.call(void 0, method.name) || !_is.isClassDeclaration.call(void 0, method.parent))
       return false;
-    if (!_is.isIdentifier.call(void 0, param.name) || param.dotDotDotToken !== void 0 || param.initializer !== void 0 || param.questionToken !== void 0 || _optionalChain([param, 'access', _27835 => _27835.type, 'optionalAccess', _27836 => _27836.kind]) !== _ast.SyntaxKind.ArrayType)
+    if (!_is.isIdentifier.call(void 0, param.name) || param.dotDotDotToken !== void 0 || param.initializer !== void 0 || param.questionToken !== void 0 || _optionalChain([param, 'access', _27847 => _27847.type, 'optionalAccess', _27848 => _27848.kind]) !== _ast.SyntaxKind.ArrayType)
       return false;
     const sideList = this.rustBookSideListShape(param);
-    if (_optionalChain([param, 'access', _27837 => _27837.type, 'access', _27838 => _27838.elementType, 'optionalAccess', _27839 => _27839.kind]) !== _ast.SyntaxKind.StringKeyword && !sideList || (_nullishCoalesce(method.modifiers, () => ( []))).some((m) => m.kind === _ast.SyntaxKind.StaticKeyword))
+    if (_optionalChain([param, 'access', _27849 => _27849.type, 'access', _27850 => _27850.elementType, 'optionalAccess', _27851 => _27851.kind]) !== _ast.SyntaxKind.StringKeyword && !sideList || (_nullishCoalesce(method.modifiers, () => ( []))).some((m) => m.kind === _ast.SyntaxKind.StaticKeyword))
       return false;
     const params = Array.from(method.parameters);
     if (params.slice(0, params.indexOf(param)).some((p) => p.initializer !== void 0 || p.questionToken !== void 0))
@@ -129613,11 +129676,11 @@ ${this.getIden(identation)}}`;
     for (const call of this.rustVenueStrCallSites(method)) {
       if (Array.from(_nullishCoalesce(call.arguments, () => ( []))).some((a) => a.kind === _ast.SyntaxKind.SpreadElement))
         return false;
-      const arg = _optionalChain([call, 'access', _27840 => _27840.arguments, 'optionalAccess', _27841 => _27841[at]]) === void 0 ? void 0 : this.unwrapParens(call.arguments[at]);
+      const arg = _optionalChain([call, 'access', _27852 => _27852.arguments, 'optionalAccess', _27853 => _27853[at]]) === void 0 ? void 0 : this.unwrapParens(call.arguments[at]);
       if (arg !== void 0 && _is.isArrayLiteralExpression.call(void 0, arg) && !arg.elements.some((e) => e.kind === _ast.SyntaxKind.SpreadElement))
         continue;
       const decl = arg !== void 0 && _is.isIdentifier.call(void 0, arg) ? this.rustDeclarationOfIdentifier(arg) : void 0;
-      const listParam = decl !== void 0 && _is.isParameterDeclaration.call(void 0, decl) && decl !== param && _is.isIdentifier.call(void 0, decl.name) && decl.initializer === void 0 && decl.questionToken === void 0 && _optionalChain([decl, 'access', _27842 => _27842.type, 'optionalAccess', _27843 => _27843.kind]) === _ast.SyntaxKind.ArrayType && _optionalChain([decl, 'access', _27844 => _27844.type, 'access', _27845 => _27845.elementType, 'optionalAccess', _27846 => _27846.kind]) === _ast.SyntaxKind.StringKeyword && !this.rustLocalIsReassigned(decl, String(decl.name.text));
+      const listParam = decl !== void 0 && _is.isParameterDeclaration.call(void 0, decl) && decl !== param && _is.isIdentifier.call(void 0, decl.name) && decl.initializer === void 0 && decl.questionToken === void 0 && _optionalChain([decl, 'access', _27854 => _27854.type, 'optionalAccess', _27855 => _27855.kind]) === _ast.SyntaxKind.ArrayType && _optionalChain([decl, 'access', _27856 => _27856.type, 'access', _27857 => _27857.elementType, 'optionalAccess', _27858 => _27858.kind]) === _ast.SyntaxKind.StringKeyword && !this.rustLocalIsReassigned(decl, String(decl.name.text));
       if (decl === void 0 || decl.name === arg || !(_is.isVariableDeclaration.call(void 0, decl) || listParam))
         return false;
       held++;
@@ -129634,13 +129697,13 @@ ${this.getIden(identation)}}`;
   }
   // A lent string-list parameter handed whole to a base reader that takes a slice: the `watchMultiple` hash lists (`impl WsHashList`) or the `inArray` haystack (`impl ContainerArg`).
   rustStrListSliceUse(id) {
-    const call = _optionalChain([id, 'optionalAccess', _27847 => _27847.parent]);
+    const call = _optionalChain([id, 'optionalAccess', _27859 => _27859.parent]);
     if (!_is.isIdentifier.call(void 0, id) || !_is.isCallExpression.call(void 0, call) || call.expression === id || !_is.isPropertyAccessExpression.call(void 0, call.expression))
       return false;
     if (call.expression.expression.kind !== _ast.SyntaxKind.ThisKeyword || call.arguments.some((a) => a.kind === _ast.SyntaxKind.SpreadElement))
       return false;
     const decl = this.rustDeclarationOfIdentifier(id);
-    if (decl === void 0 || !_is.isParameterDeclaration.call(void 0, decl) || _optionalChain([decl, 'access', _27848 => _27848.type, 'optionalAccess', _27849 => _27849.kind]) !== _ast.SyntaxKind.ArrayType)
+    if (decl === void 0 || !_is.isParameterDeclaration.call(void 0, decl) || _optionalChain([decl, 'access', _27860 => _27860.type, 'optionalAccess', _27861 => _27861.kind]) !== _ast.SyntaxKind.ArrayType)
       return false;
     const at = Array.from(call.arguments).indexOf(id);
     const name = String(call.expression.name.text);
@@ -129679,13 +129742,13 @@ ${this.getIden(identation)}}`;
   }
   /** `this.safeString (xs, i)` on a lent string-list parameter with a loop-counter key: `&[Value]` is a `KeyRead`. */
   rustStrListSafeStringUse(id) {
-    const call = _optionalChain([id, 'optionalAccess', _27850 => _27850.parent]);
+    const call = _optionalChain([id, 'optionalAccess', _27862 => _27862.parent]);
     if (!_is.isCallExpression.call(void 0, call) || call.arguments[0] !== id || call.arguments.length !== 2 || !_is.isPropertyAccessExpression.call(void 0, call.expression) || call.expression.expression.kind !== _ast.SyntaxKind.ThisKeyword)
       return false;
     if (String(call.expression.name.text) !== "safeString" || !this.isRustValueIndexKey(call.arguments[1]))
       return false;
     const decl = this.rustDeclarationOfIdentifier(id);
-    return decl !== void 0 && _is.isParameterDeclaration.call(void 0, decl) && _optionalChain([decl, 'access', _27851 => _27851.type, 'optionalAccess', _27852 => _27852.kind]) === _ast.SyntaxKind.ArrayType && _optionalChain([decl, 'access', _27853 => _27853.type, 'access', _27854 => _27854.elementType, 'optionalAccess', _27855 => _27855.kind]) === _ast.SyntaxKind.StringKeyword;
+    return decl !== void 0 && _is.isParameterDeclaration.call(void 0, decl) && _optionalChain([decl, 'access', _27863 => _27863.type, 'optionalAccess', _27864 => _27864.kind]) === _ast.SyntaxKind.ArrayType && _optionalChain([decl, 'access', _27865 => _27865.type, 'access', _27866 => _27866.elementType, 'optionalAccess', _27867 => _27867.kind]) === _ast.SyntaxKind.StringKeyword;
   }
   rustStrListNumberKeyUse(id) {
     const read = id.parent;
@@ -129703,7 +129766,7 @@ ${this.getIden(identation)}}`;
     const decl = _is.isIdentifier.call(void 0, inner) ? this.rustDeclarationOfIdentifier(inner) : void 0;
     if (decl !== void 0 && _is.isParameterDeclaration.call(void 0, decl) && (this.rustVenueStrListParam(decl) || this.rustParamShadowOf(inner) !== void 0))
       return _RustTranspiler.rustLentMark(String(inner.text));
-    if (decl !== void 0 && _is.isVariableDeclaration.call(void 0, decl) && this.rustClientHandleKeysAlias(this.unwrapParens(_optionalChain([this, 'access', _27856 => _27856.unwrapParens, 'call', _27857 => _27857(decl.initializer), 'optionalAccess', _27858 => _27858.arguments, 'optionalAccess', _27859 => _27859[0]]))) !== void 0 && this.printClientHandleKeys(decl.initializer) !== void 0 && !this.rustLocalReassigned(decl))
+    if (decl !== void 0 && _is.isVariableDeclaration.call(void 0, decl) && this.rustClientHandleKeysAlias(this.unwrapParens(_optionalChain([this, 'access', _27868 => _27868.unwrapParens, 'call', _27869 => _27869(decl.initializer), 'optionalAccess', _27870 => _27870.arguments, 'optionalAccess', _27871 => _27871[0]]))) !== void 0 && this.printClientHandleKeys(decl.initializer) !== void 0 && !this.rustLocalReassigned(decl))
       return `&${String(inner.text)}`;
     const text = this.printNode(arg, 0).trim();
     const literal2 = _is.isArrayLiteralExpression.call(void 0, inner) ? /^Value::from\(vec!\[(.*)\]\)$/s.exec(text) : null;
@@ -129727,7 +129790,7 @@ ${this.getIden(identation)}}`;
   }
   // An optional `Str` slot of a sync ws method with no arm whose every caller passes a literal, `undefined`, or a typed `Option<String>` local / native string call: `Option<&str>`, ...
   rustVenueOptStrParam(method, param, rustType) {
-    if (rustType !== "Option<&str>" || !_is.isIdentifier.call(void 0, param.name) || String(_nullishCoalesce(_optionalChain([param, 'access', _27860 => _27860.type, 'optionalAccess', _27861 => _27861.getText, 'optionalCall', _27862 => _27862()]), () => ( ""))) !== "Str")
+    if (rustType !== "Option<&str>" || !_is.isIdentifier.call(void 0, param.name) || String(_nullishCoalesce(_optionalChain([param, 'access', _27872 => _27872.type, 'optionalAccess', _27873 => _27873.getText, 'optionalCall', _27874 => _27874()]), () => ( ""))) !== "Str")
       return false;
     const calls = this.rustVenueStrCallSites(method);
     if (calls.length === 0)
@@ -129752,7 +129815,7 @@ ${this.getIden(identation)}}`;
   }
   // A required `string` slot of a sync ws method with no arm, never reassigned or compared to `undefined`, whose every caller passes a string literal or a local / parameter the chec...
   rustVenueStrParam(method, param, rustType) {
-    if (rustType !== "&str" || _optionalChain([param, 'access', _27863 => _27863.type, 'optionalAccess', _27864 => _27864.kind]) !== _ast.SyntaxKind.StringKeyword || !_is.isIdentifier.call(void 0, param.name))
+    if (rustType !== "&str" || _optionalChain([param, 'access', _27875 => _27875.type, 'optionalAccess', _27876 => _27876.kind]) !== _ast.SyntaxKind.StringKeyword || !_is.isIdentifier.call(void 0, param.name))
       return false;
     const name = String(param.name.text);
     if (this.rustLocalIsReassigned(param, name))
@@ -129844,11 +129907,11 @@ ${this.getIden(identation)}}`;
       return false;
     const boxedLend = (a) => {
       const d = this.rustDeclarationOfIdentifier(a);
-      return _optionalChain([d, 'optionalAccess', _27865 => _27865.kind]) === _ast.SyntaxKind.Parameter && !this.rustVenueDictParam(d);
+      return _optionalChain([d, 'optionalAccess', _27877 => _27877.kind]) === _ast.SyntaxKind.Parameter && !this.rustVenueDictParam(d);
     };
     if (calls.some((call) => this.rustTableDictLocalArg(call.arguments[at])) && calls.some((call) => boxedLend(call.arguments[at])))
       return false;
-    if (calls.some((call) => this.rustEndpointDictLocal(call.arguments[at])) && calls.some((call) => _optionalChain([this, 'access', _27866 => _27866.rustDeclarationOfIdentifier, 'call', _27867 => _27867(call.arguments[at]), 'optionalAccess', _27868 => _27868.kind]) === _ast.SyntaxKind.Parameter))
+    if (calls.some((call) => this.rustEndpointDictLocal(call.arguments[at])) && calls.some((call) => _optionalChain([this, 'access', _27878 => _27878.rustDeclarationOfIdentifier, 'call', _27879 => _27879(call.arguments[at]), 'optionalAccess', _27880 => _27880.kind]) === _ast.SyntaxKind.Parameter))
       return false;
     return calls.every((call) => call.arguments.length >= at + 1 && this.rustVenueDictArgLends(call.arguments[at]));
   }
@@ -129863,7 +129926,7 @@ ${this.getIden(identation)}}`;
   /** The identifier names the `message` parameter of a routed `handleMessage` override. */
   rustRoutedFrameUse(id) {
     const own = this.rustDeclarationOfIdentifier(id);
-    return _optionalChain([own, 'optionalAccess', _27869 => _27869.kind]) === _ast.SyntaxKind.Parameter && _is.isMethodDeclaration.call(void 0, own.parent) && own.name !== id && own.parent.parameters[1] === own && this.rustWsRoutedHandler(own.parent);
+    return _optionalChain([own, 'optionalAccess', _27881 => _27881.kind]) === _ast.SyntaxKind.Parameter && _is.isMethodDeclaration.call(void 0, own.parent) && own.name !== id && own.parent.parameters[1] === own && this.rustWsRoutedHandler(own.parent);
   }
   // A sync REST venue method whose slot no plain shadow read covers: a whole hand-off to a boxed sibling slot boxes the shared handle (`Value::from(x)`), as a ws handler does; slots...
   rustSyncVenueDictWholeSlot(method, param) {
@@ -129921,7 +129984,7 @@ ${this.getIden(identation)}}`;
       }
       n.forEachChild(visit);
     };
-    _optionalChain([method, 'access', _27870 => _27870.body, 'optionalAccess', _27871 => _27871.forEachChild, 'call', _27872 => _27872(visit)]);
+    _optionalChain([method, 'access', _27882 => _27882.body, 'optionalAccess', _27883 => _27883.forEachChild, 'call', _27884 => _27884(visit)]);
     return ok && uses > 0;
   }
   // The `message: Dict` of a pro `handleX (client: Client, message: Dict)`: a by-name reference prints the handler name, and the dispatch arm lends the boxed map (an empty map for a...
@@ -129961,7 +130024,7 @@ ${this.getIden(identation)}}`;
       }
       n.forEachChild(visit);
     };
-    _optionalChain([method, 'access', _27873 => _27873.body, 'optionalAccess', _27874 => _27874.forEachChild, 'call', _27875 => _27875(visit)]);
+    _optionalChain([method, 'access', _27885 => _27885.body, 'optionalAccess', _27886 => _27886.forEachChild, 'call', _27887 => _27887(visit)]);
     return !aliasWrite;
   }
   // Every `this.<handler> (..)` and every `f.call (this, ..)` that may reach the handler passes all its parameters (a short `.call` is ruled out only when `f` is read from a local t...
@@ -130014,7 +130077,7 @@ ${this.getIden(identation)}}`;
       }
       n.forEachChild(visit);
     };
-    _optionalChain([method, 'access', _27876 => _27876.body, 'optionalAccess', _27877 => _27877.forEachChild, 'call', _27878 => _27878(visit)]);
+    _optionalChain([method, 'access', _27888 => _27888.body, 'optionalAccess', _27889 => _27889.forEachChild, 'call', _27890 => _27890(visit)]);
     return !named;
   }
   // A local whose initializer and every reassignment is a fresh map or `this.safeDict (r, k [, fresh])` with `r` a `this.` member or such a local (derive `account = this.safeDict (s...
@@ -130167,7 +130230,7 @@ ${this.getIden(identation)}}`;
       if (!_is.isPropertyAccessExpression.call(void 0, call.expression) || call.expression.expression.kind !== _ast.SyntaxKind.ThisKeyword)
         return false;
       const inner = this.rustCalleeDeclaration(call);
-      const first = _optionalChain([inner, 'optionalAccess', _27879 => _27879.parameters, 'optionalAccess', _27880 => _27880[0]]);
+      const first = _optionalChain([inner, 'optionalAccess', _27891 => _27891.parameters, 'optionalAccess', _27892 => _27892[0]]);
       const innerRets = returnsOf(inner);
       if (first === void 0 || !_is.isIdentifier.call(void 0, first.name) || innerRets === void 0 || this.rustLocalIsReassigned(first, String(first.name.text)))
         return false;
@@ -130260,20 +130323,20 @@ ${this.getIden(identation)}}`;
     if (arg === void 0 || !_is.isIdentifier.call(void 0, arg))
       return false;
     const declaration = this.rustDeclarationOfIdentifier(arg);
-    if (_optionalChain([declaration, 'optionalAccess', _27881 => _27881.kind]) !== _ast.SyntaxKind.Parameter && this.rustTableDictLocalArg(arg))
+    if (_optionalChain([declaration, 'optionalAccess', _27893 => _27893.kind]) !== _ast.SyntaxKind.Parameter && this.rustTableDictLocalArg(arg))
       return true;
-    if (_optionalChain([declaration, 'optionalAccess', _27882 => _27882.kind]) !== _ast.SyntaxKind.Parameter && _optionalChain([declaration, 'optionalAccess', _27883 => _27883.name]) !== arg && this.rustHandedDictLocal(declaration))
+    if (_optionalChain([declaration, 'optionalAccess', _27894 => _27894.kind]) !== _ast.SyntaxKind.Parameter && _optionalChain([declaration, 'optionalAccess', _27895 => _27895.name]) !== arg && this.rustHandedDictLocal(declaration))
       return true;
-    if (_optionalChain([declaration, 'optionalAccess', _27884 => _27884.kind]) === _ast.SyntaxKind.VariableDeclaration && declaration.name !== arg && this.rustP21RowLocalLends(declaration))
+    if (_optionalChain([declaration, 'optionalAccess', _27896 => _27896.kind]) === _ast.SyntaxKind.VariableDeclaration && declaration.name !== arg && this.rustP21RowLocalLends(declaration))
       return true;
-    if (_optionalChain([declaration, 'optionalAccess', _27885 => _27885.kind]) !== _ast.SyntaxKind.Parameter)
-      return this.rustNeverNullDictLocalArg(arg) || _optionalChain([declaration, 'optionalAccess', _27886 => _27886.name]) !== arg && this.rustExtendOnlySlotOf(arg) && this.rustVenueDictLiteralLocalArg(declaration);
+    if (_optionalChain([declaration, 'optionalAccess', _27897 => _27897.kind]) !== _ast.SyntaxKind.Parameter)
+      return this.rustNeverNullDictLocalArg(arg) || _optionalChain([declaration, 'optionalAccess', _27898 => _27898.name]) !== arg && this.rustExtendOnlySlotOf(arg) && this.rustVenueDictLiteralLocalArg(declaration);
     if (declaration.name === arg)
       return false;
     if (!this.rustVenueDictParam(declaration))
       return this.rustBoxedDictParamLends(declaration) && !this.rustArgSlotTakesDictHandle(arg);
     const call = arg.parent;
-    const slot = _is.isCallExpression.call(void 0, call) ? _optionalChain([this, 'access', _27887 => _27887.rustScalarCallee, 'call', _27888 => _27888(call), 'optionalAccess', _27889 => _27889.parameters, 'optionalAccess', _27890 => _27890[Array.from(call.arguments).indexOf(arg)]]) : void 0;
+    const slot = _is.isCallExpression.call(void 0, call) ? _optionalChain([this, 'access', _27899 => _27899.rustScalarCallee, 'call', _27900 => _27900(call), 'optionalAccess', _27901 => _27901.parameters, 'optionalAccess', _27902 => _27902[Array.from(call.arguments).indexOf(arg)]]) : void 0;
     return slot === void 0 || !this.rustVenueDictValueParam(slot) || this.rustVenueDictValueParam(declaration);
   }
   /** `const row = rows[i]` (no annotation, never reassigned) of a `Dict[]` local converted once by `dict_rows`. */
@@ -130284,7 +130347,7 @@ ${this.getIden(identation)}}`;
     if (this.rustOptContainerLocals.has(declaration) || this.rustLocalIsReassigned(declaration, String(declaration.name.text)))
       return false;
     const owner = this.rustDeclarationOfIdentifier(init.expression);
-    if (_optionalChain([this, 'access', _27891 => _27891.rustP21Pending, 'optionalAccess', _27892 => _27892.has, 'call', _27893 => _27893(owner)])) {
+    if (_optionalChain([this, 'access', _27903 => _27903.rustP21Pending, 'optionalAccess', _27904 => _27904.has, 'call', _27905 => _27905(owner)])) {
       this.rustVenueDictGuardHits++;
       return false;
     }
@@ -130298,19 +130361,19 @@ ${this.getIden(identation)}}`;
   rustExtendOnlySlotOf(arg) {
     const call = arg.parent;
     const callee = _is.isCallExpression.call(void 0, call) ? this.rustScalarCallee(call) : void 0;
-    const slot = _optionalChain([callee, 'optionalAccess', _27894 => _27894.parameters, 'optionalAccess', _27895 => _27895[Array.from(call.arguments).indexOf(arg)]]);
+    const slot = _optionalChain([callee, 'optionalAccess', _27906 => _27906.parameters, 'optionalAccess', _27907 => _27907[Array.from(call.arguments).indexOf(arg)]]);
     return slot !== void 0 && this.isAsyncFunction(callee) && !this.rustWsHandlerMessageSlot(callee, slot) && this.rustParamOnlyExtendOperand(callee, slot);
   }
   /** A `const x: Dict = { .. }` local the printer holds as `indexmap::IndexMap<String, Value>`, never reassigned. */
   rustVenueDictLiteralLocalArg(declaration) {
-    if (_optionalChain([declaration, 'optionalAccess', _27896 => _27896.kind]) !== _ast.SyntaxKind.VariableDeclaration || !_is.isIdentifier.call(void 0, declaration.name) || !_is.isObjectLiteralExpression.call(void 0, this.rustSkipWrappers(declaration.initializer)))
+    if (_optionalChain([declaration, 'optionalAccess', _27908 => _27908.kind]) !== _ast.SyntaxKind.VariableDeclaration || !_is.isIdentifier.call(void 0, declaration.name) || !_is.isObjectLiteralExpression.call(void 0, this.rustSkipWrappers(declaration.initializer)))
       return false;
     return !this.rustLocalIsReassigned(declaration, String(declaration.name.text)) && !this.rustNestedDictLocalIsTyped(declaration) && this.rustDictLocalIsTyped(declaration);
   }
   /** A never-reassigned reader-produced local the declared-Dict locals table proves a map: it prints the shared handle. */
   rustTableDictLocalArg(arg) {
     const declaration = this.rustDeclarationOfIdentifier(arg);
-    if (_optionalChain([declaration, 'optionalAccess', _27897 => _27897.kind]) !== _ast.SyntaxKind.VariableDeclaration || declaration.name === arg)
+    if (_optionalChain([declaration, 'optionalAccess', _27909 => _27909.kind]) !== _ast.SyntaxKind.VariableDeclaration || declaration.name === arg)
       return false;
     const init = this.rustSkipWrappers(declaration.initializer);
     if (this.rustEndpointDictLocal(arg)) {
@@ -130324,7 +130387,7 @@ ${this.getIden(identation)}}`;
   }
   /** The value of an object-literal entry (`'info': x`): the borrowed map is copied into a fresh `Value::Map` there. */
   rustVenueDictValueUse(id) {
-    const up = _optionalChain([id, 'optionalAccess', _27898 => _27898.parent]);
+    const up = _optionalChain([id, 'optionalAccess', _27910 => _27910.parent]);
     if (up === void 0 || !_is.isPropertyAssignment.call(void 0, up) || up.initializer !== id || !_is.isObjectLiteralExpression.call(void 0, up.parent))
       return false;
     let fn = up.parent;
@@ -130338,18 +130401,18 @@ ${this.getIden(identation)}}`;
         later = true;
       n.forEachChild(visit);
     };
-    if (_optionalChain([fn, 'optionalAccess', _27899 => _27899.body]) !== void 0)
+    if (_optionalChain([fn, 'optionalAccess', _27911 => _27911.body]) !== void 0)
       fn.body.forEachChild(visit);
     return later;
   }
   /** An object-literal entry value (`'info': x`) at the last use: the dict handle is shared into the box (`Value::from(x)`). */
   rustVenueDictLastEntryUse(id) {
-    const up = _optionalChain([id, 'optionalAccess', _27900 => _27900.parent]);
+    const up = _optionalChain([id, 'optionalAccess', _27912 => _27912.parent]);
     return up !== void 0 && _is.isPropertyAssignment.call(void 0, up) && up.initializer === id && _is.isObjectLiteralExpression.call(void 0, up.parent) && !this.rustVenueDictValueUse(id);
   }
   // A whole argument of a `this.` call whose slot prints `impl Into<crate::Value>` (`this.parseWsOrder (message)`): the dict handle is shared into the box, no copy.
   rustVenueDictLentValueUse(id) {
-    const call = _optionalChain([id, 'optionalAccess', _27901 => _27901.parent]);
+    const call = _optionalChain([id, 'optionalAccess', _27913 => _27913.parent]);
     if (_is.isIdentifier.call(void 0, id) && this.rustClientResolveValueArg(id))
       return true;
     if (!_is.isIdentifier.call(void 0, id) || !_is.isCallExpression.call(void 0, call) || call.expression === id || !_is.isPropertyAccessExpression.call(void 0, call.expression) || call.expression.expression.kind !== _ast.SyntaxKind.ThisKeyword)
@@ -130357,7 +130420,7 @@ ${this.getIden(identation)}}`;
     if (call.arguments.some((a) => a.kind === _ast.SyntaxKind.SpreadElement))
       return false;
     const at = Array.from(call.arguments).indexOf(id);
-    const param = at < 0 ? void 0 : _optionalChain([this, 'access', _27902 => _27902.rustScalarCallee, 'call', _27903 => _27903(call), 'optionalAccess', _27904 => _27904.parameters, 'optionalAccess', _27905 => _27905[at]]);
+    const param = at < 0 ? void 0 : _optionalChain([this, 'access', _27914 => _27914.rustScalarCallee, 'call', _27915 => _27915(call), 'optionalAccess', _27916 => _27916.parameters, 'optionalAccess', _27917 => _27917[at]]);
     if (param === void 0 || param.dotDotDotToken !== void 0 || !_is.isMethodDeclaration.call(void 0, param.parent) || param.parent.body === void 0)
       return false;
     return this.rustParamType(param) === "impl Into<crate::Value>";
@@ -130372,7 +130435,7 @@ ${this.getIden(identation)}}`;
       return false;
     const owner = this.rustDeclarationOfIdentifier(recv);
     const param = this.rustDeclarationOfIdentifier(id);
-    if (_optionalChain([owner, 'optionalAccess', _27906 => _27906.kind]) !== _ast.SyntaxKind.Parameter || _optionalChain([param, 'optionalAccess', _27907 => _27907.kind]) !== _ast.SyntaxKind.Parameter || owner.parent !== param.parent)
+    if (_optionalChain([owner, 'optionalAccess', _27918 => _27918.kind]) !== _ast.SyntaxKind.Parameter || _optionalChain([param, 'optionalAccess', _27919 => _27919.kind]) !== _ast.SyntaxKind.Parameter || owner.parent !== param.parent)
       return false;
     return this.rustParameterIsClientHandle(owner) && this.rustWsHandlerMessageSlot(param.parent, param);
   }
@@ -130381,25 +130444,25 @@ ${this.getIden(identation)}}`;
     if (!_is.isIdentifier.call(void 0, node) || !this.rustVenueDictLentValueUse(node))
       return void 0;
     const declaration = this.rustDeclarationOfIdentifier(node);
-    if (_optionalChain([declaration, 'optionalAccess', _27908 => _27908.kind]) !== _ast.SyntaxKind.Parameter || declaration.name === node || !this.rustVenueDictParam(declaration))
+    if (_optionalChain([declaration, 'optionalAccess', _27920 => _27920.kind]) !== _ast.SyntaxKind.Parameter || declaration.name === node || !this.rustVenueDictParam(declaration))
       return void 0;
     return `Value::Dict(std::sync::Arc::clone(${text}))`;
   }
   /** The container of a base by-reference reader (`this.safeString2 (x, ..)`): it reads the borrowed map as is. */
   rustVenueDictReaderUse(id) {
-    const up = _optionalChain([id, 'optionalAccess', _27909 => _27909.parent]);
+    const up = _optionalChain([id, 'optionalAccess', _27921 => _27921.parent]);
     return up !== void 0 && _is.isCallExpression.call(void 0, up) && up.arguments[0] === id && this.rustBorrowedAnyKeyReader(up);
   }
   // Handed whole to a `this.` venue method whose slot takes a boxed value: the dict handle is boxed there (`Value::from(x)`, the same shared map the box held).
   rustVenueDictWholeArgUse(id) {
-    const call = _optionalChain([id, 'optionalAccess', _27910 => _27910.parent]);
+    const call = _optionalChain([id, 'optionalAccess', _27922 => _27922.parent]);
     if (!_is.isIdentifier.call(void 0, id) || !_is.isCallExpression.call(void 0, call) || call.expression === id || !_is.isPropertyAccessExpression.call(void 0, call.expression) || call.expression.expression.kind !== _ast.SyntaxKind.ThisKeyword)
       return false;
     if (call.arguments.some((a) => a.kind === _ast.SyntaxKind.SpreadElement) || this.rustCalleeIsRuntimeBase(call))
       return false;
     const at = Array.from(call.arguments).indexOf(id);
     const callee = this.rustScalarCallee(call);
-    const slot = at < 0 ? void 0 : _optionalChain([callee, 'optionalAccess', _27911 => _27911.parameters, 'optionalAccess', _27912 => _27912[at]]);
+    const slot = at < 0 ? void 0 : _optionalChain([callee, 'optionalAccess', _27923 => _27923.parameters, 'optionalAccess', _27924 => _27924[at]]);
     if (slot === void 0 || !_is.isMethodDeclaration.call(void 0, callee) || callee.body === void 0 || slot.dotDotDotToken !== void 0 || this.isAsyncFunction(callee))
       return false;
     if (slot.type !== void 0 && slot.type.kind !== _ast.SyntaxKind.AnyKeyword && !(_is.isTypeReferenceNode.call(void 0, slot.type) && _is.isIdentifier.call(void 0, slot.type.typeName) && String(slot.type.typeName.text) === "Dict"))
@@ -130414,17 +130477,17 @@ ${this.getIden(identation)}}`;
     if (!_is.isIdentifier.call(void 0, node) || !this.rustVenueDictWholeArgUse(node))
       return void 0;
     const declaration = this.rustDeclarationOfIdentifier(node);
-    if (_optionalChain([declaration, 'optionalAccess', _27913 => _27913.kind]) !== _ast.SyntaxKind.Parameter || declaration.name === node || !this.rustVenueDictParam(declaration) || !this.rustVenueDictValueParam(declaration))
+    if (_optionalChain([declaration, 'optionalAccess', _27925 => _27925.kind]) !== _ast.SyntaxKind.Parameter || declaration.name === node || !this.rustVenueDictParam(declaration) || !this.rustVenueDictValueParam(declaration))
       return void 0;
     return `Value::from(${text})`;
   }
   // An argument landing in another venue method's borrowed-map slot (`this.handleBidAsk (client, message)`): the borrowed map is passed on as is. A slot that takes the dict handle c...
   rustVenueDictLentSlotUse(id) {
-    const call = _optionalChain([id, 'optionalAccess', _27914 => _27914.parent]);
+    const call = _optionalChain([id, 'optionalAccess', _27926 => _27926.parent]);
     if (call === void 0 || !_is.isCallExpression.call(void 0, call) || call.expression === id || !_is.isPropertyAccessExpression.call(void 0, call.expression) || call.expression.expression.kind !== _ast.SyntaxKind.ThisKeyword)
       return false;
     const at = Array.from(call.arguments).indexOf(id);
-    const slot = at < 0 ? void 0 : _optionalChain([this, 'access', _27915 => _27915.rustScalarCallee, 'call', _27916 => _27916(call), 'optionalAccess', _27917 => _27917.parameters, 'optionalAccess', _27918 => _27918[at]]);
+    const slot = at < 0 ? void 0 : _optionalChain([this, 'access', _27927 => _27927.rustScalarCallee, 'call', _27928 => _27928(call), 'optionalAccess', _27929 => _27929.parameters, 'optionalAccess', _27930 => _27930[at]]);
     return slot !== void 0 && slot !== this.rustDeclarationOfIdentifier(id) && this.rustVenueDictParam(slot) && !this.rustVenueDictValueParam(slot);
   }
   /** A rustVenueDictParam handed to a base by-reference reader: lent as `&x` (no copy). */
@@ -130432,17 +130495,17 @@ ${this.getIden(identation)}}`;
     if (!_is.isIdentifier.call(void 0, node) || !this.rustVenueDictReaderUse(node))
       return void 0;
     const declaration = this.rustDeclarationOfIdentifier(node);
-    if (_optionalChain([declaration, 'optionalAccess', _27919 => _27919.kind]) !== _ast.SyntaxKind.Parameter || declaration.name === node || !this.rustVenueDictParam(declaration))
+    if (_optionalChain([declaration, 'optionalAccess', _27931 => _27931.kind]) !== _ast.SyntaxKind.Parameter || declaration.name === node || !this.rustVenueDictParam(declaration))
       return void 0;
     return `&${text}`;
   }
   /** A borrowed rustVenueDictParam handed to the runtime `this.extend`: the head and the operands take the map by reference. */
   printVenueDictExtendArg(node, text) {
-    const call = _optionalChain([node, 'optionalAccess', _27920 => _27920.parent]);
+    const call = _optionalChain([node, 'optionalAccess', _27932 => _27932.parent]);
     if (!_is.isIdentifier.call(void 0, node) || !_is.isCallExpression.call(void 0, call) || call.expression === node || !this.rustRuntimeExtendCall(call))
       return void 0;
     const declaration = this.rustDeclarationOfIdentifier(node);
-    if (_optionalChain([declaration, 'optionalAccess', _27921 => _27921.kind]) !== _ast.SyntaxKind.Parameter || declaration.name === node || !this.rustVenueDictParam(declaration))
+    if (_optionalChain([declaration, 'optionalAccess', _27933 => _27933.kind]) !== _ast.SyntaxKind.Parameter || declaration.name === node || !this.rustVenueDictParam(declaration))
       return void 0;
     return _RustTranspiler.rustLentMark(text);
   }
@@ -130453,7 +130516,7 @@ ${this.getIden(identation)}}`;
     if (!this.rustVenueDictValueUse(node))
       return this.printVenueDictHandleEntry(node, text);
     const declaration = this.rustDeclarationOfIdentifier(node);
-    if (_optionalChain([declaration, 'optionalAccess', _27922 => _27922.kind]) !== _ast.SyntaxKind.Parameter || declaration.name === node || !this.rustVenueDictParam(declaration))
+    if (_optionalChain([declaration, 'optionalAccess', _27934 => _27934.kind]) !== _ast.SyntaxKind.Parameter || declaration.name === node || !this.rustVenueDictParam(declaration))
       return void 0;
     if ((declaration === this.rustProHandlerShadowParam || _is.isMethodDeclaration.call(void 0, declaration.parent) && _is.isIdentifier.call(void 0, declaration.parent.name) && this.rustWsHandlerMessageSlot(declaration.parent, declaration)) && this.rustVenueDictValueParam(declaration))
       return `Value::from(${text})`;
@@ -130461,7 +130524,7 @@ ${this.getIden(identation)}}`;
   }
   /** A ws handler's message handed whole to an untyped `Value` slot of `this.m (..)`, or returned: the dict handle boxes as is. */
   rustVenueDictWholeUse(id) {
-    const up = _optionalChain([id, 'optionalAccess', _27923 => _27923.parent]);
+    const up = _optionalChain([id, 'optionalAccess', _27935 => _27935.parent]);
     if (up === void 0)
       return false;
     if (this.rustWsDispatchCallArg(id) && this.rustRoutedFrameUse(id))
@@ -130472,7 +130535,7 @@ ${this.getIden(identation)}}`;
       let fn = up.parent;
       while (fn !== void 0 && !_chunkI2SMUAZ2cjs.isFunctionLike.call(void 0, fn))
         fn = fn.parent;
-      return fn !== void 0 && _is.isMethodDeclaration.call(void 0, fn) && _optionalChain([this, 'access', _27924 => _27924.rustDeclarationOfIdentifier, 'call', _27925 => _27925(id), 'optionalAccess', _27926 => _27926.parent]) === fn;
+      return fn !== void 0 && _is.isMethodDeclaration.call(void 0, fn) && _optionalChain([this, 'access', _27936 => _27936.rustDeclarationOfIdentifier, 'call', _27937 => _27937(id), 'optionalAccess', _27938 => _27938.parent]) === fn;
     }
     if (!_is.isCallExpression.call(void 0, up) || !_is.isPropertyAccessExpression.call(void 0, up.expression) || up.expression.expression.kind !== _ast.SyntaxKind.ThisKeyword)
       return false;
@@ -130483,7 +130546,7 @@ ${this.getIden(identation)}}`;
     const callee = this.rustScalarCallee(up);
     if (callee === void 0 || _RustTranspiler.RUST_BASE_TIER_FILE.test(String(callee.getSourceFile().fileName)))
       return false;
-    const slot = _optionalChain([callee, 'access', _27927 => _27927.parameters, 'optionalAccess', _27928 => _27928[at]]);
+    const slot = _optionalChain([callee, 'access', _27939 => _27939.parameters, 'optionalAccess', _27940 => _27940[at]]);
     if (slot === void 0 || slot.dotDotDotToken !== void 0 || slot.type !== void 0 && slot.type.kind !== _ast.SyntaxKind.AnyKeyword)
       return false;
     return _is.isIdentifier.call(void 0, slot.name) && !this.rustProHandlerParamIsWritten(slot, String(slot.name.text));
@@ -130493,7 +130556,7 @@ ${this.getIden(identation)}}`;
     if (!_is.isIdentifier.call(void 0, node))
       return void 0;
     const declaration = this.rustDeclarationOfIdentifier(node);
-    if (_optionalChain([declaration, 'optionalAccess', _27929 => _27929.kind]) !== _ast.SyntaxKind.Parameter || declaration.name === node || !this.rustVenueDictParam(declaration) || !this.rustVenueDictWholeUse(node))
+    if (_optionalChain([declaration, 'optionalAccess', _27941 => _27941.kind]) !== _ast.SyntaxKind.Parameter || declaration.name === node || !this.rustVenueDictParam(declaration) || !this.rustVenueDictWholeUse(node))
       return void 0;
     return `Value::from(${text})`;
   }
@@ -130503,33 +130566,33 @@ ${this.getIden(identation)}}`;
     if (up === void 0 || !_is.isPropertyAssignment.call(void 0, up) || up.initializer !== node || !_is.isObjectLiteralExpression.call(void 0, up.parent))
       return void 0;
     const declaration = this.rustDeclarationOfIdentifier(node);
-    if (_optionalChain([declaration, 'optionalAccess', _27930 => _27930.kind]) !== _ast.SyntaxKind.Parameter || declaration.name === node || !this.rustVenueDictParam(declaration) || !this.rustVenueDictValueParam(declaration))
+    if (_optionalChain([declaration, 'optionalAccess', _27942 => _27942.kind]) !== _ast.SyntaxKind.Parameter || declaration.name === node || !this.rustVenueDictParam(declaration) || !this.rustVenueDictValueParam(declaration))
       return void 0;
     return `Value::from(${text})`;
   }
   // The argument lands in a slot whose body stores the row whole: that slot takes the dict handle, which a boxed caller parameter cannot lend as a map view.
   rustArgSlotTakesDictHandle(arg) {
-    const call = _optionalChain([arg, 'optionalAccess', _27931 => _27931.parent]);
+    const call = _optionalChain([arg, 'optionalAccess', _27943 => _27943.parent]);
     if (!_is.isCallExpression.call(void 0, call))
       return false;
     const at = Array.from(call.arguments).indexOf(arg);
-    const param = at < 0 ? void 0 : _optionalChain([this, 'access', _27932 => _27932.rustScalarCallee, 'call', _27933 => _27933(call), 'optionalAccess', _27934 => _27934.parameters, 'optionalAccess', _27935 => _27935[at]]);
+    const param = at < 0 ? void 0 : _optionalChain([this, 'access', _27944 => _27944.rustScalarCallee, 'call', _27945 => _27945(call), 'optionalAccess', _27946 => _27946.parameters, 'optionalAccess', _27947 => _27947[at]]);
     return param !== void 0 && this.rustVenueDictValueParam(param);
   }
   /** Lent on to a sibling's borrowed slot that takes the dict handle: the handle is passed on as is. */
   rustVenueDictLentHandleUse(id) {
-    const call = _optionalChain([id, 'optionalAccess', _27936 => _27936.parent]);
+    const call = _optionalChain([id, 'optionalAccess', _27948 => _27948.parent]);
     if (call === void 0 || !_is.isCallExpression.call(void 0, call) || call.expression === id || !_is.isPropertyAccessExpression.call(void 0, call.expression) || call.expression.expression.kind !== _ast.SyntaxKind.ThisKeyword)
       return false;
     const own = this.rustDeclarationOfIdentifier(id);
-    if (_optionalChain([own, 'optionalAccess', _27937 => _27937.kind]) !== _ast.SyntaxKind.Parameter || !_is.isMethodDeclaration.call(void 0, own.parent) || !this.rustWsHandlerMessageSlot(own.parent, own))
+    if (_optionalChain([own, 'optionalAccess', _27949 => _27949.kind]) !== _ast.SyntaxKind.Parameter || !_is.isMethodDeclaration.call(void 0, own.parent) || !this.rustWsHandlerMessageSlot(own.parent, own))
       return false;
-    const slot = _optionalChain([this, 'access', _27938 => _27938.rustScalarCallee, 'call', _27939 => _27939(call), 'optionalAccess', _27940 => _27940.parameters, 'optionalAccess', _27941 => _27941[Array.from(call.arguments).indexOf(id)]]);
+    const slot = _optionalChain([this, 'access', _27950 => _27950.rustScalarCallee, 'call', _27951 => _27951(call), 'optionalAccess', _27952 => _27952.parameters, 'optionalAccess', _27953 => _27953[Array.from(call.arguments).indexOf(id)]]);
     return slot !== void 0 && slot !== own && !this.rustVenueDictValuePending.has(slot) && this.rustVenueDictParam(slot) && this.rustVenueDictValueParam(slot);
   }
   /** A rustVenueDictParam stored whole as an object-literal value: it takes the dict handle, so the store shares it. */
   rustVenueDictValueParam(param) {
-    if (this.rustVenueDictValuePending.has(param) || !_is.isIdentifier.call(void 0, _optionalChain([param, 'optionalAccess', _27942 => _27942.name])) || _optionalChain([param, 'access', _27943 => _27943.parent, 'optionalAccess', _27944 => _27944.body]) === void 0)
+    if (this.rustVenueDictValuePending.has(param) || !_is.isIdentifier.call(void 0, _optionalChain([param, 'optionalAccess', _27954 => _27954.name])) || _optionalChain([param, 'access', _27955 => _27955.parent, 'optionalAccess', _27956 => _27956.body]) === void 0)
       return false;
     if (_is.isMethodDeclaration.call(void 0, param.parent) && _is.isIdentifier.call(void 0, param.parent.name) && this.rustWsRoutedHandler(param.parent))
       return true;
@@ -130553,8 +130616,8 @@ ${this.getIden(identation)}}`;
   }
   // The caller's own required, never-reassigned `x: Dict` parameter still printed as a `Value` box (no shadow): it lends its map view, an empty map for a non-dict (as the callee's s...
   rustBoxedDictParamLends(param) {
-    const type = _optionalChain([param, 'optionalAccess', _27945 => _27945.type]);
-    if (!_is.isIdentifier.call(void 0, _optionalChain([param, 'optionalAccess', _27946 => _27946.name])) || param.initializer !== void 0 || param.questionToken !== void 0 || param.dotDotDotToken !== void 0)
+    const type = _optionalChain([param, 'optionalAccess', _27957 => _27957.type]);
+    if (!_is.isIdentifier.call(void 0, _optionalChain([param, 'optionalAccess', _27958 => _27958.name])) || param.initializer !== void 0 || param.questionToken !== void 0 || param.dotDotDotToken !== void 0)
       return false;
     if (type === void 0 || !_is.isTypeReferenceNode.call(void 0, type) || !_is.isIdentifier.call(void 0, type.typeName) || String(type.typeName.text) !== "Dict" || type.typeArguments !== void 0)
       return false;
@@ -130573,17 +130636,17 @@ ${this.getIden(identation)}}`;
     if (!_is.isObjectLiteralExpression.call(void 0, dflt) || dflt.properties.length !== 0 || !_is.isIdentifier.call(void 0, recv) || !_is.isIdentifier.call(void 0, key) || this.rustI64CounterOf(key) === void 0)
       return void 0;
     const d = this.rustDeclarationOfIdentifier(recv);
-    if (_optionalChain([d, 'optionalAccess', _27947 => _27947.kind]) !== _ast.SyntaxKind.VariableDeclaration || d.name === recv || this.rustBorrowedLocalKind(d) !== "list" || this.rustOptContainerLocals.has(d))
+    if (_optionalChain([d, 'optionalAccess', _27959 => _27959.kind]) !== _ast.SyntaxKind.VariableDeclaration || d.name === recv || this.rustBorrowedLocalKind(d) !== "list" || this.rustOptContainerLocals.has(d))
       return void 0;
     return [recv, key];
   }
   /** The row read above, lent to a rustVenueDictParam slot: a map view, or the dict handle for a handle slot. */
   printVenueDictRowReadArg(node) {
-    const call = _optionalChain([node, 'optionalAccess', _27948 => _27948.parent]);
+    const call = _optionalChain([node, 'optionalAccess', _27960 => _27960.parent]);
     if (call === void 0 || !_is.isCallExpression.call(void 0, call) || !_is.isPropertyAccessExpression.call(void 0, call.expression))
       return void 0;
     const at = Array.from(call.arguments).indexOf(node);
-    const param = at < 0 ? void 0 : _optionalChain([this, 'access', _27949 => _27949.rustScalarCallee, 'call', _27950 => _27950(call), 'optionalAccess', _27951 => _27951.parameters, 'optionalAccess', _27952 => _27952[at]]);
+    const param = at < 0 ? void 0 : _optionalChain([this, 'access', _27961 => _27961.rustScalarCallee, 'call', _27962 => _27962(call), 'optionalAccess', _27963 => _27963.parameters, 'optionalAccess', _27964 => _27964[at]]);
     const read = this.rustVenueDictRowReadArg(node);
     if (param === void 0 || read === void 0 || !this.rustVenueDictParam(param) || !this.rustI64CounterUse(read[1]))
       return void 0;
@@ -130596,35 +130659,35 @@ ${this.getIden(identation)}}`;
   /** A local initialised by an awaited endpoint whose abstract declaration answers `Promise<Dict>`. */
   rustEndpointDictLocal(arg) {
     const declaration = _is.isIdentifier.call(void 0, arg) ? this.rustDeclarationOfIdentifier(arg) : void 0;
-    if (_optionalChain([declaration, 'optionalAccess', _27953 => _27953.kind]) !== _ast.SyntaxKind.VariableDeclaration || declaration.name === arg)
+    if (_optionalChain([declaration, 'optionalAccess', _27965 => _27965.kind]) !== _ast.SyntaxKind.VariableDeclaration || declaration.name === arg)
       return false;
     const init = this.rustSkipWrappers(declaration.initializer);
-    const call = _optionalChain([init, 'optionalAccess', _27954 => _27954.kind]) === _ast.SyntaxKind.AwaitExpression ? this.rustSkipWrappers(init.expression) : void 0;
+    const call = _optionalChain([init, 'optionalAccess', _27966 => _27966.kind]) === _ast.SyntaxKind.AwaitExpression ? this.rustSkipWrappers(init.expression) : void 0;
     return call !== void 0 && _is.isCallExpression.call(void 0, call) && this.rustDeclaredEndpointKind(call) === "dict";
   }
   /** The argument lands in a rustVenueDictParam slot of its `this.` call. */
   rustVenueDictSlotOf(call, arg) {
     const at = Array.from(call.arguments).indexOf(arg);
-    const param = at < 0 || !_is.isPropertyAccessExpression.call(void 0, call.expression) || call.expression.expression.kind !== _ast.SyntaxKind.ThisKeyword ? void 0 : _optionalChain([this, 'access', _27955 => _27955.rustScalarCallee, 'call', _27956 => _27956(call), 'optionalAccess', _27957 => _27957.parameters, 'optionalAccess', _27958 => _27958[at]]);
+    const param = at < 0 || !_is.isPropertyAccessExpression.call(void 0, call.expression) || call.expression.expression.kind !== _ast.SyntaxKind.ThisKeyword ? void 0 : _optionalChain([this, 'access', _27967 => _27967.rustScalarCallee, 'call', _27968 => _27968(call), 'optionalAccess', _27969 => _27969.parameters, 'optionalAccess', _27970 => _27970[at]]);
     return param !== void 0 && this.rustVenueDictParam(param);
   }
   /** `&x` (or the borrowed slot as is) for an argument landing in a rustVenueDictParam slot. */
   printVenueDictArg(node, text) {
-    const call = _optionalChain([node, 'optionalAccess', _27959 => _27959.parent]);
+    const call = _optionalChain([node, 'optionalAccess', _27971 => _27971.parent]);
     if (!_is.isIdentifier.call(void 0, node) || !_is.isCallExpression.call(void 0, call) || !_is.isPropertyAccessExpression.call(void 0, call.expression))
       return void 0;
     const at = Array.from(call.arguments).indexOf(node);
     if (at < 0)
       return void 0;
     const callee = this.rustScalarCallee(call);
-    const param = _optionalChain([callee, 'optionalAccess', _27960 => _27960.parameters, 'optionalAccess', _27961 => _27961[at]]);
+    const param = _optionalChain([callee, 'optionalAccess', _27972 => _27972.parameters, 'optionalAccess', _27973 => _27973[at]]);
     if (param === void 0 || !this.rustVenueDictParam(param))
       return void 0;
     const declaration = this.rustDeclarationOfIdentifier(node);
-    if (_optionalChain([declaration, 'optionalAccess', _27962 => _27962.kind]) === _ast.SyntaxKind.Parameter && !this.rustVenueDictParam(declaration) && this.rustBoxedDictParamLends(declaration)) {
+    if (_optionalChain([declaration, 'optionalAccess', _27974 => _27974.kind]) === _ast.SyntaxKind.Parameter && !this.rustVenueDictParam(declaration) && this.rustBoxedDictParamLends(declaration)) {
       return `${text}.as_map().unwrap_or(&Default::default())`;
     }
-    if (_optionalChain([declaration, 'optionalAccess', _27963 => _27963.kind]) === _ast.SyntaxKind.Parameter)
+    if (_optionalChain([declaration, 'optionalAccess', _27975 => _27975.kind]) === _ast.SyntaxKind.Parameter)
       return this.rustVenueDictParam(declaration) ? _RustTranspiler.rustLentMark(text) : text;
     return `&${text}`;
   }
@@ -130657,7 +130720,7 @@ ${this.getIden(identation)}}`;
   /** `const m = this.safeMarket (..)` whose every use reads a key, lends the record, or rewrites it from `safeMarket`. */
   /** ral-46i: `const a: Market = s` where `s` is a const declared from `this.safeMarket (..)`: the declaration of `s`. */
   rustSmktAliasSource(declaration) {
-    if (_optionalChain([declaration, 'optionalAccess', _27964 => _27964.kind]) !== _ast.SyntaxKind.VariableDeclaration || !_is.isIdentifier.call(void 0, declaration.name) || _optionalChain([declaration, 'access', _27965 => _27965.parent, 'optionalAccess', _27966 => _27966.declarations, 'optionalAccess', _27967 => _27967.length]) !== 1 || (declaration.parent.flags & _ast.NodeFlags.Const) === 0)
+    if (_optionalChain([declaration, 'optionalAccess', _27976 => _27976.kind]) !== _ast.SyntaxKind.VariableDeclaration || !_is.isIdentifier.call(void 0, declaration.name) || _optionalChain([declaration, 'access', _27977 => _27977.parent, 'optionalAccess', _27978 => _27978.declarations, 'optionalAccess', _27979 => _27979.length]) !== 1 || (declaration.parent.flags & _ast.NodeFlags.Const) === 0)
       return void 0;
     const type = declaration.type;
     if (type === void 0 || type.kind !== _ast.SyntaxKind.TypeReference || !_is.isIdentifier.call(void 0, type.typeName) || String(type.typeName.text) !== "Market")
@@ -130668,7 +130731,7 @@ ${this.getIden(identation)}}`;
     const source = this.rustDeclarationOfIdentifier(init);
     if (source === void 0 || source === declaration || source.kind !== _ast.SyntaxKind.VariableDeclaration || source.name === init)
       return void 0;
-    if ((_optionalChain([source, 'access', _27968 => _27968.parent, 'optionalAccess', _27969 => _27969.flags]) & _ast.NodeFlags.Const) === 0 || !this.rustIsSafeMarketCall(source.initializer))
+    if ((_optionalChain([source, 'access', _27980 => _27980.parent, 'optionalAccess', _27981 => _27981.flags]) & _ast.NodeFlags.Const) === 0 || !this.rustIsSafeMarketCall(source.initializer))
       return void 0;
     return this.rustEnclosingFunction(source) === this.rustEnclosingFunction(declaration) ? source : void 0;
   }
@@ -130684,7 +130747,7 @@ ${this.getIden(identation)}}`;
     return at >= 0 && !this.rustMarketSlot(this.rustCalleeParams(up), at);
   }
   rustSafeMarketLocalOk(declaration, alias = false) {
-    const file = String(_nullishCoalesce(_optionalChain([declaration, 'access', _27970 => _27970.getSourceFile, 'optionalCall', _27971 => _27971(), 'optionalAccess', _27972 => _27972.fileName]), () => ( "")));
+    const file = String(_nullishCoalesce(_optionalChain([declaration, 'access', _27982 => _27982.getSourceFile, 'optionalCall', _27983 => _27983(), 'optionalAccess', _27984 => _27984.fileName]), () => ( "")));
     if (!/ts[/]src[/]/.test(file) || /ts[/]src[/](pro[/])?test[/]/.test(file))
       return false;
     const name = String(declaration.name.text);
@@ -130716,11 +130779,11 @@ ${this.getIden(identation)}}`;
       return this.rustMarketSlot(this.rustCalleeParams(up), at2) || this.rustSmktAliasValueUse(n);
     }
     if (_is.isBinaryExpression.call(void 0, up) && up.left === n && up.operatorToken.kind === _ast.SyntaxKind.EqualsToken) {
-      return _optionalChain([up, 'access', _27973 => _27973.parent, 'optionalAccess', _27974 => _27974.kind]) === _ast.SyntaxKind.ExpressionStatement && this.rustIsSafeMarketCall(up.right);
+      return _optionalChain([up, 'access', _27985 => _27985.parent, 'optionalAccess', _27986 => _27986.kind]) === _ast.SyntaxKind.ExpressionStatement && this.rustIsSafeMarketCall(up.right);
     }
     if (this.rustDictKeyReadUse(n))
       return true;
-    if (_optionalChain([up, 'optionalAccess', _27975 => _27975.kind]) === _ast.SyntaxKind.VariableDeclaration && up.initializer === n && this.rustSmktAliasSource(up) === declaration && this.rustSafeMarketLocalOk(up, true))
+    if (_optionalChain([up, 'optionalAccess', _27987 => _27987.kind]) === _ast.SyntaxKind.VariableDeclaration && up.initializer === n && this.rustSmktAliasSource(up) === declaration && this.rustSafeMarketLocalOk(up, true))
       return true;
     if (this.rustMarketKeyOfLookup(n))
       return true;
@@ -130783,7 +130846,7 @@ ${this.getIden(identation)}}`;
   }
   /** `crate::types` in the library crates, `ccxt::types` in the test crate. */
   rustTypesPath(node) {
-    return /ts[/]src[/](?:pro[/])?test[/]/.test(String(_nullishCoalesce(_optionalChain([node, 'access', _27976 => _27976.getSourceFile, 'optionalCall', _27977 => _27977(), 'optionalAccess', _27978 => _27978.fileName]), () => ( "")))) ? "ccxt::types" : "crate::types";
+    return /ts[/]src[/](?:pro[/])?test[/]/.test(String(_nullishCoalesce(_optionalChain([node, 'access', _27988 => _27988.getSourceFile, 'optionalCall', _27989 => _27989(), 'optionalAccess', _27990 => _27990.fileName]), () => ( "")))) ? "ccxt::types" : "crate::types";
   }
   /** A `safeMarket` call that lands where the struct goes as is (a struct local, a market return, a lent slot). */
   rustSafeMarketCallNative(node) {
@@ -130824,7 +130887,7 @@ ${this.getIden(identation)}}`;
   }
   // `const markets = this.safeList (this.markets_by_id, id, [])` inside a market-returning method reads the typed by-id store (`&[Market]`, borrowed from the shared store); `const m...
   rustMarketStoreLocal(declaration) {
-    if (_optionalChain([declaration, 'optionalAccess', _27979 => _27979.kind]) !== _ast.SyntaxKind.VariableDeclaration || !_is.isIdentifier.call(void 0, declaration.name) || (declaration.parent.flags & _ast.NodeFlags.Const) === 0)
+    if (_optionalChain([declaration, 'optionalAccess', _27991 => _27991.kind]) !== _ast.SyntaxKind.VariableDeclaration || !_is.isIdentifier.call(void 0, declaration.name) || (declaration.parent.flags & _ast.NodeFlags.Const) === 0)
       return false;
     const init = this.rustSkipWrappers(declaration.initializer);
     if (init === void 0 || !_is.isCallExpression.call(void 0, init) || !_is.isPropertyAccessExpression.call(void 0, init.expression) || init.expression.expression.kind !== _ast.SyntaxKind.ThisKeyword)
@@ -130834,7 +130897,7 @@ ${this.getIden(identation)}}`;
     const [store, key, dflt] = Array.from(init.arguments).map((a) => this.rustSkipWrappers(a));
     if (!_is.isPropertyAccessExpression.call(void 0, store) || store.expression.kind !== _ast.SyntaxKind.ThisKeyword || String(store.name.text) !== "markets_by_id")
       return false;
-    if (!_is.isArrayLiteralExpression.call(void 0, dflt) || dflt.elements.length !== 0 || !_is.isIdentifier.call(void 0, key) || _optionalChain([this, 'access', _27980 => _27980.rustDeclaredNode, 'call', _27981 => _27981(key), 'optionalAccess', _27982 => _27982.kind]) !== _ast.SyntaxKind.Parameter)
+    if (!_is.isArrayLiteralExpression.call(void 0, dflt) || dflt.elements.length !== 0 || !_is.isIdentifier.call(void 0, key) || _optionalChain([this, 'access', _27992 => _27992.rustDeclaredNode, 'call', _27993 => _27993(key), 'optionalAccess', _27994 => _27994.kind]) !== _ast.SyntaxKind.Parameter)
       return false;
     const fn = this.rustEnclosingFunction(declaration);
     if (!this.rustReturnsMarket(fn) || !_RustTranspiler.RUST_BASE_TIER_FILE.test(String(fn.getSourceFile().fileName)))
@@ -130843,19 +130906,19 @@ ${this.getIden(identation)}}`;
       if (this.rustEnclosingFunction(n) !== fn)
         return false;
       const up = n.parent;
-      const decl = _optionalChain([up, 'optionalAccess', _27983 => _27983.parent]);
+      const decl = _optionalChain([up, 'optionalAccess', _27995 => _27995.parent]);
       if (_is.isPropertyAccessExpression.call(void 0, up) && up.expression === n)
         return String(up.name.text) === "length" && !(_is.isBinaryExpression.call(void 0, up.parent) && up.parent.left === up && rustIsAssignmentOperator(up.parent.operatorToken.kind));
       if (!_is.isElementAccessExpression.call(void 0, up) || up.expression !== n)
         return false;
       if (_is.isReturnStatement.call(void 0, up.parent))
         return true;
-      return _optionalChain([decl, 'optionalAccess', _27984 => _27984.kind]) === _ast.SyntaxKind.VariableDeclaration && decl.initializer === up && this.rustMarketStoreElement(decl);
+      return _optionalChain([decl, 'optionalAccess', _27996 => _27996.kind]) === _ast.SyntaxKind.VariableDeclaration && decl.initializer === up && this.rustMarketStoreElement(decl);
     });
   }
   /** `const m = markets[i]` over a store local: read by key readers and returned. */
   rustMarketStoreElement(declaration) {
-    if (_optionalChain([declaration, 'optionalAccess', _27985 => _27985.kind]) !== _ast.SyntaxKind.VariableDeclaration || !_is.isIdentifier.call(void 0, declaration.name) || (declaration.parent.flags & _ast.NodeFlags.Const) === 0)
+    if (_optionalChain([declaration, 'optionalAccess', _27997 => _27997.kind]) !== _ast.SyntaxKind.VariableDeclaration || !_is.isIdentifier.call(void 0, declaration.name) || (declaration.parent.flags & _ast.NodeFlags.Const) === 0)
       return false;
     const fn = this.rustEnclosingFunction(declaration);
     return this.rustLocalUsesAll(declaration, String(declaration.name.text), true, (n) => {
@@ -130877,7 +130940,7 @@ ${this.getIden(identation)}}`;
   }
   // ral-65e: `const l = byId[k]` where `byId` is a never-reassigned `const byId = this.markets_by_id` of the same base method and `k` a parameter. Every write of `markets_by_id` (se...
   rust65eByIdListLocal(declaration) {
-    if (_optionalChain([declaration, 'optionalAccess', _27986 => _27986.kind]) !== _ast.SyntaxKind.VariableDeclaration)
+    if (_optionalChain([declaration, 'optionalAccess', _27998 => _27998.kind]) !== _ast.SyntaxKind.VariableDeclaration)
       return false;
     return this.rustCachedBool(this.rust65eByIdLists, declaration, () => this.rust65eByIdListLocalUncached(declaration));
   }
@@ -130888,7 +130951,7 @@ ${this.getIden(identation)}}`;
     if (init === void 0 || !_is.isElementAccessExpression.call(void 0, init) || !_is.isIdentifier.call(void 0, init.expression))
       return false;
     const key = this.rustSkipWrappers(init.argumentExpression);
-    if (!_is.isIdentifier.call(void 0, key) || _optionalChain([this, 'access', _27987 => _27987.rustDeclaredNode, 'call', _27988 => _27988(key), 'optionalAccess', _27989 => _27989.kind]) !== _ast.SyntaxKind.Parameter)
+    if (!_is.isIdentifier.call(void 0, key) || _optionalChain([this, 'access', _27999 => _27999.rustDeclaredNode, 'call', _28000 => _28000(key), 'optionalAccess', _28001 => _28001.kind]) !== _ast.SyntaxKind.Parameter)
       return false;
     const fn = this.rustEnclosingFunction(declaration);
     if (fn === void 0 || _is.isSourceFile.call(void 0, fn) || !_RustTranspiler.RUST_BASE_TIER_FILE.test(String(fn.getSourceFile().fileName)) || this.rustReturnsMarket(fn))
@@ -130911,7 +130974,7 @@ ${this.getIden(identation)}}`;
       if (_is.isReturnStatement.call(void 0, up.parent))
         return _is.isNumericLiteral.call(void 0, k) && Number(k.text) === 0;
       const decl = up.parent;
-      return _optionalChain([decl, 'optionalAccess', _27990 => _27990.kind]) === _ast.SyntaxKind.VariableDeclaration && decl.initializer === up && this.rust65eForCounterOf(k, declaration) && this.rustMarketStoreElement(decl);
+      return _optionalChain([decl, 'optionalAccess', _28002 => _28002.kind]) === _ast.SyntaxKind.VariableDeclaration && decl.initializer === up && this.rust65eForCounterOf(k, declaration) && this.rustMarketStoreElement(decl);
     });
   }
   // ral-65e: `k` is the counter of an enclosing `for (let k = 0; k < l.length; k++)` over the row local `l` itself, never written in the body: a non-negative integer index below the...
@@ -130919,9 +130982,9 @@ ${this.getIden(identation)}}`;
     if (!_is.isIdentifier.call(void 0, k))
       return false;
     const counter = this.rustDeclarationOfIdentifier(k);
-    const counterList = _optionalChain([counter, 'optionalAccess', _27991 => _27991.parent]);
-    const loop = _optionalChain([counterList, 'optionalAccess', _27992 => _27992.parent]);
-    if (counter === void 0 || !_is.isVariableDeclaration.call(void 0, counter) || _optionalChain([loop, 'optionalAccess', _27993 => _27993.kind]) !== _ast.SyntaxKind.ForStatement || loop.initializer !== counter.parent || counterList.declarations.length !== 1)
+    const counterList = _optionalChain([counter, 'optionalAccess', _28003 => _28003.parent]);
+    const loop = _optionalChain([counterList, 'optionalAccess', _28004 => _28004.parent]);
+    if (counter === void 0 || !_is.isVariableDeclaration.call(void 0, counter) || _optionalChain([loop, 'optionalAccess', _28005 => _28005.kind]) !== _ast.SyntaxKind.ForStatement || loop.initializer !== counter.parent || counterList.declarations.length !== 1)
       return false;
     const start = this.rustSkipWrappers(counter.initializer);
     if (start === void 0 || !_is.isNumericLiteral.call(void 0, start) || Number(start.text) !== 0)
@@ -130985,7 +131048,7 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
     return `${indent}let mut ${varName}: &crate::types::Market = &${super.printIdentifier(init.expression)}[${this.rustStoreIndexText(init.argumentExpression)}]`;
   }
   rustMarketStoreElementDecl(declaration) {
-    const init = this.rustSkipWrappers(_optionalChain([declaration, 'optionalAccess', _27994 => _27994.initializer]));
+    const init = this.rustSkipWrappers(_optionalChain([declaration, 'optionalAccess', _28006 => _28006.initializer]));
     return init !== void 0 && _is.isElementAccessExpression.call(void 0, init) && this.rustMarketStoreOf(init.expression) !== void 0;
   }
   rustStoreIndexText(keyNode) {
@@ -131018,9 +131081,9 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
     if (this.rustNativeBoolArgumentText(arg) !== void 0)
       return this.rustBoolArgumentText(arg, identation);
     const local = _is.isIdentifier.call(void 0, inner) ? this.rustScalarLocalOf(inner) : void 0;
-    if (_optionalChain([local, 'optionalAccess', _27995 => _27995.kind]) === "bool")
+    if (_optionalChain([local, 'optionalAccess', _28007 => _28007.kind]) === "bool")
       return super.printIdentifier(inner);
-    if (_optionalChain([local, 'optionalAccess', _27996 => _27996.kind]) === "obool")
+    if (_optionalChain([local, 'optionalAccess', _28008 => _28008.kind]) === "obool")
       return `(${super.printIdentifier(inner)} == Some(true))`;
     if (local === void 0 && _is.isIdentifier.call(void 0, inner) && this.primitiveKindOfType(this.typeOfNodeIfAny(inner)) === "boolean")
       return `(${this.printNode(arg, identation).trim()}.as_bool() == Some(true))`;
@@ -131028,7 +131091,7 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
   }
   // an annotated map row prints its `m[k]` source at its one read (annotatedMapRowSource): no declaration
   printVariableStatement(node, identation) {
-    const first = _optionalChain([node, 'optionalAccess', _27997 => _27997.declarationList, 'optionalAccess', _27998 => _27998.declarations, 'optionalAccess', _27999 => _27999[0]]);
+    const first = _optionalChain([node, 'optionalAccess', _28009 => _28009.declarationList, 'optionalAccess', _28010 => _28010.declarations, 'optionalAccess', _28011 => _28011[0]]);
     if (this.annotatedMapRowSource(first) !== void 0)
       return "";
     if (first !== void 0 && this.rustClientHandleKeysAliasPrintsKeys(first))
@@ -131050,8 +131113,8 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
   // ===== h26-R05
   // `row['k'] = x` (statement, literal key) on a row copy `const row = this.safeDict (this.balance|options[..], k, {})`: the same by-value store the `this.balance[k]['k'] = x` write...
   rustH26r05BalanceRowStore(n) {
-    const up = _optionalChain([n, 'optionalAccess', _28000 => _28000.parent]);
-    if (!_is.isIdentifier.call(void 0, n) || !_is.isBinaryExpression.call(void 0, up) || up.right !== n || up.operatorToken.kind !== _ast.SyntaxKind.EqualsToken || _optionalChain([up, 'access', _28001 => _28001.parent, 'optionalAccess', _28002 => _28002.kind]) !== _ast.SyntaxKind.ExpressionStatement)
+    const up = _optionalChain([n, 'optionalAccess', _28012 => _28012.parent]);
+    if (!_is.isIdentifier.call(void 0, n) || !_is.isBinaryExpression.call(void 0, up) || up.right !== n || up.operatorToken.kind !== _ast.SyntaxKind.EqualsToken || _optionalChain([up, 'access', _28013 => _28013.parent, 'optionalAccess', _28014 => _28014.kind]) !== _ast.SyntaxKind.ExpressionStatement)
       return false;
     const place = up.left;
     if (!_is.isElementAccessExpression.call(void 0, place) || !_is.isStringLiteralLikeNode.call(void 0, this.rustSkipWrappers(place.argumentExpression)))
@@ -131117,12 +131180,12 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
   // The map's own iterators in insertion order, the order `object_keys` keeps; such a field never carries the ws tags the helper filters, and a non-map (`None` / Null) lists nothing...
   h26r11FieldAliasEnum(node, parsedArg, kind) {
     const arg = this.bearerEnumArg(node);
-    const text = _optionalChain([parsedArg, 'optionalAccess', _28003 => _28003.trim, 'call', _28004 => _28004()]);
+    const text = _optionalChain([parsedArg, 'optionalAccess', _28015 => _28015.trim, 'call', _28016 => _28016()]);
     if (arg === void 0 || text === void 0 || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(text) || this.rustParamShadowOf(arg) !== void 0 || _RustTranspiler.RUST_BASE_TIER_FILE.test(this.provenDictFieldPath(node)))
       return void 0;
     const declaration = this.rustDeclarationOfIdentifier(arg);
-    const list = _optionalChain([declaration, 'optionalAccess', _28005 => _28005.parent]);
-    if (declaration === void 0 || !_is.isVariableDeclaration.call(void 0, declaration) || !_is.isIdentifier.call(void 0, declaration.name) || _optionalChain([list, 'optionalAccess', _28006 => _28006.kind]) !== _ast.SyntaxKind.VariableDeclarationList || (list.flags & _ast.NodeFlags.Const) === 0 || list.declarations.length !== 1 || !this.h26r11UntaggedMapSource(declaration.initializer))
+    const list = _optionalChain([declaration, 'optionalAccess', _28017 => _28017.parent]);
+    if (declaration === void 0 || !_is.isVariableDeclaration.call(void 0, declaration) || !_is.isIdentifier.call(void 0, declaration.name) || _optionalChain([list, 'optionalAccess', _28018 => _28018.kind]) !== _ast.SyntaxKind.VariableDeclarationList || (list.flags & _ast.NodeFlags.Const) === 0 || list.declarations.length !== 1 || !this.h26r11UntaggedMapSource(declaration.initializer))
       return void 0;
     const iter = kind === "keys" ? "keys).cloned().map(Value::from)" : "values).cloned()";
     return `Value::Array(${text}.as_map().into_iter().flat_map(crate::value::HashMap::${iter}.collect())`;
@@ -131130,13 +131193,13 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
   // ===== h26-H26-R12
   /** `const v = m[k]` whose next statement only rebinds `v` (no keyed write or push through it): no write-back is due. */
   rustH26r12RebindOnlyBind(read) {
-    const declaration = _optionalChain([read, 'optionalAccess', _28007 => _28007.parent]);
+    const declaration = _optionalChain([read, 'optionalAccess', _28019 => _28019.parent]);
     if (declaration === void 0 || !_is.isVariableDeclaration.call(void 0, declaration) || declaration.initializer !== read || !_is.isIdentifier.call(void 0, declaration.name))
       return false;
     let statement = declaration;
     while (statement !== void 0 && !_is.isStatement.call(void 0, statement))
       statement = statement.parent;
-    const siblings = _nullishCoalesce(_optionalChain([statement, 'optionalAccess', _28008 => _28008.parent, 'optionalAccess', _28009 => _28009.statements]), () => ( []));
+    const siblings = _nullishCoalesce(_optionalChain([statement, 'optionalAccess', _28020 => _28020.parent, 'optionalAccess', _28021 => _28021.statements]), () => ( []));
     const at = siblings.indexOf(statement);
     return at >= 0 && at + 1 < siblings.length && !this.rustH26r12MutatesThrough(siblings[at + 1], String(declaration.name.text));
   }
@@ -131172,7 +131235,7 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
   }
   /** The settled value of a ws `client.resolve (x, hash)` or the item of a cache `.append (x)`: both take `impl Into<Value>`. */
   rustH26r14RecordBoxUse(n) {
-    const call = _optionalChain([n, 'optionalAccess', _28010 => _28010.parent]);
+    const call = _optionalChain([n, 'optionalAccess', _28022 => _28022.parent]);
     if (!_is.isCallExpression.call(void 0, call) || call.arguments[0] !== n || !_is.isPropertyAccessExpression.call(void 0, call.expression))
       return false;
     const name = String(call.expression.name.text);
@@ -131186,13 +131249,13 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
     if (kind !== "str" || checked !== void 0)
       return false;
     const init = this.unwrapParens(declaration.initializer);
-    return init !== void 0 && this.rustIntToStringShape(init) && _optionalChain([this, 'access', _28011 => _28011.rustScalarStrMethod, 'call', _28012 => _28012(init, false, true), 'optionalAccess', _28013 => _28013.method]) === "toString";
+    return init !== void 0 && this.rustIntToStringShape(init) && _optionalChain([this, 'access', _28023 => _28023.rustScalarStrMethod, 'call', _28024 => _28024(init, false, true), 'optionalAccess', _28025 => _28025.method]) === "toString";
   }
   // `xs[i]['k'] = v` (statement, REST tier) inside `for (let i = 0; i < xs.length; i++)` on a boxed list local whose every binding is `[]` or a base `this.toArray (..)` (always a `V...
   h27r05ArrayRowInsert(left, keyText, valueText) {
     const row = left.expression;
-    const list = this.rustSkipWrappers(_optionalChain([row, 'optionalAccess', _28014 => _28014.expression]));
-    const index = this.rustSkipWrappers(_optionalChain([row, 'optionalAccess', _28015 => _28015.argumentExpression]));
+    const list = this.rustSkipWrappers(_optionalChain([row, 'optionalAccess', _28026 => _28026.expression]));
+    const index = this.rustSkipWrappers(_optionalChain([row, 'optionalAccess', _28027 => _28027.argumentExpression]));
     if (!_is.isStringLiteral.call(void 0, left.argumentExpression) || !_is.isElementAccessExpression.call(void 0, row) || list === void 0 || !_is.isIdentifier.call(void 0, list) || index === void 0 || !_is.isIdentifier.call(void 0, index) || keyText !== `Value::Int(${String(index.text)})` || !/\/ts\/src\/[^/]+\.ts$/.test(this.provenDictFieldPath(left)) || this.rustHelperWriteReadsRoot(row, left.parent.right))
       return void 0;
     const declaration = this.rustSingleLocalDeclaration(list);
@@ -131229,7 +131292,7 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
     const indexSym = this.rustSymbolOf(index);
     const same = (n, sym) => n !== void 0 && _is.isIdentifier.call(void 0, n) && sym !== void 0 && this.rustSymbolOf(n) === sym;
     let loop = left;
-    while (loop !== void 0 && !(_is.isForStatement.call(void 0, loop) && same(_optionalChain([loop, 'access', _28016 => _28016.condition, 'optionalAccess', _28017 => _28017.left]), indexSym)))
+    while (loop !== void 0 && !(_is.isForStatement.call(void 0, loop) && same(_optionalChain([loop, 'access', _28028 => _28028.condition, 'optionalAccess', _28029 => _28029.left]), indexSym)))
       loop = loop.parent;
     if (loop === void 0 || this.rustEnclosingFunction(loop) !== fn)
       return void 0;
@@ -131270,12 +131333,12 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
   // Such a result is built by the parser (or is the stored markets table): never a ws-tagged snapshot, so the map's own insertion-order iterators list what `object_keys` / `object_v...
   h27r06FreshParseEnum(node, parsedArg, kind) {
     const arg = this.bearerEnumArg(node);
-    const text = _optionalChain([parsedArg, 'optionalAccess', _28018 => _28018.trim, 'call', _28019 => _28019()]);
+    const text = _optionalChain([parsedArg, 'optionalAccess', _28030 => _28030.trim, 'call', _28031 => _28031()]);
     if (arg === void 0 || text === void 0 || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(text) || this.rustParamShadowOf(arg) !== void 0)
       return void 0;
     const declaration = this.rustDeclarationOfIdentifier(arg);
-    const list = _optionalChain([declaration, 'optionalAccess', _28020 => _28020.parent]);
-    if (declaration === void 0 || !_is.isVariableDeclaration.call(void 0, declaration) || !_is.isIdentifier.call(void 0, declaration.name) || _optionalChain([list, 'optionalAccess', _28021 => _28021.kind]) !== _ast.SyntaxKind.VariableDeclarationList || (list.flags & _ast.NodeFlags.Const) === 0 || list.declarations.length !== 1 || !this.h27r06FreshParseCall(declaration.initializer) || this.rustBorrowedLocalKind(declaration) !== void 0 || this.rustDictLocalIsTyped(declaration))
+    const list = _optionalChain([declaration, 'optionalAccess', _28032 => _28032.parent]);
+    if (declaration === void 0 || !_is.isVariableDeclaration.call(void 0, declaration) || !_is.isIdentifier.call(void 0, declaration.name) || _optionalChain([list, 'optionalAccess', _28033 => _28033.kind]) !== _ast.SyntaxKind.VariableDeclarationList || (list.flags & _ast.NodeFlags.Const) === 0 || list.declarations.length !== 1 || !this.h27r06FreshParseCall(declaration.initializer) || this.rustBorrowedLocalKind(declaration) !== void 0 || this.rustDictLocalIsTyped(declaration))
       return void 0;
     const iter = kind === "keys" ? "keys).cloned().map(Value::from)" : "values).cloned()";
     return `Value::Array(${text}.as_map().into_iter().flat_map(crate::value::HashMap::${iter}.collect())`;
@@ -131301,8 +131364,8 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
   // `Object.keys (x)` on a receiver no ws client snapshot can reach (only `client.subscriptions` and its entries carry the tag keys the helper drops):
   // the map's own keys in insertion order, none for a non-map.
   rustClientFreeKeys(node, parsedArg) {
-    const text = _optionalChain([parsedArg, 'optionalAccess', _28022 => _28022.trim, 'call', _28023 => _28023()]);
-    if (text === void 0 || text.includes("\n") || !_is.isCallExpression.call(void 0, node) || (_nullishCoalesce(_optionalChain([node, 'access', _28024 => _28024.arguments, 'optionalAccess', _28025 => _28025.length]), () => ( 0))) !== 1 || this.rustTestTierSource(node))
+    const text = _optionalChain([parsedArg, 'optionalAccess', _28034 => _28034.trim, 'call', _28035 => _28035()]);
+    if (text === void 0 || text.includes("\n") || !_is.isCallExpression.call(void 0, node) || (_nullishCoalesce(_optionalChain([node, 'access', _28036 => _28036.arguments, 'optionalAccess', _28037 => _28037.length]), () => ( 0))) !== 1 || this.rustTestTierSource(node))
       return void 0;
     let ok = false;
     try {
@@ -131329,7 +131392,7 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
       const d = _is.isIdentifier.call(void 0, id) ? this.rustDeclarationOfIdentifier(id) : void 0;
       return d !== void 0 && _is.isParameterDeclaration.call(void 0, d) && d.parent === method && d.dotDotDotToken === void 0 && this.rustParamShadowOf(id) === void 0;
     };
-    const isAny = (id) => _optionalChain([this, 'access', _28026 => _28026.rustDeclarationOfIdentifier, 'call', _28027 => _28027(id), 'optionalAccess', _28028 => _28028.type, 'optionalAccess', _28029 => _28029.kind]) === _ast.SyntaxKind.AnyKeyword;
+    const isAny = (id) => _optionalChain([this, 'access', _28038 => _28038.rustDeclarationOfIdentifier, 'call', _28039 => _28039(id), 'optionalAccess', _28040 => _28040.type, 'optionalAccess', _28041 => _28041.kind]) === _ast.SyntaxKind.AnyKeyword;
     const typedLocal = (d) => this.rustBorrowedLocalKind(d) !== void 0 || this.rustDictLocalIsTyped(d);
     const takesClient = Array.from(method.parameters).some((p) => _is.isIdentifier.call(void 0, p.name) && String(p.name.text) === "client");
     const name = String(method.name.text);
@@ -131371,12 +131434,12 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
       return false;
     if (_is.isVariableDeclaration.call(void 0, declaration)) {
       const list = declaration.parent;
-      if (_optionalChain([list, 'optionalAccess', _28030 => _28030.kind]) !== _ast.SyntaxKind.VariableDeclarationList || (list.flags & _ast.NodeFlags.Const) === 0 || declaration.type !== void 0 || typedLocal(declaration))
+      if (_optionalChain([list, 'optionalAccess', _28042 => _28042.kind]) !== _ast.SyntaxKind.VariableDeclarationList || (list.flags & _ast.NodeFlags.Const) === 0 || declaration.type !== void 0 || typedLocal(declaration))
         return false;
       const init = this.rustSkipWrappers(declaration.initializer);
       if (this.rustClientFreeFieldRead(init, _RustTranspiler.RUST_CLIENT_FREE_FIELDS))
         return true;
-      const call = _optionalChain([init, 'optionalAccess', _28031 => _28031.kind]) === _ast.SyntaxKind.AwaitExpression ? this.rustSkipWrappers(init.expression) : void 0;
+      const call = _optionalChain([init, 'optionalAccess', _28043 => _28043.kind]) === _ast.SyntaxKind.AwaitExpression ? this.rustSkipWrappers(init.expression) : void 0;
       return call !== void 0 && _is.isCallExpression.call(void 0, call) && _is.isPropertyAccessExpression.call(void 0, call.expression) && call.expression.expression.kind === _ast.SyntaxKind.ThisKeyword && String(call.expression.name.text) === "fetchBalance";
     }
     if (!isParam(arg) || takesClient)
@@ -131398,7 +131461,7 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
       const call = n.parent;
       if (!_is.isCallExpression.call(void 0, call) || call.expression !== n || n.expression.kind !== _ast.SyntaxKind.ThisKeyword)
         return false;
-      const a = this.rustSkipWrappers(_optionalChain([call, 'access', _28032 => _28032.arguments, 'optionalAccess', _28033 => _28033[at]]));
+      const a = this.rustSkipWrappers(_optionalChain([call, 'access', _28044 => _28044.arguments, 'optionalAccess', _28045 => _28045[at]]));
       const d = a !== void 0 && _is.isIdentifier.call(void 0, a) ? this.rustDeclarationOfIdentifier(a) : void 0;
       if (d === void 0 || !_is.isVariableDeclaration.call(void 0, d) || (d.parent.flags & _ast.NodeFlags.Const) === 0 || !this.rustClientFreeFieldRead(this.rustSkipWrappers(d.initializer), fields))
         return false;
@@ -131411,7 +131474,7 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
     const field = (n) => n !== void 0 && _is.isPropertyAccessExpression.call(void 0, n) && n.expression.kind === _ast.SyntaxKind.ThisKeyword && fields.has(String(n.name.text));
     if (field(init))
       return true;
-    return init !== void 0 && _is.isCallExpression.call(void 0, init) && _is.isPropertyAccessExpression.call(void 0, init.expression) && init.expression.expression.kind === _ast.SyntaxKind.ThisKeyword && String(init.expression.name.text) === "safeDict" && field(this.rustSkipWrappers(_optionalChain([init, 'access', _28034 => _28034.arguments, 'optionalAccess', _28035 => _28035[0]])));
+    return init !== void 0 && _is.isCallExpression.call(void 0, init) && _is.isPropertyAccessExpression.call(void 0, init.expression) && init.expression.expression.kind === _ast.SyntaxKind.ThisKeyword && String(init.expression.name.text) === "safeDict" && field(this.rustSkipWrappers(_optionalChain([init, 'access', _28046 => _28046.arguments, 'optionalAccess', _28047 => _28047[0]])));
   }
   h27r07BaseHandlePlan(method, file) {
     if (!/ts\/src\/base\/(?:\.__ExchangeNoOverloads|Exchange)\.ts$/.test(file) || !_is.isIdentifier.call(void 0, method.name) || !_RustTranspiler.H27R07_BASE_HANDLE_METHODS.has(String(method.name.text)))
@@ -131457,9 +131520,9 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
   }
   // On a base handle plan, `client.<f>[k]` keyed by a local that is also a string-method receiver (`k.startsWith (..)`) keeps the helper unless it is a delete statement (handle remove_* takes `Option<&str>`).
   h27r07KeepBoxedKey(node, plan) {
-    if (_optionalChain([plan, 'optionalAccess', _28036 => _28036.h27r07]) !== true || !_is.isElementAccessExpression.call(void 0, node.parent) || node.parent.expression !== node)
+    if (_optionalChain([plan, 'optionalAccess', _28048 => _28048.h27r07]) !== true || !_is.isElementAccessExpression.call(void 0, node.parent) || node.parent.expression !== node)
       return false;
-    if (_is.isDeleteExpression.call(void 0, node.parent.parent) && _optionalChain([node, 'access', _28037 => _28037.parent, 'access', _28038 => _28038.parent, 'access', _28039 => _28039.parent, 'optionalAccess', _28040 => _28040.kind]) === _ast.SyntaxKind.ExpressionStatement)
+    if (_is.isDeleteExpression.call(void 0, node.parent.parent) && _optionalChain([node, 'access', _28049 => _28049.parent, 'access', _28050 => _28050.parent, 'access', _28051 => _28051.parent, 'optionalAccess', _28052 => _28052.kind]) === _ast.SyntaxKind.ExpressionStatement)
       return false;
     const key = this.unwrapParens(node.parent.argumentExpression);
     const declaration = _is.isIdentifier.call(void 0, key) ? this.rustDeclaredNode(key) : void 0;
@@ -131549,7 +131612,7 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
   }
   /** The callee's `client` param when bare `client` is argument `n` of a `this.h (..)` call to a method with a body. */
   rustWsHandleSlotOf(n) {
-    const call = _optionalChain([n, 'optionalAccess', _28041 => _28041.parent]);
+    const call = _optionalChain([n, 'optionalAccess', _28053 => _28053.parent]);
     if (!_is.isCallExpression.call(void 0, call) || call.expression === n || !_is.isPropertyAccessExpression.call(void 0, call.expression) || call.expression.expression.kind !== _ast.SyntaxKind.ThisKeyword)
       return void 0;
     if (call.arguments.some((a) => a.kind === _ast.SyntaxKind.SpreadElement))
@@ -131632,8 +131695,8 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
       return false;
     const up = access.parent;
     if (_is.isDeleteExpression.call(void 0, up))
-      return _optionalChain([up, 'access', _28042 => _28042.parent, 'optionalAccess', _28043 => _28043.kind]) === _ast.SyntaxKind.ExpressionStatement;
-    return _is.isBinaryExpression.call(void 0, up) && up.left === access && up.operatorToken.kind === _ast.SyntaxKind.EqualsToken && _optionalChain([up, 'access', _28044 => _28044.parent, 'optionalAccess', _28045 => _28045.kind]) === _ast.SyntaxKind.ExpressionStatement;
+      return _optionalChain([up, 'access', _28054 => _28054.parent, 'optionalAccess', _28055 => _28055.kind]) === _ast.SyntaxKind.ExpressionStatement;
+    return _is.isBinaryExpression.call(void 0, up) && up.left === access && up.operatorToken.kind === _ast.SyntaxKind.EqualsToken && _optionalChain([up, 'access', _28056 => _28056.parent, 'optionalAccess', _28057 => _28057.kind]) === _ast.SyntaxKind.ExpressionStatement;
   }
   /** `client` as a later argument of `this.spawn (this.m, ..)` whose target is a method reference. */
   rustWsSpawnHandoff(call, n) {
@@ -131688,7 +131751,7 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
   }
   /** `c.append (x)` on a local whose checker type is a ws cache (`ArrayCache*`): the hand-written `append` takes `impl Into<Value>`. */
   rustH27r08CacheAppendUse(n) {
-    const call = _optionalChain([n, 'optionalAccess', _28046 => _28046.parent]);
+    const call = _optionalChain([n, 'optionalAccess', _28058 => _28058.parent]);
     if (!_is.isCallExpression.call(void 0, call) || call.arguments.length !== 1 || call.arguments[0] !== n || !_is.isPropertyAccessExpression.call(void 0, call.expression) || String(call.expression.name.text) !== "append" || !_is.isIdentifier.call(void 0, call.expression.expression))
       return false;
     const t = this.typeOfNodeIfAny(call.expression.expression);
@@ -131713,7 +131776,7 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
     if (!_is.isElementAccessExpression.call(void 0, access) || access.argumentExpression !== keyNode || !_is.isIdentifier.call(void 0, access.expression))
       return false;
     const write = access.parent;
-    if (!_is.isBinaryExpression.call(void 0, write) || write.left !== access || write.operatorToken.kind !== _ast.SyntaxKind.EqualsToken || _optionalChain([write, 'access', _28047 => _28047.parent, 'optionalAccess', _28048 => _28048.kind]) !== _ast.SyntaxKind.ExpressionStatement)
+    if (!_is.isBinaryExpression.call(void 0, write) || write.left !== access || write.operatorToken.kind !== _ast.SyntaxKind.EqualsToken || _optionalChain([write, 'access', _28059 => _28059.parent, 'optionalAccess', _28060 => _28060.kind]) !== _ast.SyntaxKind.ExpressionStatement)
       return false;
     const value = write.right;
     if (value.kind !== _ast.SyntaxKind.TrueKeyword && value.kind !== _ast.SyntaxKind.FalseKeyword && !_is.isNumericLiteral.call(void 0, value) && !_is.isStringLiteral.call(void 0, value))
@@ -131829,7 +131892,7 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
   }
   h28r05BaseDictParamEnum(node, parsedArg, kind) {
     const arg = this.bearerEnumArg(node);
-    const text = _optionalChain([parsedArg, 'optionalAccess', _28049 => _28049.trim, 'call', _28050 => _28050()]);
+    const text = _optionalChain([parsedArg, 'optionalAccess', _28061 => _28061.trim, 'call', _28062 => _28062()]);
     if (arg === void 0 || text === void 0 || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(text) || this.rustParamShadowOf(arg) !== void 0)
       return void 0;
     const param = this.rustDeclarationOfIdentifier(arg);
@@ -131868,7 +131931,7 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
         continue;
       if (_is.isElementAccessExpression.call(void 0, up) && up.expression === id) {
         const top = up.parent;
-        if (_optionalChain([top, 'optionalAccess', _28051 => _28051.kind]) === _ast.SyntaxKind.DeleteExpression || _is.isBinaryExpression.call(void 0, top) && top.left === up && rustIsAssignmentOperator(top.operatorToken.kind))
+        if (_optionalChain([top, 'optionalAccess', _28063 => _28063.kind]) === _ast.SyntaxKind.DeleteExpression || _is.isBinaryExpression.call(void 0, top) && top.left === up && rustIsAssignmentOperator(top.operatorToken.kind))
           return false;
         continue;
       }
@@ -131922,7 +131985,7 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
         for (const call of found) {
           if (call.expression.expression.kind !== _ast.SyntaxKind.ThisKeyword)
             return false;
-          const a = this.rustSkipWrappers(_optionalChain([call, 'access', _28052 => _28052.arguments, 'optionalAccess', _28053 => _28053[at]]));
+          const a = this.rustSkipWrappers(_optionalChain([call, 'access', _28064 => _28064.arguments, 'optionalAccess', _28065 => _28065[at]]));
           if (a === void 0 || !this.h28r05FreshMapIdent(a, call, 1, returns))
             return false;
         }
@@ -131956,10 +132019,10 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
       return false;
     const d = decls[0];
     const list = d.parent;
-    if (_optionalChain([list, 'optionalAccess', _28054 => _28054.kind]) !== _ast.SyntaxKind.VariableDeclarationList || (list.flags & _ast.NodeFlags.Const) === 0 || list.declarations.length !== 1 || d.pos > site.pos)
+    if (_optionalChain([list, 'optionalAccess', _28066 => _28066.kind]) !== _ast.SyntaxKind.VariableDeclarationList || (list.flags & _ast.NodeFlags.Const) === 0 || list.declarations.length !== 1 || d.pos > site.pos)
       return false;
     let init = this.rustSkipWrappers(d.initializer);
-    if (_optionalChain([init, 'optionalAccess', _28055 => _28055.kind]) === _ast.SyntaxKind.AwaitExpression)
+    if (_optionalChain([init, 'optionalAccess', _28067 => _28067.kind]) === _ast.SyntaxKind.AwaitExpression)
       init = this.rustSkipWrappers(init.expression);
     if (init !== void 0 && _is.isIdentifier.call(void 0, init))
       return hops > 0 && this.h28r05FreshMapIdent(init, d, hops - 1, returns);
@@ -131970,7 +132033,7 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
   }
   // `client.resolve (x, hash)` of a string nil local: every ws client `resolve` takes `impl Into<Value>`, so the local boxes into that slot (`None` -> Null, as the `Value` local hel...
   h28R07ResolveBox(n, kind) {
-    const call = _optionalChain([n, 'optionalAccess', _28056 => _28056.parent]);
+    const call = _optionalChain([n, 'optionalAccess', _28068 => _28068.parent]);
     if (kind !== "str" || call === void 0 || !_is.isCallExpression.call(void 0, call) || call.arguments.length < 1 || call.arguments[0] !== n)
       return void 0;
     const callee = call.expression;
@@ -131980,8 +132043,8 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
   }
   /** `client.subscriptions[k] = x` of a string nil local: the handle's `add_subscription` takes a `Value`. */
   h28R07SubscriptionBox(n, kind) {
-    const write = _optionalChain([n, 'optionalAccess', _28057 => _28057.parent]);
-    if (kind !== "str" || write === void 0 || !_is.isBinaryExpression.call(void 0, write) || write.right !== n || write.operatorToken.kind !== _ast.SyntaxKind.EqualsToken || _optionalChain([write, 'access', _28058 => _28058.parent, 'optionalAccess', _28059 => _28059.kind]) !== _ast.SyntaxKind.ExpressionStatement || !_is.isElementAccessExpression.call(void 0, write.left))
+    const write = _optionalChain([n, 'optionalAccess', _28069 => _28069.parent]);
+    if (kind !== "str" || write === void 0 || !_is.isBinaryExpression.call(void 0, write) || write.right !== n || write.operatorToken.kind !== _ast.SyntaxKind.EqualsToken || _optionalChain([write, 'access', _28070 => _28070.parent, 'optionalAccess', _28071 => _28071.kind]) !== _ast.SyntaxKind.ExpressionStatement || !_is.isElementAccessExpression.call(void 0, write.left))
       return void 0;
     const access = this.rustClientHandleAccess(write.left.expression);
     return access !== void 0 && access.key === "subscriptions" ? "box" : void 0;
@@ -131989,8 +132052,8 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
   // `xs[i]['k'] = v` (statement) inside `for (let i = 0; i < xs.length; i++)` on a `const` list local that is always a `Value::Arr`: a base `this.safeList (o, k, [])` or a bucket `g...
   h29r04BoundedArrRowWrite(left, keyText, right, rhs) {
     const row = left.expression;
-    const list = this.rustSkipWrappers(_optionalChain([row, 'optionalAccess', _28060 => _28060.expression]));
-    const index = this.rustSkipWrappers(_optionalChain([row, 'optionalAccess', _28061 => _28061.argumentExpression]));
+    const list = this.rustSkipWrappers(_optionalChain([row, 'optionalAccess', _28072 => _28072.expression]));
+    const index = this.rustSkipWrappers(_optionalChain([row, 'optionalAccess', _28073 => _28073.argumentExpression]));
     if (!_is.isStringLiteral.call(void 0, left.argumentExpression) || !_is.isElementAccessExpression.call(void 0, row) || list === void 0 || !_is.isIdentifier.call(void 0, list) || index === void 0 || !_is.isIdentifier.call(void 0, index) || keyText !== `Value::Int(${String(index.text)})` || ["timestamp", "datetime", "nonce", "symbol", "checksum", "cache"].includes(String(left.argumentExpression.text)))
       return void 0;
     const declaration = this.rustSingleLocalDeclaration(list);
@@ -132003,7 +132066,7 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
     const indexSym = this.rustSymbolOf(index);
     const same = (n, sym) => n !== void 0 && _is.isIdentifier.call(void 0, n) && sym !== void 0 && this.rustSymbolOf(n) === sym;
     let loop = left;
-    while (loop !== void 0 && !(_is.isForStatement.call(void 0, loop) && same(_optionalChain([loop, 'access', _28062 => _28062.condition, 'optionalAccess', _28063 => _28063.left]), indexSym)))
+    while (loop !== void 0 && !(_is.isForStatement.call(void 0, loop) && same(_optionalChain([loop, 'access', _28074 => _28074.condition, 'optionalAccess', _28075 => _28075.left]), indexSym)))
       loop = loop.parent;
     if (loop === void 0 || this.rustEnclosingFunction(loop) !== fn)
       return void 0;
@@ -132067,12 +132130,12 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
   }
   h29r05OptionsDictEnum(node, parsedArg, kind) {
     const arg = this.bearerEnumArg(node);
-    const text = _optionalChain([parsedArg, 'optionalAccess', _28064 => _28064.trim, 'call', _28065 => _28065()]);
+    const text = _optionalChain([parsedArg, 'optionalAccess', _28076 => _28076.trim, 'call', _28077 => _28077()]);
     if (arg === void 0 || text === void 0 || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(text) || this.rustParamShadowOf(arg) !== void 0)
       return void 0;
     const declaration = this.rustDeclarationOfIdentifier(arg);
-    const list = _optionalChain([declaration, 'optionalAccess', _28066 => _28066.parent]);
-    if (declaration === void 0 || !_is.isVariableDeclaration.call(void 0, declaration) || !_is.isIdentifier.call(void 0, declaration.name) || _optionalChain([list, 'optionalAccess', _28067 => _28067.kind]) !== _ast.SyntaxKind.VariableDeclarationList || (list.flags & _ast.NodeFlags.Const) === 0 || list.declarations.length !== 1)
+    const list = _optionalChain([declaration, 'optionalAccess', _28078 => _28078.parent]);
+    if (declaration === void 0 || !_is.isVariableDeclaration.call(void 0, declaration) || !_is.isIdentifier.call(void 0, declaration.name) || _optionalChain([list, 'optionalAccess', _28079 => _28079.kind]) !== _ast.SyntaxKind.VariableDeclarationList || (list.flags & _ast.NodeFlags.Const) === 0 || list.declarations.length !== 1)
       return void 0;
     const init = this.rustSkipWrappers(declaration.initializer);
     if (init === void 0 || !_is.isConditionalExpression.call(void 0, init))
@@ -132140,7 +132203,7 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
         for (const call of found) {
           if (call.expression.expression.kind !== _ast.SyntaxKind.ThisKeyword && call.expression.expression.kind !== _ast.SyntaxKind.SuperKeyword)
             return false;
-          const a = _optionalChain([call, 'access', _28068 => _28068.arguments, 'optionalAccess', _28069 => _28069[at]]);
+          const a = _optionalChain([call, 'access', _28080 => _28080.arguments, 'optionalAccess', _28081 => _28081[at]]);
           if (a !== void 0 && !this.h29r05OptionsValue(a, call, 3))
             return false;
         }
@@ -132188,7 +132251,7 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
       return false;
     const d = decls[0];
     const list = d.parent;
-    if (_optionalChain([list, 'optionalAccess', _28070 => _28070.kind]) !== _ast.SyntaxKind.VariableDeclarationList || (list.flags & _ast.NodeFlags.Const) === 0 || list.declarations.length !== 1 || d.pos > site.pos)
+    if (_optionalChain([list, 'optionalAccess', _28082 => _28082.kind]) !== _ast.SyntaxKind.VariableDeclarationList || (list.flags & _ast.NodeFlags.Const) === 0 || list.declarations.length !== 1 || d.pos > site.pos)
       return false;
     return this.h29r05OptionsValue(d.initializer, d, hops - 1);
   }
@@ -132267,7 +132330,7 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
         while (top.parent !== void 0 && _is.isParenthesizedExpression.call(void 0, top.parent))
           top = top.parent;
         const w = top.parent;
-        const written = w !== void 0 && _is.isBinaryExpression.call(void 0, w) && w.left === top && rustIsAssignmentOperator(w.operatorToken.kind) || _optionalChain([w, 'optionalAccess', _28071 => _28071.kind]) === _ast.SyntaxKind.DeleteExpression;
+        const written = w !== void 0 && _is.isBinaryExpression.call(void 0, w) && w.left === top && rustIsAssignmentOperator(w.operatorToken.kind) || _optionalChain([w, 'optionalAccess', _28083 => _28083.kind]) === _ast.SyntaxKind.DeleteExpression;
         if (written && (!_is.isStringLiteral.call(void 0, up.argumentExpression) || _RustTranspiler.H29R06_MARKER_KEYS.test(String(up.argumentExpression.text))))
           return false;
       }
@@ -132316,7 +132379,7 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
         ok = false;
       x.forEachChild(visit);
     };
-    _optionalChain([method, 'access', _28072 => _28072.body, 'optionalAccess', _28073 => _28073.forEachChild, 'call', _28074 => _28074(visit)]);
+    _optionalChain([method, 'access', _28084 => _28084.body, 'optionalAccess', _28085 => _28085.forEachChild, 'call', _28086 => _28086(visit)]);
     seen.delete(method);
     return ok;
   }
@@ -132374,14 +132437,14 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
   }
   // A clock / id string local (`this.seconds ().toString ()`) as a property value of an object literal: the slot prints `Value::from(x)` of the `String`, the same `Str` text the `Va...
   h29r08ClockLiteralValue(n, declaration) {
-    const init = this.unwrapParens(_optionalChain([declaration, 'optionalAccess', _28075 => _28075.initializer]));
+    const init = this.unwrapParens(_optionalChain([declaration, 'optionalAccess', _28087 => _28087.initializer]));
     if (init === void 0 || !(this.rustClockString(init) || this.rustIdString(init)))
       return false;
-    return _optionalChain([n, 'access', _28076 => _28076.parent, 'optionalAccess', _28077 => _28077.kind]) === _ast.SyntaxKind.PropertyAssignment && n.parent.initializer === n && _is.isObjectLiteralExpression.call(void 0, n.parent.parent);
+    return _optionalChain([n, 'access', _28088 => _28088.parent, 'optionalAccess', _28089 => _28089.kind]) === _ast.SyntaxKind.PropertyAssignment && n.parent.initializer === n && _is.isObjectLiteralExpression.call(void 0, n.parent.parent);
   }
   // A bare argument of the call a `return` hands back: nothing after that statement runs, so a later mention of the local does not read it again. The statement holds no other mentio...
   h28t01ReturnedCallArgLastUse(node, declaration) {
-    const call = _optionalChain([node, 'optionalAccess', _28078 => _28078.parent]);
+    const call = _optionalChain([node, 'optionalAccess', _28090 => _28090.parent]);
     if (declaration === void 0 || !_is.isIdentifier.call(void 0, declaration.name) || !_is.isIdentifier.call(void 0, node) || !_is.isCallExpression.call(void 0, call) || call.expression === node || !Array.from(call.arguments).includes(node))
       return false;
     const statement = call.parent;
@@ -132420,7 +132483,7 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
       const declaration = this.rustDeclarationOfIdentifier(arg);
       if (declaration === void 0 || !_is.isVariableDeclaration.call(void 0, declaration) && !_is.isParameterDeclaration.call(void 0, declaration))
         return;
-      const header = _optionalChain([declaration, 'access', _28079 => _28079.parent, 'optionalAccess', _28080 => _28080.parent]);
+      const header = _optionalChain([declaration, 'access', _28091 => _28091.parent, 'optionalAccess', _28092 => _28092.parent]);
       if (header !== void 0 && (_is.isForStatement.call(void 0, header) || _is.isForOfStatement.call(void 0, header) || _is.isForInStatement.call(void 0, header)))
         return;
       if (this.h28t01ReturnedCallArgLastUse(arg, declaration))
@@ -132470,7 +132533,7 @@ ${indent}    ${body("__r06v")}${head[1]}`;
     const indexSym = this.rustSymbolOf(index);
     const same = (n, sym) => n !== void 0 && _is.isIdentifier.call(void 0, n) && sym !== void 0 && this.rustSymbolOf(n) === sym;
     let loop = index;
-    while (loop !== void 0 && !(_is.isForStatement.call(void 0, loop) && same(_optionalChain([loop, 'access', _28081 => _28081.condition, 'optionalAccess', _28082 => _28082.left]), indexSym)))
+    while (loop !== void 0 && !(_is.isForStatement.call(void 0, loop) && same(_optionalChain([loop, 'access', _28093 => _28093.condition, 'optionalAccess', _28094 => _28094.left]), indexSym)))
       loop = loop.parent;
     const fn = this.rustEnclosingFunction(row);
     if (loop === void 0 || this.rustEnclosingFunction(loop) !== fn)
@@ -132534,7 +132597,7 @@ ${indent}    ${body("__r06v")}${head[1]}`;
   // maps (h29-R06 proof: features / markets / markets_by_id through safeDict / omit / extend / deepExtend, literal non-marker keyed writes only): no ws tag can sit in it, so the map...
   h30r07ConfigDictEnum(node, parsedArg, kind) {
     const arg = this.bearerEnumArg(node);
-    const text = _optionalChain([parsedArg, 'optionalAccess', _28083 => _28083.trim, 'call', _28084 => _28084()]);
+    const text = _optionalChain([parsedArg, 'optionalAccess', _28095 => _28095.trim, 'call', _28096 => _28096()]);
     if (arg === void 0 || text === void 0 || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(text) || text !== String(arg.text) || this.isTestSource(arg) || this.rustParamShadowOf(arg) !== void 0)
       return void 0;
     if (!_RustTranspiler.RUST_BASE_TIER_FILE.test(String(arg.getSourceFile().fileName).replace(/\\/g, "/")) || !this.h29r06Binding(this.rustDeclarationOfIdentifier(arg), /* @__PURE__ */ new Set()))
@@ -132559,7 +132622,7 @@ ${indent}    ${body("__r06v")}${head[1]}`;
         host = current;
       }
     }
-    if (host === void 0 || host.operatorToken.kind !== _ast.SyntaxKind.EqualsToken || _optionalChain([host, 'access', _28085 => _28085.parent, 'optionalAccess', _28086 => _28086.kind]) !== _ast.SyntaxKind.ExpressionStatement || !_is.isElementAccessExpression.call(void 0, host.left) || !this.isNodeInsideNode(chain, host.right) || this.rootPlaceText(host.left) !== String(receiver.text))
+    if (host === void 0 || host.operatorToken.kind !== _ast.SyntaxKind.EqualsToken || _optionalChain([host, 'access', _28097 => _28097.parent, 'optionalAccess', _28098 => _28098.kind]) !== _ast.SyntaxKind.ExpressionStatement || !_is.isElementAccessExpression.call(void 0, host.left) || !this.isNodeInsideNode(chain, host.right) || this.rootPlaceText(host.left) !== String(receiver.text))
       return void 0;
     const base = host.left.expression;
     if (!_is.isIdentifier.call(void 0, base) || !this.rustHelperWriteReadsRoot(host.left, host.right) || !this.isNativeAccessPositionSafe(chain, host))
@@ -132592,12 +132655,12 @@ ${indent}    ${body("__r06v")}${head[1]}`;
   }
   rustP21DictRowsLocalUncached(declaration) {
     const list = declaration.parent;
-    if (_optionalChain([list, 'optionalAccess', _28087 => _28087.kind]) !== _ast.SyntaxKind.VariableDeclarationList || list.declarations.length !== 1 || (list.flags & _ast.NodeFlags.Const) === 0)
+    if (_optionalChain([list, 'optionalAccess', _28099 => _28099.kind]) !== _ast.SyntaxKind.VariableDeclarationList || list.declarations.length !== 1 || (list.flags & _ast.NodeFlags.Const) === 0)
       return false;
     if (declaration.type !== void 0 && declaration.type.getText() !== "Dict[]" || this.rustTestTierSource(declaration))
       return false;
     const init = this.rustSkipWrappers(declaration.initializer);
-    if (_optionalChain([init, 'optionalAccess', _28088 => _28088.kind]) === _ast.SyntaxKind.AwaitExpression) {
+    if (_optionalChain([init, 'optionalAccess', _28100 => _28100.kind]) === _ast.SyntaxKind.AwaitExpression) {
       const all = this.rustSkipWrappers(init.expression);
       const isAll = all !== void 0 && _is.isCallExpression.call(void 0, all) && _is.isPropertyAccessExpression.call(void 0, all.expression) && _is.isIdentifier.call(void 0, all.expression.expression) && String(all.expression.expression.text) === "Promise" && String(all.expression.name.text) === "all";
       if (!isAll && !this.rustDeclaredListProducer(init))
@@ -132650,7 +132713,7 @@ ${indent}    ${body("__r06v")}${head[1]}`;
     if (!_is.isIdentifier.call(void 0, arg))
       return false;
     const decl = this.rustDeclarationOfIdentifier(arg);
-    return decl !== void 0 && _is.isVariableDeclaration.call(void 0, decl) && _optionalChain([this, 'access', _28089 => _28089.rustSkipWrappers, 'call', _28090 => _28090(decl.initializer), 'optionalAccess', _28091 => _28091.kind]) === _ast.SyntaxKind.AwaitExpression;
+    return decl !== void 0 && _is.isVariableDeclaration.call(void 0, decl) && _optionalChain([this, 'access', _28101 => _28101.rustSkipWrappers, 'call', _28102 => _28102(decl.initializer), 'optionalAccess', _28103 => _28103.kind]) === _ast.SyntaxKind.AwaitExpression;
   }
   rustP21SafeListEmpty(init) {
     if (init === void 0 || !_is.isCallExpression.call(void 0, init) || !_is.isPropertyAccessExpression.call(void 0, init.expression) || init.expression.expression.kind !== _ast.SyntaxKind.ThisKeyword)
@@ -132675,7 +132738,7 @@ ${indent}    ${body("__r06v")}${head[1]}`;
       if (!_is.isIdentifier.call(void 0, key))
         return void 0;
       const kd = this.rustDeclarationOfIdentifier(key);
-      if (kd === void 0 || !_is.isVariableDeclaration.call(void 0, kd) || _optionalChain([kd, 'access', _28092 => _28092.parent, 'optionalAccess', _28093 => _28093.parent]) === void 0 || !_is.isForStatement.call(void 0, kd.parent.parent))
+      if (kd === void 0 || !_is.isVariableDeclaration.call(void 0, kd) || _optionalChain([kd, 'access', _28104 => _28104.parent, 'optionalAccess', _28105 => _28105.parent]) === void 0 || !_is.isForStatement.call(void 0, kd.parent.parent))
         return void 0;
     }
     let row = call.parent;
@@ -132700,7 +132763,7 @@ ${indent}    ${body("__r06v")}${head[1]}`;
     const head = [`let mut ${varName}: crate::value::List = `, `let ${varName}: crate::value::List = `].find((h) => text.startsWith(h));
     if (head === void 0) {
       const opt = [`let mut ${varName}: Option<crate::value::List> = `, `let ${varName}: Option<crate::value::List> = `].find((h) => text.startsWith(h));
-      if (opt === void 0 || _optionalChain([declaration, 'access', _28094 => _28094.initializer, 'optionalAccess', _28095 => _28095.kind]) !== _ast.SyntaxKind.AwaitExpression)
+      if (opt === void 0 || _optionalChain([declaration, 'access', _28106 => _28106.initializer, 'optionalAccess', _28107 => _28107.kind]) !== _ast.SyntaxKind.AwaitExpression)
         return void 0;
       return `${indent}let ${varName}: Vec<crate::value::Dict> = crate::value::dict_rows(${text.slice(opt.length)}.unwrap_or_default())`;
     }
@@ -132729,7 +132792,7 @@ ${indent}    ${body("__r06v")}${head[1]}`;
   }
   // any other print of a row read of such a list boxes the same map
   printRustP21RowCall(call) {
-    const recv = _optionalChain([call, 'access', _28096 => _28096.arguments, 'optionalAccess', _28097 => _28097[0]]);
+    const recv = _optionalChain([call, 'access', _28108 => _28108.arguments, 'optionalAccess', _28109 => _28109[0]]);
     if (recv === void 0 || !_is.isIdentifier.call(void 0, recv) || this.rustP21RowRead(call, recv) === void 0 || !this.rustP21DictRowsLocal(this.rustDeclarationOfIdentifier(recv)))
       return void 0;
     let row = call.parent;
@@ -132747,7 +132810,7 @@ ${indent}    ${body("__r06v")}${head[1]}`;
       if (!_is.isIdentifier.call(void 0, key))
         return void 0;
       const kd = this.rustDeclarationOfIdentifier(key);
-      if (kd === void 0 || !_is.isVariableDeclaration.call(void 0, kd) || _optionalChain([kd, 'access', _28098 => _28098.parent, 'optionalAccess', _28099 => _28099.parent]) === void 0 || !_is.isForStatement.call(void 0, kd.parent.parent))
+      if (kd === void 0 || !_is.isVariableDeclaration.call(void 0, kd) || _optionalChain([kd, 'access', _28110 => _28110.parent, 'optionalAccess', _28111 => _28111.parent]) === void 0 || !_is.isForStatement.call(void 0, kd.parent.parent))
         return void 0;
     }
     const row = access.parent;
@@ -132788,7 +132851,7 @@ ${indent}    ${body("__r06v")}${head[1]}`;
       if (optional || !_is.isObjectLiteralExpression.call(void 0, dflt) || dflt.properties.length !== 0)
         return void 0;
     }
-    const file = String(_nullishCoalesce(_optionalChain([call, 'access', _28100 => _28100.getSourceFile, 'optionalCall', _28101 => _28101(), 'optionalAccess', _28102 => _28102.fileName]), () => ( "")));
+    const file = String(_nullishCoalesce(_optionalChain([call, 'access', _28112 => _28112.getSourceFile, 'optionalCall', _28113 => _28113(), 'optionalAccess', _28114 => _28114.fileName]), () => ( "")));
     const recv = this.rustSkipWrappers(call.arguments[0]);
     const field = ["options", "urls", "fees"].includes(_nullishCoalesce(this.rustDictField(recv), () => ( ""))) ? String(recv.name.text) : void 0;
     const nested = field === void 0 ? this.rustP22ConfigPath(recv) : void 0;
@@ -132827,7 +132890,7 @@ ${indent}    ${body("__r06v")}${head[1]}`;
   }
   rustP22IndexByLocal(recv) {
     const d = this.rustDeclarationOfIdentifier(recv);
-    if (_optionalChain([d, 'optionalAccess', _28103 => _28103.kind]) !== _ast.SyntaxKind.VariableDeclaration || d.name === recv || !_is.isIdentifier.call(void 0, d.name) || !((_nullishCoalesce(_optionalChain([d, 'access', _28104 => _28104.parent, 'optionalAccess', _28105 => _28105.flags]), () => ( 0))) & _ast.NodeFlags.Const))
+    if (_optionalChain([d, 'optionalAccess', _28115 => _28115.kind]) !== _ast.SyntaxKind.VariableDeclaration || d.name === recv || !_is.isIdentifier.call(void 0, d.name) || !((_nullishCoalesce(_optionalChain([d, 'access', _28116 => _28116.parent, 'optionalAccess', _28117 => _28117.flags]), () => ( 0))) & _ast.NodeFlags.Const))
       return false;
     const init = this.rustSkipWrappers(d.initializer);
     return init !== void 0 && _is.isCallExpression.call(void 0, init) && _is.isPropertyAccessExpression.call(void 0, init.expression) && init.expression.expression.kind === _ast.SyntaxKind.ThisKeyword && String(init.expression.name.text) === "indexBy";
@@ -132871,7 +132934,7 @@ ${indent}    ${body("__r06v")}${head[1]}`;
       return void 0;
     const d = this.rustDeclarationOfIdentifier(key);
     const name = super.transformIdentifier(key, _nullishCoalesce(this.ReservedKeywordsReplacements[key.text], () => ( key.text)));
-    if (_optionalChain([d, 'optionalAccess', _28106 => _28106.kind]) === _ast.SyntaxKind.Parameter && d.name !== key) {
+    if (_optionalChain([d, 'optionalAccess', _28118 => _28118.kind]) === _ast.SyntaxKind.Parameter && d.name !== key) {
       const kind2 = this.rustOptParamKind(key);
       if (kind2 !== "str" && kind2 !== "ostr")
         return void 0;
@@ -132880,14 +132943,14 @@ ${indent}    ${body("__r06v")}${head[1]}`;
         return `${lent[1]}${kind2 === "str" ? "" : '.unwrap_or("null")'}`;
       return /^\w+$/.test(name) ? `${name}${kind2 === "str" ? ".as_str().unwrap_or_default()" : '.as_str().unwrap_or("null")'}` : void 0;
     }
-    const kind = _optionalChain([d, 'optionalAccess', _28107 => _28107.kind]) === _ast.SyntaxKind.BindingElement && this.rustTupleSlotKind(d) === "str" ? "ostr" : _nullishCoalesce(_optionalChain([this, 'access', _28108 => _28108.rustScalarLocalOf, 'call', _28109 => _28109(key), 'optionalAccess', _28110 => _28110.kind]), () => ( (this.rustP22CaseStringLocal(d, key) ? "str" : void 0)));
+    const kind = _optionalChain([d, 'optionalAccess', _28119 => _28119.kind]) === _ast.SyntaxKind.BindingElement && this.rustTupleSlotKind(d) === "str" ? "ostr" : _nullishCoalesce(_optionalChain([this, 'access', _28120 => _28120.rustScalarLocalOf, 'call', _28121 => _28121(key), 'optionalAccess', _28122 => _28122.kind]), () => ( (this.rustP22CaseStringLocal(d, key) ? "str" : void 0)));
     if (kind !== "str" && kind !== "ostr")
       return void 0;
     return /^\w+$/.test(name) ? `${name}${kind === "str" ? ".as_str()" : '.as_deref().unwrap_or("null")'}` : void 0;
   }
   rustP22TypedMapLocal(recv) {
     const d = this.rustDeclarationOfIdentifier(recv);
-    return _optionalChain([d, 'optionalAccess', _28111 => _28111.kind]) === _ast.SyntaxKind.VariableDeclaration && d.name !== recv && this.rustDictLocalIsTyped(d);
+    return _optionalChain([d, 'optionalAccess', _28123 => _28123.kind]) === _ast.SyntaxKind.VariableDeclaration && d.name !== recv && this.rustDictLocalIsTyped(d);
   }
   // Its lowering (`IntoRaw` of `Vec<OrderRequest>`) is a list whose every element is a map, so a body that only reads its length and its rows `this.safeDict (orders, i)` / `orders[i...
   rustP28OrderRowsParam(param) {
@@ -132897,7 +132960,7 @@ ${indent}    ${body("__r06v")}${head[1]}`;
   rustP28OrderRowsParamCore(param) {
     if (!_is.isIdentifier.call(void 0, param.name) || param.initializer !== void 0 || param.questionToken !== void 0)
       return false;
-    const ts2 = String(_nullishCoalesce(_optionalChain([param, 'access', _28112 => _28112.type, 'optionalAccess', _28113 => _28113.getText, 'optionalCall', _28114 => _28114()]), () => ( ""))).replace(/\s+/g, "");
+    const ts2 = String(_nullishCoalesce(_optionalChain([param, 'access', _28124 => _28124.type, 'optionalAccess', _28125 => _28125.getText, 'optionalCall', _28126 => _28126()]), () => ( ""))).replace(/\s+/g, "");
     const rowsTs = ts2 === "CancellationRequest[]" ? "OrderRequest[]" : ts2;
     if (rowsTs !== "OrderRequest[]" && ts2 !== "PredictionOrderRequest[]")
       return false;
@@ -132932,7 +132995,7 @@ ${indent}    ${body("__r06v")}${head[1]}`;
   }
   // Printed `Vec<Dict>`; the by-name arm binds the argument once through `dict_rows` (a non-list is the empty list, a non-map row the empty map: what `safe_dict_t` answers), and the...
   rustR14RowsParam(param) {
-    if (_optionalChain([param, 'optionalAccess', _28115 => _28115.kind]) !== _ast.SyntaxKind.Parameter)
+    if (_optionalChain([param, 'optionalAccess', _28127 => _28127.kind]) !== _ast.SyntaxKind.Parameter)
       return false;
     this.rustR14Decisions ??= /* @__PURE__ */ new WeakMap();
     return this.rustCachedBool(this.rustR14Decisions, param, () => this.rustR14RowsParamUncached(param));
@@ -132943,7 +133006,7 @@ ${indent}    ${body("__r06v")}${head[1]}`;
       return false;
     if (!_is.isIdentifier.call(void 0, param.name) || param.dotDotDotToken !== void 0 || param.initializer !== void 0 || param.questionToken !== void 0)
       return false;
-    if (_optionalChain([param, 'access', _28116 => _28116.type, 'optionalAccess', _28117 => _28117.kind]) !== _ast.SyntaxKind.ArrayType || _optionalChain([param, 'access', _28118 => _28118.type, 'access', _28119 => _28119.elementType, 'optionalAccess', _28120 => _28120.kind]) !== _ast.SyntaxKind.AnyKeyword)
+    if (_optionalChain([param, 'access', _28128 => _28128.type, 'optionalAccess', _28129 => _28129.kind]) !== _ast.SyntaxKind.ArrayType || _optionalChain([param, 'access', _28130 => _28130.type, 'access', _28131 => _28131.elementType, 'optionalAccess', _28132 => _28132.kind]) !== _ast.SyntaxKind.AnyKeyword)
       return false;
     const mods = Array.from(_nullishCoalesce(method.modifiers, () => ( [])));
     if (mods.some((m) => m.kind === _ast.SyntaxKind.StaticKeyword || m.kind === _ast.SyntaxKind.AsyncKeyword) || !mods.some((m) => m.kind === _ast.SyntaxKind.OverrideKeyword))
@@ -132992,9 +133055,9 @@ ${indent}    ${body("__r06v")}${head[1]}`;
   }
   // Printed `Vec<Dict>` when every caller hands on a typed createOrders' row-bound `orders` (P28); its rows read as P21 typed elements. Any other caller (a boxed list, an inline ele...
   rustR24RowsBody(param) {
-    if (_optionalChain([param, 'optionalAccess', _28121 => _28121.kind]) !== _ast.SyntaxKind.Parameter || !_is.isIdentifier.call(void 0, param.name) || param.dotDotDotToken !== void 0 || param.initializer !== void 0 || param.questionToken !== void 0)
+    if (_optionalChain([param, 'optionalAccess', _28133 => _28133.kind]) !== _ast.SyntaxKind.Parameter || !_is.isIdentifier.call(void 0, param.name) || param.dotDotDotToken !== void 0 || param.initializer !== void 0 || param.questionToken !== void 0)
       return false;
-    if (String(_nullishCoalesce(_optionalChain([param, 'access', _28122 => _28122.type, 'optionalAccess', _28123 => _28123.getText, 'optionalCall', _28124 => _28124()]), () => ( ""))).replace(/\s+/g, "") !== "OrderRequest[]")
+    if (String(_nullishCoalesce(_optionalChain([param, 'access', _28134 => _28134.type, 'optionalAccess', _28135 => _28135.getText, 'optionalCall', _28136 => _28136()]), () => ( ""))).replace(/\s+/g, "") !== "OrderRequest[]")
       return false;
     const method = param.parent;
     if (!_is.isMethodDeclaration.call(void 0, method) || method.body === void 0 || !_is.isIdentifier.call(void 0, method.name) || !_is.isClassDeclaration.call(void 0, method.parent) || this.rustTestTierSource(param))
@@ -133025,7 +133088,7 @@ ${indent}    ${body("__r06v")}${head[1]}`;
     return rows > 0;
   }
   rustR24RowsParam(param) {
-    if (_optionalChain([param, 'optionalAccess', _28125 => _28125.kind]) !== _ast.SyntaxKind.Parameter)
+    if (_optionalChain([param, 'optionalAccess', _28137 => _28137.kind]) !== _ast.SyntaxKind.Parameter)
       return false;
     this.rustR24Decisions ??= /* @__PURE__ */ new WeakMap();
     return this.rustCachedBool(this.rustR24Decisions, param, () => this.rustR24RowsParamUncached(param));
@@ -133069,7 +133132,7 @@ ${indent}    ${body("__r06v")}${head[1]}`;
   rustR24OrderRowsWithHandOn(param) {
     if (!_is.isIdentifier.call(void 0, param.name) || param.initializer !== void 0 || param.questionToken !== void 0)
       return false;
-    const ts2 = String(_nullishCoalesce(_optionalChain([param, 'access', _28126 => _28126.type, 'optionalAccess', _28127 => _28127.getText, 'optionalCall', _28128 => _28128()]), () => ( ""))).replace(/\s+/g, "");
+    const ts2 = String(_nullishCoalesce(_optionalChain([param, 'access', _28138 => _28138.type, 'optionalAccess', _28139 => _28139.getText, 'optionalCall', _28140 => _28140()]), () => ( ""))).replace(/\s+/g, "");
     if (ts2 !== "OrderRequest[]")
       return false;
     const method = param.parent;
@@ -133117,7 +133180,7 @@ ${indent}    ${body("__r06v")}${head[1]}`;
     if (recv === void 0 || !_is.isIdentifier.call(void 0, recv))
       return void 0;
     const shadow = this.rustParamShadowOf(recv);
-    const map = _optionalChain([shadow, 'optionalAccess', _28129 => _28129.kind]) === RUST_PARAM_SHADOWS.MAP ? shadow.name : _nullishCoalesce(this.rustBorrowedDictName(recv), () => ( (this.rustDictBearerDeclaration(recv) !== void 0 ? super.transformIdentifier(recv, _nullishCoalesce(this.ReservedKeywordsReplacements[recv.text], () => ( recv.text))) : void 0)));
+    const map = _optionalChain([shadow, 'optionalAccess', _28141 => _28141.kind]) === RUST_PARAM_SHADOWS.MAP ? shadow.name : _nullishCoalesce(this.rustBorrowedDictName(recv), () => ( (this.rustDictBearerDeclaration(recv) !== void 0 ? super.transformIdentifier(recv, _nullishCoalesce(this.ReservedKeywordsReplacements[recv.text], () => ( recv.text))) : void 0)));
     if (map === void 0)
       return void 0;
     const key = this.rustSkipWrappers(call.arguments[1]);
@@ -133125,7 +133188,7 @@ ${indent}    ${body("__r06v")}${head[1]}`;
     if (key !== void 0 && _is.isStringLiteral.call(void 0, key))
       k = JSON.stringify(String(key.text));
     else if (key !== void 0 && _is.isIdentifier.call(void 0, key)) {
-      const kind = _optionalChain([this, 'access', _28130 => _28130.rustScalarLocalOf, 'call', _28131 => _28131(key), 'optionalAccess', _28132 => _28132.kind]);
+      const kind = _optionalChain([this, 'access', _28142 => _28142.rustScalarLocalOf, 'call', _28143 => _28143(key), 'optionalAccess', _28144 => _28144.kind]);
       const name = super.transformIdentifier(key, _nullishCoalesce(this.ReservedKeywordsReplacements[key.text], () => ( key.text)));
       if (kind === "str")
         k = `${name}.as_str()`;
@@ -133143,13 +133206,13 @@ ${indent}    ${body("__r06v")}${head[1]}`;
       return void 0;
     if (String(call.expression.name.text) !== "safeDict" || call.arguments.length < 2 || call.arguments.length > 3 || this.rustTestTierSource(call))
       return void 0;
-    if (!/ts[/]src[/](pro|prediction)[/]/.test(String(_nullishCoalesce(_optionalChain([call, 'access', _28133 => _28133.getSourceFile, 'optionalCall', _28134 => _28134(), 'optionalAccess', _28135 => _28135.fileName]), () => ( "")))) || /ts[/]src[/](pro|prediction)[/]test[/]/.test(String(_nullishCoalesce(_optionalChain([call, 'access', _28136 => _28136.getSourceFile, 'optionalCall', _28137 => _28137(), 'optionalAccess', _28138 => _28138.fileName]), () => ( "")))))
+    if (!/ts[/]src[/](pro|prediction)[/]/.test(String(_nullishCoalesce(_optionalChain([call, 'access', _28145 => _28145.getSourceFile, 'optionalCall', _28146 => _28146(), 'optionalAccess', _28147 => _28147.fileName]), () => ( "")))) || /ts[/]src[/](pro|prediction)[/]test[/]/.test(String(_nullishCoalesce(_optionalChain([call, 'access', _28148 => _28148.getSourceFile, 'optionalCall', _28149 => _28149(), 'optionalAccess', _28150 => _28150.fileName]), () => ( "")))))
       return void 0;
     const [recv, key, dflt] = Array.from(call.arguments).map((a) => this.rustSkipWrappers(a));
     if (dflt !== void 0 && (!_is.isObjectLiteralExpression.call(void 0, dflt) || dflt.properties.length !== 0) || !_is.isIdentifier.call(void 0, recv) || !_is.isIdentifier.call(void 0, key) || !this.rustI64CounterUse(key))
       return void 0;
     const d = this.rustDeclarationOfIdentifier(recv);
-    const kind = _optionalChain([d, 'optionalAccess', _28139 => _28139.kind]) === _ast.SyntaxKind.VariableDeclaration && d.name !== recv ? this.rustPrintedListKind.get(d) : void 0;
+    const kind = _optionalChain([d, 'optionalAccess', _28151 => _28151.kind]) === _ast.SyntaxKind.VariableDeclaration && d.name !== recv ? this.rustPrintedListKind.get(d) : void 0;
     if (kind === void 0)
       return void 0;
     const r = super.transformIdentifier(recv, _nullishCoalesce(this.ReservedKeywordsReplacements[recv.text], () => ( recv.text)));
@@ -133211,7 +133274,7 @@ ${indent}    ${body("__r06v")}${head[1]}`;
     if (d === void 0 || !_is.isVariableDeclaration.call(void 0, d) || d.name === source.expression || this.rustLocalIsReassigned(d, String(source.expression.text)))
       return false;
     const awaited = this.rustSkipWrappers(d.initializer);
-    const call = _optionalChain([awaited, 'optionalAccess', _28140 => _28140.kind]) === _ast.SyntaxKind.AwaitExpression ? this.rustSkipWrappers(awaited.expression) : void 0;
+    const call = _optionalChain([awaited, 'optionalAccess', _28152 => _28152.kind]) === _ast.SyntaxKind.AwaitExpression ? this.rustSkipWrappers(awaited.expression) : void 0;
     if (call === void 0 || !_is.isCallExpression.call(void 0, call) || !_is.isPropertyAccessExpression.call(void 0, call.expression) || !_is.isIdentifier.call(void 0, call.expression.expression))
       return false;
     return String(call.expression.expression.text) === "Promise" && String(call.expression.name.text) === "all";
@@ -133312,7 +133375,7 @@ ${indent}    ${body("__r06v")}${head[1]}`;
   }
   /** An unannotated `const x = this.m (..)` that prints as a list local on its own uses (never while that proof is itself running). */
   rustListBearerCallerLocal(declaration) {
-    if (this.rustListBearerCallerProbing || !_is.isIdentifier.call(void 0, _optionalChain([declaration, 'optionalAccess', _28141 => _28141.name])))
+    if (this.rustListBearerCallerProbing || !_is.isIdentifier.call(void 0, _optionalChain([declaration, 'optionalAccess', _28153 => _28153.name])))
       return false;
     this.rustListBearerCallerProbing = true;
     try {
@@ -133378,7 +133441,7 @@ ${indent}    ${body("__r06v")}${head[1]}`;
     if (recv === void 0 || !_is.isIdentifier.call(void 0, recv))
       return void 0;
     const d = this.rustDeclarationOfIdentifier(recv);
-    const kind = _optionalChain([d, 'optionalAccess', _28142 => _28142.kind]) === _ast.SyntaxKind.VariableDeclaration && d.name !== recv ? this.rustPrintedListKind.get(d) : void 0;
+    const kind = _optionalChain([d, 'optionalAccess', _28154 => _28154.kind]) === _ast.SyntaxKind.VariableDeclaration && d.name !== recv ? this.rustPrintedListKind.get(d) : void 0;
     if (kind === void 0 || super.transformIdentifier(recv, _nullishCoalesce(this.ReservedKeywordsReplacements[recv.text], () => ( recv.text))) !== name)
       return void 0;
     const index = /^\d+$/.test(key) ? key : `${key} as usize`;
@@ -133393,7 +133456,7 @@ ${indent}    ${body("__r06v")}${head[1]}`;
       return void 0;
     if (call.expression.expression.kind !== _ast.SyntaxKind.ThisKeyword || String(call.expression.name.text) !== "safeDict" || this.rustTestTierSource(call))
       return void 0;
-    if (!/ts[/]src[/](pro|prediction)[/]/.test(String(_nullishCoalesce(_optionalChain([call, 'access', _28143 => _28143.getSourceFile, 'optionalCall', _28144 => _28144(), 'optionalAccess', _28145 => _28145.fileName]), () => ( "")))))
+    if (!/ts[/]src[/](pro|prediction)[/]/.test(String(_nullishCoalesce(_optionalChain([call, 'access', _28155 => _28155.getSourceFile, 'optionalCall', _28156 => _28156(), 'optionalAccess', _28157 => _28157.fileName]), () => ( "")))))
       return void 0;
     return this.rustListLocalRowOptDict(call.arguments[0], m[1], m[2]);
   }
@@ -133407,7 +133470,7 @@ ${indent}    ${body("__r06v")}${head[1]}`;
   // empty-map default (beside an empty-map ternary arm at most).
   rustP22CacheBucketLocal(recv) {
     const d = this.rustDeclarationOfIdentifier(recv);
-    if (_optionalChain([d, 'optionalAccess', _28146 => _28146.kind]) !== _ast.SyntaxKind.VariableDeclaration || d.name === recv || !_is.isIdentifier.call(void 0, d.name) || ((_nullishCoalesce(_optionalChain([d, 'access', _28147 => _28147.parent, 'optionalAccess', _28148 => _28148.flags]), () => ( 0))) & _ast.NodeFlags.Const) === 0)
+    if (_optionalChain([d, 'optionalAccess', _28158 => _28158.kind]) !== _ast.SyntaxKind.VariableDeclaration || d.name === recv || !_is.isIdentifier.call(void 0, d.name) || ((_nullishCoalesce(_optionalChain([d, 'access', _28159 => _28159.parent, 'optionalAccess', _28160 => _28160.flags]), () => ( 0))) & _ast.NodeFlags.Const) === 0)
       return false;
     if (this.rustReadOnlyCacheBucket(d))
       return true;
@@ -133431,16 +133494,16 @@ ${indent}    ${body("__r06v")}${head[1]}`;
         return;
       if (_is.isBinaryExpression.call(void 0, x) && rustIsAssignmentOperator(x.operatorToken.kind) && _is.isElementAccessExpression.call(void 0, x.left) && _is.isIdentifier.call(void 0, x.left.expression) && this.rustDeclarationOfIdentifier(x.left.expression) === d)
         written = true;
-      _optionalChain([x, 'access', _28149 => _28149.forEachChild, 'optionalCall', _28150 => _28150(visit)]);
+      _optionalChain([x, 'access', _28161 => _28161.forEachChild, 'optionalCall', _28162 => _28162(visit)]);
     };
-    const body = _optionalChain([d, 'access', _28151 => _28151.parent, 'optionalAccess', _28152 => _28152.parent, 'optionalAccess', _28153 => _28153.parent]);
+    const body = _optionalChain([d, 'access', _28163 => _28163.parent, 'optionalAccess', _28164 => _28164.parent, 'optionalAccess', _28165 => _28165.parent]);
     if (body !== void 0)
       visit(body);
     return !written;
   }
   // a local printed `String` from `x.toLowerCase ()` / `x.toUpperCase ()`
   rustP22CaseStringLocal(d, key) {
-    return _optionalChain([d, 'optionalAccess', _28154 => _28154.kind]) === _ast.SyntaxKind.VariableDeclaration && d.name !== key && _is.isIdentifier.call(void 0, d.name) && this.rustStringMethodLocalInit(d) !== void 0;
+    return _optionalChain([d, 'optionalAccess', _28166 => _28166.kind]) === _ast.SyntaxKind.VariableDeclaration && d.name !== key && _is.isIdentifier.call(void 0, d.name) && this.rustStringMethodLocalInit(d) !== void 0;
   }
   // a map key that is a typed market local's `id` (an `Option<String>` field, `None` reads "null") or an integer literal (read by its text)
   rustP22FixedKeyText(key) {
@@ -133467,7 +133530,7 @@ ${indent}    ${body("__r06v")}${head[1]}`;
     const key = this.rustSkipWrappers(call.arguments[1]);
     const recv = this.rustSkipWrappers(call.arguments[0]);
     const d = recv !== void 0 && _is.isIdentifier.call(void 0, recv) ? this.rustDeclarationOfIdentifier(recv) : void 0;
-    const vec = m[1] === "&" && _optionalChain([d, 'optionalAccess', _28155 => _28155.kind]) === _ast.SyntaxKind.VariableDeclaration && d.name !== recv && this.rustPrintedVecLocals.has(d) && super.transformIdentifier(recv, _nullishCoalesce(this.ReservedKeywordsReplacements[recv.text], () => ( recv.text))) === m[2];
+    const vec = m[1] === "&" && _optionalChain([d, 'optionalAccess', _28167 => _28167.kind]) === _ast.SyntaxKind.VariableDeclaration && d.name !== recv && this.rustPrintedVecLocals.has(d) && super.transformIdentifier(recv, _nullishCoalesce(this.ReservedKeywordsReplacements[recv.text], () => ( recv.text))) === m[2];
     const shadow = vec || m[1] === "&" ? void 0 : this.rustParamShadowOf(call.arguments[0]);
     if (!vec && (shadow === void 0 || shadow.kind !== RUST_PARAM_SHADOWS.LIST || shadow.name !== m[2]))
       return void 0;
@@ -133504,7 +133567,7 @@ ${indent}    ${body("__r06v")}${head[1]}`;
     } catch (e) {
       base = false;
     }
-    if (!base && (own || _RustTranspiler.RUST_BASE_TIER_FILE.test(String(_nullishCoalesce(_optionalChain([v, 'access', _28156 => _28156.getSourceFile, 'optionalCall', _28157 => _28157(), 'optionalAccess', _28158 => _28158.fileName]), () => ( ""))))))
+    if (!base && (own || _RustTranspiler.RUST_BASE_TIER_FILE.test(String(_nullishCoalesce(_optionalChain([v, 'access', _28168 => _28168.getSourceFile, 'optionalCall', _28169 => _28169(), 'optionalAccess', _28170 => _28170.fileName]), () => ( ""))))))
       return void 0;
     const key = JSON.stringify(String(v.arguments[1].text));
     const head = "self.safe_list_k(&";
@@ -133537,7 +133600,7 @@ ${indent}    ${body("__r06v")}${head[1]}`;
     const m = /^self\.safe(?:_d|D)ict\(\(match (\w+)\.get\(("\w+")\) \{ Some\(__v\) if matches!\(__v, Value::Arr\(_\)\) => __v\.clone\(\), _ => Value::Null \}\), Value::Int\((\d+)\), &\[\]\)$/.exec(printed);
     if (m === null || call === void 0 || !_is.isCallExpression.call(void 0, call) || call.arguments.length !== 2 || this.rustTestTierSource(call))
       return void 0;
-    if (!/ts[/]src[/]pro[/]/.test(String(_nullishCoalesce(_optionalChain([call, 'access', _28159 => _28159.getSourceFile, 'optionalCall', _28160 => _28160(), 'optionalAccess', _28161 => _28161.fileName]), () => ( "")))))
+    if (!/ts[/]src[/]pro[/]/.test(String(_nullishCoalesce(_optionalChain([call, 'access', _28171 => _28171.getSourceFile, 'optionalCall', _28172 => _28172(), 'optionalAccess', _28173 => _28173.fileName]), () => ( "")))))
       return void 0;
     return `(match ${m[1]}.get(${m[2]}) { Some(Value::Arr(__l)) => match __l.get(${m[3]}) { Some(Value::Dict(__m)) => Some(std::sync::Arc::clone(__m)), _ => None }, _ => None })`;
   }
@@ -133590,7 +133653,7 @@ ${indent}    ${body("__r06v")}${head[1]}`;
   // a venue method's map parameter bound as a plain map reference (`&IndexMap<String, Value>`): never Null, read in place
   rustP22MapRefParam(recv) {
     const d = this.rustDeclarationOfIdentifier(recv);
-    if (_optionalChain([d, 'optionalAccess', _28162 => _28162.kind]) !== _ast.SyntaxKind.Parameter || d.name === recv || !_is.isIdentifier.call(void 0, d.name) || this.rustTestTierSource(d))
+    if (_optionalChain([d, 'optionalAccess', _28174 => _28174.kind]) !== _ast.SyntaxKind.Parameter || d.name === recv || !_is.isIdentifier.call(void 0, d.name) || this.rustTestTierSource(d))
       return false;
     return this.rustVenueDictParam(d) && !this.rustVenueDictValueParam(d) && this.rustParamType(d) === RUST_MAPREF_TYPE && /^\w+$/.test(super.transformIdentifier(recv, _nullishCoalesce(this.ReservedKeywordsReplacements[recv.text], () => ( recv.text))));
   }
@@ -135242,7 +135305,7 @@ var CppTranspiler = class extends BaseTranspiler {
     const constructorBody = this.printFunctionBody(node, identation);
     let superCallParams = "";
     let hasSuperCall = false;
-    _optionalChain([node, 'access', _28163 => _28163.body, 'optionalAccess', _28164 => _28164.statements, 'access', _28165 => _28165.forEach, 'call', _28166 => _28166((statement) => {
+    _optionalChain([node, 'access', _28175 => _28175.body, 'optionalAccess', _28176 => _28176.statements, 'access', _28177 => _28177.forEach, 'call', _28178 => _28178((statement) => {
       if (_is.isExpressionStatement.call(void 0, statement)) {
         const expression = statement.expression;
         if (_is.isCallExpression.call(void 0, expression)) {
@@ -135403,7 +135466,7 @@ var CppTranspiler = class extends BaseTranspiler {
   }
   printVariableDeclarationList(node, identation) {
     const declaration = node.declarations[0];
-    if (_optionalChain([declaration, 'optionalAccess', _28167 => _28167.name, 'access', _28168 => _28168.kind]) === _ast.SyntaxKind.ArrayBindingPattern) {
+    if (_optionalChain([declaration, 'optionalAccess', _28179 => _28179.name, 'access', _28180 => _28180.kind]) === _ast.SyntaxKind.ArrayBindingPattern) {
       const arrayBindingPattern = declaration.name;
       const arrayBindingPatternElements = arrayBindingPattern.elements;
       const parsedArrayBindingElements = arrayBindingPatternElements.map((e) => this.printNode(e.name, 0));
@@ -135656,14 +135719,14 @@ var CppTranspiler = class extends BaseTranspiler {
     }
     if (node.expression.kind === _ast.SyntaxKind.NewExpression) {
       const expression = node.expression;
-      const argumentsExp = _nullishCoalesce(_optionalChain([expression, 'optionalAccess', _28169 => _28169.arguments]), () => ( []));
+      const argumentsExp = _nullishCoalesce(_optionalChain([expression, 'optionalAccess', _28181 => _28181.arguments]), () => ( []));
       const parsedArg = _nullishCoalesce(argumentsExp.map((n) => this.printNode(n, 0)).join(", "), () => ( ""));
       const newExpression = this.printNode(expression.expression, 0);
       if (expression.expression.kind === _ast.SyntaxKind.Identifier) {
         const id = expression.expression;
         const symbol = this.getChecker().getSymbolAtLocation(expression.expression);
         if (symbol) {
-          const declarations = (_nullishCoalesce(_optionalChain([this, 'access', _28170 => _28170.getChecker, 'call', _28171 => _28171(), 'access', _28172 => _28172.getDeclaredTypeOfSymbol, 'call', _28173 => _28173(symbol), 'access', _28174 => _28174.getSymbol, 'call', _28175 => _28175(), 'optionalAccess', _28176 => _28176.declarations]), () => ( []))).map((d) => d.resolve());
+          const declarations = (_nullishCoalesce(_optionalChain([this, 'access', _28182 => _28182.getChecker, 'call', _28183 => _28183(), 'access', _28184 => _28184.getDeclaredTypeOfSymbol, 'call', _28185 => _28185(symbol), 'access', _28186 => _28186.getSymbol, 'call', _28187 => _28187(), 'optionalAccess', _28188 => _28188.declarations]), () => ( []))).map((d) => d.resolve());
           const isClassDeclaration5 = declarations.find((l) => l.kind === _ast.SyntaxKind.InterfaceDeclaration || l.kind === _ast.SyntaxKind.ClassDeclaration);
           if (isClassDeclaration5) {
             return this.getIden(identation) + `${this.THROW_TOKEN} ${id.text}(toString(${parsedArg}))${this.LINE_TERMINATOR}`;
@@ -135778,7 +135841,7 @@ function memoizePairMethod(owner, name) {
     if (args.length !== 2 || a === null || typeof a !== "object" || b === null || typeof b !== "object") {
       return original.apply(owner, args);
     }
-    const cached = _optionalChain([cache, 'access', _28177 => _28177.get, 'call', _28178 => _28178(a), 'optionalAccess', _28179 => _28179.get, 'call', _28180 => _28180(b)]);
+    const cached = _optionalChain([cache, 'access', _28189 => _28189.get, 'call', _28190 => _28190(a), 'optionalAccess', _28191 => _28191.get, 'call', _28192 => _28192(b)]);
     if (cached !== void 0) {
       return cached === UNDEFINED_SENTINEL ? void 0 : cached;
     }
@@ -135818,7 +135881,7 @@ function memoizeUnaryMethod(owner, name) {
 }
 function memoizeBinaryKindMethod(owner, name) {
   const unary = owner[name];
-  const original = _nullishCoalesce(_optionalChain([unary, 'optionalAccess', _28181 => _28181.original]), () => ( unary));
+  const original = _nullishCoalesce(_optionalChain([unary, 'optionalAccess', _28193 => _28193.original]), () => ( unary));
   if (typeof original !== "function") {
     return;
   }
@@ -135868,17 +135931,17 @@ function prefetchChecker(checker, root, options = {}) {
   const typeNodes = [], symbolNodes = [], callNodes = [];
   const visit = (node) => {
     const kind = node.kind;
-    if (wantTypes && PREFETCH_TYPE_KINDS.has(kind) && !_optionalChain([getType, 'access', _28182 => _28182.has, 'optionalCall', _28183 => _28183(node)]))
+    if (wantTypes && PREFETCH_TYPE_KINDS.has(kind) && !_optionalChain([getType, 'access', _28194 => _28194.has, 'optionalCall', _28195 => _28195(node)]))
       typeNodes.push(node);
-    if (wantSymbols && kind === _ast.SyntaxKind.Identifier && !_optionalChain([getSymbol, 'access', _28184 => _28184.has, 'optionalCall', _28185 => _28185(node)]))
+    if (wantSymbols && kind === _ast.SyntaxKind.Identifier && !_optionalChain([getSymbol, 'access', _28196 => _28196.has, 'optionalCall', _28197 => _28197(node)]))
       symbolNodes.push(node);
-    if (wantSignatures && kind === _ast.SyntaxKind.CallExpression && !_optionalChain([getSig, 'access', _28186 => _28186.has, 'optionalCall', _28187 => _28187(node)]))
+    if (wantSignatures && kind === _ast.SyntaxKind.CallExpression && !_optionalChain([getSig, 'access', _28198 => _28198.has, 'optionalCall', _28199 => _28199(node)]))
       callNodes.push(node);
     node.forEachChild(visit);
   };
   visit(root);
   const run = (nodes, fn) => {
-    if (_optionalChain([fn, 'optionalAccess', _28188 => _28188.seed]) === void 0 || fn.original === void 0)
+    if (_optionalChain([fn, 'optionalAccess', _28200 => _28200.seed]) === void 0 || fn.original === void 0)
       return;
     for (let i = 0; i < nodes.length; i += PREFETCH_BATCH) {
       const chunk = nodes.slice(i, i + PREFETCH_BATCH);
@@ -135894,7 +135957,7 @@ function prefetchChecker(checker, root, options = {}) {
   run(typeNodes, getType);
   run(symbolNodes, getSymbol);
   const api = checker.__astTranspilerApi;
-  if (callNodes.length > 0 && _optionalChain([getSig, 'optionalAccess', _28189 => _28189.seed]) !== void 0 && api !== void 0 && _optionalChain([getSig, 'access', _28190 => _28190.original, 'optionalAccess', _28191 => _28191.gen]) !== void 0) {
+  if (callNodes.length > 0 && _optionalChain([getSig, 'optionalAccess', _28201 => _28201.seed]) !== void 0 && api !== void 0 && _optionalChain([getSig, 'access', _28202 => _28202.original, 'optionalAccess', _28203 => _28203.gen]) !== void 0) {
     for (let i = 0; i < callNodes.length; i += PREFETCH_BATCH) {
       const chunk = callNodes.slice(i, i + PREFETCH_BATCH);
       const gens = chunk.map((n) => {
@@ -135921,7 +135984,7 @@ function prefetchChecker(checker, root, options = {}) {
 function prefetchDeclarationSignatures(checker, api, root) {
   const getSigDecl = checker.getSignatureFromDeclaration;
   const getTypeOfSymbolAtLocation = checker.getTypeOfSymbolAtLocation;
-  if (_optionalChain([getSigDecl, 'optionalAccess', _28192 => _28192.seed]) === void 0 || _optionalChain([getSigDecl, 'access', _28193 => _28193.original, 'optionalAccess', _28194 => _28194.gen]) === void 0)
+  if (_optionalChain([getSigDecl, 'optionalAccess', _28204 => _28204.seed]) === void 0 || _optionalChain([getSigDecl, 'access', _28205 => _28205.original, 'optionalAccess', _28206 => _28206.gen]) === void 0)
     return;
   const decls = [];
   const visit = (node) => {
@@ -135947,9 +136010,9 @@ function prefetchDeclarationSignatures(checker, api, root) {
     }())));
     api.batch(...chunk.map((decl) => safe(function* () {
       const type = checker.getTypeAtLocation(decl);
-      const symbol = _optionalChain([type, 'optionalAccess', _28195 => _28195.getSymbol, 'optionalAccess', _28196 => _28196.gen]) !== void 0 ? yield* type.getSymbol.gen() : void 0;
-      const location = _optionalChain([symbol, 'optionalAccess', _28197 => _28197.valueDeclaration, 'optionalAccess', _28198 => _28198.resolve, 'call', _28199 => _28199()]);
-      if (location === void 0 || _optionalChain([getTypeOfSymbolAtLocation, 'optionalAccess', _28200 => _28200.seed2]) === void 0)
+      const symbol = _optionalChain([type, 'optionalAccess', _28207 => _28207.getSymbol, 'optionalAccess', _28208 => _28208.gen]) !== void 0 ? yield* type.getSymbol.gen() : void 0;
+      const location = _optionalChain([symbol, 'optionalAccess', _28209 => _28209.valueDeclaration, 'optionalAccess', _28210 => _28210.resolve, 'call', _28211 => _28211()]);
+      if (location === void 0 || _optionalChain([getTypeOfSymbolAtLocation, 'optionalAccess', _28212 => _28212.seed2]) === void 0)
         return;
       const symbolType = yield* getTypeOfSymbolAtLocation.original.gen(symbol, location);
       getTypeOfSymbolAtLocation.seed2(symbol, location, symbolType);
@@ -135980,7 +136043,7 @@ function closeApiServers() {
   printers[0].rustSignProofApi = void 0;
   printers[1].csharpProParseApi = void 0;
   for (const api of owned)
-    _optionalChain([api, 'optionalAccess', _28201 => _28201.close, 'call', _28202 => _28202()]);
+    _optionalChain([api, 'optionalAccess', _28213 => _28213.close, 'call', _28214 => _28214()]);
 }
 function createSnapshotProgram(cache, rootFiles, files) {
   const snapshot = getApi(cache).createSnapshot({
@@ -136058,7 +136121,7 @@ var Transpiler = class _Transpiler {
     const src = _nullishCoalesce(program.getSourceFile(fileName), () => ( program.getSourceFile(path3.resolve(fileName))));
     const previous = this.snapshot;
     this.snapshot = snapshot;
-    _optionalChain([previous, 'optionalAccess', _28203 => _28203.dispose, 'call', _28204 => _28204()]);
+    _optionalChain([previous, 'optionalAccess', _28215 => _28215.dispose, 'call', _28216 => _28216()]);
     return this.setContext({ src, checker, program });
   }
   createProgramInMemoryAndSetContext(content) {
@@ -136082,7 +136145,7 @@ var Transpiler = class _Transpiler {
   // long as the file's text on disk still equals the snapshot's. Replaces any
   // previous shared program; pass [] to drop it.
   setSharedProgram(paths) {
-    _optionalChain([this, 'access', _28205 => _28205.programCache, 'access', _28206 => _28206.shared, 'optionalAccess', _28207 => _28207.snapshot, 'access', _28208 => _28208.dispose, 'call', _28209 => _28209()]);
+    _optionalChain([this, 'access', _28217 => _28217.programCache, 'access', _28218 => _28218.shared, 'optionalAccess', _28219 => _28219.snapshot, 'access', _28220 => _28220.dispose, 'call', _28221 => _28221()]);
     this.programCache.shared = void 0;
     if (paths.length === 0) {
       return;

@@ -3314,6 +3314,7 @@ export declare class RustTranspiler extends BaseTranspiler {
     /** Any other read of the map field is its dict snapshot (each entry an Arc bump); a write is unproven. */
     printWsCacheMapField(node: any): string | undefined;
     private rustWsResolveTables;
+    private rustWsResolveTableBuilding;
     private rustWsWatchKinds;
     private rustWsHashEnv;
     private rustWsFollowed;
@@ -3322,6 +3323,8 @@ export declare class RustTranspiler extends BaseTranspiler {
     private static readonly RUST_WS_NIL_HASH;
     /** The hash patterns of `n`: segments are literal text or `null` (any text). */
     rustWsHashPatterns(n: any, depth: number, seen: Set<Node>): Array<Array<string | null>>;
+    /** Whether `assign` (`x = rhs`) sits in a guaranteed `if (!this.isEmpty(p))` branch (with `p` bound to a non-empty array literal) between `declaration` and `readNode` in the same block. */
+    rustWsGuaranteedNonEmptyAssign(assign: any, declaration: any, readNode: any): boolean;
     /** Literal prefix proven on a never-reassigned local by a dominating `startsWith('lit')` guard. */
     rustWsStartsWithGuard(n: any, declaration: any): string | undefined;
     rust93rfSelfAppendTail(assign: BinaryExpression, declaration: VariableDeclaration): Node[] | undefined;
