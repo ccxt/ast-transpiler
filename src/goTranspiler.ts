@@ -49554,7 +49554,7 @@ function ccxtGoListConcatTail (node, goType) {
 function goOrderTradesListMember (go: any, recv: any, key: string): boolean {
     if (key !== 'trades') { return false; }
     const fn: any = go.goEnclosingFunction(recv);
-    if ((fn?.kind !== SyntaxKind.MethodDeclaration) || (fn.name?.text !== 'safeOrder') || (go.goEnclosingClassName(fn) !== 'Exchange') || (fn.body === undefined)) { return false; }
+    if ((fn?.kind !== SyntaxKind.MethodDeclaration) || (fn.name?.text !== 'safeOrder') || (go.goEnclosingClassName(fn) !== 'BaseExchange') || (fn.body === undefined)) { return false; }
     const decl: any = go.goAnyBoxLocalDeclaration(recv);
     const init: any = goUnwrapTypeNonNull(decl?.initializer);
     const param: any = fn.parameters?.[0];

@@ -4,9 +4,9 @@ import path from 'path';
 import { Transpiler, installCcxtGoHooks } from '../src/transpiler';
 
 describe ('go: safeOrder orderDict trades member reads natively without ArrayTyped', () => {
-    const makeExchange = (bodyExtra: string, methodName = 'safeOrder', key = 'trades') =>
+    const makeExchange = (bodyExtra: string, methodName = 'safeOrder', key = 'trades', className = 'BaseExchange') =>
         'export type Dict = { [key: string]: any };\n' +
-        'export class Exchange {\n' +
+        `export class ${className} {\n` +
         '    safeList (o: any, k: any, d: any[]): any[];\n' +
         '    safeList (o: any, k: any, d?: any[]): any[] | undefined;\n' +
         '    safeList (o: any, k: any, d: any = undefined): any[] | undefined { return o; }\n' +
@@ -51,6 +51,10 @@ describe ('go: safeOrder orderDict trades member reads natively without ArrayTyp
     });
     test ('negative: writing orderDict trades in body keeps ArrayTyped', () => {
         const out = transpile (makeExchange ("        orderDict['trades'] = [];\n"));
+        expect (out).toContain ('trades = ArrayTyped(this.SafeList(orderDict, "trades", []any{}))');
+    });
+    test ('negative: non-BaseExchange class keeps ArrayTyped', () => {
+        const out = transpile (makeExchange ('', 'safeOrder', 'trades', 'SomeVenue'));
         expect (out).toContain ('trades = ArrayTyped(this.SafeList(orderDict, "trades", []any{}))');
     });
 });
