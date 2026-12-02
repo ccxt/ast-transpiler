@@ -6588,7 +6588,7 @@ describe('handed-on dict locals', () => {
 
     test('a conditional with a map on both arms holds the shared map out of a plain if-expression', () => {
         const out = transpiler.transpileRustByPath(path.join (rustFixtureRoot, 'handed-dict', 'ts/src/venue.ts')).content;
-        expect(out).toMatch(/let mut picked: crate::value::Dict = \(if \(until (!= Value::Null|\.is_some\(\))\) \{ self\.omit\(params\.clone\(\), Value::Str\("until"\.into\(\)\), &\[\]\) \} else \{ params(\.clone\(\))? \}\)\.into_dict\(\);/);
+        expect(out).toMatch(/let mut picked: crate::value::Dict = \(if \(until (!= Value::Null|\.is_some\(\))\) \{ self\.omit_t\(params\.clone\(\), Value::Str\("until"\.into\(\)\), &\[\]\) \} else \{ \(if let Value::Dict\(__d\) = &?params \{ (?:std::sync::Arc::clone\(__d\)|__d) \} else \{ Default::default\(\) \}\) \}\);/);
         expect(out).toContain('self.safe_string_k_opt(&picked, "s", &[])');
         expect(out).toContain('&[&picked])');
         expect(out).not.toContain('picked: Value');
@@ -12312,7 +12312,7 @@ describe('ral-lf: market / currency field locals, sibling element bindings, Dict
         fs.writeFileSync (path.join (dir, 'ts/src/base/Exchange.ts'), "export type Dict = { [key: string]: any };\nexport interface Dictionary<T> { [key: string]: T }\nexport default class Exchange {\n    safeDict (o: any, k: any, d: any = undefined): Dict { return o; }\n    parseTicker (t: Dict): Dict { return t; }\n}\n");
         fs.writeFileSync (path.join (dir, 'ts/src/venue.ts'), "import Exchange from './base/Exchange.js';\nimport type { Dict, Dictionary } from './base/Exchange.js';\nexport default class venue extends Exchange {\n    parseTickers (response: Dict) {\n        const tickers: Dictionary<Dict> = this.safeDict (response, 'result', {});\n        const ids = Object.keys (tickers);\n        const result: Dict = {};\n        for (let i = 0; i < ids.length; i++) {\n            const id = ids[i];\n            const ticker = tickers[id];\n            result[id] = this.parseTicker (ticker);\n        }\n        return result;\n    }\n}\n");
         const out = transpiler.transpileRustByPath (path.join (dir, 'ts/src/venue.ts')).content;
-        expect(out).toMatch(/let mut ticker: crate::value::Dict = [^;]*\.into_dict\(\);/);
+        expect(out).toMatch(/let mut ticker: crate::value::Dict = \(if let Some\(Value::Dict\(__m\)\) = tickers\.get\(/);
         expect(out).not.toContain('let mut ticker: Value');
     });
 });
@@ -13577,7 +13577,7 @@ describe('te: this.urls map entries declared Dict in the base Exchange', () => {
     };
     test('a urls[api] local read at string and variable keys holds the shared map and lends it', () => {
         const out = mk("    sign (apiGroup: string) {\n        const baseUrls = this.urls['api'];\n        const baseUrl = this.safeString (baseUrls, apiGroup, this.safeString (baseUrls, 'main', ''));\n        return baseUrl;\n    }");
-        expect(out).toMatch(/let mut baseUrls: crate::value::Dict = self\.urls[\s\S]{0,120}?\.into_dict\(\);/);
+        expect(out).toMatch(/let mut baseUrls: crate::value::Dict = \(if let Some\(Value::Dict\(__m\)\) = self\.urls[\s\S]{0,120}?std::sync::Arc::clone\(__m\) \} else \{ Default::default\(\) \}\);/);
         expect(out).toContain('self.safe_string_k(&baseUrls, "main", ');
     });
     test('negative: an entry that is not declared a map (any) keeps the box', () => {
@@ -16850,9 +16850,9 @@ describe('ral-44c: a params alias held as the map through an omit rewrite', () =
         expect(t1).toMatch(/paramsOmitted = self\.omit\(params, [^\n]*\)\.into_dict\(\);/);
         expect(t1).toContain('&[&paramsOmitted]');
         const t3 = text.slice(text.indexOf('fn fetchOrder'), text.indexOf('fn rebound'));
-        expect(t3).toContain('let mut selfOmit: crate::value::Dict = params.clone().into_dict();');
+        expect(t3).toContain('let mut selfOmit: crate::value::Dict = (if let Value::Dict(__d) = &params { std::sync::Arc::clone(__d) } else { Default::default() });');
         expect(t3).toMatch(/selfOmit = self\.omit\(&selfOmit, [^\n]*\)\.into_dict\(\);/);
-        expect(t3).toContain('let mut merged: crate::value::Dict = params.clone().into_dict();');
+        expect(t3).toContain('let mut merged: crate::value::Dict = (if let Value::Dict(__d) = &params { std::sync::Arc::clone(__d) } else { Default::default() });');
         // params not read after the alias: it moves in (no Arc copy, as the boxed alias moved it)
         const t4 = text.slice(text.indexOf('fn fetchTicker'), text.indexOf('fn rebound'));
         expect(t4).toContain('let mut moved: crate::value::Dict = params;');
@@ -23600,8 +23600,8 @@ describe('ral-73d: rows of a base list field of unified records (this.accounts[i
         fs.rmSync (root, { recursive: true, force: true });
     });
     test('coinbase account: an Account[] base field row read only at literal keys is the shared map', () => {
-        expect(out).toContain('let mut account: crate::value::Dict = self.accounts.');
-        expect(out).toContain('.into_dict();');
+        expect(out).toContain('let mut account: crate::value::Dict = (if let Some(Value::Dict(__m)) = self.accounts.');
+        expect(out).toContain('std::sync::Arc::clone(__m)');
         expect(out).not.toContain('let mut account: Value');
     });
 });
@@ -26995,7 +26995,7 @@ describe('typed list read at an i64 sum/difference index', () => {
     test('an optional list local read at `n - j - 1` is a native slice get', () => {
         const out = transpiler.transpileRustByPath(path.join (rustFixtureRoot, 'r04-arith-index', 'ts/src/pro/venue.ts')).content;
         expect(out).toContain('let mut currentTrades: Option<crate::value::List> = ');
-        expect(out).toContain('currentTrades.as_deref().map(Vec::as_slice).unwrap_or_default().get(((tradesLength - j) - 1) as usize).cloned().unwrap_or(Value::Null)');
+        expect(out).toContain('currentTrades.as_deref().map(Vec::as_slice).unwrap_or_default().get(((tradesLength - j) - 1) as usize)');
         expect(out).toContain('rows.as_deref().map(Vec::as_slice).unwrap_or_default().get((n - 1) as usize).cloned().unwrap_or(Value::Null)');
         expect(out).not.toContain('get_value(&currentTrades');
     });
