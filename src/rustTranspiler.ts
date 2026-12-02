@@ -18588,6 +18588,8 @@ export class RustTranspiler extends BaseTranspiler {
         if (kind === 'list' && this.rustBaseListFilterOperand(exp, printed)) return `${printed}.into_list()`;
         const read = this.rustEmptyDefaultReaderPayload(exp, printed, kind);
         if (read !== undefined) return read;
+        const listDefaulted = kind === 'list' ? this.rustListDefaultReaderPayload(exp, printed) : undefined;
+        if (listDefaulted !== undefined) return listDefaulted;
         // an awaited implicit endpoint declared `Promise<Dict>`: the method converts once where each caller did
         if (kind === 'dict' && this.rustAwaitedDictEndpointReturn(exp) && printed.endsWith('.await')) return `${printed}.into_dict()`;
         // the runtime `extend` builds a fresh map on every input, so its typed twin answers the same map
@@ -36522,5 +36524,31 @@ export class RustTranspiler extends BaseTranspiler {
         return `(match ${m[2]}.get(${index}) { Some(Value::Dict(__m)) => Some(std::sync::Arc::clone(__m)), _ => None })`;
     }
     rustPrintedVecLocals = new WeakSet<any>();
+    // `this.safeList (o, '<k>', d)` whose default `d` is a const local built from list literals: the member when it is a list, else that list
+    // (the typed reader answers exactly what the boxed one did, since `d` is a list on every path).
+    rustListDefaultReaderPayload(exp: any, printed: string): string | undefined {
+        const v: any = this.unwrapParens(exp);
+        if (v === undefined || !isCallExpression(v) || !isPropertyAccessExpression(v.expression) || v.expression.expression.kind !== SyntaxKind.ThisKeyword) return undefined;
+        if (String(v.expression.name.text) !== 'safeList' || v.arguments.length !== 3 || !isStringLiteral(v.arguments[1])) return undefined;
+        const def: any = this.unwrapParens(v.arguments[2]);
+        if (def === undefined || !isIdentifier(def)) return undefined;
+        const declaration: any = this.rustDeclarationOfIdentifier(def);
+        if (declaration === undefined || !isVariableDeclaration(declaration) || declaration.name === def || (declaration.parent.flags & NodeFlags.Const) === 0) return undefined;
+        const init: any = this.unwrapParens(declaration.initializer);
+        const arms: any[] = init !== undefined && isConditionalExpression(init) ? [ this.unwrapParens(init.whenTrue), this.unwrapParens(init.whenFalse) ] : [ init ];
+        if (!arms.every((arm: any) => arm !== undefined && isArrayLiteralExpression(arm))) return undefined;
+        const cls: any = findAncestor(v, (n: any) => isClassDeclaration(n));
+        const own = cls === undefined || cls.members.some((m: any) => isIdentifier(m.name) && String(m.name.text) === 'safeList');
+        let base = false;
+        try { base = this.rustCalleeIsRuntimeBase(v); } catch (e) { base = false; }
+        if (!base && (own || RustTranspiler.RUST_BASE_TIER_FILE.test(String(v.getSourceFile?.()?.fileName ?? '')))) return undefined;
+        const key = JSON.stringify(String(v.arguments[1].text));
+        const head = 'self.safe_list_k(&';
+        const at = printed.indexOf(`, ${key}, &[`);
+        if (!printed.startsWith(head) || at < 0 || !new RegExp(`^${String(def.text)}(?:\\.clone\\(\\))?\\]\\)$`).test(printed.slice(at + key.length + 6))) return undefined;
+        const recv = printed.slice(head.length, at);
+        if (!/^(?:self\.)?[A-Za-z_]\w*$/.test(recv)) return undefined;
+        return `self.safe_list_k_or(&${recv}, ${key}, &${String(def.text)})`;
+    }
 }
 (RustTranspiler as any).RUST_BY_REF_GENERATED_READERS = new RegExp((RustTranspiler as any).RUST_BY_REF_GENERATED_READERS.source + '|^safeStringList$');
