@@ -760,4 +760,18 @@ export declare class CSharpTranspiler extends BaseTranspiler {
     csharpCacheMapSafeValue(node: any): string | undefined;
     csharpCacheMapTypedRead(declaration: any, parsedValue: string): boolean;
     csharpCacheMapLetLocal(declaration: any): boolean;
+    csharpTypedCollectionToListArg(argument: any, text: string): {
+        text: string;
+        tight: boolean;
+    } | undefined;
+    csharpArrayGuardAssignIf(call: any): {
+        ifStmt: any;
+        argName: string;
+    } | undefined;
+    csharpArrayGuardAssignTest(call: any): string | undefined;
+    csharpArrayGuardAssignedListName(node: any): string | undefined;
+    csharpArrayGuardTernary(node: any): string | undefined;
+    csharpSortListTernary(node: any): string | undefined;
+    csharpDeadListStringTypeOfTest(condition: any): boolean;
+    csharpGuardedIndexedFilterToArray(node: any): string | undefined;
 }

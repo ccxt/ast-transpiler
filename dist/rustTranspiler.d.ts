@@ -341,7 +341,7 @@ export declare class RustTranspiler extends BaseTranspiler {
     rustUnboxedFormatOf(node: any): string | undefined;
     printNativeNumeric(op: any, leftText: string, rightText: string): string;
     private static readonly RUST_TYPEOF_HELPERS;
-    printCustomBinaryExpressionIfAny(node: any, identation: any): string;
+    printCustomBinaryExpressionIfAny(node: any, identation: any): any;
     printBinaryExpression(node: any, identation: any): any;
     /** The boxed own-container call converted straight back (`Value::Dict(c).into_dict()`) is the call `c` itself. */
     rustOwnContainerUnwrap(init: any, text: string): string;
@@ -4609,5 +4609,53 @@ export declare class RustTranspiler extends BaseTranspiler {
     rustP22PredictionFieldRead(call: any, file: string, optional: boolean): string | undefined;
     rustP22MapRefParam(recv: any): boolean;
     rustRowArithIndex(key: any): boolean;
+    rustPrintedDictKind: WeakMap<any, "dict" | "opt">;
+    rustH105R01OptDictRead(init: any, printed: string): string | undefined;
+    rustH105R01ConfigChain(recv: any, outerKey: any): string | undefined;
+    rustH105R01SafeValueListRow(recv: any, key: any): string | undefined;
+    rustH105R01CacheStrKey(key: any): string | undefined;
+    rustH105R01ListIndex(key: any): string | undefined;
+    rustH105R01IsValueExpr(recv: any, rd: any, rName: string, printed: string): boolean;
+    rustH105R01ProvenArrayValue(recv: any, rd: any, key: any, file: string): boolean;
+    rustH105R01PlainProDict(recv: any, rd: any): boolean;
+    rustH105R01ProvenDictValue(rd: any, isPro: boolean): boolean;
+    rustH105R01StrKey(key: any, allowLiteral?: boolean): string | undefined;
+    rustH105R01DictLookup(mapExpr: string, key: any): string | undefined;
+    rustStrVecParamSlotUse(call: any, arg: any): boolean;
+    rustLentListStrVecLocal(node: any): boolean;
+    rustH105DictInit(declaration: any, read: string): string | undefined;
+    rustH105R04ParamsInUse(n: any, up: any): boolean;
+    rustH105R04ParamsDictTernaryUse(d: any, n: any, other: any, decl: any): boolean;
+    rustH105R04OwnDictReturnLocal(local: any, printed: string): string;
+    rustH105R04PromiseAllDictSlot(element: any, read: string): string | undefined;
+    rustH105R04BorrowedDictInit(declaration: any, read: string, identation: number): string | undefined;
+    rustH105R04HandedDictInit(declaration: any, parsedValue: string, identation: number): string | undefined;
+    rustH105R04NestedConfigSafeValue(node: any): string | undefined;
+    rustH105R04DictTernary(condExpr: any, identation: number): string | undefined;
+    rustH105R04DictArm(armNode: any, identation: number): string | undefined;
+    rustH105R04SafeDictRead(call: any): string | undefined;
+    rustH105R05PrintedCacheKind: WeakMap<any, "cache" | "opt">;
+    rustH105R05PrintedValueLocals: WeakSet<any>;
+    rustH105R05WatchedCacheLocal(declaration: any): boolean;
+    rustH105R05IsListTupleCall(node: any): boolean;
+    rustH105R05IsTupleCall(node: any): boolean;
+    rustH105R05SplitArgs(s: string): string[] | undefined;
+    rustH105R05ValueParam(d: any, recv: any): boolean;
+    rustH105R05IntSafeDictRhs(init: any, printed: string): string | undefined;
+    rustH105R05IntSafeDictDecl(init: any, text: string): string | undefined;
+    rustH105R05IntSafeDictAssign(right: any, text: string): string | undefined;
+    rustH105R06KeyedDictRead(declaration: any, printed: string): string | undefined;
+    rustH105R06SplitArgs(s: string): string[] | undefined;
+    rustH105R06RecvKind(recv: any, arg0: string): {
+        kind: 'dict' | 'optdict' | 'list' | 'value';
+        expr: string;
+    } | undefined;
+    rustH105R06IntKey(key: any, arg1: string): {
+        expr: string;
+        opt: boolean;
+    } | undefined;
+    rustH105R06StrKey(key: any, arg1: string): string | undefined;
+    rustH105R06NestedSafeDict(call: any, outerArg1: string): string | undefined;
+    rustH105R06ElemRecvRead(recv: any, outerKey: any, outerArg1: string): string | undefined;
 }
 export {};
