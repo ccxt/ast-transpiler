@@ -71740,11 +71740,24 @@ function goJsonMapListRead(go, call, target) {
   if (ptr) {
     k = key.text;
   }
+  const keyText = k === void 0 ? go.printNode(key, 0).trim() : "";
+  if (goIsStringCaseCall(key) && /^strings\.To(?:Lower|Upper)\(\w+\)$/.test(keyText)) {
+    k = keyText;
+  }
+  const keyInit = k === void 0 && hop === void 0 && goIsThisCall(key, "safeString") && key.arguments.length === 2 && /^this\.SafeString\(\w+, "[A-Za-z0-9_.:-]+"\)$/.test(keyText) ? keyText : void 0;
+  if (keyInit !== void 0) {
+    const bound = `${target}Key`;
+    const fn = go.goEnclosingFunction(init);
+    if (fn === void 0 || go.goScopeIdents(fn, bound).length > 0 || bound === c) {
+      return void 0;
+    }
+    k = bound;
+  }
   if (k === void 0 || c === target || k === target || !/^\w+$/.test(c) || !d.startsWith("[]any{") || d.includes("\n")) {
     return void 0;
   }
   if (hop === void 0) {
-    return { c, k, d, ptr };
+    return { c, k, d, ptr, keyInit };
   }
   const temp = `${target}Parent`;
   const scope = go.goEnclosingFunction(init);
@@ -71755,7 +71768,7 @@ function goJsonMapListRead(go, call, target) {
   return { c, k, d, ptr, hop, shipped };
 }
 function goJsonMapListReadForms(read) {
-  const tail = `(${read.shipped ?? read.c}, ${read.k}, ${read.d})`;
+  const tail = `(${read.shipped ?? read.c}, ${read.keyInit ?? read.k}, ${read.d})`;
   return [`this.SafeListSlice${tail}`, `SafeListTypedDefault${tail}`, `ListTyped(this.SafeList${tail})`, `ArrayTyped(this.SafeList${tail})`];
 }
 goChainRewrite("printVariableDeclarationList", function(printed, node, identation) {
@@ -71790,7 +71803,7 @@ function goJsonMapListRebind(go, node, identation, printed) {
     return void 0;
   }
   const iden = go.getIden(identation);
-  return `${read.ptr ? `${name} = nil
+  return `${read.ptr || read.keyInit !== void 0 ? `${name} = nil
 ${iden}` : ""}${goJsonMapListReadLine(go, read, name, identation)}
 ${iden}if ${name} == nil {
 ${go.getIden(identation + 1)}${name} = ${read.d}
@@ -72252,6 +72265,11 @@ function goPromiseAllSlotIsEndpoint(go, results, key) {
 function goJsonMapListReadLine(go, read, name, identation) {
   const iden = go.getIden(identation);
   const inner = go.getIden(identation + 1);
+  if (read.keyInit !== void 0) {
+    return `if ${read.k} := ${read.keyInit}; ${read.k} != nil {
+${inner}${name}, _ = ${read.c}[*${read.k}].([]any)
+${iden}}`;
+  }
   const key = read.ptr ? `*${read.k}` : read.k;
   if (read.hop !== void 0) {
     const temp = `${name}Parent`;
@@ -72273,6 +72291,10 @@ function goJsonMapMemberHop(receiver) {
     return void 0;
   }
   return key?.kind === SyntaxKind5.StringLiteral && /^[A-Za-z0-9_.:-]+$/.test(key.text) ? key.text : void 0;
+}
+function goIsStringCaseCall(node) {
+  const callee = node?.expression;
+  return node?.kind === SyntaxKind5.CallExpression && node.arguments.length === 0 && callee?.kind === SyntaxKind5.PropertyAccessExpression && callee.expression?.kind === SyntaxKind5.Identifier && (callee.name?.text === "toLowerCase" || callee.name?.text === "toUpperCase");
 }
 
 // src/javaTranspiler.ts
