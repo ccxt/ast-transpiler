@@ -72200,6 +72200,95 @@ goChainRewrite("printExpressionStatement", function(printed, node, identation) {
   const read = source?.kind === SyntaxKind5.VariableDeclaration ? goJsonMapListRebind(this, write, identation, line) : void 0;
   return read === void 0 ? printed : lead + iden + read + printed.substring(lead.length + iden.length + line.length);
 });
+function goDecodedDeltasLoopRead(go, node) {
+  const list = node?.expression;
+  const call = node?.parent;
+  const fn = go.goEnclosingFunction(node);
+  const param = fn?.parameters?.[1];
+  if (list?.kind !== SyntaxKind5.Identifier || fn?.kind !== SyntaxKind5.MethodDeclaration || fn.name?.text !== "handleDeltas" || fn.parameters.length !== 2 || (fn.modifiers ?? []).every((m) => m.kind !== SyntaxKind5.OverrideKeyword) || param?.name?.kind !== SyntaxKind5.Identifier || go.goSymbolValueDecl(list) !== param || !goIsThisCall(call) || call.expression.name?.text !== "handleDelta" || call.arguments.length !== 2 || call.arguments[1] !== node || !go.goBoundedLoopListRead(node) || go.goNameWriteSites(fn, list.text, param).length > 0) {
+    return false;
+  }
+  const tree = go.goTsSrcTree(fn.getSourceFile());
+  const myFile = tree?.relativeOf.get(path2.resolve(fn.getSourceFile().fileName));
+  if (myFile === void 0 || !myFile.startsWith("pro/")) {
+    return false;
+  }
+  const myClass = go.goEnclosingClassName(fn);
+  for (const [file, text] of tree.fileText) {
+    if (file === myFile || !/\bhandleDeltas\b/.test(String(text))) {
+      continue;
+    }
+    if (file.startsWith("base/") ? /this\s*\.\s*handleDeltas\s*\(/.test(String(text)) : go.goTsSrcFileDerivesFrom(tree, file, myClass)) {
+      return false;
+    }
+  }
+  if (/\bhandleDeltas\b(?!\s*\()|super\s*\.\s*handleDeltas\b/.test(String(tree.fileText.get(myFile) ?? ""))) {
+    return false;
+  }
+  const calls = go.goSourceFilePropAccesses(fn.getSourceFile(), "handleDeltas").filter((pa) => pa.parent?.kind === SyntaxKind5.CallExpression && pa.parent.expression === pa).map((pa) => pa.parent);
+  return calls.length > 0 && calls.every((c) => c.expression.expression?.kind === SyntaxKind5.ThisKeyword && c.arguments.length === 2 && c.arguments[1].kind !== SyntaxKind5.SpreadElement && go.goIsArrayDecodedValue(c.arguments[1], 1) && !go.goIsArrayHoldsFilledLiteral(c.arguments[1]));
+}
+goChainAround("goNativeListElementRead", function(prev, node, containerStr, keyNode, keyStr) {
+  const shipped = prev.call(this, node, containerStr, keyNode, keyStr);
+  if (shipped !== void 0 || containerStr.includes("\n") || keyStr.includes("\n") || !goDecodedDeltasLoopRead(this, node)) {
+    return shipped;
+  }
+  return `${containerStr}[${keyStr}]`;
+});
+function goFrameMapLocal(go, declaration, root, depth) {
+  const scope = go.goEnclosingFunction(declaration);
+  if (declaration?.kind !== SyntaxKind5.VariableDeclaration || declaration.name?.kind !== SyntaxKind5.Identifier || scope === void 0 || depth > 2) {
+    return false;
+  }
+  const name = declaration.name.text;
+  const value = (v) => {
+    const init = goUnwrapTypeNonNull(v);
+    if (init === void 0) {
+      return false;
+    }
+    if (goJsonMapSourceValue(go, init, 0)) {
+      return true;
+    }
+    const alias = init.kind === SyntaxKind5.Identifier ? go.goDeclarationOfIdentifier(init) : void 0;
+    return alias !== void 0 && alias !== declaration && ((alias.parent?.flags ?? 0) & NodeFlags4.Const) !== 0 && goFrameMapLocal(go, alias, declaration, depth + 1);
+  };
+  if (!value(declaration.initializer)) {
+    return false;
+  }
+  return go.goScopeIdents(scope, name).every((n) => {
+    if (n === declaration.name) {
+      return true;
+    }
+    if (!go.goIdentifierRefersToDeclaration(n, declaration)) {
+      return false;
+    }
+    const parent = n.parent;
+    if (parent?.kind === SyntaxKind5.BinaryExpression && parent.operatorToken.kind === SyntaxKind5.EqualsToken && parent.parent?.kind === SyntaxKind5.ExpressionStatement) {
+      if (parent.left === n) {
+        return value(parent.right);
+      }
+      return root !== void 0 && parent.left?.kind === SyntaxKind5.Identifier && go.goDeclarationOfIdentifier(parent.left) === root;
+    }
+    return goJsonMapUseIsRead(go, n, name);
+  });
+}
+var goFrameMapLocalVerdicts = /* @__PURE__ */ new WeakMap();
+function goFrameMapLocalCached(go, declaration) {
+  if (!goFrameMapLocalVerdicts.has(declaration)) {
+    goFrameMapLocalVerdicts.set(declaration, goFrameMapLocal(go, declaration, void 0, 0));
+  }
+  return goFrameMapLocalVerdicts.get(declaration);
+}
+goChainAround("goNativeMapLocalRead", function(prev, access, baseExpr, keyNode, keyStr) {
+  if (prev.call(this, access, baseExpr, keyNode, keyStr)) {
+    return true;
+  }
+  if (baseExpr?.kind !== SyntaxKind5.Identifier || this.goSourceTreeKind(baseExpr) !== "ws" || this.isGoElementAccessAssignmentTarget(access) || !this.goMapLocalKeyIsString(keyNode, keyStr) || this.goIsComparedOperand(access)) {
+    return false;
+  }
+  const declaration = this.goValueDecl(baseExpr);
+  return declaration?.kind === SyntaxKind5.VariableDeclaration && (this.goResolvedLocalGoType(baseExpr) === "map[string]any" || this.goPrintedArgType(baseExpr) === "map[string]any") && goFrameMapLocalCached(this, declaration);
+});
 
 // src/javaTranspiler.ts
 init_esm_shims();
