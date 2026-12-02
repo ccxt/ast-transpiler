@@ -72289,6 +72289,69 @@ goChainAround("goNativeMapLocalRead", function(prev, access, baseExpr, keyNode, 
   const declaration = this.goValueDecl(baseExpr);
   return declaration?.kind === SyntaxKind5.VariableDeclaration && (this.goResolvedLocalGoType(baseExpr) === "map[string]any" || this.goPrintedArgType(baseExpr) === "map[string]any") && goFrameMapLocalCached(this, declaration);
 });
+var goSideRowLocalVerdicts = /* @__PURE__ */ new WeakMap();
+function goSideRowCellLocal(go, cell, scope) {
+  if (cell?.kind !== SyntaxKind5.VariableDeclaration || cell.name?.kind !== SyntaxKind5.Identifier || ((cell.parent?.flags ?? 0) & NodeFlags4.Const) === 0 || cell.parent.declarations?.length !== 1 || cell.parent.parent?.kind !== SyntaxKind5.FirstStatement) {
+    return false;
+  }
+  const uses = go.goScopeIdents(scope, cell.name.text).filter((n) => n !== cell.name && go.goIdentifierRefersToDeclaration(n, cell));
+  return uses.length > 0 && uses.every((n) => goIsThisCall(n.parent) && n.parent.arguments[0] === n && H27G11_DEREF_READERS.has(n.parent.expression.name?.text));
+}
+function goSideRowLocal(go, declaration) {
+  if (declaration?.kind !== SyntaxKind5.VariableDeclaration || declaration.name?.kind !== SyntaxKind5.Identifier) {
+    return false;
+  }
+  if (goSideRowLocalVerdicts.has(declaration)) {
+    return goSideRowLocalVerdicts.get(declaration);
+  }
+  goSideRowLocalVerdicts.set(declaration, false);
+  const init = declaration.initializer;
+  const scope = go.goEnclosingFunction(declaration);
+  if (((declaration.parent?.flags ?? 0) & NodeFlags4.Const) === 0 || declaration.parent.declarations?.length !== 1 || scope === void 0 || init?.kind !== SyntaxKind5.ElementAccessExpression || go.h27g23SideRowRead(init) === void 0) {
+    return false;
+  }
+  const uses = go.goScopeIdents(scope, declaration.name.text).filter((n) => n !== declaration.name && go.goIdentifierRefersToDeclaration(n, declaration));
+  const verdict = uses.length > 0 && uses.every((n) => {
+    const access = n.parent;
+    return access?.kind === SyntaxKind5.ElementAccessExpression && access.expression === n && access.argumentExpression?.kind === SyntaxKind5.NumericLiteral && /^\d+$/.test(String(access.argumentExpression.text)) && access.parent?.initializer === access && goSideRowCellLocal(go, access.parent, scope);
+  });
+  goSideRowLocalVerdicts.set(declaration, verdict);
+  return verdict;
+}
+goChainRewrite("printVariableDeclarationList", function(printed, node, identation) {
+  const declaration = node?.declarations?.length === 1 ? node.declarations[0] : void 0;
+  const access = declaration?.initializer;
+  if (typeof printed !== "string" || this.goOrderBook === void 0 || declaration?.name?.kind !== SyntaxKind5.Identifier || access?.kind !== SyntaxKind5.ElementAccessExpression || node.parent?.kind !== SyntaxKind5.FirstStatement) {
+    return printed;
+  }
+  const name = this.printNode(declaration.name, 0).trim();
+  const iden = this.getIden(identation);
+  const lead = /^(?:\n|[ \t]*\/\/[^\n]*\n)*/.exec(printed)[0];
+  const body = printed.substring(lead.length).replace(/;?\s*$/, "");
+  if (body.includes("\n")) {
+    return printed;
+  }
+  if (goSideRowLocal(this, declaration)) {
+    const head = `${iden}var ${name} any = `;
+    return body === head + this.h27g23SideRowRead(access) ? `${lead}${iden}var ${name} []any = ${body.substring(head.length)}` : printed;
+  }
+  const row = access.expression?.kind === SyntaxKind5.Identifier ? this.goDeclarationOfIdentifier(access.expression) : void 0;
+  if (row === void 0 || !goSideRowLocal(this, row)) {
+    return printed;
+  }
+  const list = this.printNode(access.expression, 0).trim();
+  const k = String(access.argumentExpression.text);
+  if (!String(this.printNode(row.parent, identation)).includes(`var ${list} []any = `)) {
+    return printed;
+  }
+  if (body !== `${iden}var ${name} any = GetValue(${list}, ${k})` && body !== `${iden}var ${name} any = ccxt.GetValue(${list}, ${k})`) {
+    return printed;
+  }
+  return `${lead}${iden}var ${name} any
+${iden}if len(${list}) > ${k} {
+${this.getIden(identation + 1)}${name} = ${list}[${k}]
+${iden}}`;
+});
 
 // src/javaTranspiler.ts
 init_esm_shims();
