@@ -48789,3 +48789,72 @@ goChainRewrite('printExpressionStatement', function (printed: any, node, identat
     const read = (source?.kind === SyntaxKind.VariableDeclaration) ? goJsonMapListRebind(this, write, identation, line) : undefined;
     return (read === undefined) ? printed : lead + iden + read + printed.substring(lead.length + iden.length + line.length);
 });
+// `deltas[i]` handed to `this.handleDelta` by a ws venue's own handleDeltas loop: every list the venue feeds that loop is
+// decoded JSON, whose elements are never scalar pointers, so the in-range element is the value GetValue answered
+function goDecodedDeltasLoopRead (go: any, node: any): boolean {
+    const list: any = node?.expression;
+    const call: any = node?.parent;
+    const fn: any = go.goEnclosingFunction(node);
+    const param: any = fn?.parameters?.[1];
+    if ((list?.kind !== SyntaxKind.Identifier) || (fn?.kind !== SyntaxKind.MethodDeclaration) || (fn.name?.text !== 'handleDeltas') || (fn.parameters.length !== 2)
+        || ((fn.modifiers ?? []) as any[]).every((m: any) => m.kind !== SyntaxKind.OverrideKeyword)
+        || (param?.name?.kind !== SyntaxKind.Identifier) || (go.goSymbolValueDecl(list) !== param)
+        || !goIsThisCall(call) || (call.expression.name?.text !== 'handleDelta') || (call.arguments.length !== 2) || (call.arguments[1] !== node)
+        || !go.goBoundedLoopListRead(node) || (go.goNameWriteSites(fn, list.text, param).length > 0)) { return false; }
+    const tree = go.goTsSrcTree(fn.getSourceFile());
+    const myFile = tree?.relativeOf.get(path.resolve(fn.getSourceFile().fileName));
+    if ((myFile === undefined) || !myFile.startsWith('pro/')) { return false; }
+    const myClass = go.goEnclosingClassName(fn);
+    for (const [ file, text ] of tree.fileText) {
+        if ((file === myFile) || !/\bhandleDeltas\b/.test(String(text))) { continue; }
+        if (file.startsWith('base/') ? /this\s*\.\s*handleDeltas\s*\(/.test(String(text)) : go.goTsSrcFileDerivesFrom(tree, file, myClass)) { return false; }
+    }
+    if (/\bhandleDeltas\b(?!\s*\()|super\s*\.\s*handleDeltas\b/.test(String(tree.fileText.get(myFile) ?? ''))) { return false; }
+    const calls = go.goSourceFilePropAccesses(fn.getSourceFile(), 'handleDeltas')
+        .filter((pa: any) => (pa.parent?.kind === SyntaxKind.CallExpression) && (pa.parent.expression === pa)).map((pa: any) => pa.parent);
+    return (calls.length > 0) && calls.every((c: any) => (c.expression.expression?.kind === SyntaxKind.ThisKeyword) && (c.arguments.length === 2)
+        && (c.arguments[1].kind !== SyntaxKind.SpreadElement) && go.goIsArrayDecodedValue(c.arguments[1], 1) && !go.goIsArrayHoldsFilledLiteral(c.arguments[1]));
+}
+goChainAround('goNativeListElementRead', function (prev, node, containerStr: string, keyNode, keyStr: string) {
+    const shipped = prev.call(this, node, containerStr, keyNode, keyStr);
+    if ((shipped !== undefined) || containerStr.includes('\n') || keyStr.includes('\n') || !goDecodedDeltasLoopRead(this, node)) { return shipped; }
+    return `${containerStr}[${keyStr}]`;
+});
+// a map local seeded and rebound only from members of a decoded ws frame (or from a const alias of one) and never written
+// through: its values are JSON values, never scalar pointers
+function goFrameMapLocal (go: any, declaration: any, root: any, depth: number): boolean {
+    const scope: any = go.goEnclosingFunction(declaration);
+    if ((declaration?.kind !== SyntaxKind.VariableDeclaration) || (declaration.name?.kind !== SyntaxKind.Identifier) || (scope === undefined) || (depth > 2)) { return false; }
+    const name: string = declaration.name.text;
+    const value = (v: any): boolean => {
+        const init: any = goUnwrapTypeNonNull(v);
+        if (init === undefined) { return false; }
+        if (goJsonMapSourceValue(go, init, 0)) { return true; }
+        const alias: any = (init.kind === SyntaxKind.Identifier) ? go.goDeclarationOfIdentifier(init) : undefined;
+        return (alias !== undefined) && (alias !== declaration) && (((alias.parent?.flags ?? 0) & NodeFlags.Const) !== 0) && goFrameMapLocal(go, alias, declaration, depth + 1);
+    };
+    if (!value(declaration.initializer)) { return false; }
+    return go.goScopeIdents(scope, name).every((n: any) => {
+        if (n === declaration.name) { return true; }
+        if (!go.goIdentifierRefersToDeclaration(n, declaration)) { return false; }
+        const parent: any = n.parent;
+        if ((parent?.kind === SyntaxKind.BinaryExpression) && (parent.operatorToken.kind === SyntaxKind.EqualsToken) && (parent.parent?.kind === SyntaxKind.ExpressionStatement)) {
+            if (parent.left === n) { return value(parent.right); }
+            // handed whole to the local under proof, which is read-only itself
+            return (root !== undefined) && (parent.left?.kind === SyntaxKind.Identifier) && (go.goDeclarationOfIdentifier(parent.left) === root);
+        }
+        return goJsonMapUseIsRead(go, n, name);
+    });
+}
+const goFrameMapLocalVerdicts = new WeakMap<object, boolean>();
+function goFrameMapLocalCached (go: any, declaration: any): boolean {
+    if (!goFrameMapLocalVerdicts.has(declaration)) { goFrameMapLocalVerdicts.set(declaration, goFrameMapLocal(go, declaration, undefined, 0)); }
+    return goFrameMapLocalVerdicts.get(declaration) as boolean;
+}
+goChainAround('goNativeMapLocalRead', function (prev, access, baseExpr, keyNode, keyStr: string): boolean {
+    if (prev.call(this, access, baseExpr, keyNode, keyStr)) { return true; }
+    if ((baseExpr?.kind !== SyntaxKind.Identifier) || (this.goSourceTreeKind(baseExpr) !== 'ws') || this.isGoElementAccessAssignmentTarget(access)
+        || !this.goMapLocalKeyIsString(keyNode, keyStr) || this.goIsComparedOperand(access)) { return false; }
+    const declaration: any = this.goValueDecl(baseExpr);
+    return (declaration?.kind === SyntaxKind.VariableDeclaration) && ((this.goResolvedLocalGoType(baseExpr) === 'map[string]any') || (this.goPrintedArgType(baseExpr) === 'map[string]any')) && goFrameMapLocalCached(this, declaration);
+});
