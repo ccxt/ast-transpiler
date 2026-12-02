@@ -867,7 +867,8 @@ export const CCXT_GO_STRING_PTR_METHOD_NAMES = [ 'NetworkIdToCode', 'FindTimefra
     'FindTimeframeByGranularity',
     'TokenIdToSymbol',
     'ChainIdToNetworkCode',
-    'WalletAddressOrUndefined', 'IbkrParseValue', 'SbeReadInt64', 'SbeReadDecimal' ];
+    'WalletAddressOrUndefined', 'IbkrParseValue', 'SbeReadInt64', 'SbeReadDecimal',
+    'SelectNetworkKeyFromNetworks' ];
 
 export const CCXT_GO_HELPER_RETURN_TYPES = {
     // Typed twins of GetArg (go/v4/exchange_helpers.go) -- the `var x <T> = GetArg<T>(...)` locals the printer declares for a provable optional argument
@@ -53466,3 +53467,183 @@ function installH105G03SafeDictNative (goTranspiler: any): void {
         return h105g03LowerSafeDictAssign(this, printed, node, identation);
     });
 }
+
+// ---- H105-G04: SafeDictMap non-decl native lowering
+const H105G04_MAP_FIELDS = [ 'Options', 'Balance', 'Outcomes_by_id' ];
+const h105g04StrPtrLocalBusy = new Set<any>();
+
+// A nil-seeded `let x: Str = undefined` local inside a *string family method written only from
+// *string identifiers/nil and read only by return or nil compare types cleanly as `*string`.
+function h105g04IsNilStrPtrLocal (go: any, decl: any): boolean {
+    if ((decl?.kind !== SyntaxKind.VariableDeclaration) || (decl.name?.kind !== SyntaxKind.Identifier)
+        || !isNilDeclaredInitializer(decl.initializer) || h105g04StrPtrLocalBusy.has(decl)) { return false; }
+    if ((decl.type?.kind !== SyntaxKind.TypeReference) || (decl.type.typeName?.text !== 'Str')) { return false; }
+    const method: any = go.goEnclosingFunction(decl);
+    if ((method?.kind !== SyntaxKind.MethodDeclaration) || (method.body === undefined)) { return false; }
+    const mName = String(method.name?.text ?? '');
+    if (!CCXT_GO_STRING_PTR_METHOD_NAMES.includes(mName.charAt(0).toUpperCase() + mName.slice(1))) { return false; }
+    const varName = decl.name.text;
+    let writes = 0;
+    let ok = true;
+    h105g04StrPtrLocalBusy.add(decl);
+    try {
+        const visit = (n: any) => {
+            if (!ok) { return; }
+            if ((n.kind === SyntaxKind.Identifier) && (n.text === varName) && (n !== decl.name)) {
+                if (go.goSymbolValueDecl(n) !== decl) { return; }
+                const p: any = n.parent;
+                if ((p?.kind === SyntaxKind.BinaryExpression) && (p.operatorToken?.kind === SyntaxKind.EqualsToken) && (p.left === n)) {
+                    const rhs: any = go.goUnwrapParenthesizedNode(p.right);
+                    if (isAbsentExpression(rhs)) { writes += 1; return; }
+                    if (rhs?.kind === SyntaxKind.Identifier) {
+                        const rhsType = go.goDeclaredTypeOfIdentifier(rhs) ?? go.goTernaryStrPtrLocalType?.(rhs);
+                        const rhsDecl: any = go.goSymbolValueDecl(rhs);
+                        const rhsTernary = (rhsDecl?.kind === SyntaxKind.VariableDeclaration) && (rhsDecl.initializer?.kind === SyntaxKind.ConditionalExpression)
+                            && (go.goTernaryStatementArms?.(rhsDecl.initializer) === '*string');
+                        if ((rhsType === '*string') || rhsTernary) { writes += 1; return; }
+                    }
+                    ok = false;
+                    return;
+                }
+                if ((p?.kind === SyntaxKind.ReturnStatement) && (p.expression === n)) { return; }
+                if (go.goIsNilComparisonOperand(n, p)) { return; }
+                ok = false;
+                return;
+            }
+            n.forEachChild(visit);
+        };
+        visit(method.body);
+    } finally {
+        h105g04StrPtrLocalBusy.delete(decl);
+    }
+    return ok && (writes > 0);
+}
+
+goChainRewrite('goDeclaredTypeOfIdentifier', function (shipped: any, node) {
+    if ((shipped !== undefined) && (shipped !== 'any')) { return shipped; }
+    if (node?.kind !== SyntaxKind.Identifier) { return shipped; }
+    const decl: any = this.goSymbolValueDecl(node);
+    return h105g04IsNilStrPtrLocal(this, decl) ? '*string' : shipped;
+});
+
+goChainRewrite('printVariableDeclarationList', function (printed: any, node, identation) {
+    if ((typeof printed !== 'string') || (node?.declarations?.length !== 1)) { return printed; }
+    const decl: any = node.declarations[0];
+    if (!h105g04IsNilStrPtrLocal(this, decl)) { return printed; }
+    const name = decl.name.text;
+    const iden = this.getIden(identation);
+    return printed.replace(new RegExp(`^(${iden.replace(/\t/g, '\\t')}var ${name} )any( = nil)$`, 'm'), '$1*string$2');
+});
+
+// Hoist `{}`-defaulted safeDict(this.<MapField>, "k", {}) call arguments and bool-decl nil checks on typed maps.
+function h105g04HoistSafeDictNonDecl (go: any, statement: any, printed: string, identation: number): string {
+    if ((typeof printed !== 'string') || !printed.includes('this.SafeDictMap(')) { return printed; }
+    const decls = statement?.declarationList?.declarations;
+    if (!decls || (decls.length !== 1)) { return printed; }
+    const decl = decls[0];
+    const init = decl?.initializer;
+    if (init === undefined) { return printed; }
+    const iden = go.getIden(identation);
+    const inner = go.getIden(identation + 1);
+    // Case 1: nested call argument `this.SafeDictMap(this.<MapField>, "lit", map[string]any{})`.
+    const fieldArgs: any[] = [];
+    const collectFieldArg = (n: any): boolean => {
+        if ((n !== init) && goIsThisCall(n) && (n.expression.name?.text === 'safeDict') && (n.arguments.length === 3)) {
+            const c = n.arguments[0];
+            const k = n.arguments[1];
+            const d = go.goUnwrapParenthesizedNode(n.arguments[2]);
+            if ((c?.kind === SyntaxKind.PropertyAccessExpression) && (c.expression?.kind === SyntaxKind.ThisKeyword)
+                && (k?.kind === SyntaxKind.StringLiteral)
+                && (d?.kind === SyntaxKind.ObjectLiteralExpression) && (d.properties.length === 0)
+                && h37p01FirstArgPath(go, n, statement)) {
+                const fieldGo = go.transformPropertyAccessExpressionName(c.name.text, c.name);
+                if (H105G04_MAP_FIELDS.includes(fieldGo)) { fieldArgs.push({ 'node': n, 'field': fieldGo, 'key': k }); }
+            }
+        }
+        return false;
+    };
+    go.hasNodeWhere(init, collectFieldArg);
+    if (fieldArgs.length === 1) {
+        const hit = fieldArgs[0];
+        const mk = go.printNode(hit.key, 0).trim();
+        const wrap = `this.SafeDictMap(this.${hit.field}, ${mk}, map[string]any{})`;
+        const at = printed.indexOf(wrap);
+        if ((at >= 0) && (printed.indexOf(wrap, at + 1) < 0)) {
+            const base = hit.field.charAt(0).toLowerCase() + hit.field.slice(1);
+            const tmp = `${base}Dict${go.getLineBasedSuffix(hit.node)}`;
+            const hoist = `${iden}${tmp}, _ := this.${hit.field}[${mk}].(map[string]any)\n${iden}if ${tmp} == nil {\n${inner}${tmp} = map[string]any{}\n${iden}}\n`;
+            const line = printed.lastIndexOf('\n', at) + 1;
+            return printed.substring(0, line) + hoist + printed.substring(line, at) + tmp + printed.substring(at + wrap.length);
+        }
+    }
+    // Case 2: `var x bool = ... (this.SafeDictMap(m, "lit") != nil) ...` on proven map[string]any.
+    const varName = decl.name?.text;
+    if ((typeof varName !== 'string') || !printed.includes(`var ${varName} bool = `)) { return printed; }
+    const boolReads: any[] = [];
+    let safeBool = true;
+    const visitBool = (n: any) => {
+        if (!safeBool) { return; }
+        const u = go.goUnwrapParenthesizedNode(n);
+        if (u?.kind === SyntaxKind.BinaryExpression) {
+            const op = u.operatorToken?.kind;
+            if ((op === SyntaxKind.BarBarToken) || (op === SyntaxKind.AmpersandAmpersandToken)) {
+                visitBool(u.left);
+                visitBool(u.right);
+                return;
+            }
+            if ((op === SyntaxKind.EqualsEqualsEqualsToken) || (op === SyntaxKind.ExclamationEqualsEqualsToken)
+                || (op === SyntaxKind.EqualsEqualsToken) || (op === SyntaxKind.ExclamationEqualsToken)) {
+                for (const [ callNode, other ] of [ [ u.left, u.right ], [ u.right, u.left ] ]) {
+                    const call = go.goUnwrapParenthesizedNode(callNode);
+                    const isNil = (other?.kind === SyntaxKind.UndefinedKeyword) || goIsNilNode(other);
+                    if (isNil && goIsThisCall(call) && (call.expression.name?.text === 'safeDict') && (call.arguments.length === 2)) {
+                        const recv = call.arguments[0];
+                        const key = call.arguments[1];
+                        if (key?.kind !== SyntaxKind.StringLiteral) { safeBool = false; return; }
+                        let recvGo: string | undefined;
+                        let base = 'dict';
+                        if (recv?.kind === SyntaxKind.Identifier) {
+                            const t = go.goResolvedLocalGoType(recv) ?? go.goDeclaredTypeOfIdentifier(recv) ?? ccxtGoNilJoinDeclarationType(go, recv) ?? go.goSafeDictMapLocalType(recv);
+                            if (t !== GO_SAFE_DICT_LOCAL_TYPE) { safeBool = false; return; }
+                            recvGo = recv.text;
+                            base = recv.text;
+                        } else if ((recv?.kind === SyntaxKind.PropertyAccessExpression) && (recv.expression?.kind === SyntaxKind.ThisKeyword)) {
+                            const fieldGo = go.transformPropertyAccessExpressionName(recv.name.text, recv.name);
+                            if (!H105G04_MAP_FIELDS.includes(fieldGo)) { safeBool = false; return; }
+                            recvGo = `this.${fieldGo}`;
+                            base = fieldGo.charAt(0).toLowerCase() + fieldGo.slice(1);
+                        } else {
+                            safeBool = false;
+                            return;
+                        }
+                        boolReads.push({ 'node': call, 'recv': recvGo, 'base': base, 'key': go.printNode(key, 0).trim() });
+                        return;
+                    }
+                }
+            }
+        }
+        if (u?.kind === SyntaxKind.PrefixUnaryExpression) { visitBool(u.operand); return; }
+        safeBool = false;
+    };
+    visitBool(init);
+    if (!safeBool || (boolReads.length === 0)) { return printed; }
+    const declLineAt = printed.indexOf(`${iden}var ${varName} bool = `);
+    if (declLineAt < 0) { return printed; }
+    let updated = printed;
+    let hoist = '';
+    for (let i = 0; i < boolReads.length; i++) {
+        const r = boolReads[i];
+        const wrap = `this.SafeDictMap(${r.recv}, ${r.key})`;
+        const at = updated.indexOf(wrap, declLineAt);
+        if (at < 0) { return printed; }
+        const suffix = (boolReads.length > 1) ? `${go.getLineBasedSuffix(r.node)}_${i}` : go.getLineBasedSuffix(r.node);
+        const tmp = `${r.base}Dict${suffix}`;
+        hoist += `${iden}${tmp}, _ := ${r.recv}[${r.key}].(map[string]any)\n`;
+        updated = updated.substring(0, at) + tmp + updated.substring(at + wrap.length);
+    }
+    return updated.substring(0, declLineAt) + hoist + updated.substring(declLineAt);
+}
+
+goChainRewrite('printVariableStatement', function (printed: any, node, identation) {
+    return h105g04HoistSafeDictNonDecl(this, node, printed, identation);
+});
