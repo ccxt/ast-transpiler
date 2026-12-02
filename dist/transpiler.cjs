@@ -12646,7 +12646,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
         written = written || n.getText().includes(name);
         return;
       }
-      if (_is.isCallExpression.call(void 0, n) && _is.isPropertyAccessExpression.call(void 0, n.expression) && n.expression.expression.kind === _ast.SyntaxKind.ThisKeyword && _is.isIdentifier.call(void 0, n.expression.name) && H30_T01_BOUND_LIST_CALLEES.includes(n.expression.name.text) && n.arguments.length > 0 && _is.isIdentifier.call(void 0, n.arguments[0]) && n.arguments[0].text === name) {
+      if (_is.isCallExpression.call(void 0, n) && _is.isPropertyAccessExpression.call(void 0, n.expression) && _is.isIdentifier.call(void 0, n.expression.name) && (n.expression.expression.kind === _ast.SyntaxKind.ThisKeyword && H30_T01_BOUND_LIST_CALLEES.includes(n.expression.name.text) || _is.isIdentifier.call(void 0, n.expression.expression) && n.expression.name.text === "storeArray") && n.arguments.length > 0 && _is.isIdentifier.call(void 0, n.arguments[0]) && n.arguments[0].text === name) {
         found = n;
       }
       n.forEachChild(visit);

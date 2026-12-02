@@ -12647,7 +12647,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
         written = written || n.getText().includes(name);
         return;
       }
-      if (isCallExpression4(n) && isPropertyAccessExpression2(n.expression) && n.expression.expression.kind === SyntaxKind4.ThisKeyword && isIdentifier2(n.expression.name) && H30_T01_BOUND_LIST_CALLEES.includes(n.expression.name.text) && n.arguments.length > 0 && isIdentifier2(n.arguments[0]) && n.arguments[0].text === name) {
+      if (isCallExpression4(n) && isPropertyAccessExpression2(n.expression) && isIdentifier2(n.expression.name) && (n.expression.expression.kind === SyntaxKind4.ThisKeyword && H30_T01_BOUND_LIST_CALLEES.includes(n.expression.name.text) || isIdentifier2(n.expression.expression) && n.expression.name.text === "storeArray") && n.arguments.length > 0 && isIdentifier2(n.arguments[0]) && n.arguments[0].text === name) {
         found = n;
       }
       n.forEachChild(visit);
