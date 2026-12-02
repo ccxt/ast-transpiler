@@ -128047,7 +128047,7 @@ ${indent}    ${body("__r06v")}${head[1]}`;
     if (!file.includes("ts/src/") || field === void 0 && !fresh && /ts[/]src[/]pro[/]/.test(file) || /ts[/]src[/](test|base)[/]/.test(file) || this.rustTestTierSource(call))
       return void 0;
     const typedMap = isIdentifier4(recv) && this.rustP22TypedMapLocal(recv);
-    if (field === void 0 && !typedMap && (!isIdentifier4(recv) || !this.rustNeverNullDictLocalArg(recv)))
+    if (field === void 0 && !typedMap && (!isIdentifier4(recv) || !(this.rustNeverNullDictLocalArg(recv) || this.rustP22MapRefParam(recv))))
       return void 0;
     const key = this.rustSkipWrappers(call.arguments[1]);
     const k = this.rustP22StrKeyText(key) ?? this.rustP22FixedKeyText(key);
@@ -128709,6 +128709,13 @@ ${indent}    ${body("__r06v")}${head[1]}`;
       return void 0;
     const index = isNumericLiteral5(key) ? String(Number(key.text)) : `${m[3]} as usize`;
     return `(match ${m[2]}.get(${index}) { Some(Value::Dict(__m)) => Some(std::sync::Arc::clone(__m)), _ => None })`;
+  }
+  // a venue method's map parameter bound as a plain map reference (`&IndexMap<String, Value>`): never Null, read in place
+  rustP22MapRefParam(recv) {
+    const d = this.rustDeclarationOfIdentifier(recv);
+    if (d?.kind !== SyntaxKind7.Parameter || d.name === recv || !isIdentifier4(d.name) || this.rustTestTierSource(d))
+      return false;
+    return this.rustVenueDictParam(d) && !this.rustVenueDictValueParam(d) && this.rustParamType(d) === RUST_MAPREF_TYPE && /^\w+$/.test(super.transformIdentifier(recv, this.ReservedKeywordsReplacements[recv.text] ?? recv.text));
   }
 };
 // node kinds the printer types that the core per-file prefetch leaves to single round trips
