@@ -88,6 +88,58 @@ describe ('go: a {} -defaulted safeDict member of a decoded JSON map local reads
         const out = print (member ("this.safeDict (params, 'inner', {})"));
         expect (out).not.toContain ('params["inner"].(map[string]any)');
     });
+    const keyed = (keyDecl: string, extra = '') =>
+        '    async fetchKeyed (params: Dict = {}) {\n' +
+        '        const response = await this.publicGetA (params);\n' +
+        "        const data: Dict = this.safeDict (response, 'data', {});\n" +
+        "        const code = data['code'];\n" +
+        extra +
+        keyDecl +
+        '        const inner = this.safeDict (data, id, {});\n' +
+        "        inner['z'] = code;\n" +
+        '        return inner;\n' +
+        '    }\n';
+    const KEYED = /inner, _ = data\[id\]\.\(map\[string\]any\)\n\s*if inner == nil \{\n\s*inner = map\[string\]any\{\}\n\s*\}/;
+    test ('a Go string key on a member map', () => {
+        const out = print (keyed ("        const id: string = 'k' + 'x';\n"));
+        if (out.includes ('var id string')) {
+            expect (out).toMatch (KEYED);
+        }
+        expect (out).not.toContain ('data[id].(map[string]any)\n\tinner[');
+    });
+    test ('negative: a key that is not a Go string keeps the helper read', () => {
+        const out = print (keyed ("        const id = this.safeString (data, 'id');\n"));
+        expect (out).not.toMatch (KEYED);
+    });
+    test ('negative: a string key on a receiver written into keeps the helper read', () => {
+        const out = print (keyed ("        const id: string = 'k' + 'x';\n", "        data['k'] = params;\n"));
+        expect (out).not.toMatch (KEYED);
+    });
+    const slot = (read: string, rows = "this.safeList (response, 'rows', [])") =>
+        '    async fetchSlot (params: Dict = {}) {\n' +
+        '        const response = await this.publicGetA (params);\n' +
+        `        const rows = ${rows};\n` +
+        `        const first = ${read};\n` +
+        "        first['z'] = 1;\n" +
+        '        return first;\n' +
+        '    }\n';
+    const SLOT = /if 0 < len\(rows\) \{\n\s*first, _ = rows\[0\]\.\(map\[string\]any\)\n\s*\}\n\s*if first == nil \{\n\s*first = map\[string\]any\{\}\n\s*\}/;
+    test ('a literal slot of a []any list local', () => {
+        const out = print (slot ('this.safeDict (rows, 0, {})'));
+        if (out.includes ('var rows []any')) {
+            expect (out).toMatch (/first, _ = rows\[0\]\.\(map\[string\]any\)/);
+            expect (out).toMatch (/if first == nil \{\n\s*first = map\[string\]any\{\}/);
+        }
+        expect (out).not.toContain ('SafeDictMap(rows, 0');
+    });
+    test ('negative: a slot of a value that is not a []any local keeps the helper read', () => {
+        const out = print (slot ('this.safeDict (rows, 0, {})', 'await this.fetchOther (params)'));
+        expect (out).not.toMatch (SLOT);
+    });
+    test ('negative: a slot read without a default never gains the empty map', () => {
+        const out = print (slot ('this.safeDict (rows, 0)'));
+        expect (out).not.toMatch (/first = map\[string\]any\{\}/);
+    });
     const rebind = (read: string, extra = '') =>
         '    async fetchRebind (params: Dict = {}) {\n' +
         '        const response = await this.publicGetA (params);\n' +
