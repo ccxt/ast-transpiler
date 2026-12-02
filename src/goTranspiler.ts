@@ -4025,7 +4025,7 @@ function h25g02ListEndpointWrite (goTranspiler, declaration, right) { return h24
 function h25g02EndpointReadVeto (goTranspiler, scope, declaration, n) {
     const written = goTranspiler.hasNodeWhere (scope, (w) => (w.kind === SyntaxKind.BinaryExpression) && (w.operatorToken?.kind === SyntaxKind.EqualsToken)
         && isIdentifierNamed (w.left, n.text) && h25g02ListEndpointWrite (goTranspiler, declaration, w.right));
-    return written && !ccxtGoAsyncReceiveReadsTheValue (goTranspiler, n, '[]any') && !ccxtGoEndpointLocalParserRead (n);
+    return written && !ccxtGoAsyncReceiveReadsTheValue (goTranspiler, n, '[]any') && !ccxtGoEndpointLocalParserRead (n) && !goIsInfoPropertyValue (n);
 }
 
 // the write-site join flag for `node`: a nil-declared join local, or a `[]`-seeded list-declared one
@@ -50238,4 +50238,163 @@ goChainPre('goPrintedArgType', function (node) {
             && this.goLocalIsSafeToType(scope, decl, ternary.varName, GO_SAFE_LIST_LOCAL_TYPE)) { return GO_SAFE_LIST_LOCAL_TYPE; }
     }
     return undefined;
+});
+
+// List-only overrides of parseMarketLeverageTiers, parseLeverageTiers, and parseOrderBook
+// take `[]any` when every caller passes `[]any` and the base virtual dispatch cannot reach them.
+const GO_LIST_OVERRIDE_PARAMS = new Set([ 'parseMarketLeverageTiers', 'parseLeverageTiers', 'parseOrderBook' ]);
+function goListOverrideSliceParam (go: any, param: any): string | undefined {
+    const fn: any = param?.parent;
+    if ((fn?.kind !== SyntaxKind.MethodDeclaration) || (fn.body === undefined) || (fn.name?.kind !== SyntaxKind.Identifier)
+        || (param.initializer !== undefined) || (param.dotDotDotToken !== undefined) || (param.name?.kind !== SyntaxKind.Identifier)
+        || (fn.parameters.indexOf(param) !== 0) || go.isAsyncFunction(fn)) { return undefined; }
+    const name = fn.name.text as string;
+    if (!GO_LIST_OVERRIDE_PARAMS.has(name) || ((fn.modifiers ?? []) as any[]).every((m: any) => m.kind !== SyntaxKind.OverrideKeyword)) { return undefined; }
+    const fileName = String(fn.getSourceFile?.()?.fileName ?? '').replace(/\\/g, '/');
+    if (/(?:^|\/)(?:base|pro|prediction)\//.test(fileName) || goHasDynamicCall(fn, name)) { return undefined; }
+    const pName = param.name.text as string;
+    const readsLength = go.hasNodeWhere(fn.body, (n: any) => (n.kind === SyntaxKind.PropertyAccessExpression)
+        && (n.name?.text === 'length') && (n.expression?.kind === SyntaxKind.Identifier) && (n.expression.text === pName)
+        && (go.goSymbolValueDecl(n.expression) === param));
+    if (!readsLength) { return undefined; }
+    if ((name === 'parseOrderBook') && (go.goAnnotatedSliceParameterType(param) !== GO_SAFE_LIST_LOCAL_TYPE)) { return undefined; }
+    if (name === 'parseMarketLeverageTiers') {
+        const tree = go.goTsSrcTree(fn.getSourceFile());
+        const myClass = go.goEnclosingClassName(fn);
+        const myFile = tree?.relativeOf.get(path.resolve(fn.getSourceFile().fileName));
+        if ((tree === undefined) || (myFile === undefined)) { return undefined; }
+        const hasOwnTiers = (go.goEnclosingClass(fn)?.members ?? []).some((m: any) => (m.kind === SyntaxKind.MethodDeclaration) && (m.name?.text === 'parseLeverageTiers'));
+        for (const site of (tree.callIndex.get('parseLeverageTiers') ?? [])) {
+            if ((site.file === myFile) && !hasOwnTiers) { return undefined; }
+            if ((site.file !== myFile) && go.goTsSrcFileDerivesFrom(tree, site.file, myClass)) { return undefined; }
+        }
+    }
+    if (!go.goHasTreeCallSite(fn) || !go.goParameterCallSitesPassType(fn, 0, GO_SAFE_LIST_LOCAL_TYPE)
+        || !go.goParameterBodyTakes(fn, param, GO_SAFE_LIST_LOCAL_TYPE)) { return undefined; }
+    if (go.goBodyReadsElement(fn.body, pName)) { go.goSliceParamsKeepingGetValue.add(param); }
+    return GO_SAFE_LIST_LOCAL_TYPE;
+}
+goChainPre('goNativeParameterTypeOf', function (param) {
+    return goListOverrideSliceParam(this, param);
+});
+
+// Raw 'info' property values (direct or conditional arm) accept a typed endpoint list.
+function goIsInfoPropertyValue (n: any): boolean {
+    let cur: any = n;
+    while (cur?.parent?.kind === SyntaxKind.ParenthesizedExpression) { cur = cur.parent; }
+    if ((cur?.parent?.kind === SyntaxKind.ConditionalExpression) && ((cur.parent.whenTrue === cur) || (cur.parent.whenFalse === cur))) {
+        cur = cur.parent;
+    }
+    return (cur?.parent?.kind === SyntaxKind.PropertyAssignment) && (cur.parent.initializer === cur)
+        && (cur.parent.name?.kind === SyntaxKind.StringLiteral) && (cur.parent.name.text === 'info');
+}
+
+// Early-exit `if (!Array.isArray (x)) { return/throw ... }` narrows `x` to `[]any` for the
+// remaining statements in the same block by naming the slice already asserted by the guard.
+function goStmtAlwaysExits (stmt: any): boolean {
+    if ((stmt?.kind === SyntaxKind.ReturnStatement) || (stmt?.kind === SyntaxKind.ThrowStatement)) { return true; }
+    if (stmt?.kind === SyntaxKind.Block) {
+        const list: any[] = stmt.statements ?? [];
+        return (list.length > 0) && goStmtAlwaysExits(list[list.length - 1]);
+    }
+    return false;
+}
+function goNarrowedArrayUseSafe (n: any): boolean {
+    const p: any = n?.parent;
+    if (p === undefined) { return false; }
+    if ((p.kind === SyntaxKind.PropertyAccessExpression) && (p.expression === n) && (p.name?.text === 'length')) { return true; }
+    if ((p.kind === SyntaxKind.CallExpression) && (p.arguments?.[0] === n) && (p.expression?.kind === SyntaxKind.PropertyAccessExpression)
+        && (p.expression.expression?.kind === SyntaxKind.ThisKeyword) && /^safe[A-Z]/.test(String(p.expression.name?.text ?? ''))) { return true; }
+    return false;
+}
+function goEarlyExitArrayGuard (go: any, st: any, tail: any[], usedNames: Set<string>): { decl: any, xText: string, arrName: string, isArrName: string } | undefined {
+    if ((st?.kind !== SyntaxKind.IfStatement) || (st.elseStatement !== undefined) || (st.thenStatement?.kind !== SyntaxKind.Block)
+        || !goStmtAlwaysExits(st.thenStatement)) { return undefined; }
+    const expr: any = go.goUnwrapParenthesizedNode(st.expression);
+    if ((expr?.kind !== SyntaxKind.PrefixUnaryExpression) || (expr.operator !== SyntaxKind.ExclamationToken)) { return undefined; }
+    const call: any = go.goIsArrayCallOperand(go.goUnwrapParenthesizedNode(expr.operand));
+    if ((call === undefined) || (call.arguments?.[0]?.kind !== SyntaxKind.Identifier)) { return undefined; }
+    const operand: any = call.arguments[0];
+    const xText = go.goIsArrayDecodedOperand(call);
+    if ((xText === undefined) || !/^\w+$/.test(xText)) { return undefined; }
+    const decl: any = go.goSymbolValueDecl(operand);
+    if ((decl === undefined) || go._goNarrowedArrayVars?.has(decl)) { return undefined; }
+    const fn: any = go.goEnclosingFunction(st);
+    if (fn === undefined) { return undefined; }
+    if ((fn.parameters ?? []).some((p: any) => (p.initializer !== undefined) && goSubtreeSome(p.initializer, (n: any) => (n.kind === SyntaxKind.Identifier) && (n.text === operand.text)))) { return undefined; }
+    const idents: Set<string> = go.goScopeIndex(fn).idents;
+    if (idents.has('any')) { return undefined; }
+    let readsLength = false;
+    let unsafe = false;
+    const visit = (n: any) => {
+        if (unsafe) { return; }
+        if ((n.kind === SyntaxKind.Identifier) && (n.text === operand.text) && (n !== operand)) {
+            const p: any = n.parent;
+            if (((p?.kind === SyntaxKind.PropertyAccessExpression) && (p.name === n)) || ((p?.kind === SyntaxKind.PropertyAssignment) && (p.name === n))) { return; }
+            if (go.goSymbolValueDecl(n) === decl) {
+                if (!goNarrowedArrayUseSafe(n)) { unsafe = true; return; }
+                if ((p?.kind === SyntaxKind.PropertyAccessExpression) && (p.expression === n) && (p.name?.text === 'length')) { readsLength = true; }
+            }
+        }
+        n.forEachChild(visit);
+    };
+    for (const s of tail) { visit(s); if (unsafe) { return undefined; } }
+    if (!readsLength) { return undefined; }
+    const arrName = [ `${xText}Arr`, `${xText}Slice`, `${xText}List` ].find((c) => !idents.has(c) && !usedNames.has(c));
+    const isArrName = [ 'isArr', 'isArr2', 'isArr3' ].find((c) => !idents.has(c) && !usedNames.has(c));
+    if ((arrName === undefined) || (isArrName === undefined)) { return undefined; }
+    return { decl, xText, arrName, isArrName };
+}
+function goWithArrayGuardStmts (go: any, stmts: any[], run: () => any): any {
+    if (stmts.length < 2) { return run(); }
+    const plan: Map<any, { decl: any, xText: string, arrName: string, isArrName: string }> = (go._goNarrowedArrayPlan ??= new Map());
+    const vars: Map<any, string> = (go._goNarrowedArrayVars ??= new Map());
+    const usedNames = new Set<string>(vars.values());
+    const planned: any[] = [];
+    const decls: any[] = [];
+    for (let i = 0; i < stmts.length - 1; i++) {
+        const g = goEarlyExitArrayGuard(go, stmts[i], stmts.slice(i + 1), usedNames);
+        if (g !== undefined) {
+            plan.set(stmts[i], g);
+            planned.push(stmts[i]);
+            decls.push(g.decl);
+            usedNames.add(g.arrName);
+            usedNames.add(g.isArrName);
+        }
+    }
+    if (planned.length === 0) { return run(); }
+    try {
+        return run();
+    } finally {
+        for (const st of planned) { plan.delete(st); }
+        for (const d of decls) { vars.delete(d); }
+    }
+}
+goInstAround(GoTranspiler.prototype, 'printFunctionBody', function (shipped, node, identation, wrapInChannel = false) {
+    return goWithArrayGuardStmts(this, node?.body?.statements ?? [], () => shipped.call(this, node, identation, wrapInChannel));
+});
+goInstAround(GoTranspiler.prototype, 'printBlock', function (shipped, node, identation, chainBlock = false) {
+    return goWithArrayGuardStmts(this, node?.statements ?? [], () => shipped.call(this, node, identation, chainBlock));
+});
+goChainPre('printIfStatement', function (node, identation) {
+    const g = this._goNarrowedArrayPlan?.get(node);
+    if (g === undefined) { return undefined; }
+    const ind = this.getIden(identation);
+    const body = this.printBlock(node.thenStatement, identation, false);
+    this._goNarrowedArrayVars.set(g.decl, g.arrName);
+    return this.printNodeCommentsIfAny(node, identation, `${ind}${g.arrName}, ${g.isArrName} := ${g.xText}.([]any)\n${ind}if !${g.isArrName}${body}`);
+});
+goChainPre('printIdentifier', function (node) {
+    const map: Map<any, string> | undefined = this._goNarrowedArrayVars;
+    if ((map === undefined) || (map.size === 0)) { return undefined; }
+    const p: any = node?.parent;
+    if (((p?.kind === SyntaxKind.PropertyAccessExpression) && (p.name === node)) || ((p?.kind === SyntaxKind.PropertyAssignment) && (p.name === node))) { return undefined; }
+    const decl = this.goSymbolValueDecl(node);
+    return (decl !== undefined) ? map.get(decl) : undefined;
+});
+goChainPre('goDeclaredTypeOfIdentifier', function (node) {
+    const map: Map<any, string> | undefined = this._goNarrowedArrayVars;
+    if ((map === undefined) || (map.size === 0) || (node?.kind !== SyntaxKind.Identifier)) { return undefined; }
+    const decl = this.goSymbolValueDecl(node);
+    return ((decl !== undefined) && map.has(decl)) ? GO_SAFE_LIST_LOCAL_TYPE : undefined;
 });
