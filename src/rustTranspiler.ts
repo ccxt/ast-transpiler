@@ -36037,7 +36037,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (!file.includes('ts/src/') || (field === undefined && !fresh && /ts[/]src[/]pro[/]/.test(file)) || /ts[/]src[/](test|base)[/]/.test(file) || this.rustTestTierSource(call)) return undefined;
         // a local printed `indexmap::IndexMap<String, Value>` (a typed `Dict` literal) is a plain map too
         const typedMap = isIdentifier(recv) && this.rustP22TypedMapLocal(recv);
-        if (field === undefined && !typedMap && (!isIdentifier(recv) || !this.rustNeverNullDictLocalArg(recv))) return undefined;
+        if (field === undefined && !typedMap && (!isIdentifier(recv) || !(this.rustNeverNullDictLocalArg(recv) || (this as any).rustP22MapRefParam(recv)))) return undefined;
         const key: any = this.rustSkipWrappers(call.arguments[1]);
         const k = (this as any).rustP22StrKeyText(key) ?? (this as any).rustP22FixedKeyText(key);
         if (k === undefined) return undefined;
@@ -36592,6 +36592,12 @@ export class RustTranspiler extends BaseTranspiler {
         if (k === undefined) return undefined;
         const m = 'std::sync::Arc::clone(__m)';
         return `(if let Some(Value::Dict(__m)) = ${this.rustClientHandleReceiver(access.plan, true)}.subscriptions.get(${k}) { ${optional ? `Some(${m})` : m} } else { ${optional ? 'None' : 'Default::default()'} })`;
+    }
+    // a venue method's map parameter bound as a plain map reference (`&IndexMap<String, Value>`): never Null, read in place
+    rustP22MapRefParam(recv: any): boolean {
+        const d: any = this.rustDeclarationOfIdentifier(recv);
+        if (d?.kind !== SyntaxKind.Parameter || d.name === recv || !isIdentifier(d.name) || this.rustTestTierSource(d)) return false;
+        return this.rustVenueDictParam(d) && !this.rustVenueDictValueParam(d) && this.rustParamType(d) === RUST_MAPREF_TYPE && /^\w+$/.test(super.transformIdentifier(recv, this.ReservedKeywordsReplacements[recv.text] ?? recv.text));
     }
 }
 (RustTranspiler as any).RUST_BY_REF_GENERATED_READERS = new RegExp((RustTranspiler as any).RUST_BY_REF_GENERATED_READERS.source + '|^safeStringList$');
