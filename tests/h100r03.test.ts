@@ -43,7 +43,7 @@ describe ('h100r03: rust prediction-tier reads of this.outcomes and this.outcome
         expect (line (predOut, 'byId')).toContain ('(if let Some(__d) = &self.outcomes_by_id { if let Some(Value::Dict(__m)) = __d.get(id.as_deref().unwrap_or("null")) { Some(std::sync::Arc::clone(__m)) } else { None } } else { None })');
     });
     test ('positive: empty-default read of this.outcomes reads the Option<Dict> field natively', () => {
-        expect (line (predOut, 'outMap')).toContain ('(if let Some(__d) = &self.outcomes { if let Some(Value::Dict(__m)) = __d.get(key.as_str()) { std::sync::Arc::clone(__m) } else { Default::default() } } else { Default::default() })');
+        expect (line (predOut, 'outMap')).toContain ('(if let Some(__d) = &self.outcomes { if let Some(Value::Dict(__m)) = __d.get(key.as_str().unwrap_or_default()) { std::sync::Arc::clone(__m) } else { Default::default() } } else { Default::default() })');
     });
     test ('negative: boxed key keeps the safe_dict reader', () => {
         expect (line (predOut, 'boxed')).not.toContain ('if let Some(__d) = &self.outcomes_by_id');
