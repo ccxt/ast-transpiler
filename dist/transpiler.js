@@ -72208,7 +72208,10 @@ goChainRewrite("printVariableDeclarationList", function(printed, node) {
     return printed;
   }
   const m = /^(\s*)var (\w+) map\[string\]any = (?:ccxt\.)?MapTyped\(((\w+)\[\w+\]|this\.(\w+)\[\*?\w+\])\)$/.exec(printed);
-  if (m === null || m[2] !== this.printNode(declaration.name, 0)) {
+  if (m === null) {
+    return goGuardedToArrayRowRead(this, printed, declaration, read);
+  }
+  if (m[2] !== this.printNode(declaration.name, 0)) {
     return printed;
   }
   const receiver = read.expression;
@@ -72219,6 +72222,49 @@ goChainRewrite("printVariableDeclarationList", function(printed, node) {
   }
   return `${m[1]}var ${m[2]}, _ = ${m[3]}.(map[string]any)`;
 });
+function goGuardedToArrayRowRead(go, printed, declaration, read) {
+  const m = /^(\s*)var (\w+) map\[string\]any = (?:ccxt\.)?MapTyped\(func\(\) any \{\n\t+if (\w+) >= 0 && \3 < len\((\w+)\) \{\n\t+return \4\[\3\]\n\t+\}\n\t+return nil\n\t+\}\(\)\)$/.exec(printed);
+  const receiver = read.expression;
+  const index = read.argumentExpression;
+  if (m === null || m[2] !== declaration.name.text || receiver?.kind !== SyntaxKind5.Identifier || index?.kind !== SyntaxKind5.Identifier || m[4] !== receiver.text || m[3] !== index.text || goPrintedConstLocalType(go, receiver) !== GO_SAFE_LIST_LOCAL_TYPE) {
+    return printed;
+  }
+  const listDecl = go.goSymbolValueDecl(receiver);
+  const init = listDecl?.initializer;
+  if (!goIsThisCall(init) || init.expression.name?.text !== "toArray" || !goOwnLengthLoopRead(go, read, listDecl)) {
+    return printed;
+  }
+  return `${m[1]}var ${m[2]}, _ = ${m[4]}[${m[3]}].(map[string]any)`;
+}
+function goOwnLengthLoopRead(go, read, listDecl) {
+  const list = read.expression;
+  const key = read.argumentExpression;
+  const keyDecl = go.goSymbolValueDecl(key);
+  const loop = keyDecl?.parent?.parent;
+  const scope = go.goEnclosingFunction(read);
+  if (keyDecl?.kind !== SyntaxKind5.VariableDeclaration || loop?.kind !== SyntaxKind5.ForStatement || loop.initializer !== keyDecl.parent || keyDecl.parent.declarations.length !== 1 || keyDecl.initializer?.kind !== SyntaxKind5.NumericLiteral || keyDecl.initializer.text !== "0" || scope === void 0 || go.goEnclosingFunction(listDecl) !== scope || go.goEnclosingFunction(loop) !== scope) {
+    return false;
+  }
+  const step = loop.incrementor;
+  const bound = loop.condition;
+  if (step?.kind !== SyntaxKind5.PostfixUnaryExpression || step.operator !== SyntaxKind5.PlusPlusToken || step.operand?.text !== key.text || bound?.kind !== SyntaxKind5.BinaryExpression || bound.operatorToken.kind !== SyntaxKind5.LessThanToken || bound.left?.text !== key.text || bound.right?.kind !== SyntaxKind5.PropertyAccessExpression || bound.right.name?.text !== "length" || bound.right.expression?.text !== list.text) {
+    return false;
+  }
+  let inBody = false;
+  for (let up = read.parent; up !== void 0 && up !== scope; up = up.parent) {
+    if (up === loop.statement) {
+      inBody = true;
+      break;
+    }
+    if (isFunctionLike(up)) {
+      return false;
+    }
+  }
+  if (!inBody || go.goNameWriteSites(scope, list.text, listDecl).length > 0) {
+    return false;
+  }
+  return go.goNameWriteSites(loop.statement, key.text).every((site) => site.parent?.kind === SyntaxKind5.PropertyAccessExpression && site.parent.expression === site && site.parent.name?.text === "toString" && site.parent.parent?.kind === SyntaxKind5.CallExpression);
+}
 
 // src/javaTranspiler.ts
 init_esm_shims();
