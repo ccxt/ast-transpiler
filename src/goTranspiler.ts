@@ -54004,6 +54004,7 @@ function h105g05DictLoopRow (goTranspiler: GoTranspiler, declaration: any): bool
         || !go92g2LoopIndexOver(goTranspiler, init.argumentExpression, listDecl, init)) { return false; }
     const provenMaps = h105g05ListElementsAreMaps(goTranspiler, listDecl);
     const name = declaration.name.text as string;
+    if (goTranspiler.goScopeIdents(scope, name).some((n: any) => (n !== declaration.name) && (n.parent?.kind === SyntaxKind.VariableDeclaration) && (n.parent.name === n))) { return false; }
     let dictReads = 0;
     const unsafe = goLocalUsesUnsafe(goTranspiler, scope, declaration, name, 'decl', (n: any, parent: any) => {
         if ((parent?.kind === SyntaxKind.CallExpression) && (parent.arguments?.[0] === n)

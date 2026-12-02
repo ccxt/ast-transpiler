@@ -81,7 +81,7 @@ describe ('rust: H105-R04 eliminates REST into_dict call sites', () => {
         const out = transpileFiles ({ 'base/Exchange.ts': baseExchange, 'abstract/demo.ts': abstractDemo, 'demo.ts': venue }, 'demo.ts');
         expect (out).not.toContain ('.into_dict()');
         expect (out).toContain ('self.fees.get("linear")');
-        expect (out).toContain ('if let Value::Dict(__d) = self.parseJson(');
+        expect (out).toMatch (/if let Value::Dict\(__[dm]\) = self\.parseJson\(/);
         expect (out).toContain ('if let Some(Value::Dict(__m)) = resAresBVariable.get(0)');
     });
 

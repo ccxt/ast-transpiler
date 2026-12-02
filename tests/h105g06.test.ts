@@ -96,7 +96,7 @@ class Exchange {
         const output = squash(makeTranspiler().transpileGo(input).content);
         expect(output).toContain('var xs []any = SafeListTyped(r, "data")');
         expect(output).toContain('var xs []any = SafeListTyped(params, key)');
-        expect(output).toContain('var xs []any = this.SafeListSlice(params, "data", []any{})');
+        expect(output).toContain('var xs []any xs, _ = params["data"].([]any) if xs == nil { xs = []any{} }');
         expect(output).toContain('var tags []any = SafeListTyped(row, "tags")');
     });
 

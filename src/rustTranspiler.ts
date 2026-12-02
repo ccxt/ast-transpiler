@@ -37799,6 +37799,7 @@ export class RustTranspiler extends BaseTranspiler {
         const arg2 = args[2].trim();
         if (arg2 !== '&[]' && !/^&\[Value::Map\(\{\s*let (?:mut )?m = (?:indexmap::IndexMap|std::collections::HashMap)::new\(\);\s*m\s*\}\)\]$/.test(arg2)) return undefined;
         if (/^Value::Int\(/.test(arg1)) return undefined;
+        if (this.rustH105R05IntSafeDictRhs(call, trimmed) !== undefined) return undefined;
         const file = String(call.getSourceFile?.()?.fileName ?? '');
         const recv: any = this.rustSkipWrappers(call.arguments[0]);
         const key: any = this.rustSkipWrappers(call.arguments[1]);

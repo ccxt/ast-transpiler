@@ -189,9 +189,9 @@ describe('H105-R05: native integer-indexed safe_dict_t lowering in Rust', () => 
         expect(proOut).not.toContain('safe_dict_t(');
     });
 
-    test('negative: non-empty default, dynamic non-int key on Dict, and test tier stay untouched', () => {
+    test('negative: non-empty default and test tier stay untouched; dynamic string key lowered by R06', () => {
         expect(restOut).toMatch(/let mut kept:[^\n]*self\.safeDict\(/);
-        expect(restOut).toMatch(/let mut sub:[^\n]*self\.safeDict\(/);
+        expect(restOut).toContain('d.get(key.to_string().as_str())');
         expect(testOut).not.toContain('Value::Dict(__m)');
     });
 });
