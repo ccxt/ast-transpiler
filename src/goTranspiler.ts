@@ -49794,3 +49794,267 @@ goChainAround('printArrayPushCall', function (prev, node: any, identation: numbe
     const printed = prev.call(this, node, identation, name, parsedArg);
     return goRowSlicePushBoundsChecked(this, node, identation, printed) ?? printed;
 });
+
+// `exceptions['broad']` and `exceptions['ws']['broad']` read the map views populated at options init,
+// so throwBroadlyMatchedException / findBroadlyMatchedKey take a typed map and BaseExchange.findBroadlyMatchedKey returns `*string`
+Object.assign (GO_BASE_DICT_PARAMS, { 'throwBroadlyMatchedException': [ 0 ], 'findBroadlyMatchedKey': [ 0 ] });
+goChainRewrite ('goUrlsViewRead', function (shipped: any, node, baseExpr, keys) {
+    if (this.isGoElementAccessAssignmentTarget (node)) { return shipped; }
+    if (shipped === 'this.ExceptionsWs["broad"]') { return 'this.ExceptionsWsBroad'; }
+    if ((shipped === undefined) && (keys.length === 1) && (keys[0]?.kind === SyntaxKind.StringLiteral) && (keys[0].text === 'broad')
+        && this.isGoThisPropertyAccessExpression (baseExpr) && (baseExpr.name?.text === 'exceptions')
+        && (this.goFieldContainerTypeNative (baseExpr) === 'map[string]any')) { return 'this.ExceptionsBroad'; }
+    return shipped;
+});
+goChainRewrite ('goTypeOfInitializer', function (known: any, initializer, printedValue: string) {
+    if ((known === undefined) && ((printedValue === 'this.ExceptionsBroad') || (printedValue === 'this.ExceptionsWsBroad'))) { return 'map[string]any'; }
+    return known;
+});
+
+// BaseExchange.featuresMapper: `featuresObj` holds plain map/scalar entries from describe() + Extend/DeepExtend
+function goBaseFeaturesMapperRead (go: any, node: any): string | undefined {
+    if ((node?.kind !== SyntaxKind.ElementAccessExpression) || (node.expression?.kind !== SyntaxKind.Identifier) || go.isGoElementAccessAssignmentTarget (node)) { return undefined; }
+    const fn: any = go.goEnclosingFunction (node);
+    if ((fn?.kind !== SyntaxKind.MethodDeclaration) || (fn.name?.text !== 'featuresMapper') || (go.goEnclosingClassName (fn) !== 'BaseExchange') || (fn.body === undefined)) { return undefined; }
+    const decl: any = go.goDeclarationOfIdentifier (node.expression);
+    const isMap = (decl?.kind === SyntaxKind.VariableDeclaration) && ((go.goSafeDictLocalUnbox (decl) === GO_SAFE_DICT_LOCAL_TYPE)
+        || (go.goSafeDictMapLocal (decl) === GO_SAFE_DICT_LOCAL_TYPE) || (go.goDeclaredTypeOfIdentifier (node.expression) === GO_SAFE_DICT_LOCAL_TYPE));
+    if (!isMap) { return undefined; }
+    const keyNode: any = goUnwrapTypeExpr (node.argumentExpression);
+    const keyStr: string = go.printNode (node.argumentExpression, 0).trim ();
+    if (!go.goKeyIsString (keyNode, keyStr) || keyStr.includes ('\n')) { return undefined; }
+    return `${node.expression.text}[${keyStr}]`;
+}
+
+// BaseExchange.addKeyInArrayItems: `obj[key]` reads the same entry as its unmutated shallow copy `objDict = this.extend({}, obj)`
+function goBaseAddKeyCopyRead (go: any, node: any): string | undefined {
+    if ((node?.kind !== SyntaxKind.ElementAccessExpression) || (node.expression?.kind !== SyntaxKind.Identifier) || go.isGoElementAccessAssignmentTarget (node)) { return undefined; }
+    const fn: any = go.goEnclosingFunction (node);
+    const param: any = fn?.parameters?.[0];
+    if ((fn?.kind !== SyntaxKind.MethodDeclaration) || (fn.name?.text !== 'addKeyInArrayItems') || (go.goEnclosingClassName (fn) !== 'BaseExchange')
+        || (fn.body === undefined) || (param?.name?.kind !== SyntaxKind.Identifier) || (node.expression.text !== param.name.text)) { return undefined; }
+    const keyNode: any = goUnwrapTypeExpr (node.argumentExpression);
+    const keyStr: string = go.printNode (node.argumentExpression, 0).trim ();
+    if (!go.goKeyIsString (keyNode, keyStr) || keyStr.includes ('\n')) { return undefined; }
+    let copyName: string | undefined;
+    for (const stmt of fn.body.statements ?? []) {
+        if ((stmt.kind !== SyntaxKind.VariableStatement) || (stmt.declarationList?.declarations?.length !== 1)) { continue; }
+        if (((stmt.declarationList.flags ?? 0) & NodeFlags.Const) === 0) { continue; }
+        const d: any = stmt.declarationList.declarations[0];
+        const init: any = goUnwrapTypeExpr (d.initializer);
+        if ((d.name?.kind === SyntaxKind.Identifier) && goIsThisCall (init, 'extend') && (init.arguments?.length === 2)
+            && (init.arguments[0]?.kind === SyntaxKind.ObjectLiteralExpression) && (init.arguments[0].properties.length === 0)
+            && (init.arguments[1]?.kind === SyntaxKind.Identifier) && (init.arguments[1].text === param.name.text)) {
+            copyName = d.name.text;
+            break;
+        }
+    }
+    if (copyName === undefined) { return undefined; }
+    const mutated = go.hasNodeWhere (fn.body, (n: any) =>
+        ((n.kind === SyntaxKind.ElementAccessExpression) && isIdentifierNamed (n.expression, copyName) && (go.isGoElementAccessAssignmentTarget (n) || (n.parent?.kind === SyntaxKind.DeleteExpression)))
+        || ((n.kind === SyntaxKind.BinaryExpression) && isIdentifierNamed (n.left, copyName) && goIsAssignmentOperatorKind (n.operatorToken?.kind)));
+    return mutated ? undefined : `${copyName}[${keyStr}]`;
+}
+
+// BaseExchange.calculateFeeWithRate: `const market = this.safeDict (markets, symbol, {})` reads a MarketTyped row from this.markets
+function goBaseCalcFeeMarketDecl (go: any, declaration: any): { markets: string, symbol: string } | undefined {
+    const list: any = declaration?.parent;
+    if ((declaration?.kind !== SyntaxKind.VariableDeclaration) || (declaration.name?.kind !== SyntaxKind.Identifier)
+        || (list?.kind !== SyntaxKind.VariableDeclarationList) || (list.declarations?.length !== 1) || (((list.flags ?? 0) & NodeFlags.Const) === 0)) { return undefined; }
+    const fn: any = go.goEnclosingFunction (declaration);
+    if ((fn?.kind !== SyntaxKind.MethodDeclaration) || (fn.name?.text !== 'calculateFeeWithRate') || (go.goEnclosingClassName (fn) !== 'BaseExchange') || (fn.body === undefined)) { return undefined; }
+    const init: any = goUnwrapTypeExpr (declaration.initializer);
+    if (!goIsThisCall (init, 'safeDict') || (init.arguments?.length !== 3)) { return undefined; }
+    const [ container, key, fallback ] = init.arguments;
+    if ((container?.kind !== SyntaxKind.Identifier) || (key?.kind !== SyntaxKind.Identifier)
+        || (fallback?.kind !== SyntaxKind.ObjectLiteralExpression) || (fallback.properties.length !== 0)) { return undefined; }
+    const cDecl: any = go.goDeclarationOfIdentifier (container);
+    const cInit: any = goUnwrapTypeExpr (cDecl?.initializer);
+    if ((cDecl?.kind !== SyntaxKind.VariableDeclaration) || (((cDecl.parent?.flags ?? 0) & NodeFlags.Const) === 0)
+        || !go.isGoThisPropertyAccessExpression (cInit) || (cInit.name?.text !== 'markets')) { return undefined; }
+    const kDecl: any = go.goValueDecl (key);
+    const keyIsStr = (kDecl?.kind === SyntaxKind.Parameter) ? (go.goNativeParameterType (kDecl) === 'string') : go.goKeyIsString (key, key.text);
+    if (!keyIsStr) { return undefined; }
+    const name = declaration.name.text;
+    const mutated = go.hasNodeWhere (fn.body, (n: any) =>
+        ((n.kind === SyntaxKind.ElementAccessExpression) && isIdentifierNamed (n.expression, name) && (go.isGoElementAccessAssignmentTarget (n) || (n.parent?.kind === SyntaxKind.DeleteExpression)))
+        || ((n.kind === SyntaxKind.BinaryExpression) && isIdentifierNamed (n.left, name) && goIsAssignmentOperatorKind (n.operatorToken?.kind)));
+    return mutated ? undefined : { 'markets': container.text, 'symbol': key.text };
+}
+
+goChainRewrite ('getGoLocalType', function (shipped: any, declaration) {
+    if (goBaseCalcFeeMarketDecl (this, declaration) !== undefined) { return GO_SAFE_DICT_LOCAL_TYPE; }
+    return shipped;
+});
+goChainRewrite ('goDeclaredTypeOfIdentifier', function (shipped: any, node) {
+    if ((shipped === undefined) && (node?.kind === SyntaxKind.Identifier)) {
+        const decl: any = this.goDeclarationOfIdentifier (node);
+        if (goBaseCalcFeeMarketDecl (this, decl) !== undefined) { return GO_SAFE_DICT_LOCAL_TYPE; }
+        if (goBaseShadowedStrPtrDecl (this, decl)) { return '*string'; }
+        if ((decl?.kind === SyntaxKind.VariableDeclaration) && (((decl.parent?.flags ?? 0) & NodeFlags.Const) !== 0)
+            && (ccxtGoClosureDefaultShape (this, decl)?.valueType === 'string')) { return 'string'; }
+    }
+    return shipped;
+});
+goChainNext ('printVariableDeclarationList', function (node, identation) {
+    const declaration = node?.declarations?.[0];
+    if (node?.declarations?.length !== 1) { return GO_NEXT; }
+    const info = goBaseCalcFeeMarketDecl (this, declaration);
+    if (info !== undefined) {
+        const ind = this.getIden (identation);
+        const name = this.printNode (declaration.name, 0).trim ();
+        return `${ind}var ${name} map[string]any\n${ind}${name}, _ = ${info.markets}[${info.symbol}].(map[string]any)\n${ind}if ${name} == nil {\n${ind}\t${name} = map[string]any{}\n${ind}}`;
+    }
+    if (goBaseShadowedStrPtrDecl (this, declaration)) {
+        const ind = this.getIden (identation);
+        const name = this.printNode (declaration.name, 0).trim ();
+        const init = this.printNode (declaration.initializer, 0).trim ();
+        return `${ind}${name} := ${init}`;
+    }
+    return GO_NEXT;
+});
+function goBaseCalcFeeMarketRead (go: any, node: any): string | undefined {
+    if ((node?.kind !== SyntaxKind.ElementAccessExpression) || (node.expression?.kind !== SyntaxKind.Identifier) || go.isGoElementAccessAssignmentTarget (node)
+        || (goBaseCalcFeeMarketDecl (go, go.goDeclarationOfIdentifier (node.expression)) === undefined)) { return undefined; }
+    const keyNode: any = goUnwrapTypeExpr (node.argumentExpression);
+    const keyStr: string = go.printNode (node.argumentExpression, 0).trim ();
+    if (keyStr.includes ('\n')) { return undefined; }
+    if (go.goKeyIsString (keyNode, keyStr)) { return `${node.expression.text}[${keyStr}]`; }
+    if (keyNode?.kind === SyntaxKind.Identifier) {
+        const kDecl: any = go.goDeclarationOfIdentifier (keyNode);
+        const isNilStrJoin = (kDecl?.kind === SyntaxKind.VariableDeclaration) && (kDecl.parent?.parent?.kind === SyntaxKind.VariableStatement)
+            && ts.isIdentifier (kDecl.name) && isNilDeclaredInitializer (kDecl.initializer)
+            && (NIL_DECLARED_GUARD_NAMES.indexOf (kDecl.name.text) < 0)
+            && new GoNilDeclaredAssignmentScan (go, kDecl, kDecl.name.text).run ();
+        if (isNilStrJoin) { return `${node.expression.text}[${keyStr}]`; }
+    }
+    return undefined;
+}
+goChainAround ('printElementAccessExpression', function (prev, node: any, identation: number) {
+    const feat = goBaseFeaturesMapperRead (this, node);
+    if (feat !== undefined) { return feat; }
+    const copy = goBaseAddKeyCopyRead (this, node);
+    if (copy !== undefined) { return copy; }
+    const rowRead = goBaseToArrayRowRead (this, node);
+    if (rowRead !== undefined) { return rowRead; }
+    const mktRead = goBaseCalcFeeMarketRead (this, node);
+    if (mktRead !== undefined) { return mktRead; }
+    return prev.call (this, node, identation);
+});
+goChainRewrite ('goIsNonPointerValueSource', function (known: any, expr) {
+    if (known) { return true; }
+    if ((goBaseFeaturesMapperRead (this, expr) !== undefined) || (goBaseAddKeyCopyRead (this, expr) !== undefined)
+        || (goBaseCalcFeeMarketRead (this, expr) !== undefined)) { return true; }
+    return known;
+});
+goChainRewrite ('goIsAnyBoxExpression', function (known: any, expr) {
+    if (known) { return true; }
+    return goBaseCalcFeeMarketRead (this, expr) !== undefined;
+});
+
+// `const broadKey = this.findBroadlyMatchedKey (..)` inside a method whose parameter shadows `string`:
+// short declaration infers `*string` without naming the shadowed predeclared type
+function goBaseShadowedStrPtrDecl (go: any, decl: any): boolean {
+    const list: any = decl?.parent;
+    if ((decl?.kind !== SyntaxKind.VariableDeclaration) || (decl.name?.kind !== SyntaxKind.Identifier)
+        || (list?.kind !== SyntaxKind.VariableDeclarationList) || (list.declarations?.length !== 1) || (((list.flags ?? 0) & NodeFlags.Const) === 0)) { return false; }
+    const fn: any = go.goEnclosingFunction (decl);
+    if ((fn?.kind !== SyntaxKind.MethodDeclaration) || (fn.name?.text !== 'throwBroadlyMatchedException') || (go.goEnclosingClassName (fn) !== 'BaseExchange')) { return false; }
+    const init: any = goUnwrapTypeExpr (decl.initializer);
+    return goIsThisCall (init, 'findBroadlyMatchedKey') && go.goTypeNameIsShadowed (fn, '*string');
+}
+
+// BaseExchange getListFromObjectValues / filterByArray / filterOutByArray: `xs[i][key]` over
+// `const xs: Dict[] = this.toArray (..)` in `for (let i = 0; i < xs.length; i++)` hoists a typed row
+const GO_BASE_TO_ARRAY_ROW_METHODS = [ 'getListFromObjectValues', 'filterByArray', 'filterOutByArray' ];
+function goBaseToArrayRowLoopInfo (go: any, loop: any): { list: string, index: string, rowVar: string, listDecl: any } | undefined {
+    if (loop?.kind !== SyntaxKind.ForStatement) { return undefined; }
+    const fn: any = go.goEnclosingFunction (loop);
+    if ((fn?.kind !== SyntaxKind.MethodDeclaration) || !GO_BASE_TO_ARRAY_ROW_METHODS.includes (fn.name?.text) || (go.goEnclosingClassName (fn) !== 'BaseExchange')) { return undefined; }
+    const bound: any = loop.condition;
+    const listIdent: any = bound?.right?.expression;
+    const idxIdent: any = bound?.left;
+    if ((listIdent?.kind !== SyntaxKind.Identifier) || (idxIdent?.kind !== SyntaxKind.Identifier)) { return undefined; }
+    const listDecl: any = go.goSymbolValueDecl (listIdent);
+    const init: any = goUnwrapTypeExpr (listDecl?.initializer);
+    if ((listDecl?.kind !== SyntaxKind.VariableDeclaration) || (((listDecl.parent?.flags ?? 0) & NodeFlags.Const) === 0)
+        || !goIsThisCall (init, 'toArray') || (goPrintedConstLocalType (go, listIdent) !== GO_SAFE_LIST_LOCAL_TYPE)) { return undefined; }
+    let hasRowRead = false;
+    go.hasNodeWhere (loop.statement, (n: any) => {
+        if (goBaseToArrayRowReadForLoop (go, n, listIdent.text, idxIdent.text, listDecl)) { hasRowRead = true; return true; }
+        return false;
+    });
+    if (!hasRowRead) { return undefined; }
+    const taken = new Set<string> ();
+    go.hasNodeWhere (fn, (n: any) => { if (n.kind === SyntaxKind.Identifier) { taken.add (n.text); } return false; });
+    const rowVar = taken.has ('item') ? 'rowItem' : 'item';
+    return { 'list': listIdent.text, 'index': idxIdent.text, 'rowVar': rowVar, 'listDecl': listDecl };
+}
+function goBaseToArrayRowReadForLoop (go: any, node: any, listName: string, idxName: string, listDecl: any): boolean {
+    if ((node?.kind !== SyntaxKind.ElementAccessExpression) || go.isGoElementAccessAssignmentTarget (node)) { return false; }
+    const inner: any = node.expression;
+    if ((inner?.kind !== SyntaxKind.ElementAccessExpression) || (inner.expression?.kind !== SyntaxKind.Identifier) || (inner.expression.text !== listName)
+        || (inner.argumentExpression?.kind !== SyntaxKind.Identifier) || (inner.argumentExpression.text !== idxName)
+        || !goOwnLengthLoopRead (go, inner, listDecl)) { return false; }
+    const keyNode: any = goUnwrapTypeExpr (node.argumentExpression);
+    const keyStr: string = go.printNode (node.argumentExpression, 0).trim ();
+    return go.goKeyIsString (keyNode, keyStr) && !keyStr.includes ('\n');
+}
+function goBaseToArrayRowRead (go: any, node: any): string | undefined {
+    if ((node?.kind !== SyntaxKind.ElementAccessExpression) || (node.expression?.kind !== SyntaxKind.ElementAccessExpression) || go.isGoElementAccessAssignmentTarget (node)) { return undefined; }
+    for (let up: any = node.parent; up !== undefined; up = up.parent) {
+        if (isFunctionLike (up)) { return undefined; }
+        if (up.kind !== SyntaxKind.ForStatement) { continue; }
+        const info = goBaseToArrayRowLoopInfo (go, up);
+        if ((info !== undefined) && goBaseToArrayRowReadForLoop (go, node, info.list, info.index, info.listDecl)) {
+            const keyStr: string = go.printNode (node.argumentExpression, 0).trim ();
+            return `${info.rowVar}[${keyStr}]`;
+        }
+        break;
+    }
+    return undefined;
+}
+goChainAround ('printForStatement', function (prev, node: any, identation: number) {
+    const printed = prev.call (this, node, identation);
+    const info = goBaseToArrayRowLoopInfo (this, node);
+    if ((info === undefined) || (typeof printed !== 'string')) { return printed; }
+    const nl = printed.indexOf ('\n');
+    if (nl < 0) { return printed; }
+    const ind = this.getIden (identation + 1);
+    return `${printed.slice (0, nl + 1)}${ind}var ${info.rowVar}, _ = ${info.list}[${info.index}].(map[string]any)\n${printed.slice (nl + 1)}`;
+});
+
+// omit BaseExchange methods whose implementation is hand-written in go/v4/exchange_options.go,
+// and return `*string` from BaseExchange.findBroadlyMatchedKey (without altering other classes' stores)
+goChainAround ('printMethodDeclaration', function (prev, node: any, identation: number) {
+    if (goIsBaseExchangeFile (node) && (this.goEnclosingClassName (node) === 'BaseExchange')
+        && this.goHandWrittenBaseMethods.includes (String (node?.name?.text ?? '')) && (node?.name?.text !== 'loadOrderBook')) {
+        return '';
+    }
+    const printed = prev.call (this, node, identation);
+    if (goIsBaseExchangeFile (node) && (this.goEnclosingClassName (node) === 'BaseExchange') && (node?.name?.text === 'findBroadlyMatchedKey') && (typeof printed === 'string')) {
+        return printed
+            .replace (/^([ \t]*func \(this \*BaseExchange\) FindBroadlyMatchedKey\([^)]*\)) any \{/m, '$1 *string {')
+            .replace (/^([ \t]*)return key$/gm, '$1return &key');
+    }
+    return printed;
+});
+goChainAround ('joinTopLevelDecls', function (prev, decls: string[]) {
+    return prev.call (this, decls.filter ((d) => (d !== undefined) && (d.length > 0)));
+});
+
+// parseLeverageTiers `const idKey = (marketIdKey === undefined) ? 'symbol' : marketIdKey`: allow
+// optional `marketIdKey: Str = undefined` to bind `*string` so `idKey` prints `string` for filterByArray
+goChainRewrite ('goGetArgUsesAreSafe', function (safe: any, body, param, name: string, goType: string) {
+    if (safe || (goType !== '*string') || (param?.parent?.name?.text !== 'parseLeverageTiers')) { return safe; }
+    const uses = this.goScopeIdents (body, name).filter ((n: any) => this.goSymbolValueDecl (n) === param);
+    if (uses.length !== 2) { return false; }
+    const condUse = uses.find ((u: any) => (u.parent?.kind === SyntaxKind.BinaryExpression) && goIsNilNode ((u.parent.left === u) ? u.parent.right : u.parent.left));
+    const armUse = uses.find ((u: any) => u !== condUse);
+    if ((condUse === undefined) || (armUse === undefined)) { return false; }
+    const ternary: any = armUse.parent;
+    const decl: any = ternary?.parent;
+    if ((ternary?.kind !== SyntaxKind.ConditionalExpression) || (decl?.kind !== SyntaxKind.VariableDeclaration) || (((decl.parent?.flags ?? 0) & NodeFlags.Const) === 0)) { return false; }
+    const otherArm = (ternary.whenTrue === armUse) ? ternary.whenFalse : ternary.whenTrue;
+    return (otherArm?.kind === SyntaxKind.StringLiteral) && this.goGetArgArmIsNilGuarded (armUse, ternary);
+});
