@@ -17699,6 +17699,14 @@ ${this.getIden(identation)}PanicOnError(${varName})`;
     // `this.filterByArray[Tickers] (this.tickers|this.bidsasks, 'symbol', symbols[, true])`: the typed cache filtered by symbol,
     // boxed to the map the base method answered (a struct channel send drops the box again)
     goWsTickersFilterText(node): string | undefined {
+        const args: any[] | undefined = this.goWsTickersFilterArgs(node);
+        if (args === undefined) { return undefined; }
+        const symbols = this.goWsTickersFilterLiteralSymbols(args[2]) ?? this.goWithExprDepth(this.goExprDepth + 1, () => this.printNode(args[2], 0)).trim();
+        return `TickerMapToMap(this.FilterTickersBySymbol(${super.printPropertyAccessExpression(this.goUnwrapParenthesizedNode(args[0]), 0)}, ${symbols}))`;
+    }
+
+    // the arguments of a typed ticker-cache filter call, read without printing anything
+    goWsTickersFilterArgs(node): any[] | undefined {
         const inner: any = this.goUnwrapParenthesizedNode(node);
         const callee: any = inner?.expression;
         const args: any[] = inner?.arguments ?? [];
@@ -17708,8 +17716,16 @@ ${this.getIden(identation)}PanicOnError(${varName})`;
             || (args.length < 3) || (args.length > 4) || ((args.length === 4) && (args[3].kind !== SyntaxKind.TrueKeyword))
             || !this.goWsTickersField(this.goUnwrapParenthesizedNode(args[0]))
             || (args[1].kind !== SyntaxKind.StringLiteral) || (args[1].text !== 'symbol')) { return undefined; }
-        const symbols = this.goWithExprDepth(this.goExprDepth + 1, () => this.printNode(args[2], 0)).trim();
-        return `TickerMapToMap(this.FilterTickersBySymbol(${super.printPropertyAccessExpression(this.goUnwrapParenthesizedNode(args[0]), 0)}, ${symbols}))`;
+        return args;
+    }
+
+    // `[ a, b ]` in the symbols slot whose elements all print as Go strings is the `[]string` literal the slot takes
+    goWsTickersFilterLiteralSymbols(node): string | undefined {
+        const list: any = this.goUnwrapParenthesizedNode(node);
+        if ((list?.kind !== SyntaxKind.ArrayLiteralExpression) || (list.elements.length === 0)) { return undefined; }
+        const parts: string[] = list.elements.map((element: any) => this.goWithExprDepth(this.goExprDepth + 1, () => this.printNode(element, 0)).trim());
+        const strings = list.elements.every((element: any, i: number) => (element.kind !== SyntaxKind.SpreadElement) && (this.goOperandStaticType(element, parts[i]) === 'string'));
+        return strings ? `[]string{${parts.join(', ')}}` : undefined;
     }
 
     // a whole ticker cache handed on as a value (`client.resolve (this.tickers, h)`, `return this.tickers`, a ternary arm):
@@ -49520,3 +49536,8 @@ function goPrintedLocalDeclarationType (go: any, declaration: any): string | und
     goPrintedLocalDeclarationTypes.set(declaration, answer);
     return answer;
 }
+// a `string[]` local handed whole as the symbols of a typed ticker-cache filter: the slot is `[]string`
+goChainPre('goStringListUseReadsAs', function (node): boolean {
+    const call: any = node?.parent;
+    return ((call?.kind === SyntaxKind.CallExpression) && (call.arguments?.[2] === node) && (this.goWsTickersFilterArgs(call) !== undefined)) ? true : undefined;
+});
