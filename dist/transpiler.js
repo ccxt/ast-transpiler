@@ -72200,6 +72200,68 @@ goChainRewrite("printExpressionStatement", function(printed, node, identation) {
   const read = source?.kind === SyntaxKind5.VariableDeclaration ? goJsonMapListRebind(this, write, identation, line) : void 0;
   return read === void 0 ? printed : lead + iden + read + printed.substring(lead.length + iden.length + line.length);
 });
+function goMapMemberDefaultedRead(go, call, target) {
+  const init = goUnwrapTypeNonNull(call);
+  if (!goIsThisCall(init, "safeDict") || init.arguments.length !== 3) {
+    return void 0;
+  }
+  const container = goUnwrapTypeNonNull(init.arguments[0]);
+  const key = goUnwrapTypeNonNull(init.arguments[1]);
+  const fallback = goUnwrapTypeNonNull(init.arguments[2]);
+  if (container?.kind !== SyntaxKind5.Identifier || key?.kind !== SyntaxKind5.StringLiteral || !/^[A-Za-z0-9_.:-]+$/.test(key.text) || fallback?.kind !== SyntaxKind5.ObjectLiteralExpression || fallback.properties.length !== 0 || container.text === target) {
+    return void 0;
+  }
+  const declaration = go.goAnyBoxLocalDeclaration(container);
+  const isParameter = declaration?.kind === SyntaxKind5.Parameter;
+  if (declaration === void 0 || declaration === null || isParameter && declaration.initializer !== void 0) {
+    return void 0;
+  }
+  const goType = isParameter ? go.goNativeParameterType(declaration) : go.h27a01ReceiverType(container) ?? go.goPrintedArgType(container);
+  if (goType !== GO_SAFE_DICT_LOCAL_TYPE || h47g19UserParamsFed(go, container) || !goJsonMapSource(go, container, 0)) {
+    return void 0;
+  }
+  const c = go.printNode(container, 0).trim();
+  return /^\w+$/.test(c) ? { c, "k": `"${key.text}"` } : void 0;
+}
+goChainRewrite("printVariableDeclarationList", function(printed, node, identation) {
+  const declaration = node?.declarations?.length === 1 ? node.declarations[0] : void 0;
+  if (typeof printed !== "string" || declaration?.name?.kind !== SyntaxKind5.Identifier || declaration.initializer === void 0 || node.parent?.kind !== SyntaxKind5.FirstStatement || !printed.includes("SafeDict")) {
+    return printed;
+  }
+  const name = this.printNode(declaration.name, 0).trim();
+  const read = goMapMemberDefaultedRead(this, declaration.initializer, name);
+  if (read === void 0) {
+    return printed;
+  }
+  const iden = this.getIden(identation);
+  const lead = /^(?:\n|[ \t]*\/\/[^\n]*\n)*/.exec(printed)[0];
+  const body = printed.substring(lead.length).replace(/;?\s*$/, "");
+  const tail = `(${read.c}, ${read.k}, map[string]any{})`;
+  if (![`this.SafeDictMap${tail}`, `MapTyped(this.SafeDict${tail})`].some((form) => body === `${iden}var ${name} map[string]any = ${form}`)) {
+    return printed;
+  }
+  return `${lead}${iden}var ${name} map[string]any
+${iden}${name}, _ = ${read.c}[${read.k}].(map[string]any)
+${iden}if ${name} == nil {
+${this.getIden(identation + 1)}${name} = map[string]any{}
+${iden}}`;
+});
+goChainRewrite("printBinaryExpression", function(printed, node, identation) {
+  if (typeof printed !== "string" || !printed.includes("SafeDict") || node?.operatorToken?.kind !== SyntaxKind5.EqualsToken || node.parent?.kind !== SyntaxKind5.ExpressionStatement || node.left?.kind !== SyntaxKind5.Identifier) {
+    return printed;
+  }
+  const name = this.printNode(node.left, 0).trim();
+  const read = goMapMemberDefaultedRead(this, node.right, name);
+  const tail = read === void 0 ? "" : `(${read.c}, ${read.k}, map[string]any{})`;
+  if (read === void 0 || ![`this.SafeDictMap${tail}`, `MapTyped(this.SafeDict${tail})`].some((form) => printed.trim() === `${name} = ${form}`)) {
+    return printed;
+  }
+  const iden = this.getIden(identation);
+  return `${name}, _ = ${read.c}[${read.k}].(map[string]any)
+${iden}if ${name} == nil {
+${this.getIden(identation + 1)}${name} = map[string]any{}
+${iden}}`;
+});
 
 // src/javaTranspiler.ts
 init_esm_shims();
