@@ -49017,3 +49017,62 @@ function goSiblingRequiredFloat64Arg (go: any, tree: any, name: string, site: an
         go.setContext (saved);
     }
 }
+// `S[k]` handed to a Safe* reader inside `if (k2 in S) { .. }`, S a slot the membership test already viewed as a map:
+// the test passed, so the slot holds that map and the reader dereferences its own receiver, exactly like the helper read
+GoTranspiler.prototype.goInBoxSlotViews = undefined;
+function goInBoxSlotViewRead (go: any, node: any): string | undefined {
+    const views: Map<any, { view: string, then: any }> | undefined = go.goInBoxSlotViews;
+    const slot: any = node?.expression;
+    const key: any = node?.argumentExpression;
+    const call: any = node?.parent;
+    if ((views === undefined) || (views.size === 0) || (node?.kind !== SyntaxKind.ElementAccessExpression) || (slot?.kind !== SyntaxKind.ElementAccessExpression)
+        || (slot.expression?.kind !== SyntaxKind.Identifier) || (slot.argumentExpression?.kind !== SyntaxKind.Identifier) || (key === undefined)
+        || (call?.kind !== SyntaxKind.CallExpression) || (call.arguments?.[0] !== node) || (call.expression?.kind !== SyntaxKind.PropertyAccessExpression)
+        || (call.expression.expression?.kind !== SyntaxKind.ThisKeyword) || !/^safe(?:String|Integer|Number|Bool|Value|Dict|List)[2N]?$/.test (call.expression.name?.text ?? '')
+        || !go.goIsStringKeyExpression (key)) { return undefined; }
+    const slotText: string = slot.getText ();
+    for (const [ inNode, bound ] of views) {
+        if (go.goUnwrapParenthesizedNode (inNode.right)?.getText?. () !== slotText) { continue; }
+        let inside = false;
+        for (let up: any = node.parent; up !== undefined; up = up.parent) {
+            if (up === bound.then) { inside = true; break; }
+            if (isFunctionLike (up)) { break; }
+        }
+        if (!inside) { continue; }
+        // the slot, its container and its key stay what the test saw for the whole block
+        const names = [ slot.expression.text, slot.argumentExpression.text ];
+        const moved = go.hasNodeWhere (bound.then, (n: any) => {
+            if ((n.kind === SyntaxKind.ElementAccessExpression) && (n.getText () === slotText)) { return go.isGoElementAccessAssignmentTarget (n); }
+            if ((n.kind !== SyntaxKind.Identifier) || (names.indexOf (n.text) < 0)) { return false; }
+            const parent: any = n.parent;
+            if ((parent?.kind === SyntaxKind.PropertyAccessExpression) && (parent.name === n)) { return false; }
+            if ((parent?.kind === SyntaxKind.PropertyAssignment) && (parent.name === n)) { return false; }
+            return !((parent?.kind === SyntaxKind.ElementAccessExpression) && (parent.getText () === slotText));
+        });
+        if (moved) { return undefined; }
+        return `${bound.view}[${String (go.printNode (key, 0)).trim ()}]`;
+    }
+    return undefined;
+}
+goChainAround('goInHoistPrint', function (prev, node, identation, hoisted: any[], print) {
+    const head: any = (node?.kind === SyntaxKind.IfStatement) ? this.goUnwrapParenthesizedNode(node.expression) : undefined;
+    if (head === undefined) { return prev.call(this, node, identation, hoisted, print); }
+    const bound = () => {
+        const saved = this.goInBoxSlotViews;
+        const next = new Map(saved ?? []);
+        for (const h of hoisted) {
+            const slot: any = this.goUnwrapParenthesizedNode(h.inNode?.right);
+            if ((h.boxView !== undefined) && (slot?.kind === SyntaxKind.ElementAccessExpression) && (this.goUnwrapParenthesizedNode(h.inNode) === head)) {
+                next.set(h.inNode, { 'view': h.boxView, 'then': node.thenStatement });
+            }
+        }
+        this.goInBoxSlotViews = next;
+        try {
+            return print();
+        } finally {
+            this.goInBoxSlotViews = saved;
+        }
+    };
+    return prev.call(this, node, identation, hoisted, bound);
+});
+goChainAround('printElementAccessExpression', function (prev, node: any, identation: number) { return goInBoxSlotViewRead(this, node) ?? prev.call(this, node, identation); });
