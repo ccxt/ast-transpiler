@@ -48404,7 +48404,7 @@ function goJsonMapSourceUncached (go: any, declaration: any, depth: number): boo
 }
 // `this.safeList (C, k, D)` on a JSON map C printed `map[string]any`, k a literal or a Go string, D `[]` or a list of
 // plain names and literals: the container, key and default texts
-function goJsonMapListRead (go: any, call: any, target: string): { c: string, k: string, d: string, ptr?: boolean, hop?: string, shipped?: string } | undefined {
+function goJsonMapListRead (go: any, call: any, target: string): { c: string, k: string, d: string, ptr?: boolean, hop?: string, shipped?: string, keyInit?: string } | undefined {
     const init: any = goUnwrapTypeNonNull(call);
     const callee: any = init?.expression;
     if ((init?.kind !== SyntaxKind.CallExpression) || (callee?.kind !== SyntaxKind.PropertyAccessExpression) || (callee.expression?.kind !== SyntaxKind.ThisKeyword)
@@ -48430,16 +48430,27 @@ function goJsonMapListRead (go: any, call: any, target: string): { c: string, k:
     const ptr = (k === undefined) && (key?.kind === SyntaxKind.Identifier) && (go.goDeclaredTypeOfIdentifier(key) === '*string') && !go.goIsNilGuardedStringPointerKey(key)
         && (go.printNode(key, 0).trim() === key.text);
     if (ptr) { k = key.text; }
+    const keyText = (k === undefined) ? go.printNode(key, 0).trim() : '';
+    // a case-folded string local is a Go string; an inline `this.safeString (x, 'k')` is bound once and nil-tested
+    if (goIsStringCaseCall(key) && /^strings\.To(?:Lower|Upper)\(\w+\)$/.test(keyText)) { k = keyText; }
+    const keyInit = ((k === undefined) && (hop === undefined) && goIsThisCall(key, 'safeString') && (key.arguments.length === 2)
+        && /^this\.SafeString\(\w+, "[A-Za-z0-9_.:-]+"\)$/.test(keyText)) ? keyText : undefined;
+    if (keyInit !== undefined) {
+        const bound = `${target}Key`;
+        const fn: any = go.goEnclosingFunction(init);
+        if ((fn === undefined) || (go.goScopeIdents(fn, bound).length > 0) || (bound === c)) { return undefined; }
+        k = bound;
+    }
     if ((k === undefined) || (c === target) || (k === target) || !/^\w+$/.test(c) || !d.startsWith('[]any{') || d.includes('\n')) { return undefined; }
-    if (hop === undefined) { return { c, k, d, ptr }; }
+    if (hop === undefined) { return { c, k, d, ptr, keyInit }; }
     const temp = `${target}Parent`;
     const scope: any = go.goEnclosingFunction(init);
     if ((scope === undefined) || (go.goScopeIdents(scope, temp).length > 0) || (temp === c) || (temp === k)) { return undefined; }
     const shipped = go.printNode(receiver, 0).trim();
     return { c, k, d, ptr, hop, shipped };
 }
-function goJsonMapListReadForms (read: { c: string, k: string, d: string, shipped?: string }): string[] {
-    const tail = `(${read.shipped ?? read.c}, ${read.k}, ${read.d})`;
+function goJsonMapListReadForms (read: { c: string, k: string, d: string, shipped?: string, keyInit?: string }): string[] {
+    const tail = `(${read.shipped ?? read.c}, ${read.keyInit ?? read.k}, ${read.d})`;
     return [ `this.SafeListSlice${tail}`, `SafeListTypedDefault${tail}`, `ListTyped(this.SafeList${tail})`, `ArrayTyped(this.SafeList${tail})` ];
 }
 goChainRewrite('printVariableDeclarationList', function (printed: any, node, identation) {
@@ -48466,7 +48477,7 @@ function goJsonMapListRebind (go: any, node: any, identation: number, printed?: 
     if ((read === undefined) || (read.hop !== undefined) || ((printed !== undefined)
         && ![ ...goJsonMapListReadForms(read), `this.SafeList(${read.c}, ${read.k}, ${read.d})` ].some((form) => printed.trim() === `${name} = ${form}`))) { return undefined; }
     const iden = go.getIden(identation);
-    return `${read.ptr ? `${name} = nil\n${iden}` : ''}${goJsonMapListReadLine(go, read, name, identation)}\n${iden}if ${name} == nil {\n${go.getIden(identation + 1)}${name} = ${read.d}\n${iden}}`;
+    return `${(read.ptr || (read.keyInit !== undefined)) ? `${name} = nil\n${iden}` : ''}${goJsonMapListReadLine(go, read, name, identation)}\n${iden}if ${name} == nil {\n${go.getIden(identation + 1)}${name} = ${read.d}\n${iden}}`;
 }
 goChainRewrite('printBinaryExpression', function (printed: any, node, identation) {
     if ((typeof printed !== 'string') || !printed.includes('SafeList')) { return printed; }
@@ -48832,9 +48843,10 @@ function goPromiseAllSlotIsEndpoint (go: any, results: any, key: any): boolean {
     return (Number(key.text) < elements.length) && elements.every(endpoint);
 }
 // the comma-ok member read of a JSON map, under a nil guard when the key is a `*string`
-function goJsonMapListReadLine (go: any, read: { c: string, k: string, ptr?: boolean, hop?: string }, name: string, identation: number): string {
+function goJsonMapListReadLine (go: any, read: { c: string, k: string, ptr?: boolean, hop?: string, keyInit?: string }, name: string, identation: number): string {
     const iden = go.getIden(identation);
     const inner = go.getIden(identation + 1);
+    if (read.keyInit !== undefined) { return `if ${read.k} := ${read.keyInit}; ${read.k} != nil {\n${inner}${name}, _ = ${read.c}[*${read.k}].([]any)\n${iden}}`; }
     const key = read.ptr ? `*${read.k}` : read.k;
     if (read.hop !== undefined) {
         const temp = `${name}Parent`;
@@ -48849,4 +48861,10 @@ function goJsonMapMemberHop (receiver: any): string | undefined {
     const fallback: any = goUnwrapTypeNonNull(receiver.arguments[2]);
     if ((fallback !== undefined) && ((fallback.kind !== SyntaxKind.ObjectLiteralExpression) || (fallback.properties.length !== 0))) { return undefined; }
     return ((key?.kind === SyntaxKind.StringLiteral) && /^[A-Za-z0-9_.:-]+$/.test(key.text)) ? key.text : undefined;
+}
+// `x.toLowerCase ()` / `x.toUpperCase ()` on a plain name
+function goIsStringCaseCall (node: any): boolean {
+    const callee: any = node?.expression;
+    return (node?.kind === SyntaxKind.CallExpression) && (node.arguments.length === 0) && (callee?.kind === SyntaxKind.PropertyAccessExpression)
+        && (callee.expression?.kind === SyntaxKind.Identifier) && ((callee.name?.text === 'toLowerCase') || (callee.name?.text === 'toUpperCase'));
 }

@@ -118,6 +118,32 @@ describe ('go: [] -defaulted safeList reads of decoded JSON maps (slot answers, 
         const out = print (inline ("this.safeDict (data, 'inner', {})", "        const rowsParent = this.safeString (message, 'p');\n"));
         expect (out).not.toContain ('rowsParent, ok :=');
     });
+    const keyed = (key: string, extra = '') =>
+        '    handleKeyed (client: any, message: Dict, pair: string) {\n' +
+        "        const data: Dict = this.safeDict (message, 'data', {});\n" +
+        extra +
+        `        const rows = this.safeList (data, ${key}, []);\n` +
+        '        return rows;\n' +
+        '    }\n';
+    test ('an inline safeString key is bound once and nil-tested', () => {
+        const out = print (keyed ("this.safeString (message, 'id')"));
+        expect (out).toMatch (/var rows \[\]any\n\s*if rowsKey := this\.SafeString\(message, "id"\); rowsKey != nil \{\n\s*rows, _ = data\[\*rowsKey\]\.\(\[\]any\)\n\s*\}\n\s*if rows == nil \{\n\s*rows = \[\]any\{\}\n\s*\}/);
+        expect (out).not.toContain ('SafeList');
+    });
+    test ('a case-folded string key', () => {
+        const out = print (keyed ('pair.toLowerCase ()'));
+        expect (out).toMatch (/rows, _ = data\[strings\.ToLower\(pair\)\]\.\(\[\]any\)\n\s*if rows == nil \{/);
+        expect (out).not.toContain ('SafeList');
+    });
+    test ('negative: a defaulted or computed inline key keeps the helper read', () => {
+        expect (print (keyed ("this.safeString (message, 'id', pair)"))).not.toContain ('rowsKey');
+        expect (print (keyed ("this.safeString (message, 'id') + pair"))).not.toContain ('].([]any)');
+    });
+    test ('negative: a taken key name, or a map written into, keeps the helper read', () => {
+        expect (print (keyed ("this.safeString (message, 'id')", "        const rowsKey = this.safeString (message, 'p');\n"))).not.toContain ('rowsKey := ');
+        expect (print (keyed ("this.safeString (message, 'id')", "        data['x'] = client;\n"))).not.toContain ('rowsKey');
+        expect (print (keyed ('pair.toLowerCase ()', "        data['x'] = client;\n"))).not.toContain ('].([]any)');
+    });
     test ('negative: an inline member of a caller-built map keeps the helper read', () => {
         const out = print ('    buildRows (params: Dict = {}) {\n        const own: Dict = { \'data\': params };\n' +
             "        const rows = this.safeList (this.safeDict (own, 'data', {}), 'rows', []);\n        return rows;\n    }\n");
