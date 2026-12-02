@@ -4378,6 +4378,9 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
       if (proven === "List<object>" || proven === "IList<object>") {
         return printed;
       }
+      if (this.csharpCacheMapSafeValue(inner) !== void 0) {
+        return printed;
+      }
       if (isPropertyAccessExpression2(inner) && inner.expression.kind === SyntaxKind4.ThisKeyword && CSHARP_NATIVE_FIELDS[String(inner.name.text)] === "List<object>") {
         return printed;
       }
@@ -5967,6 +5970,9 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
     }
     if (CSHARP_LIST_DECLARATION.test(type)) {
       return { text: printed, type: type.replace(/^List/, "List"), kind: "list", declared: true, nullTest: printed };
+    }
+    if (type === CSHARP_CACHE_MAP_DECLARATION) {
+      return { text: printed, type, kind: "dict", declared: true, nullTest: printed };
     }
     if (CSHARP_DICT_DECLARATION.test(type)) {
       const concurrent = /^(?:ccxt\.pro\.)?(?:OwnedTable<object>|ConcurrentDictionary<string, object>)$/.test(type);
@@ -9152,6 +9158,9 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
     if (op === SyntaxKind4.EqualsToken && left.kind === SyntaxKind4.ArrayLiteralExpression) {
       return this.csharpArrayDestructuringAssignment(left, right, identation);
     }
+    if (op === SyntaxKind4.EqualsToken && isObjectLiteralExpression2(right) && right.properties.length === 0 && this.csharpCacheMapMember(left) !== void 0) {
+      return `${this.printNode(left, 0)} = new Dictionary<string, ccxt.pro.ArrayCache>() {}`;
+    }
     if (op === SyntaxKind4.InKeyword) {
       return this.csharpNativeInExpression(left, right) ?? `inOp(${this.printNode(right, 0)}, ${this.printNode(left, 0)})`;
     }
@@ -10267,7 +10276,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
     const cacheEntryType = !isNew && declaredType === this.VAR_TOKEN && node.declarations.length === 1 ? this.csharpWsCacheMapEntryLocalType(declaration) : void 0;
     if (cacheEntryType !== void 0) {
       this.csharpTypedLocals.set(declaration, cacheEntryType);
-      return this.getIden(identation) + cacheEntryType + " " + this.printNode(declaration.name) + " = ((" + cacheEntryType + ")" + parsedValue + ")";
+      return this.getIden(identation) + cacheEntryType + " " + this.printNode(declaration.name) + " = " + (this.csharpCacheMapTypedRead(declaration, parsedValue) ? parsedValue : "((" + cacheEntryType + ")" + parsedValue + ")");
     }
     if (!isNew && declaredType === this.VAR_TOKEN && node.declarations.length === 1) {
       const rowType = this.csharpElementRowLocalType(declaration);
@@ -10305,7 +10314,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
   }
   // `const x = this.F[k]` / `const x = this.safeValue (this.F, k)` where the base field F is declared `Dictionary<ArrayCache>` (ts/src/base/Exchange.ts): every entry is an ArrayCach...
   csharpWsCacheMapEntryLocalType(declaration) {
-    if (declaration?.name?.kind !== SyntaxKind4.Identifier || (declaration.parent?.flags & NodeFlags2.Const) === 0) {
+    if (declaration?.name?.kind !== SyntaxKind4.Identifier || (declaration.parent?.flags & NodeFlags2.Const) === 0 && !this.csharpCacheMapLetLocal(declaration)) {
       return void 0;
     }
     const init = this.csharpUnwrapAssertion(declaration.initializer);
@@ -11251,6 +11260,10 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
     const feeTier = csharpFeeTierLiteral(node);
     if (feeTier !== void 0) {
       return feeTier;
+    }
+    const cacheMapRead = this.csharpCacheMapSafeValue(node);
+    if (cacheMapRead !== void 0) {
+      return cacheMapRead;
     }
     const dictValues = this.csharpDeclaredDictToArray(node);
     if (dictValues !== void 0) {
@@ -13492,7 +13505,73 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
     }
     return this.printNode(inner, identation).trim();
   }
+  // `this.<member>` the hand-written base declares a string-keyed dictionary of ws caches: its printed text
+  csharpCacheMapMember(node) {
+    if (!isPropertyAccessExpression2(node) || node.expression?.kind !== SyntaxKind4.ThisKeyword) {
+      return void 0;
+    }
+    if (this.csharpDeclaredBaseFieldType(node.name?.text) === CSHARP_CACHE_MAP_DECLARATION) {
+      return this.printNode(node, 0);
+    }
+    const member = this.csharpMemberReceiver(node);
+    return member !== void 0 && member.type === CSHARP_CACHE_MAP_DECLARATION ? member.text : void 0;
+  }
+  // `this.safeValue (this.<cache map>, key)` with a string key: the dictionary's own read behind the helper's null and missing-key tests
+  csharpCacheMapSafeValue(node) {
+    if (node?.kind !== SyntaxKind4.CallExpression || node.arguments?.length !== 2) {
+      return void 0;
+    }
+    const callee = node.expression;
+    if (!isPropertyAccessExpression2(callee) || callee.expression?.kind !== SyntaxKind4.ThisKeyword || callee.name?.text !== "safeValue") {
+      return void 0;
+    }
+    const key = node.arguments[1];
+    const member = isIdentifier2(key) ? this.csharpCacheMapMember(node.arguments[0]) : void 0;
+    if (member === void 0) {
+      return void 0;
+    }
+    const kind = this.csharpMemberKeyKind(key);
+    if (kind !== "string" && kind !== "string?") {
+      return void 0;
+    }
+    const printedKey = this.printNode(key, 0);
+    return this.csharpGuardedRead(`${member} != null && ${printedKey} != null && `, member, printedKey);
+  }
+  // the declaration's initializer printed as the typed read of a declared cache dictionary, so its value already is the cache class
+  csharpCacheMapTypedRead(declaration, parsedValue) {
+    const init = this.csharpUnwrapAssertion(declaration?.initializer);
+    const field = init?.kind === SyntaxKind4.ElementAccessExpression ? init.expression : init?.kind === SyntaxKind4.CallExpression ? init.arguments?.[0] : void 0;
+    const member = field === void 0 ? void 0 : this.csharpCacheMapMember(field);
+    return member !== void 0 && parsedValue.startsWith(`(${member} != null && `) && parsedValue.endsWith(" : null)") && parsedValue.indexOf(`) ? ${member}[`) >= 0;
+  }
+  // `let x = <read of a declared cache dictionary>` whose every later write stores a new ArrayCache-family object
+  csharpCacheMapLetLocal(declaration) {
+    const init = this.csharpUnwrapAssertion(declaration?.initializer);
+    const field = init?.kind === SyntaxKind4.ElementAccessExpression ? init.expression : init?.kind === SyntaxKind4.CallExpression ? init.arguments?.[0] : void 0;
+    const scope = findAncestor(declaration, (n) => isFunctionLike(n));
+    if (field === void 0 || scope === void 0 || this.csharpCacheMapMember(field) === void 0) {
+      return false;
+    }
+    const name = declaration.name.text;
+    let ok = true;
+    const visit = (n) => {
+      if (!ok) {
+        return;
+      }
+      if (isBinaryExpression2(n) && this.csharpIsAssignmentOperator(n.operatorToken.kind) && isIdentifier2(n.left) && n.left.text === name) {
+        const right = n.right;
+        if (n.operatorToken.kind !== SyntaxKind4.EqualsToken || right.kind !== SyntaxKind4.NewExpression || !isIdentifier2(right.expression) || CSHARP_ARRAY_CACHE_FAMILY.indexOf(String(right.expression.text)) < 0) {
+          ok = false;
+        }
+      }
+      n.forEachChild(visit);
+    };
+    scope.forEachChild(visit);
+    return ok;
+  }
 };
+var CSHARP_CACHE_MAP_DECLARATION = "IDictionary<string, ccxt.pro.ArrayCache>";
+var CSHARP_ARRAY_CACHE_FAMILY = ["ArrayCache", "ArrayCacheBySymbolById", "ArrayCacheBySymbolBySide", "ArrayCacheByOutcomeById"];
 
 // src/transpiler.ts
 import * as path3 from "path";
