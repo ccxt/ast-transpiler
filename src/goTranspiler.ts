@@ -1065,6 +1065,8 @@ export const CCXT_GO_HELPER_RETURN_TYPES = {
     'this.GetLast_http_response': '*string',
     // exchange_market_type.go (hand-written): nil exactly for absent input, else the resolved currency ids
     'this.CurrencyIds': '[]string',
+    // exchange_generated.go: retyped []any by transpileBaseMethods (no venue overrides)
+    'this.ConvertTradingViewToOHLCV': '[]any',
 };
 
 // ws/pro tree: getWsRegexes rewrites member accesses into interface type assertions, so these locals must be
@@ -2746,6 +2748,7 @@ const CCXT_GO_ANNOTATED_RETURN_NATIVE = {
     'Dict': [ 'map[string]any' ],
     // `Market` is MarketInterface | undefined: the dict or nil, like a Dict return
     'Market': [ 'map[string]any' ],
+    'MarketInterface': [ 'map[string]any' ],
     'List': [ '[]any' ],
     'Bool': [ 'bool' ],
     'number': [ 'float64' ],
@@ -2790,7 +2793,7 @@ function ccxtGoAnnotatedReturnTypes (goTranspiler, node) {
     const alias = type?.getAliasSymbol ()?.escapedName;
     const annotation = (node.type !== undefined) ? node.type.getText () : undefined;
     const key = (typeof alias === 'string') ? alias : annotation;
-    if ((key === 'Str') || (key === 'Dict') || (key === 'ExchangeOptions') || (key === 'Market') || (key === 'List') || (key === 'Bool')) { return CCXT_GO_ANNOTATED_RETURN_NATIVE[key]; }
+    if ((key === 'Str') || (key === 'Dict') || (key === 'ExchangeOptions') || (key === 'Market') || (key === 'MarketInterface') || (key === 'List') || (key === 'Bool')) { return CCXT_GO_ANNOTATED_RETURN_NATIVE[key]; }
     if (h26g10NullableDictParseReturn (node, key)) { return [ 'map[string]any' ]; }
     if ((key === 'Num') && ccxtGo92NumParseMethod (node)) { return ccxtGoNumReturnsAreParseNumber (node) ? [ '*float64' ] : undefined; } // a parse* `Num`: *float64 or nil
     if ((key === 'Int') && ccxtGo92NumParseMethod (node)) { return [ CCXT_GO_92_PARSE_POINTER[key] ]; } // a parse* `Int` is a scalar pointer or nil
@@ -2803,17 +2806,21 @@ function ccxtGoAnnotatedReturnTypes (goTranspiler, node) {
 
 // the concrete Go type one printed return expression produces, or undefined when the printer cannot name it (Ternary / GetValue / SafeDict / Add / ...)
 function ccxtGoReturnExpressionType (goTranspiler, expression) {
-    if (expression.kind === SyntaxKind.Identifier) {
-        // a local the printer typed itself, or a parameter B-02 proved
-        return goTranspiler.goDeclaredTypeOfIdentifier (expression);
+    const unwrapped = (expression?.kind === SyntaxKind.AsExpression) ? expression.expression : expression;
+    if (unwrapped.kind === SyntaxKind.Identifier) {
+        // a local the printer typed itself, or a parameter B-02 or GetArg proved
+        const declared = goTranspiler.goDeclaredTypeOfIdentifier (unwrapped);
+        if (declared !== undefined) { return declared; }
+        const decl = goTranspiler.goValueDecl (unwrapped);
+        return (decl?.kind === SyntaxKind.Parameter) ? goTranspiler.goGetArgParameterType (decl) : undefined;
     }
-    if (ts.isNumericLiteral (expression)) { return 'float64'; } // an untyped Go constant, assignable to float64
-    if (isSafeStringCall (expression)) { return CCXT_GO_FAMILY_RETURN_TYPE; }
-    if ((expression.kind === SyntaxKind.PropertyAccessExpression) && (expression.expression?.kind === SyntaxKind.ThisKeyword)
-        && (GO_STRING_FIELD_NAMES.indexOf (goTranspiler.goAstFieldGoName (expression)) >= 0)) { return 'string'; }
+    if (ts.isNumericLiteral (unwrapped)) { return 'float64'; } // an untyped Go constant, assignable to float64
+    if (isSafeStringCall (unwrapped)) { return CCXT_GO_FAMILY_RETURN_TYPE; }
+    if ((unwrapped.kind === SyntaxKind.PropertyAccessExpression) && (unwrapped.expression?.kind === SyntaxKind.ThisKeyword)
+        && (GO_STRING_FIELD_NAMES.indexOf (goTranspiler.goAstFieldGoName (unwrapped)) >= 0)) { return 'string'; }
     let printed;
-    try { printed = goTranspiler.printNode (expression, 0); } catch (e) { return undefined; }
-    return goTranspiler.goTypeOfInitializer (expression, printed);
+    try { printed = goTranspiler.printNode (unwrapped, 0); } catch (e) { return undefined; }
+    return goTranspiler.goTypeOfInitializer (unwrapped, printed);
 }
 
 function ccxtGoProveReturnPaths (goTranspiler, node, allowed) {
@@ -3625,7 +3632,8 @@ function ccxtGoNilDeclaredContainerJoinTypeUncached (goTranspiler, declaration, 
                     fail ();                              // AppendToArray(&x) needs an `any` box
                 } else if (!assigned) {
                     if (!goReadRuleAccepts (CCXT_GO_NIL_JOIN_READ_RULE, goTranspiler, node) && !ccxtGoNilJoinGuardedRead (node)
-                        && !h35p06EndpointLocalParserRead (goTranspiler, scope, declaration, name, node)) { fail (); }
+                        && !h35p06EndpointLocalParserRead (goTranspiler, scope, declaration, name, node)
+                        && !ccxtGoListConcatTail (node, '[]any')) { fail (); }
                 }
             } else if (kind !== 'skip') { fail (); } // write/reject in expression position
         },
@@ -3639,7 +3647,8 @@ function ccxtGoNilDeclaredContainerJoinTypeUncached (goTranspiler, declaration, 
             }
             // a base map producer the upstream veto cannot type: the walk already refused every other write shape
             if ((goType === undefined) && ccxtGoNilJoinBaseMapCall (goTranspiler, right)) { state.mapCallWrites = true; return 'map[string]any'; }
-            return (NIL_JOIN_TYPES.indexOf (goType) >= 0) ? goType : NIL_JOIN_TYPES.find ((t) => ccxtGoWriteSiteConversion (goTranspiler, t, right, true) !== undefined);
+            if (goNilJoinDeclaredListAwaitKind (goTranspiler, declaration, right) !== undefined) { return '[]any'; }
+            return (NIL_JOIN_TYPES.indexOf (goType) >= 0) ? goType : NIL_JOIN_TYPES.find ((t) => ccxtGoWriteSiteConversion (goTranspiler, t, right, true, declaration) !== undefined);
         },
         slotWriteType: (expression) => goNilJoinDictSlotWriteType (goTranspiler, declaration, expression, name),
         // a Safe* accessor may answer absent: the local is not proven present after it
@@ -3769,10 +3778,14 @@ function ccxtGoWriteSiteIsStringProducer (goTranspiler, right) {
 }
 
 // the write-site conversion admitted for a declared Go type, or undefined when the right-hand side is not a whole admitted producer call
-function ccxtGoWriteSiteConversion (goTranspiler, goType, right, nilJoin = false) {
+function ccxtGoWriteSiteConversion (goTranspiler, goType, right, nilJoin = false, declaration = undefined) {
     if ((goType === '*int64') && ccxtGoWriteSiteIsIntegerProducer (right)) { return 'Int64PtrTyped'; }
     if ((goType === '*string') && ccxtGoWriteSiteIsStringProducer (goTranspiler, right)) { return 'SafeStringPtr'; }
     if (nilJoin && (ccxtGoNilJoinEndpointElement (goTranspiler, right) === goType)) { return CCXT_GO_ASYNC_UNBOX[goType]; }
+    if (nilJoin && (goType === '[]any')) {
+        const awaitKind = goNilJoinDeclaredListAwaitKind (goTranspiler, declaration, right);
+        if (awaitKind !== undefined) { return awaitKind; }
+    }
     const callee = ccxtGoWriteSiteCallee (goTranspiler, right);
     if (callee === undefined) { return undefined; }
     const admitted = CCXT_GO_WRITESITE_CONVERSIONS[callee] ?? (nilJoin ? CCXT_GO_NIL_JOIN_WRITE_CONVERSIONS[callee] : undefined);
@@ -3852,7 +3865,7 @@ function ccxtGoWriteSiteVetoesAreConvertible (goTranspiler, scope, declaration, 
     const nilJoin = (declaration?.kind === SyntaxKind.VariableDeclaration) && isNilDeclaredInitializer (declaration.initializer) && NIL_JOIN_TYPES.includes (goType);
     if ((scope === undefined) || ((declaration?.kind !== SyntaxKind.Parameter) && !nilJoin)) { return false; }
     return ccxtGoUseScanIsSafe (goTranspiler, scope, declaration, varName, goType, {
-        converts: (write) => ccxtGoWriteSiteConversion (goTranspiler, goType, write.right, nilJoin) !== undefined,
+        converts: (write) => ccxtGoWriteSiteConversion (goTranspiler, goType, write.right, nilJoin, declaration) !== undefined,
         vetoes: (n, parent) => (parent?.kind === SyntaxKind.CallExpression) && ccxtGoWriteSiteReadObservesNil (parent, n),
     });
 }
@@ -3918,11 +3931,13 @@ function ccxtGoWriteSiteAssignment (goTranspiler, node, identation) {
         return goTranspiler.goPointerWriteText (node, identation); // a fresh-local address, no box
     }
     const nilJoin = (ccxtGoNilJoinDeclarationType (goTranspiler, node.left) === goType) || h25g02ListSeedJoin (goTranspiler, node.left, goType);
-    const conversion = ccxtGoWriteSiteConversion (goTranspiler, goType, node.right, nilJoin);
+    const conversion = ccxtGoWriteSiteConversion (goTranspiler, goType, node.right, nilJoin, ccxtGoParamDeclarationOf (goTranspiler, node.left));
     if ((conversion === undefined) || (goTranspiler.getCustomOperatorIfAny (node.left, node.right, node.operatorToken) !== undefined)) { return undefined; }
     const leftVar = goTranspiler.printNode (node.left, 0);
     const rightVar = goTranspiler.printNode (node.right, identation);
     if (node.right.kind === SyntaxKind.AwaitExpression) {
+        if (conversion === '__plain_await') { return '\n' + goTranspiler.getIden (identation) + leftVar + ' = PanicOnError(' + rightVar.trim () + ')'; }
+        if (conversion === '__comma_ok_await') { return '\n' + goTranspiler.getIden (identation) + leftVar + ', _ = PanicOnError(' + rightVar.trim () + ').(' + goType + ')'; }
         // PanicOnError sees the received Raw before the conversion, as the const receive does
         const received = ccxtGoEndpointListReceive (goTranspiler, node.right, goType, rightVar);
         if (received !== undefined) {
@@ -4329,7 +4344,7 @@ export const CCXT_GO_GETARG_SAFE_CONSUMERS = {
     // the AddElementToObject value/key arguments (its container argument is separate)
     'AddElementToObject': {'0': 'container', '1': 'deref', '2': 'deref'},
     // typed/typed-by-ABI methods of the port: GetArg derefs, so a pointer or a container reads exactly like the raw value (measured consumers)
-    'Market': '*', 'MarketId': '*', 'Currency': '*', 'MarketSymbols': '*',
+    'Market': '*', 'MarketId': '*', 'Currency': '*', 'MarketSymbols': '*', 'FilterBy': '*', 'CheckRequiredArgument': {'1': 'deref'},
     // every override reads its `symbol any` only through Split/GetIndexOf/EndsWith (deref)
     'CreateExpiredOptionMarket': '*',
     'PriceToPrecision': '*', 'AmountToPrecision': '*', 'DecimalToPrecision': '*',
@@ -5334,7 +5349,7 @@ function ccxtGoIsStringParameter (goTranspiler, node) {
     return (decl?.kind === SyntaxKind.Parameter) && (goTranspiler.goDeclaredTypeOfIdentifier (node) === 'string');
 }
 
-// every nil compare of the param is `if (p === undefined) { throw ... }` with no else: a param that
+// every nil compare of the param is `if (p === undefined) { throw ... }` (or an `||` chain of such checks) with no else: a param that
 // is genuinely optional (`if (p !== undefined) {...}`) keeps its box (fail closed)
 function ccxtGoNilComparesAreThrowGuards (body, param) {
     const name = param.name?.text;
@@ -5344,10 +5359,16 @@ function ccxtGoNilComparesAreThrowGuards (body, param) {
         if ((n.kind === SyntaxKind.BinaryExpression) && [ n.left, n.right ].some ((s) => (s.kind === SyntaxKind.Identifier) && (s.text === name))
             && [ n.left, n.right ].some (ccxtGoIsNilLiteral)) {
             const op = n.operatorToken.kind;
-            const stmt = n.parent;
+            let cur = n;
+            while (cur.parent !== undefined) {
+                if (cur.parent.kind === SyntaxKind.ParenthesizedExpression) { cur = cur.parent; continue; }
+                if ((cur.parent.kind === SyntaxKind.BinaryExpression) && (cur.parent.operatorToken.kind === SyntaxKind.BarBarToken)) { cur = cur.parent; continue; }
+                break;
+            }
+            const stmt = cur.parent;
             const block = stmt?.thenStatement;
             const throws = (block?.kind === SyntaxKind.Block) && (block.statements.length === 1) && (block.statements[0].kind === SyntaxKind.ThrowStatement);
-            if (!((op === SyntaxKind.EqualsEqualsEqualsToken) && (stmt.kind === SyntaxKind.IfStatement) && (stmt.expression === n) && throws && (stmt.elseStatement === undefined))) {
+            if (!((op === SyntaxKind.EqualsEqualsEqualsToken) && (stmt?.kind === SyntaxKind.IfStatement) && (stmt.expression === cur) && throws && (stmt.elseStatement === undefined))) {
                 ok = false;
                 return;
             }
@@ -5512,10 +5533,12 @@ export function installCcxtGoLocalTypes (goTranspiler, unifiedInt64Params = unde
         // a unified-table param is `string` in every public Go signature, so any nil compare on it is a constant
         const fn = param.parent;
         const tabled = (goType === 'string') && (fn?.name?.kind === SyntaxKind.Identifier) && this.goIsUnifiedStringParameter?.(fn.name.text, fn.parameters.indexOf (param), fn);
-        return upstreamKeeps.call (this, body, param, goType) || ((goType === 'string') && (tabled || ccxtGoNilComparesAreThrowGuards (body, param)));
+        return upstreamKeeps.call (this, body, param, goType) || ((goType === 'string') && (tabled || ccxtGoNilComparesAreThrowGuards (body, param)))
+            || ((goType === 'int64') && ccxtGoNilComparesAreThrowGuards (body, param));
     });
     goInstAround (goTranspiler, 'printInlineEquality', function (upstreamEquality, left, right, leftText, rightText, isEq) {
-        if ((ccxtGoIsNilLiteral (right) && ccxtGoIsStringParameter (this, left)) || (ccxtGoIsNilLiteral (left) && ccxtGoIsStringParameter (this, right))) { return isEq ? 'false' : 'true'; }
+        if ((ccxtGoIsNilLiteral (right) && (ccxtGoIsStringParameter (this, left) || ccxtGoIsInt64Parameter (this, left)))
+            || (ccxtGoIsNilLiteral (left) && (ccxtGoIsStringParameter (this, right) || ccxtGoIsInt64Parameter (this, right)))) { return isEq ? 'false' : 'true'; }
         return upstreamEquality.call (this, left, right, leftText, rightText, isEq);
     });
     // A unified string argument the printer proves a non-nil `*string` (checker narrowing or a
@@ -9343,6 +9366,10 @@ function goGeneralReturnKeepsAbsence (goTranspiler, node, goType) {
         return collectReturnStatements (node.body).every ((statement) => (statement.expression !== undefined) && !isAbsentExpression (statement.expression))
             || goStrReturnCallersKeepNil (node.getSourceFile?. ()?.fileName, node.name?.text, new Set ());
     }
+    if (goType === 'map[string]any') {
+        return ccxtGoGeneralReturnKeepsAbsence (goTranspiler, node, goType)
+            || goMapReturnCallersKeepNil (node.getSourceFile?. ()?.fileName, node.name?.text, new Set (), node.getSourceFile?. ());
+    }
     return ccxtGoGeneralReturnKeepsAbsence (goTranspiler, node, goType);
 }
 
@@ -9533,6 +9560,8 @@ function textIsStringLiteral (text) {
 
 // `Str` / `string` / `string | undefined`: a cheap pre-filter; goNativeParameterType is the proof
 function nullableStringParam (goTranspiler, param) {
+    const fn = param?.parent;
+    if ((fn?.kind === SyntaxKind.MethodDeclaration) && goIsBaseExchangeFile (fn) && (GO_BASE_STR_PTR_PARAMS[fn.name?.text]?.includes (fn.parameters.indexOf (param)) === true)) { return true; }
     let type;
     try { type = goTranspiler.checkerOrUndefined?.()?.getTypeAtLocation (param); } catch (e) { return false; }
     // ccxt compiles without strictNullChecks, where `Str` collapses to plain `string`
@@ -9646,6 +9675,14 @@ function installStringPtrParams (goTranspiler) {
         if ((args.length === 0) || args.some ((a) => a.kind === SyntaxKind.SpreadElement)) { return printed; }
         const callee = node.expression;
         const calleeName = (callee?.kind === SyntaxKind.PropertyAccessExpression) ? callee.name?.text : undefined;
+        if ((calleeName === 'checkRequiredArgument') && (callee?.expression?.kind === SyntaxKind.ThisKeyword) && (args.length >= 2) && (upstreamArgType.call (this, args[1]) === 'string')) {
+            const depth = this.goExprDepth + ((args.length > 1) ? 1 : 0);
+            return args.map ((a, i) => {
+                const text = this.goWithExprDepth (depth, () => this.printNode (a, identation)).trim ();
+                if (i === 1) { return goStringAddressArg (this, a, text) ?? ccxtGoStringParamAddress (this, a) ?? goStringListElementAddressArg (this, a, text) ?? ('SafeStringPtr(' + text + ')'); }
+                return text;
+            }).join (', ');
+        }
         if ((typeof calleeName === 'string') && Object.prototype.hasOwnProperty.call (this.unifiedStringParams ?? {}, calleeName)) { return printed; } // unified string args keep their StringArg/deref printing
         const unifiedNullableStr = (typeof calleeName === 'string') ? this.goUnifiedNullableStringSlots (node, calleeName) : undefined;
         if (Array.isArray (unifiedNullableStr)) {
@@ -12281,8 +12318,8 @@ export const GO_BASE_STR_PTR_PARAMS: { [method: string]: number[] } = {
     'checkRequiredMarginArgument': [ 1 ],
     // the one caller passes a SafeString `*string`; nil returns nil before any other read
     'integerPrecisionToAmount': [ 0 ],
-    // the one caller (hand-written UpdateProxySettings) passes a SafeString `*string`; the body only nil/empty-tests it
-    'checkConflictingProxies': [ 0 ],
+    // the one caller (hand-written UpdateProxySettings) passes *string values; the body only nil/empty-tests them
+    'checkConflictingProxies': [ 0, 1 ],
     // `requestBody: Str`: the fetch path passes the sent body, ws callers pass undefined; overrides follow the base
     'handleErrors': [ 8 ],
     // `key: Str`: every caller passes a SafeString or handleMarketTypeAndParams `*string`; nil throws first
@@ -12295,6 +12332,8 @@ export const GO_BASE_STR_PTR_PARAMS: { [method: string]: number[] } = {
     'padHexAddress': [ 0 ],
     // `networkCode: Str`: callers pass handleNetworkCodeAndParams / SafeString `*string` values; nil answers first
     'networkCodeToId': [ 0 ],
+    // `argument`: callers pass string or *string after gate.ts symbolsNormalized uses a direct undefined guard
+    'checkRequiredArgument': [ 1 ],
 };
 function goBaseStrPtrParamDerived (go: any, param: any): string | undefined {
     const fn = goPlainParamMethod (param);
@@ -19129,8 +19168,11 @@ ${this.getIden(identation)}PanicOnError(${varName})`;
         const checker: any = this.checkerOrUndefined();
         const type = checker?.getTypeAtLocation(param);
         if ((type === undefined) || (param.initializer !== undefined) || (param.dotDotDotToken !== undefined)
-            || (param.name?.kind !== SyntaxKind.Identifier) || (fn.body === undefined) || !checker.isArrayType(type)) { return undefined; }
-        const element = checker.getIndexTypeOfType(type, IndexKind.Number);
+            || (param.name?.kind !== SyntaxKind.Identifier) || (fn.body === undefined)) { return undefined; }
+        const nonNullTypes = (type?.isUnionType?.()) ? type.getTypes().filter((t: any) => !(t.flags & (TypeFlags.Undefined | TypeFlags.Null))) : [ type ];
+        const arrayType = (nonNullTypes.length === 1) ? nonNullTypes[0] : undefined;
+        if ((arrayType === undefined) || !checker.isArrayType(arrayType)) { return undefined; }
+        const element = checker.getIndexTypeOfType(arrayType, IndexKind.Number);
         // an `any[]` / `number[]` / `string[]` slot boxes every element as `any` too, so it is the same `[]any`
         const anyElement = (element !== undefined) && ((element.flags & (TypeFlags.Any | TypeFlags.Number | TypeFlags.String)) !== 0);
         if ((element === undefined) || (!(element.flags & TypeFlags.Object) && !anyElement)) { return undefined; }
@@ -23566,7 +23608,7 @@ ${this.getIden(identation)}PanicOnError(${varName})`;
             if (nilable && (goType === 'map[string]any')) {
                 // goLocalIsSafeToType already matched the type of an assigned value
                 const assigned = (parent?.kind === SyntaxKind.BinaryExpression) && (parent.left === n) && (parent.operatorToken?.kind === SyntaxKind.EqualsToken);
-                if (assigned || this.goGetArgNilMapUseOnlyReads(n) || this.goGetArgNilMapGuardedStore(n)) { return true; }
+                if (assigned || this.goGetArgNilMapUseOnlyReads(n) || this.goGetArgNilMapGuardedStore(n) || goNilMapParamReturnedDirectly(param, parent)) { return true; }
             }
             if (nilable && (goType === '[]string') && this.goGetArgNilStringSliceUseOnlyReads(n)) { return true; }
             // the key of a read `d[x]` or a proven-map write `d[x] = v` (possibly `x as string`): read/write derefs under nil guard
@@ -26023,6 +26065,11 @@ ${this.getIden(identation)}PanicOnError(${leftParsed})`;
                 // guard, so the left test is implied (`go vet` redundant and) and dropping it keeps the value
                 const guard = /^\(([A-Za-z_]\w*) != nil\)$/.exec(leftVar.trim());
                 if ((guard !== null) && rightVar.trim().startsWith(`(${guard[1]} != nil && `)) { return rightVar.trim(); }
+            }
+            if (operatorToken.kind === SyntaxKind.BarBarToken) {
+                // `(false) || (false)`: dead nil-checks on two typed scalars trip `go vet` redundant or
+                const lt = leftVar.trim(), rt = rightVar.trim();
+                if (((lt === '(false)') || (lt === 'false')) && ((rt === '(false)') || (rt === 'false'))) { return 'false'; }
             }
         }  else {
             // go/printer prints the left operand at the parent's depth only when it is a binary
@@ -28797,6 +28844,8 @@ ${tryBodyBlock}
             && (callee.expression?.kind === SyntaxKind.ThisKeyword) && /^safe(?:String|Integer|Number|Float|Bool|Dict|List|Value|Timestamp)\d?$/.test(`${callee.name?.text ?? ''}`);
     }
     h26g27RowAccumulatorType(declaration) {
+        const fn: any = this.goEnclosingFunction(declaration);
+        if ((fn?.kind === SyntaxKind.MethodDeclaration) && (fn.name?.text === 'convertTradingViewToOHLCV') && goIsBaseExchangeFile(fn)) { return undefined; }
         if (h26g27Width0(this, declaration) === 0) { return undefined; }
         this.goSliceLiteralTypes.set(this.goUnwrapParenthesizedNode(declaration.initializer), '[][]any');
         return '[][]any';
@@ -51757,4 +51806,311 @@ goChainAround ('printElementAccessExpression', function (prev, node: any, identa
         if (extCopy !== undefined) { return extCopy; }
     }
     return prev.call (this, node, identation);
+});
+
+
+// a nil-seeded local declared List / NullableList written from an awaited list method or dynamic call
+function goNilJoinDeclaredListAwaitKind (goTranspiler, declaration, right): string | undefined {
+    if (!h24n04DeclaredList (declaration?.type) || (right?.kind !== SyntaxKind.AwaitExpression)) { return undefined; }
+    const call = goUnwrapParens (right.expression);
+    if (call?.kind !== SyntaxKind.CallExpression) { return undefined; }
+    const callee = call.expression;
+    if ((callee?.kind === SyntaxKind.ElementAccessExpression) && (callee.expression?.kind === SyntaxKind.ThisKeyword)) {
+        return '__comma_ok_await';
+    }
+    if ((callee?.kind === SyntaxKind.PropertyAccessExpression) && (callee.expression?.kind === SyntaxKind.ThisKeyword)) {
+        const name = callee.name?.text ?? '';
+        const asyncName = name ? (name.charAt (0).toUpperCase () + name.slice (1) + 'Async') : '';
+        if (CCXT_GO_ASYNC_ELEM_TYPES[asyncName] === '[]any') { return '__plain_await'; }
+    }
+    return undefined;
+}
+
+// `ohlcvs[i]` on a typed `[]any` parameter handed directly as arg 0 of `this.parseOHLCV`
+goChainPre('goLoopBoundedSliceRead', function (node, baseExpr, keyNode, containerStr: string, keyStr: string) {
+    if ((baseExpr?.kind !== SyntaxKind.Identifier) || (keyNode?.kind !== SyntaxKind.Identifier) || (baseExpr.text === keyNode.text)) { return undefined; }
+    if (this.isGoElementAccessAssignmentTarget(node) || containerStr.includes('\n') || keyStr.includes('\n')) { return undefined; }
+    const call: any = node?.parent;
+    const callee: any = call?.expression;
+    if ((call?.kind !== SyntaxKind.CallExpression) || (call.arguments?.[0] !== node) || (callee?.kind !== SyntaxKind.PropertyAccessExpression)
+        || (callee.expression?.kind !== SyntaxKind.ThisKeyword) || (callee.name?.text !== 'parseOHLCV')) { return undefined; }
+    const decl: any = this.goValueDecl(baseExpr);
+    if ((decl?.kind !== SyntaxKind.Parameter) || (this.goNativeParameterType(decl) !== '[]any')) { return undefined; }
+    return this.goLoopBoundedIndexRead(node, baseExpr, keyNode, containerStr, keyStr);
+});
+
+// Exchange.setMarkets' `const value = this.safeDict (marketValues, i, {})`: normalize through MarketTyped so values read natively
+function goSetMarketsPlainRowParts (go: any, declaration: any): { name: string, xs: string, idx: string } | undefined {
+    if ((declaration?.kind !== SyntaxKind.VariableDeclaration) || (declaration.name?.kind !== SyntaxKind.Identifier)) { return undefined; }
+    const fn: any = go.goEnclosingFunction(declaration);
+    if ((fn?.kind !== SyntaxKind.MethodDeclaration) || (fn.name?.text !== 'setMarkets') || !goIsBaseExchangeFile(fn) || (fn.body === undefined)) { return undefined; }
+    const args: any = go.goSafeDictCallArgs(declaration.initializer);
+    if ((args === undefined) || (args.family !== 'SafeDict') || (args.fallback?.kind !== SyntaxKind.ObjectLiteralExpression) || (args.fallback.properties?.length !== 0)) { return undefined; }
+    const container: any = go.goUnwrapParenthesizedNode(args.call.arguments[0]);
+    const key: any = go.goUnwrapParenthesizedNode(args.call.arguments[1]);
+    if ((container?.kind !== SyntaxKind.Identifier) || (key?.kind !== SyntaxKind.Identifier)) { return undefined; }
+    if ((go.goResolvedLocalGoType(container) !== GO_SAFE_LIST_LOCAL_TYPE) && !go.goDeclaredListIdentifier(container)) { return undefined; }
+    const name = declaration.name.text;
+    if (go.hasNodeWhere(fn.body, (n: any) => (n.kind === SyntaxKind.ElementAccessExpression) && isIdentifierNamed(n.expression, name) && go.isGoElementAccessAssignmentTarget(n))) { return undefined; }
+    return { name, 'xs': container.text, 'idx': key.text };
+}
+
+function goSetMarketsPlainRowAccess (go: any, node: any): { container: string, key: string } | undefined {
+    if ((node?.kind !== SyntaxKind.ElementAccessExpression) || (node.expression?.kind !== SyntaxKind.Identifier) || go.isGoElementAccessAssignmentTarget(node)) { return undefined; }
+    const decl: any = go.goValueDecl(node.expression);
+    if (goSetMarketsPlainRowParts(go, decl) === undefined) { return undefined; }
+    const keyNode: any = node.argumentExpression;
+    const keyText = go.printNode(keyNode, 0).trim();
+    if (!go.goKeyIsString(keyNode, keyText)) { return undefined; }
+    return { 'container': go.printNode(node.expression, 0).trim(), 'key': keyText };
+}
+
+goChainRewrite('printVariableDeclarationList', function (printed: any, node, identation) {
+    const declaration: any = (node?.declarations?.length === 1) ? node.declarations[0] : undefined;
+    const parts = (typeof printed === 'string') && (node?.parent?.kind === SyntaxKind.FirstStatement) ? goSetMarketsPlainRowParts(this, declaration) : undefined;
+    if (parts === undefined) { return printed; }
+    const lead = /^(?:\n|[ \t]*\/\/[^\n]*\n)*/.exec(printed)?.[0] ?? '';
+    const iden = this.getIden(identation);
+    const inner = this.getIden(identation + 1);
+    return `${lead}${iden}var ${parts.name} map[string]any = MarketTyped(${parts.xs}[${parts.idx}])\n${iden}if ${parts.name} == nil {\n${inner}${parts.name} = map[string]any{}\n${iden}}`;
+});
+
+goChainPre('printElementAccessExpression', function (node) {
+    const access = goSetMarketsPlainRowAccess(this, node);
+    return (access === undefined) ? undefined : `${access.container}[${access.key}]`;
+});
+
+goChainPre('printInlineEquality', function (left, right, leftText: string, rightText: string, isEq: boolean) {
+    if (goIsNilNode(right) && ((goSetMarketsPlainRowAccess(this, left) !== undefined) || (ccxtGoNilJoinDeclarationType(this, left) === '[]any'))) { return isEq ? `(${leftText} == nil)` : `(${leftText} != nil)`; }
+    if (goIsNilNode(left) && ((goSetMarketsPlainRowAccess(this, right) !== undefined) || (ccxtGoNilJoinDeclarationType(this, right) === '[]any'))) { return isEq ? `(${rightText} == nil)` : `(${rightText} != nil)`; }
+    return undefined;
+});
+
+goChainPre('printInlineArrayLength', function (expression, printedText: string) {
+    if (!printedText.includes('\n') && (ccxtGoNilJoinDeclarationType(this, expression) === '[]any')) { return `len(${printedText})`; }
+    return undefined;
+});
+
+// BaseExchange *ToPrecision: normalize the polymorphic value once through ForceString (*string) before DecimalToPrecision
+const GO_BASE_PRECISION_METHODS = new Set([ 'costToPrecision', 'priceToPrecision', 'amountToPrecision', 'feeToPrecision' ]);
+
+function goBasePrecisionValueParam (go: any, fn: any): string | undefined {
+    if ((fn?.kind !== SyntaxKind.MethodDeclaration) || !GO_BASE_PRECISION_METHODS.has(fn.name?.text) || !goIsBaseExchangeFile(fn) || (fn.body === undefined)) { return undefined; }
+    const param: any = fn.parameters?.[1];
+    const first: any = fn.body.statements?.[0];
+    if ((param?.name?.kind !== SyntaxKind.Identifier) || (first?.kind !== SyntaxKind.IfStatement) || (first.elseStatement !== undefined)) { return undefined; }
+    const name = param.name.text;
+    const cond: any = go.goUnwrapParenthesizedNode(first.expression);
+    const isNilCheck = (cond?.kind === SyntaxKind.BinaryExpression)
+        && ((cond.operatorToken?.kind === SyntaxKind.EqualsEqualsEqualsToken) || (cond.operatorToken?.kind === SyntaxKind.EqualsEqualsToken))
+        && ((isIdentifierNamed(cond.left, name) && goIsNilNode(cond.right)) || (isIdentifierNamed(cond.right, name) && goIsNilNode(cond.left)));
+    const thenStmts: any[] = (first.thenStatement?.kind === SyntaxKind.Block) ? first.thenStatement.statements : [ first.thenStatement ];
+    const returnsNil = (thenStmts.length === 1) && (thenStmts[0]?.kind === SyntaxKind.ReturnStatement) && goIsNilNode(thenStmts[0].expression);
+    if (!isNilCheck || !returnsNil) { return undefined; }
+    const isDecimalArg0 = (n: any) => (n.parent?.kind === SyntaxKind.CallExpression) && (n.parent.arguments?.[0] === n)
+        && (n.parent.expression?.kind === SyntaxKind.PropertyAccessExpression) && (n.parent.expression.expression?.kind === SyntaxKind.ThisKeyword)
+        && (n.parent.expression.name?.text === 'decimalToPrecision');
+    const hasOtherUse = go.hasNodeWhere(fn.body, (n: any) => {
+        if (!isIdentifierNamed(n, name) || (n === cond.left) || (n === cond.right)) { return false; }
+        if ((n.parent?.kind === SyntaxKind.PropertyAccessExpression) && (n.parent.name === n)) { return false; }
+        return !isDecimalArg0(n);
+    });
+    return hasOtherUse ? undefined : name;
+}
+
+goChainPre('printIfStatement', function (node, identation) {
+    const fn: any = this.goEnclosingFunction(node);
+    const paramName = goBasePrecisionValueParam(this, fn);
+    if ((paramName === undefined) || (fn.body?.statements?.[0] !== node)) { return undefined; }
+    const iden = this.getIden(identation);
+    const inner = this.getIden(identation + 1);
+    return `${iden}var ${paramName}Str *string = this.ForceString(${paramName})\n${iden}if ${paramName}Str == nil {\n${inner}return nil\n${iden}}`;
+});
+
+goChainPre('printIdentifier', function (node) {
+    const call: any = node?.parent;
+    const callee: any = call?.expression;
+    if ((call?.kind !== SyntaxKind.CallExpression) || (call.arguments?.[0] !== node) || (callee?.kind !== SyntaxKind.PropertyAccessExpression)
+        || (callee.expression?.kind !== SyntaxKind.ThisKeyword) || (callee.name?.text !== 'decimalToPrecision')) { return undefined; }
+    const paramName = goBasePrecisionValueParam(this, this.goEnclosingFunction(node));
+    return (paramName === node.text) ? `*${paramName}Str` : undefined;
+});
+
+// `let xs = this.safeList (mapObj, 'k', [])` reassigned only to array literals and consumed only by `this.parseOHLCVs(xs, ...)`
+goChainRewrite('printVariableDeclarationList', function (printed: any, node, identation) {
+    const declaration: any = (node?.declarations?.length === 1) ? node.declarations[0] : undefined;
+    if ((typeof printed !== 'string') || (declaration?.name?.kind !== SyntaxKind.Identifier) || (node?.parent?.kind !== SyntaxKind.FirstStatement)) { return printed; }
+    const init: any = this.goUnwrapParenthesizedNode(declaration.initializer);
+    if ((init?.kind !== SyntaxKind.CallExpression) || (this.goThisCallName(init) !== 'safeList') || (init.arguments?.length !== 3)) { return printed; }
+    const container: any = this.goUnwrapParenthesizedNode(init.arguments[0]);
+    const key: any = this.goUnwrapParenthesizedNode(init.arguments[1]);
+    const fallback: any = this.goUnwrapParenthesizedNode(init.arguments[2]);
+    if ((container?.kind !== SyntaxKind.Identifier) || (key?.kind !== SyntaxKind.StringLiteral)
+        || (fallback?.kind !== SyntaxKind.ArrayLiteralExpression) || (fallback.elements.length !== 0)) { return printed; }
+    if ((this.goResolvedLocalGoType(container) !== 'map[string]any') && (ccxtGoNilJoinDeclarationType(this, container) !== 'map[string]any')) { return printed; }
+    const fn: any = this.goEnclosingFunction(declaration);
+    if (fn?.body === undefined) { return printed; }
+    const name = declaration.name.text;
+    const own = this.checkerOrUndefined()?.getSymbolAtLocation(declaration.name);
+    if (own === undefined) { return printed; }
+    let hasCallUse = false;
+    const bad = this.hasNodeWhere(fn.body, (n: any) => {
+        if ((n.kind !== SyntaxKind.Identifier) || (n.text !== name) || (n === declaration.name)) { return false; }
+        if (((n.parent?.kind === SyntaxKind.PropertyAccessExpression) || (n.parent?.kind === SyntaxKind.PropertyAssignment)) && (n.parent.name === n)) { return false; }
+        if (this.checkerOrUndefined()?.getSymbolAtLocation(n) !== own) { return false; }
+        const p: any = n.parent;
+        if ((p?.kind === SyntaxKind.BinaryExpression) && (p.operatorToken?.kind === SyntaxKind.EqualsToken) && (p.left === n)) {
+            return this.goUnwrapParenthesizedNode(p.right)?.kind !== SyntaxKind.ArrayLiteralExpression;
+        }
+        if ((p?.kind === SyntaxKind.CallExpression) && (p.arguments?.[0] === n) && (this.goThisCallName(p) === 'parseOHLCVs')) {
+            hasCallUse = true;
+            return false;
+        }
+        return true;
+    });
+    if (bad || !hasCallUse) { return printed; }
+    const lead = /^(?:\n|[ \t]*\/\/[^\n]*\n)*/.exec(printed)?.[0] ?? '';
+    const iden = this.getIden(identation);
+    const inner = this.getIden(identation + 1);
+    return `${lead}${iden}var ${name}, _ = ${container.text}[${JSON.stringify(key.text)}].([]any)\n${iden}if ${name} == nil {\n${inner}${name} = []any{}\n${iden}}`;
+});
+
+
+function ccxtGoIsInt64Parameter (goTranspiler, node) {
+    if (node?.kind !== SyntaxKind.Identifier) { return false; }
+    const decl = goTranspiler.checkerOrUndefined ()?.getSymbolAtLocation (node)?.valueDeclaration?.resolve ();
+    return (decl?.kind === SyntaxKind.Parameter) && (goTranspiler.goDeclaredTypeOfIdentifier (node) === 'int64');
+}
+
+function goMapReturnMethodAnnotation (method) {
+    const text = method?.type?.getText?. ()?.trim ();
+    return (text === 'Market') || (text === 'MarketInterface');
+}
+
+function goNilMapParamReturnedDirectly (param, parent) {
+    if ((parent?.kind !== SyntaxKind.ReturnStatement) || (parent.expression?.kind !== SyntaxKind.Identifier) || (parent.expression.text !== param?.name?.text)) { return false; }
+    const fn = param.parent;
+    if ((fn?.kind !== SyntaxKind.MethodDeclaration) || (fn.name?.kind !== SyntaxKind.Identifier) || !goMapReturnMethodAnnotation (fn)) { return false; }
+    if (fn.modifiers?.some ((m) => m.kind === SyntaxKind.AsyncKeyword)) { return false; }
+    return goMapReturnCallersKeepNil (fn.getSourceFile?. ()?.fileName, fn.name.text, new Set (), fn.getSourceFile?. ());
+}
+
+// A closed `: Market` / `: MarketInterface` method may print `map[string]any` with a nil path when every
+// call binds a typed map local or returns directly from another `: Market` / `: MarketInterface` method.
+function goMapReturnCallersKeepNil (fileName, name, seen, sourceFile?) {
+    if ((typeof name !== 'string') || seen.has (name)) { return seen.has (name); }
+    const graph = (typeof fileName === 'string') ? ccxtGoTsSrcImportGraph (fileName) : undefined;
+    const entries: [ string, string ][] = (graph !== undefined)
+        ? [ ...graph.texts.entries () ]
+        : ((sourceFile !== undefined) ? [ [ String (fileName ?? 'test.ts'), sourceFile.getFullText () ] ] : []);
+    if (entries.length === 0) { return false; }
+    seen.add (name);
+    const callRe = new RegExp ('\\b' + name + '\\b');
+    let calls = 0;
+    let declMethod;
+    for (const [ file, text ] of entries) {
+        if (!callRe.test (text)) { continue; }
+        let ok = true;
+        const sf = ts.createSourceFile (file, text);
+        const visit = (n) => {
+            if (!ok) { return; }
+            if ((n.kind === SyntaxKind.MethodDeclaration) && (n.name?.kind === SyntaxKind.Identifier) && (n.name.text === name)) {
+                if ((declMethod !== undefined) && (declMethod !== file)) { ok = false; return; }
+                declMethod = file;
+                if (!goMapReturnMethodAnnotation (n)) { ok = false; return; }
+            }
+            if ((n.kind === SyntaxKind.Identifier) && (n.text === name) && !((n.parent?.kind === SyntaxKind.MethodDeclaration) && (n.parent.name === n))) {
+                calls += 1;
+                ok = goMapCallBindsNilSafeLocal (n, fileName, seen, sourceFile);
+            }
+            n?.forEachChild (visit);
+        };
+        visit (sf);
+        if (!ok) { return false; }
+    }
+    return (declMethod !== undefined) && (calls > 0);
+}
+
+function goMapCallBindsNilSafeLocal (id, fileName, seen, sourceFile?) {
+    const access = id.parent;
+    const call = access?.parent;
+    if ((access?.kind !== SyntaxKind.PropertyAccessExpression) || (access.name !== id) || (access.expression.kind !== SyntaxKind.ThisKeyword)
+        || (call?.kind !== SyntaxKind.CallExpression) || (call.expression !== access)) { return false; }
+    const parent = call.parent;
+    let method = parent;
+    while ((method !== undefined) && (method.kind !== SyntaxKind.MethodDeclaration)) { method = method.parent; }
+    if (method === undefined) { return false; }
+    if ((parent?.kind === SyntaxKind.ReturnStatement) && (parent.expression === call)) {
+        return goMapReturnMethodAnnotation (method) && goMapReturnCallersKeepNil (fileName, method.name?.text, seen, sourceFile);
+    }
+    if ((parent?.kind === SyntaxKind.VariableDeclaration) && (parent.initializer === call) && (parent.name?.kind === SyntaxKind.Identifier)
+        && ((parent.parent?.flags & ts.NodeFlags.Const) !== 0)) { return true; }
+    if ((parent?.kind === SyntaxKind.BinaryExpression) && (parent.operatorToken?.kind === SyntaxKind.EqualsToken) && (parent.right === call)
+        && (parent.left?.kind === SyntaxKind.Identifier) && (parent.parent?.kind === SyntaxKind.ExpressionStatement)) {
+        const target = parent.left.text;
+        let typedDecl = false;
+        const findDecl = (n) => {
+            if (typedDecl) { return; }
+            if ((n.kind === SyntaxKind.VariableDeclaration) && (n.name?.kind === SyntaxKind.Identifier) && (n.name.text === target)) {
+                const ann = n.type?.getText?. ()?.trim ();
+                const initIsMarket = (n.initializer?.kind === SyntaxKind.Identifier) && (n.initializer.text === 'market');
+                if ((ann === 'Market') || (ann === 'MarketInterface') || initIsMarket) { typedDecl = true; }
+            }
+            n?.forEachChild (findDecl);
+        };
+        findDecl (method.body);
+        return typedDecl;
+    }
+    return false;
+}
+
+// BaseExchange.LighterCreateClient returns LighterSigner (*client.TxClient)
+goChainAround('goTypeOfInitializer', function (prev, initializer, parsedValue) {
+    const callee = initializer?.expression;
+    if ((initializer?.kind === SyntaxKind.CallExpression) && (callee?.kind === SyntaxKind.PropertyAccessExpression)
+        && (callee.expression?.kind === SyntaxKind.ThisKeyword) && (callee.name?.text === 'lighterCreateClient')) {
+        return 'LighterSigner';
+    }
+    return prev.call(this, initializer, parsedValue);
+});
+
+// `const signer = await this.loadAccount (...)` is tabled as LighterSigner in go-chan-tables.json: nil compare is native.
+goChainAround('printInlineEquality', function (prev, left, right, leftText: string, rightText: string, isEq: boolean) {
+    const shipped = prev.call(this, left, right, leftText, rightText, isEq);
+    if (shipped !== undefined) { return shipped; }
+    const isLoadAccountLocal = (node) => {
+        if (node?.kind !== SyntaxKind.Identifier) { return false; }
+        const decl = this.goAnyBoxLocalDeclaration(node);
+        if ((decl?.kind !== SyntaxKind.VariableDeclaration) || ((decl.parent?.flags & NodeFlags.Const) === 0)) { return false; }
+        const init = decl.initializer;
+        const call = (init?.kind === SyntaxKind.AwaitExpression) ? init.expression : undefined;
+        const callee = call?.expression;
+        return (call?.kind === SyntaxKind.CallExpression) && (callee?.kind === SyntaxKind.PropertyAccessExpression)
+            && (callee.expression?.kind === SyntaxKind.ThisKeyword) && (callee.name?.text === 'loadAccount');
+    };
+    if (ccxtGoIsNilLiteral(right) && isLoadAccountLocal(left)) { return isEq ? `(${leftText} == nil)` : `(${leftText} != nil)`; }
+    if (ccxtGoIsNilLiteral(left) && isLoadAccountLocal(right)) { return isEq ? `(${rightText} == nil)` : `(${rightText} != nil)`; }
+    return undefined;
+});
+
+// Slot 0 of a `[int|Int, Dict]` venue pair prints as Go `int64`, whether destructured or read via a pair holder.
+goChainFirst('goPrintedArgType', function (arg) {
+    if (arg?.kind !== SyntaxKind.Identifier) { return undefined; }
+    const decl: any = this.goSymbolValueDecl(arg);
+    if ((decl?.kind === SyntaxKind.BindingElement) && (decl.parent?.kind === SyntaxKind.ArrayBindingPattern)
+        && (decl.parent.elements[0] === decl) && (((decl.parent.parent?.parent?.flags ?? 0) & NodeFlags.Const) !== 0)
+        && (ccxtGoVenuePairOfCall(decl.parent.parent?.initializer)?.type === 'int64')) {
+        return 'int64';
+    }
+    if ((decl?.kind === SyntaxKind.VariableDeclaration) && (((decl.parent?.flags ?? 0) & NodeFlags.Const) !== 0)
+        && (decl.initializer?.kind === SyntaxKind.ElementAccessExpression)
+        && (decl.initializer.argumentExpression?.kind === SyntaxKind.NumericLiteral)
+        && (decl.initializer.argumentExpression.text === '0')) {
+        const holder = ccxtGoPairHolderDeclaration(this, decl.initializer.expression);
+        if ((holder !== undefined) && (ccxtGoPairHolderSlots(this, holder) !== undefined)
+            && (ccxtGoVenuePairOfCall(holder.initializer)?.type === 'int64')) {
+            return 'int64';
+        }
+    }
+    return undefined;
 });
