@@ -49076,3 +49076,135 @@ goChainAround('goInHoistPrint', function (prev, node, identation, hoisted: any[]
     return prev.call(this, node, identation, hoisted, bound);
 });
 goChainAround('printElementAccessExpression', function (prev, node: any, identation: number) { return goInBoxSlotViewRead(this, node) ?? prev.call(this, node, identation); });
+// `xs[k]` the printer left as the GetValue helper although xs is a const list that is never written, k is in range by
+// construction and every element is a decoded row (no scalar pointer for the helper to dereference): the plain index
+function goProvenRowListConst (d: any): boolean { return (d?.kind === SyntaxKind.VariableDeclaration) && (d.name?.kind === SyntaxKind.Identifier) && (((d.parent?.flags ?? 0) & NodeFlags.Const) !== 0); }
+// `const k = L - i - 1` in the body of `for (let i = 0; i < L; i++)` with `const L = xs.length`
+function goProvenRowListMirroredKey (go: any, base: any, key: any, decl: any): boolean {
+    const one = (n: any): boolean => (n?.kind === SyntaxKind.NumericLiteral) && (n.text === '1');
+    const minus = (n: any): boolean => (n?.kind === SyntaxKind.BinaryExpression) && (n.operatorToken?.kind === SyntaxKind.MinusToken);
+    // the ws tier settles its index locals in the host's late passes, which own this read there
+    if ((/(^|\/)ts\/src\/pro\//).test (String (base.getSourceFile?. ()?.fileName ?? '').replace (/\\/g, '/'))) { return false; }
+    const keyDecl: any = (key.kind === SyntaxKind.Identifier) ? go.goDeclarationOfIdentifier (key) : undefined;
+    const value: any = goUnwrapParens (keyDecl?.initializer);
+    const inner: any = minus (value) ? goUnwrapParens (value.left) : undefined;
+    if (!goProvenRowListConst (keyDecl) || !minus (inner)) { return false; }
+    const first: any = goUnwrapParens (inner.right);
+    const second: any = goUnwrapParens (value.right);
+    const counter: any = one (second) ? first : (one (first) ? second : undefined);
+    const length: any = goUnwrapParens (inner.left);
+    if ((counter?.kind !== SyntaxKind.Identifier) || (length?.kind !== SyntaxKind.Identifier)) { return false; }
+    const lengthDecl: any = go.goDeclarationOfIdentifier (length);
+    const lengthOf: any = goUnwrapParens (lengthDecl?.initializer);
+    if (!goProvenRowListConst (lengthDecl) || (lengthOf?.kind !== SyntaxKind.PropertyAccessExpression) || (lengthOf.name?.text !== 'length')
+        || (lengthOf.expression?.kind !== SyntaxKind.Identifier) || (lengthOf.expression.text !== base.text) || (go.goDeclarationOfIdentifier (lengthOf.expression) !== decl)) { return false; }
+    const counterDecl: any = go.goDeclarationOfIdentifier (counter);
+    const loop: any = counterDecl?.parent?.parent;
+    const bound: any = goUnwrapParens (loop?.condition);
+    const step: any = loop?.incrementor;
+    if ((loop?.kind !== SyntaxKind.ForStatement) || (loop.initializer !== counterDecl.parent) || (counterDecl.parent.declarations?.length !== 1)
+        || (counterDecl.initializer?.kind !== SyntaxKind.NumericLiteral) || (counterDecl.initializer.text !== '0')
+        || (bound?.kind !== SyntaxKind.BinaryExpression) || (bound.operatorToken?.kind !== SyntaxKind.LessThanToken)
+        || (bound.left?.kind !== SyntaxKind.Identifier) || (bound.left.text !== counter.text)
+        || (bound.right?.kind !== SyntaxKind.Identifier) || (go.goDeclarationOfIdentifier (bound.right) !== lengthDecl)
+        || !(((step?.kind === SyntaxKind.PostfixUnaryExpression) || (step?.kind === SyntaxKind.PrefixUnaryExpression)) && (step.operator === SyntaxKind.PlusPlusToken)
+            && (step.operand?.kind === SyntaxKind.Identifier) && (step.operand.text === counter.text))) { return false; }
+    // the key is bound in the loop body itself, which never steps the counter
+    const body: any = loop.statement;
+    return (body?.kind === SyntaxKind.Block) && (keyDecl.parent?.parent?.parent === body) && (go.goNameWriteSites (body, counter.text).length === 0)
+        && [ 'int', 'int64' ].includes (String (go.goDeclaredTypeOfIdentifier (key)));
+}
+// the rows of a list: object elements, or what a since/limit filter keeps of such a list
+function goProvenRowListObjects (go: any, base: any, init: any): boolean {
+    if (go.goListElementsArePointerFree (base)) { return true; }
+    const source: any = goUnwrapParens (init?.arguments?.[0]);
+    return goIsThisCall (init) && (/^filterBy(?:Symbol|Currency|Value)?SinceLimit$/).test (String (init.expression.name?.text ?? ''))
+        && (source?.kind === SyntaxKind.Identifier) && go.goListElementsArePointerFree (source);
+}
+// `const xs = await this.m (..)` received as a `[]any`, m a method of this file whose every return hands back a decoded JSON box
+function goProvenRowListAwaitedDecoded (go: any, node: any, decl: any, init: any): boolean {
+    const call: any = (init?.kind === SyntaxKind.AwaitExpression) ? goUnwrapParens (init.expression) : undefined;
+    if (!goIsThisCall (call) || !go.goBoundedLoopListRead (node) || go.goDeclaredTypeInProgress.has (decl)) { return false; }
+    const fn: any = go.goResolvedCallDecl (call);
+    if ((fn?.kind !== SyntaxKind.MethodDeclaration) || (fn.body === undefined) || (fn.getSourceFile () !== node.getSourceFile ())) { return false; }
+    let decoded = true;
+    let returns = 0;
+    let boxes = 0;
+    const visit = (n: any): void => {
+        if (!decoded || isFunctionLike (n)) { return; }
+        if (n.kind === SyntaxKind.ReturnStatement) {
+            returns++;
+            // a box local the method filled from its endpoints (a literal list may hold anything its writer builds), or nothing
+            const value: any = goUnwrapParens (n.expression);
+            decoded = (value === undefined) || goIsNilNode (value) || ((value.kind === SyntaxKind.Identifier) && go.goIsArrayDecodedValue (value));
+            if (decoded && (value?.kind === SyntaxKind.Identifier) && !goIsNilNode (value)) { boxes++; }
+            return;
+        }
+        n.forEachChild (visit);
+    };
+    fn.body.forEachChild (visit);
+    if (!decoded || (returns === 0) || (boxes === 0)) { return false; }
+    go.goDeclaredTypeInProgress.add (decl);
+    try {
+        return go.goAwaitReceiveUnbox (init, go.printNode (init, 0))?.goType === GO_SAFE_LIST_LOCAL_TYPE;
+    } finally {
+        go.goDeclaredTypeInProgress.delete (decl);
+    }
+}
+// slot K of `const rs = await Promise.all (ps)`: ps a const `[]` that only takes pushed endpoint calls before the await, more
+// than K of them sent on every path that reaches the read (unconditional, or under a const flag the read sits under too)
+function goProvenRowListTaskSlot (go: any, node: any, base: any, key: any, decl: any, init: any, scope: any): boolean {
+    const call: any = (init?.kind === SyntaxKind.AwaitExpression) ? goUnwrapParens (init.expression) : undefined;
+    const tasks: any = goUnwrapParens (call?.arguments?.[0]);
+    if ((key.kind !== SyntaxKind.NumericLiteral) || !(/^\d+$/).test (String (key.text)) || (call?.kind !== SyntaxKind.CallExpression) || (call.arguments.length !== 1)
+        || (call.expression?.kind !== SyntaxKind.PropertyAccessExpression) || (call.expression.expression?.text !== 'Promise') || (call.expression.name?.text !== 'all')
+        || (tasks?.kind !== SyntaxKind.Identifier) || (scope.body?.kind !== SyntaxKind.Block)) { return false; }
+    const holder: any = go.goDeclarationOfIdentifier (tasks);
+    const seed: any = goUnwrapParens (holder?.initializer);
+    const checker: any = go.checkerOrUndefined ();
+    if (!goProvenRowListConst (holder) || (seed?.kind !== SyntaxKind.ArrayLiteralExpression) || (seed.elements.length !== 0) || (go.goEnclosingFunction (holder) !== scope)
+        || (checker === undefined) || ((go.h27a01ReceiverType (base) ?? go.goDeclaredTypeOfIdentifier (base)) !== GO_SAFE_LIST_LOCAL_TYPE)) { return false; }
+    const flag = (branch: any): any => {
+        const condition: any = goUnwrapParens (branch?.expression);
+        const flagDecl: any = (condition?.kind === SyntaxKind.Identifier) ? go.goDeclarationOfIdentifier (condition) : undefined;
+        return goProvenRowListConst (flagDecl) ? flagDecl : undefined;
+    };
+    const guards: any[] = [];
+    for (let child: any = node, up: any = node.parent; (up !== undefined) && (up !== scope); child = up, up = up.parent) {
+        if ((up.kind === SyntaxKind.IfStatement) && (up.thenStatement === child) && (flag (up) !== undefined)) { guards.push (flag (up)); }
+    }
+    let sent = 0;
+    for (const n of go.goScopeIdents (scope, tasks.text)) {
+        if ((n === holder.name) || (n === tasks)) { continue; }
+        const push: any = n.parent;
+        const pushed: any = push?.parent;
+        const statement: any = pushed?.parent;
+        if ((push?.kind !== SyntaxKind.PropertyAccessExpression) || (push.expression !== n) || (push.name?.text !== 'push') || (pushed?.kind !== SyntaxKind.CallExpression)
+            || (pushed.expression !== push) || (pushed.arguments.length !== 1) || (statement?.kind !== SyntaxKind.ExpressionStatement) || (statement.end > decl.pos)
+            || !ccxtGoAwaitsGeneratedEndpoint (checker, goUnwrapParens (pushed.arguments[0]))) { return false; }
+        const block: any = statement.parent;
+        const branch: any = block?.parent;
+        if (block === scope.body) {
+            sent++;
+        } else if ((block?.kind === SyntaxKind.Block) && (branch?.kind === SyntaxKind.IfStatement) && (branch.thenStatement === block) && (branch.parent === scope.body)
+            && (flag (branch) !== undefined) && guards.includes (flag (branch))) {
+            sent++;
+        }
+    }
+    return sent > Number (key.text);
+}
+function goProvenRowListRead (go: any, node: any, shipped: any): any {
+    const base: any = node?.expression;
+    const key: any = goUnwrapParens (node?.argumentExpression);
+    const read = (typeof shipped === 'string') ? (/^GetValue\((\w+), (\w+)\)$/).exec (shipped) : null;
+    if ((read === null) || (base?.kind !== SyntaxKind.Identifier) || (key === undefined) || (read[1] !== base.text) || go.isGoElementAccessAssignmentTarget (node)) { return shipped; }
+    const decl: any = go.goDeclarationOfIdentifier (base);
+    const scope: any = go.goEnclosingFunction (node);
+    if (!goProvenRowListConst (decl) || (scope === undefined) || (go.goEnclosingFunction (decl) !== scope) || (go.goNameWriteSites (scope, base.text, decl).length > 0)) { return shipped; }
+    const init: any = goUnwrapParens (decl.initializer);
+    const sliced = go.goDeclaredListIdentifier (base) || ((go.h27a01ReceiverType (base) ?? go.goDeclaredTypeOfIdentifier (base)) === GO_SAFE_LIST_LOCAL_TYPE);
+    const proven = (sliced && goProvenRowListMirroredKey (go, base, key, decl) && goProvenRowListObjects (go, base, init))
+        || goProvenRowListAwaitedDecoded (go, node, decl, init) || goProvenRowListTaskSlot (go, node, base, key, decl, init, scope);
+    return proven ? `${read[1]}[${read[2]}]` : shipped;
+}
+goChainAround('printElementAccessExpression', function (prev, node: any, identation: number) { return goProvenRowListRead(this, node, prev.call(this, node, identation)); });
