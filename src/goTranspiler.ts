@@ -5198,7 +5198,7 @@ export function ccxtGoAwaitReceiveUnbox (goTranspiler, awaitNode, printedInitial
     if (declaration !== undefined) {
         // `const x = await this.X()`: a later rebinding, a shadowing declaration, a write of
         const safe = goTranspiler.goDeclaredLocalTypeIfSafe (declaration, goType,
-            (n) => ((endpoint === '[]any') && ccxtGoEndpointListGuardedUse (n))
+            (n) => ((endpoint === '[]any') && (ccxtGoEndpointListGuardedUse (n) || goListReceiveInfoUse (goTranspiler, n, awaitNode, printedInitializer)))
                 || ccxtGoAsyncReceiveReadsTheValue (goTranspiler, n, goType)
                 || ((endpoint !== undefined) && ccxtGoEndpointLocalParserRead (n)),
             (n) => ccxtGoIsNotAReference (goTranspiler, n, declaration));
@@ -49476,4 +49476,24 @@ goChainRewrite('printVariableDeclarationList', function (printed: any, node, ide
         || ((this.h27a01ReceiverType(list) ?? this.goPrintedArgType(list)) !== GO_SAFE_LIST_LOCAL_TYPE)
         || ![ `this.SafeDictMap${tail}`, `MapTyped(this.SafeDict${tail})` ].some((form) => body === `${iden}var ${name} map[string]any = ${form}`)) { return printed; }
     return `${lead}${iden}var ${name} map[string]any\n${iden}if ${key.text} < len(${xs}) {\n${inner}${name}, _ = ${xs}[${key.text}].(map[string]any)\n${iden}}\n${iden}if ${name} == nil {\n${inner}${name} = map[string]any{}\n${iden}}`;
+});
+// `'info': xs` of a one-line `[]any` endpoint receive bound to `xs`: the slot reads the holder's `.Raw` (the value the
+// boxed local carried, whatever its kind), so the store does not keep `xs` from being the typed `.Value`
+function goListReceiveInfoUse (go: any, n: any, awaitNode: any, printedInitializer: string): boolean {
+    const declaration: any = ccxtGoAsyncReceiveLocal(awaitNode);
+    if (!go.h28a17InfoUse(n) || (declaration === undefined) || (ccxtGoEndpointListReceive(go, awaitNode, '[]any', printedInitializer) === undefined)) { return false; }
+    // a local stored only as `info` would leave the typed view unread
+    const uses: any[] = go.goScopeIdents(go.goEnclosingFunction(declaration), String(declaration.name.text)).filter((m: any) => (m !== declaration.name) && !go.h28a17InfoUse(m));
+    // an `Array.isArray` test says the endpoint also answers another kind: that local keeps its box
+    return (uses.length > 0) && !uses.some((m: any) => ccxtGoIsArrayTestOf(m.parent, m.text));
+}
+goChainNext('printIdentifier', function (node) {
+    if (!this.h28a17InfoUse(node)) { return GO_NEXT; }
+    const declaration: any = this.goAnyBoxLocalDeclaration(node);
+    const init: any = declaration?.initializer;
+    if ((declaration?.kind !== SyntaxKind.VariableDeclaration) || (declaration.name === node) || (init?.kind !== SyntaxKind.AwaitExpression)
+        || (ccxtGoAsyncReceiveLocal(init) !== declaration)) { return GO_NEXT; }
+    const printed: string = this.printNode(init, 0);
+    if ((ccxtGoEndpointListReceive(this, init, '[]any', printed) === undefined) || (this.goAwaitReceiveUnbox(init, printed)?.holder !== true)) { return GO_NEXT; }
+    return ccxtGoEndpointHolderName(this, init, String(declaration.name.text)) + '.Raw';
 });
