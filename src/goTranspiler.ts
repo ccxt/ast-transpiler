@@ -9878,7 +9878,7 @@ function goFloat64PtrParamProven (go, param) {
     const myFile = tree.relativeOf.get (path.resolve (fn.getSourceFile ().fileName));
     for (const site of tree.callIndex.get (name) ?? []) {
         if ((site.file === myFile) || !go.goTsSrcFileDerivesFrom (tree, site.file, myClass)) { continue; }
-        return false;
+        if (!goSiblingRequiredFloat64Arg (go, tree, name, site, index)) { return false; }
     }
     return go.goParameterBodyTakes (fn, param, '*float64');
 }
@@ -48987,4 +48987,33 @@ function goOwnLengthLoopRead (go: any, read: any, listDecl: any): boolean {
     if (!inBody || (go.goNameWriteSites(scope, list.text, listDecl).length > 0)) { return false; }
     return go.goNameWriteSites(loop.statement, key.text).every((site: any) => (site.parent?.kind === SyntaxKind.PropertyAccessExpression)
         && (site.parent.expression === site) && (site.parent.name?.text === 'toString') && (site.parent.parent?.kind === SyntaxKind.CallExpression));
+}
+// A sibling-file site of a venue `Num` parameter passes an addressable float64 when its argument is a required
+// parameter of the calling method that the printer types `float64` (a unified-table slot): never nil, never rebound.
+function goSiblingRequiredFloat64Arg (go: any, tree: any, name: string, site: any, index: number): boolean {
+    const entry = goDictParamSiblingProgram (tree, name);
+    const abs = entry.absOf.get (site.file);
+    const program: any = entry.batch?.getProgram ();
+    const src: any = (abs === undefined) ? undefined : program?.getSourceFile (abs);
+    if (src === undefined) { return false; }
+    let call: any;
+    const find = (n: any): void => {
+        if ((call !== undefined) || (n.pos > site.at) || (n.end <= site.at)) { return; }
+        if ((n.kind === SK.CallExpression) && (n.arguments?.pos === site.at + 1) && (n.expression?.name?.text === name)) { call = n; return; }
+        n.forEachChild (find);
+    };
+    find (src);
+    const arg: any = call?.arguments?.[index];
+    if ((arg?.kind !== SK.Identifier) || (call.expression?.expression?.kind !== SK.ThisKeyword)) { return false; }
+    const saved = go.context;
+    go.setContext ({ src, 'checker': entry.batch['checker'], program });
+    try {
+        const decl: any = go.goSymbolValueDecl (arg);
+        if ((decl?.kind !== SK.Parameter) || (decl.initializer !== undefined) || (decl.questionToken !== undefined)) { return false; }
+        const owner: any = decl.parent;
+        if ((owner?.kind !== SK.MethodDeclaration) || (go.goNameWriteSites (owner, arg.text, decl).length !== 0)) { return false; }
+        return go.goNativeParameterType (decl) === 'float64';
+    } catch (e) { return false; } finally {
+        go.setContext (saved);
+    }
 }
