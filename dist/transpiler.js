@@ -127985,7 +127985,7 @@ ${indent}    ${body("__r06v")}${head[1]}`;
     if (access === void 0 || !isElementAccessExpression5(access) || access.expression !== recv)
       return void 0;
     const key = this.rustSkipWrappers(access.argumentExpression);
-    if (!isNumericLiteral5(key)) {
+    if (!isNumericLiteral5(key) && !this.rustRowArithIndex(key)) {
       if (!isIdentifier4(key))
         return void 0;
       const kd = this.rustDeclarationOfIdentifier(key);
@@ -128012,7 +128012,8 @@ ${indent}    ${body("__r06v")}${head[1]}`;
     if (!this.rustP21DictRowsLocal(owner) || this.rustP21ElementRowRead(access, access.expression) === void 0)
       return void 0;
     const key = this.rustSkipWrappers(access.argumentExpression);
-    const index = isNumericLiteral5(key) ? String(Number(key.text)) : this.rustI64CounterUse(key) ? `${String(key.text)} as usize` : void 0;
+    const arith = isNumericLiteral5(key) || !this.rustRowArithIndex(key) ? void 0 : this.rustI64ArithIndexText(key, true);
+    const index = isNumericLiteral5(key) ? String(Number(key.text)) : arith !== void 0 ? `${arith} as usize` : this.rustI64CounterUse(key) ? `${String(key.text)} as usize` : void 0;
     if (index === void 0)
       return void 0;
     return `${this.printNode(owner.name, 0)}.get(${index}).cloned().unwrap_or_default()`;
@@ -128709,6 +128710,14 @@ ${indent}    ${body("__r06v")}${head[1]}`;
       return void 0;
     const index = isNumericLiteral5(key) ? String(Number(key.text)) : `${m[3]} as usize`;
     return `(match ${m[2]}.get(${index}) { Some(Value::Dict(__m)) => Some(std::sync::Arc::clone(__m)), _ => None })`;
+  }
+  // A row index that is an `i64` sum / difference of counters, typed `int` locals and integer literals (`n - 1 - i`):
+  // `as usize` wraps a negative out of range, which reads the empty map like a missing row.
+  rustRowArithIndex(key) {
+    const node = this.unwrapParens(key);
+    if (node !== void 0 && isIdentifier4(node))
+      return this.rustScalarSolving.size === 0 && this.rustI64CounterOf(node) === void 0 && this.rustScalarIdentifierKind(node) === "int";
+    return node !== void 0 && isBinaryExpression5(node) && this.rustI64ArithIndexText(node) !== void 0;
   }
 };
 // node kinds the printer types that the core per-file prefetch leaves to single round trips
