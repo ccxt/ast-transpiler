@@ -7752,7 +7752,7 @@ export class RustTranspiler extends BaseTranspiler {
     private static readonly RUST_CLIENT_HANDLE_TYPE = 'crate::pro::ws_client::ClientHandle';
     private static readonly RUST_CLIENT_HANDLE_KEYS = new Set([ 'subscriptions', 'futures', 'rejections', 'url' ]);
     private static readonly RUST_CLIENT_HANDLE_NAMES: { [k: string]: string } = { subscriptions: 'subscription', futures: 'future', rejections: 'rejection' };
-    private static readonly RUST_CLIENT_HANDLE_METHODS = new Set([ 'resolve', 'reject', 'send', 'future', 'reusableFuture' ]);
+    private static readonly RUST_CLIENT_HANDLE_METHODS = new Set([ 'resolve', 'reject', 'send', 'future', 'reusableFuture', 'onPong' ]);
     private static readonly RUST_CLIENT_HANDLE_MARK = '\u0006client-handle\u0006';
     private rustClientHandlePlans = new WeakMap<Node, any>();
     private rustClientHandleDeclPrinting = false;
@@ -8090,6 +8090,10 @@ export class RustTranspiler extends BaseTranspiler {
         if (p === undefined || (isPropertyAccessExpression(p) && (p.expression === node || p.name === node))
             || ((isVariableDeclaration(p) || isParameterDeclaration(p)) && p.name === node) || (p.kind === SyntaxKind.PropertyAssignment && p.name === node)) return undefined;
         const plan = this.rustClientHandlePlan(node);
+        if (plan !== undefined && !plan.typed && plan.kind === 'param' && node.pos >= plan.bindPos
+            && this.rustWsRoutedHandler(plan.decl.parent) && this.rustWsHandleParam(this.rustWsHandleSlotOf(node))) {
+            return `&${RustTranspiler.RUST_CLIENT_HANDLE_TYPE}::from_value(&client)`;
+        }
         if (plan === undefined || !plan.typed || node.pos < plan.bindPos) return undefined;
         // a hand-off to another handler's typed handle slot lends the handle itself
         if (plan.kind === 'param' && this.rustWsHandleParam(this.rustWsHandleSlotOf(node))) return RustTranspiler.rustLentMark('client');
@@ -14519,7 +14523,7 @@ export class RustTranspiler extends BaseTranspiler {
             'fetch_orders fetch_open_orders fetch_order_books client spawn order_book indexed_order_book ' +
             'counted_order_book safe_order_tracker market_symbols future call resolve reject ' +
             'check_required_credentials send lock_id unlock_id lock_last_nonce unlock_last_nonce ' +
-            'extend_exchange_options on_error on_close on_pong crc32 load_order_book load_accounts market_ids ' +
+            'extend_exchange_options on_error on_close crc32 load_order_book load_accounts market_ids ' +
             'decode_proto_msg get_market_from_symbols '],
         [1, 'remove_repeated_elements_from_array string_to_base64 base16_to_binary base58_to_binary base64_to_binary ' +
             'binary_to_base58 binary_to_base16 binary_to_base64 binary_to_string binary_length number_to_be ' +
@@ -14940,7 +14944,7 @@ export class RustTranspiler extends BaseTranspiler {
         this.rustFormatPrints.delete(node);
         const expression = node.expression;
         const isDictCall = this.printRustH131IsDictionaryCall(node); if (isDictCall !== undefined) return isDictCall;
-        const bookCall = this.printWsBookMapRead(node) ?? this.printWsBookCtorCall(node, identation); if (bookCall !== undefined) return bookCall;
+        const bookCall = this.printWsBookMapRead(node) ?? this.printWsBookCtorCall(node, identation) ?? this.printH131R07BookResetCall(node); if (bookCall !== undefined) return bookCall;
         const rowArg = this.printVenueDictRowReadArg(node); if (rowArg !== undefined) return rowArg;
         const handleEntry = this.printClientHandleSafeDictEntry(node); if (handleEntry !== undefined) return handleEntry;
         const typed67g = this.printTyped67gSafeDict(node, identation); if (typed67g !== undefined) return typed67g;
@@ -35421,14 +35425,16 @@ export class RustTranspiler extends BaseTranspiler {
         const seen = new Set<any>([ param ]);
         const queue: any[] = [ param ];
         let ok = true;
-        while (ok && queue.length > 0) { const next = this.rustWsHandleParamLinks(queue.shift()); if (next === undefined) { ok = false; break; } for (const q of next) if (!seen.has(q)) { seen.add(q); queue.push(q); } }
+        const routed = { hit: false };
+        while (ok && queue.length > 0) { const next = this.rustWsHandleParamLinks(queue.shift(), routed); if (next === undefined) { ok = false; break; } for (const q of next) if (!seen.has(q)) { seen.add(q); queue.push(q); } }
+        if (ok && routed.hit && [ ...seen ].some((p) => this.rustWsHandleParamWriters.has(p))) ok = false;
         for (const p of seen) this.rustWsHandleParamCache.set(p, ok);
         // a group with a subscriptions writer takes the mutable handle in every member (a hand-off lends it on)
         if (ok && [ ...seen ].some((p) => this.rustWsHandleParamWriters.has(p))) for (const p of seen) this.rustWsHandleParamMut.add(p);
         return ok;
     }
     // The `client` params linked to `param` by a direct `this.h (.., client, ..)` hand-off (either way), or undefined when it cannot take the handle.
-    rustWsHandleParamLinks(param: any): any[] | undefined {
+    rustWsHandleParamLinks(param: any, routed?: { hit: boolean }): any[] | undefined {
         if (param === undefined || !isParameterDeclaration(param) || !isIdentifier(param.name) || param.name.text !== 'client') return undefined;
         const method: any = param.parent;
         const links: any[] = [];
@@ -35445,8 +35451,8 @@ export class RustTranspiler extends BaseTranspiler {
             if (declaration !== method) continue;
             const from = this.rustWsHandleArgParam(call, at);
             if (from === undefined) return undefined;
-            // a routed handleMessage hands client on boxed, so its callees keep the box
-            if (this.rustWsRoutedHandler(from.parent)) return undefined;
+            // a routed handleMessage passes an immutable handle (lending or wrapping from_value)
+            if (this.rustWsRoutedHandler(from.parent)) { if (routed !== undefined) routed.hit = true; continue; }
             links.push(from);
         }
         return links;
@@ -38280,6 +38286,16 @@ export class RustTranspiler extends BaseTranspiler {
             return `${recv}.${method}(&${bare})`;
         }
         return `${recv}.${method}(${printed})`;
+    }
+    // ---- H131-R07: zero-arg orderbook.reset() emits reset(Value::Null) ----
+    printH131R07BookResetCall(node: any): string | undefined {
+        if (!isCallExpression(node) || node.arguments.length !== 0 || !isPropertyAccessExpression(node.expression)) return undefined;
+        if (String(node.expression.name.text) !== 'reset') return undefined;
+        const recv: any = node.expression.expression;
+        if (!isIdentifier(recv)) return undefined;
+        const decl: any = this.rustDeclarationOfIdentifier(recv);
+        if (decl === undefined || this.rustWsBookLocal(decl) === undefined) return undefined;
+        return `${super.printIdentifier(recv)}.reset(Value::Null)`;
     }
 }
 (RustTranspiler as any).RUST_BY_REF_GENERATED_READERS = new RegExp((RustTranspiler as any).RUST_BY_REF_GENERATED_READERS.source + '|^safeStringList$');
