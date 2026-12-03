@@ -133,7 +133,7 @@ const JAVA_OWNER_MEMBER_NAME = /^(?:handle[A-Z]\w*|parseWSBalances)$/;
 // hand-written BaseExchange.java fields declared exactly `Map<String, Object>`: a local bound to one prints that type, so element reads bind the accessor with no cast. `Object` fi...
 const JAVA_DECLARED_MAP_FIELD_NAMES: Set<string> = new Set<string>([ 'markets', 'markets_by_id', 'has', 'features', 'options', 'balance', 'tickers', 'fundingRates', 'bidsasks', 'trades', 'orderbooks', 'ohlcvs', 'positionsByType', 'commonCurrencies', 'networkAliases', ]);
 // hand-written base methods declared `public boolean` (BaseExchange.java): a call prints a primitive Java boolean, so a local fed by one holds a Boolean box or null.
-const JAVA_BOOLEAN_BASE_CALLS = new Set([ 'valueIsDefined', 'inArray', 'isEmpty', 'isJsonEncodedObject', 'isBinaryMessage', ]);
+const JAVA_BOOLEAN_BASE_CALLS = new Set([ 'valueIsDefined', 'inArray', 'isEmpty', 'isJsonEncodedObject', 'isBinaryMessage', 'isDictionary', ]);
 // hand-written base methods (ts/src/base/Exchange.ts, spliced into BaseExchange.java) declared `public Map<String, Object>` that build a new plain HashMap on every call: a local f...
 const JAVA_FRESH_MAP_BASE_CALLS = new Set([ 'account', ]);
 // operators whose printed Java form is a primitive boolean on every path: the logical ones and every comparison / `in` / `instanceof`-style test the printer lowers to Helpers.isEq...
@@ -154,6 +154,7 @@ const JAVA_THIS_BOOLEAN_METHODS = new Set<string>([
     'valueIsDefined',       // public boolean valueIsDefined (Object value)
     'isJsonEncodedObject',  // public boolean isJsonEncodedObject (Object str)
     'isBinaryMessage',      // public boolean isBinaryMessage (Object message)
+    'isDictionary',         // public boolean isDictionary (Object value)
 ]);
 // The GENERATED boolean accessors (`Object safeBool (...)`) hand the caller's `defaultValue` back untouched when the found value is not a Boolean, so the box is Boolean-or-null on...
 const JAVA_THIS_BOOLEAN_BOX_METHODS: { [name: string]: number } = { 'safeBool': 2, 'safeBool2': 3, 'safeBoolN': 2, };
@@ -1089,6 +1090,7 @@ export class JavaTranspiler extends BaseTranspiler {
             return /^-?\d+L$/.test(printed) ? printed : `Helpers.toLongOrNull(${printed})`;
         }
         if (type === 'Double' && /^-?\d+$/.test(printed) && isNumericLiteral(isPrefixUnaryExpression(node) ? node.operand : node)) { return printed + '.0'; }
+        if (type === 'boolean' && this.javaNativeArgumentAlreadyTyped(node, type)) { return printed; }
         if (type === 'String') { return this.javaNativeArgumentAlreadyTyped(node, type) ? printed : `Helpers.toStringArg(${printed})`; }
         if (type === 'java.util.Map<String, Object>') { return isObjectLiteralExpression(node) ? printed : `Helpers.toMapArg(${printed})`; }
         if (type === JAVA_STRING_LIST_TYPE) { const literal = this.javaStringListLiteral(node); return literal !== undefined ? literal : `Helpers.toStringListArg(${printed})`; }
@@ -1173,6 +1175,15 @@ export class JavaTranspiler extends BaseTranspiler {
         if (this.javaTestTierTypedPromises && (type === 'Integer' || type === 'int') && isNumericLiteral(arg) && this.javaIntegerLiteralKind(arg) === 'int') { return true; }
         if (this.javaTestTierTypedPromises && type === 'java.util.List<?>' && isIdentifier(arg) && JAVA_DECLARED_LIST_TYPES.test(this.javaDeclaredTypeOf(arg) ?? '')) { return true; }
         if (this.javaTestTierTypedPromises && (type === 'io.github.ccxt.types.Order' || type === JAVA_STRING_LIST_TYPE || type === 'Exchange') && isIdentifier(arg) && this.javaDeclaredTypeOf(arg) === type) { return true; }
+        if (type === 'boolean') {
+            if (this.h140J05ExprPrintsPrimitiveBoolean(arg)) { return true; }
+            if (isIdentifier(arg)) {
+                const declared = this.javaDeclaredTypeOf(arg);
+                if (declared === 'boolean' || declared === 'Boolean') { return true; }
+                if (this.javaBooleanBoxIdentifier(arg, new Set()) !== undefined) { return true; }
+            }
+            return false;
+        }
         if (type !== 'String') { return false; }
         if (isStringLiteralLikeNode(arg) || this.h140J02TestDtoStringRead(arg)) { return true; }
         // ral-84j1: an element-read local the embedding layer declares a Java String
@@ -1786,6 +1797,9 @@ export class JavaTranspiler extends BaseTranspiler {
     javaPlainParameterTypeOf(node, type, checker): string | undefined {
         const fileName = node.getSourceFile().fileName.replace(/\\/g, '/');
         const testTier = JAVA_TEST_TIER_FILES.test(fileName);
+        if (testTier && node.type?.kind === SyntaxKind.BooleanKeyword && node.initializer === undefined && node.questionToken === undefined && !this.javaParameterIsWritten(node)) {
+            return 'boolean';
+        }
         if (!JAVA_NATIVE_PARAMETER_GENERATED_FILES.test(fileName) && !testTier || (type as any).getAliasSymbol?.() !== undefined || (type as any).isUnionType?.()) return undefined;
         if ((type.flags & TypeFlags.String) !== 0) { return this.STRING_KEYWORD; }
         if (testTier) {
@@ -1860,8 +1874,9 @@ export class JavaTranspiler extends BaseTranspiler {
         const bodyStatements = node.body.statements;
         const isAsync = this.isAsyncFunction(node);
         // a method's (or file-private/typed-default test function's) default-valued parameters are parameters of its typed signature: no unpack locals
-        const splitCore = isMethodDeclaration(node) || this.javaPrivateTestFullArity(node) || this.javaTestTypedDefaultFunction(node);
-        const initParams = splitCore ? this.javaDefaultedParameterLocals(node) : [];
+        const boolOverloads = this.h140J05TestBoolOptionalOverloads(node);
+        const splitCore = isMethodDeclaration(node) || this.javaPrivateTestFullArity(node) || this.javaTestTypedDefaultFunction(node) || boolOverloads;
+        const initParams = splitCore ? (boolOverloads ? this.h140J05BoolOverloadDefaultInits(node) : this.javaDefaultedParameterLocals(node)) : [];
         let processedParts;
         try {
             processedParts = this.javaPrintBodyStatements(bodyStatements, identation + 1);
@@ -2004,6 +2019,7 @@ export class JavaTranspiler extends BaseTranspiler {
         if (returnType === 'java.util.concurrent.CompletableFuture<Object>' && this.javaAsyncVoidName(node)) { returnType = 'java.util.concurrent.CompletableFuture<Void>'; }
         // an internal (non-override) generated method whose every return already prints the native type carries it in its signature (see javaNativeReturnType). Only the boxed default is r...
         if (returnType === this.DEFAULT_RETURN_TYPE) { const native = this.javaNativeReturnType(node); if (native !== undefined) { returnType = native; } }
+        if (returnType === 'java.util.concurrent.CompletableFuture<Object>' && this.h140J05TestAsyncBooleanReturn(node)) { returnType = 'java.util.concurrent.CompletableFuture<Boolean>'; }
         const modifiers = this.METHOD_DEFAULT_ACCESS ? this.METHOD_DEFAULT_ACCESS + " " : "";
         const parsedArgs = paramsPrinter ? paramsPrinter(node) : this.printMethodParameters(node);
         returnType = returnType ? returnType + " " : returnType;
@@ -2908,6 +2924,7 @@ export class JavaTranspiler extends BaseTranspiler {
         if (isParameterDeclaration(declaration)) {
             const fixed = this.javaNativeParameterType(declaration);
             if (fixed !== undefined) { return fixed; }
+            if (this.h140J05IsOptionalBoolParam(declaration)) { return 'boolean'; }
             if (this.javaTestTierFile(declaration)) {
                 if (declaration.initializer === undefined) {
                     const printed = this.javaTry(() => this.printParameterType(declaration));
@@ -6259,7 +6276,7 @@ export class JavaTranspiler extends BaseTranspiler {
     }
     // `this.<name>(...)` resolving to a method proven by javaMethodReturnsNonNullBoolean
     javaCallPrintsNonNullBoolean(node, depth: number): boolean {
-        if (this.isArrayIsArrayCall(node) || this.javaPreciseBooleanCall(node) || this.javaStringAffixCall(node)) { return true; }
+        if (this.isArrayIsArrayCall(node) || this.javaPreciseBooleanCall(node) || this.javaStringAffixCall(node) || this.h140J05IsNumberIsIntegerCall(node)) { return true; }
         const name = this.javaThisCallName(node);
         const declaration: any = name === undefined ? undefined : this.javaTry(() => this.javaCalleeDeclaration(node, this.getChecker()));
         if (declaration === undefined || declaration.kind !== SyntaxKind.MethodDeclaration) { return false; }
@@ -6430,7 +6447,7 @@ export class JavaTranspiler extends BaseTranspiler {
             // TS models `boolean` as the true|false union: the Boolean bit is set on plain boolean and cleared on `boolean | undefined`-style unions, which keep the helper
             return (this.getChecker().getTypeAtLocation(node).flags & TypeFlags.Boolean) !== 0;
         }
-        return this.javaPreciseBooleanCall(node);
+        return this.javaPreciseBooleanCall(node) || this.h140J05IsNumberIsIntegerCall(node);
     }
     // the checker proves this expression's TypeScript type is exactly `boolean` (or a boolean literal type): no `any`, no `undefined`/`null` union, no nullable alias
     javaBooleanBoxType(type: any): boolean {
@@ -6485,7 +6502,7 @@ export class JavaTranspiler extends BaseTranspiler {
     }
     // `Array.isArray(x)` prints `Helpers.isArray(x)` (`public static boolean`), the relational Precise statics print `public static boolean` and the hand-written `public boolean` base...
     javaPrintsBooleanCall(node, seen: Set<any> = new Set(), depth = 0): boolean {
-        if (this.isArrayIsArrayCall(node) || this.javaPreciseBooleanCall(node) || this.javaStringAffixCall(node)) { return true; }
+        if (this.isArrayIsArrayCall(node) || this.javaPreciseBooleanCall(node) || this.javaStringAffixCall(node) || this.h140J05IsNumberIsIntegerCall(node)) { return true; }
         const callee = node.expression;
         if (isPropertyAccessExpression(callee) && callee.expression.kind === SyntaxKind.ThisKeyword && JAVA_BOOLEAN_BASE_CALLS.has(String(callee.name.text))) { return true; }
         return this.javaCallReturnsBooleanBox(node, seen, depth);
@@ -6647,6 +6664,8 @@ export class JavaTranspiler extends BaseTranspiler {
         if (this.javaStringAffixCall(node)) { return this.printNode(node, 0); }
         const field = this.javaBooleanBaseField(node);
         if (field !== undefined) { return field; }
+        const testBool = this.h140J05TestBooleanCondition(node);
+        if (testBool !== undefined) { return testBool; }
         // a `this.<name>(...)` call whose generated body returns a boolean value on every path prints a Boolean box; the bare declarations in JAVA_THIS_BOOLEAN_METHODS are printed native ...
         if (node.kind === SyntaxKind.CallExpression && this.javaCallBooleanKind(node) === undefined && this.javaCallReturnsBooleanBox(node, new Set(), 0)) { return `Boolean.TRUE.equals(${this.printNode(node, 0)})`; }
         if (node.kind === SyntaxKind.Identifier) {
@@ -7809,6 +7828,8 @@ export class JavaTranspiler extends BaseTranspiler {
             if (returnType === 'java.util.concurrent.CompletableFuture') { returnType = 'java.util.concurrent.CompletableFuture<Void>'; }
             const fnKeyword = this.withSpace(this.FUNCTION_TOKEN);
             printed = this.getIden(identation) + modifiers + this.withSpace(returnType) + fnKeyword + name + '(' + parsedArgs + ')';
+        } else if (this.h140J05TestBoolOptionalOverloads(node)) {
+            printed = this.h140J05PrintBoolOverloadDefinition(node, identation, node.parameters.length);
         } else {
             printed = super.printFunctionDefinition(node, identation);
         }
@@ -7839,6 +7860,7 @@ export class JavaTranspiler extends BaseTranspiler {
                 });
                 return allDoubleLists ? `${this.PROMISE_TYPE_KEYWORD}<java.util.List<Double>>` : undefined;
             }
+            if (this.h140J05SyncFunctionReturnsBoolean(fn)) { return 'boolean'; }
             if (!this.javaPrivateTestFullArity(fn)) { return undefined; }
             const allDouble = this.javaEveryReturn(fn.body, (stmt) => {
                 const exp = this.unwrapPrintTransparentExpression(stmt.expression);
@@ -7968,6 +7990,9 @@ export class JavaTranspiler extends BaseTranspiler {
             if (init === undefined) { return undefined; }
             if (isConst && !this.javaLocalHasWriteAtAll(declaration.name)) {
                 if (this.javaBaseIntCall(init)) { return 'int'; }
+                if (this.h140J05IsBaseTestBoolCall(init)) { return 'boolean'; }
+                if (this.h140J05IsExchangeSafeBoolCall(init)) { return 'Boolean'; }
+                if (this.h140J05IsAwaitedTestAsyncBoolCall(init)) { return 'Boolean'; }
                 const exCall = this.javaTestExchangeCallName(init);
                 if (exCall === 'networkCodeToId' || exCall === 'networkIdToCode') { return 'String'; }
                 if (isElementAccessExpression(init) && isIdentifier(init.expression) && this.javaTestTypedListLocalType(this.javaDeclarationOfIdentifier(init.expression)) === 'java.util.List<Long>') {
@@ -7981,6 +8006,13 @@ export class JavaTranspiler extends BaseTranspiler {
                 return 'String';
             }
             const initUndef = init.kind === SyntaxKind.NullKeyword || this.javaIsUndefinedLiteral(init);
+            if (this.javaNullableBooleanDeclaration(declaration) && (initUndef || this.h140J05ExprPrintsPrimitiveBoolean(init))
+                && !this.javaLocalIsReassigned(declaration.name, (rhs) => {
+                    const r = this.unwrapPrintTransparentExpression(rhs);
+                    return r !== undefined && (r.kind === SyntaxKind.NullKeyword || this.javaIsUndefinedLiteral(r) || this.h140J05ExprPrintsPrimitiveBoolean(r));
+                }, false)) {
+                return 'Boolean';
+            }
             if (initUndef || this.javaTestDoubleExpr(init)) {
                 let hasDoubleWrite = !initUndef;
                 this.javaTestDoubleAssumed.add(declaration);
@@ -8945,6 +8977,218 @@ export class JavaTranspiler extends BaseTranspiler {
             if (indexText.includes('Helpers.') || indexText.includes('()') || indexText.includes(' ? ')) { return undefined; }
             const narrowed = indexText.startsWith('(') ? `((int) ${indexText})` : `((int) (${indexText}))`;
             return `(${target} == null || ${narrowed} < 0 || ${narrowed} >= ${target}.size() ? null : ${target}.get(${narrowed}))`;
+        }
+        return undefined;
+    }
+    // Concrete boolean typing for test-tier conditions, locals, returns, and optional bool overloads
+    h140J05IsTestTier(node): boolean {
+        const fileName = (node?.getSourceFile?.()?.fileName ?? '').replace(/\\/g, '/');
+        return JAVA_TEST_TIER_FILES.test(fileName);
+    }
+    h140J05IsBaseTestBoolCall(node): boolean {
+        const inner = this.unwrapParenthesized(node);
+        if (inner === undefined || !isCallExpression(inner) || !isIdentifier(inner.expression)) { return false; }
+        const baseBoolFns = new Set([
+            'isSync', 'getCliArgValue', 'isNullValue', 'ioFileExists', 'isAmd64',
+            'wsClientHasPendingFutures', 'isWindows', 'isLinux', 'isWsTestCompleted',
+        ]);
+        if (!baseBoolFns.has(inner.expression.text)) { return false; }
+        const shadowed = this.javaTry(() => {
+            const d = this.getChecker().getSymbolAtLocation(inner.expression)?.valueDeclaration?.resolve();
+            return d !== undefined && (isVariableDeclaration(d) || isParameterDeclaration(d));
+        }, false);
+        return !shadowed;
+    }
+    h140J05IsExchangeSafeBoolCall(node): boolean {
+        const inner = this.unwrapParenthesized(node);
+        if (inner === undefined || !isCallExpression(inner) || !isPropertyAccessExpression(inner.expression)) { return false; }
+        const recv = inner.expression.expression;
+        const name = inner.expression.name.text;
+        if (!isIdentifier(recv) || recv.text !== 'exchange') { return false; }
+        const defIdx = JAVA_THIS_BOOLEAN_BOX_METHODS[name];
+        if (defIdx === undefined) { return false; }
+        const defArg = inner.arguments?.[defIdx];
+        return defArg === undefined || defArg.kind === SyntaxKind.NullKeyword
+            || this.javaIsUndefinedLiteral(defArg) || this.h140J05IsBoolLiteral(defArg);
+    }
+    h140J05ExprPrintsPrimitiveBoolean(expr): boolean {
+        const inner = this.unwrapPrintTransparentExpression(expr);
+        if (inner === undefined) { return false; }
+        if (this.h140J05IsBoolLiteral(inner)) { return true; }
+        if (isPrefixUnaryExpression(inner) && inner.operator === SyntaxKind.ExclamationToken) { return true; }
+        if (isBinaryExpression(inner) && JAVA_BOOLEAN_OPERATOR_KINDS.has(inner.operatorToken.kind)) { return true; }
+        return false;
+    }
+    h140J05SyncFunctionReturnsBoolean(fn): boolean {
+        if (fn === undefined || !isFunctionDeclaration(fn) || this.isAsyncFunction(fn)
+            || fn.body === undefined || !this.h140J05IsTestTier(fn)) {
+            return false;
+        }
+        const stmts = fn.body.statements ?? [];
+        const endsWithReturn = stmts.length > 0 && stmts[stmts.length - 1].kind === SyntaxKind.ReturnStatement;
+        if (!endsWithReturn && fn.type?.kind !== SyntaxKind.BooleanKeyword) { return false; }
+        return this.javaEveryReturn(fn.body, (stmt) => stmt.expression !== undefined && this.h140J05ExprPrintsPrimitiveBoolean(stmt.expression));
+    }
+    h140J05TestAsyncBooleanReturn(node): boolean {
+        if (node === undefined || !isMethodDeclaration(node) || !this.isAsyncFunction(node)
+            || node.body === undefined || !this.h140J05IsTestTier(node)) {
+            return false;
+        }
+        const stmts = node.body.statements ?? [];
+        if (stmts.length === 0 || stmts[stmts.length - 1].kind !== SyntaxKind.ReturnStatement) { return false; }
+        return this.javaEveryReturn(node.body, (stmt) => {
+            const exp = this.unwrapPrintTransparentExpression(stmt.expression);
+            if (exp === undefined) { return false; }
+            if (this.h140J05ExprPrintsPrimitiveBoolean(exp)) { return true; }
+            if (isIdentifier(exp)) {
+                const decl = this.javaDeclarationOfIdentifier(exp);
+                return decl !== undefined && isVariableDeclaration(decl) && this.javaNullableBooleanDeclaration(decl)
+                    && !this.javaLocalIsReassigned(decl.name, (rhs) => {
+                        const r = this.unwrapPrintTransparentExpression(rhs);
+                        return r !== undefined && (r.kind === SyntaxKind.NullKeyword || this.javaIsUndefinedLiteral(r) || this.h140J05ExprPrintsPrimitiveBoolean(r));
+                    }, false);
+            }
+            return false;
+        });
+    }
+    h140J05IsAwaitedTestAsyncBoolCall(node): boolean {
+        const inner = this.unwrapPrintTransparentExpression(node);
+        if (inner === undefined || inner.kind !== SyntaxKind.AwaitExpression) { return false; }
+        const call = this.unwrapPrintTransparentExpression(inner.expression);
+        if (call === undefined || !isCallExpression(call) || !isPropertyAccessExpression(call.expression)
+            || call.expression.expression.kind !== SyntaxKind.ThisKeyword) {
+            return false;
+        }
+        const decl = this.javaTry(() => this.javaCalleeDeclaration(call, this.getChecker()));
+        return decl !== undefined && this.h140J05TestAsyncBooleanReturn(decl);
+    }
+    h140J05IsNumberIsIntegerCall(node): boolean {
+        const inner = this.unwrapParenthesized(node);
+        return inner !== undefined && isCallExpression(inner) && inner.arguments.length === 1
+            && isPropertyAccessExpression(inner.expression)
+            && isIdentifier(inner.expression.expression) && inner.expression.expression.text === 'Number'
+            && inner.expression.name.text === 'isInteger';
+    }
+    h140J05IsBoolLiteral(node): boolean {
+        return node !== undefined && (node.kind === SyntaxKind.TrueKeyword || node.kind === SyntaxKind.FalseKeyword);
+    }
+    h140J05TestBoolOptionalOverloads(node): boolean {
+        if (node === undefined || !isFunctionDeclaration(node) || this.isAsyncFunction(node)
+            || node.body === undefined || !this.h140J05IsTestTier(node)
+            || this.javaPrivateTestFullArity(node) || this.javaTestTypedDefaultFunction(node)) {
+            return false;
+        }
+        const params = node.parameters ?? [];
+        const firstOpt = params.findIndex((p) => p.initializer !== undefined || p.questionToken !== undefined);
+        if (firstOpt === -1) { return false; }
+        const tail = params.slice(firstOpt);
+        if (!tail.every((p) => p.initializer !== undefined && this.isPureInitializer(p.initializer) && p.dotDotDotToken === undefined)) {
+            return false;
+        }
+        return tail.some((p) => this.h140J05IsBoolLiteral(p.initializer) && !this.javaParameterIsWritten(p));
+    }
+    h140J05IsOptionalBoolParam(decl): boolean {
+        return isParameterDeclaration(decl) && decl.initializer !== undefined
+            && this.h140J05IsBoolLiteral(decl.initializer) && !this.javaParameterIsWritten(decl)
+            && this.h140J05TestBoolOptionalOverloads(decl.parent);
+    }
+    h140J05BoolOverloadDefaultInits(node): string[] {
+        const inits: string[] = [];
+        for (const param of node.parameters ?? []) {
+            const init = param.initializer;
+            if (init === undefined || this.h140J05IsBoolLiteral(init)) { continue; }
+            if (this.javaIsUndefinedLiteral(init) || init.kind === SyntaxKind.NullKeyword) { continue; }
+            const name = this.printNode(param.name, 0);
+            inits.push(`if (${name} == null) { ${name} = ${this.printNode(init, 0)}; }`);
+        }
+        return inits;
+    }
+    h140J05PrintBoolOverloadParam(param): string {
+        if (param.initializer === undefined) { return this.printParameter(param); }
+        if (this.h140J05IsBoolLiteral(param.initializer) && !this.javaParameterIsWritten(param)) {
+            return `boolean ${this.printNode(param.name, 0)}`;
+        }
+        return `Object ${this.printNode(param.name, 0)}`;
+    }
+    h140J05BoolOverloadReturnType(node): string {
+        let returnType = this.printFunctionType(node);
+        if (returnType === this.DEFAULT_RETURN_TYPE && this.javaTestTierTypedPromises) {
+            const native = this.javaNativeReturnType(node);
+            if (native !== undefined) { returnType = native; }
+        }
+        return returnType;
+    }
+    h140J05PrintBoolOverloadDefinition(node, identation, arity: number): string {
+        const name = this.transformFunctionNameIfNeeded(node.name?.text ?? '');
+        const parsedArgs = node.parameters.slice(0, arity).map((p) => this.h140J05PrintBoolOverloadParam(p)).join(', ');
+        const modifiers = this.withSpace(this.printModifiers(node)) + (this.FUNCTION_TOKEN ? '' : 'public ');
+        const returnType = this.h140J05BoolOverloadReturnType(node);
+        const fnKeyword = this.withSpace(this.FUNCTION_TOKEN);
+        return this.getIden(identation) + modifiers + this.withSpace(returnType) + fnKeyword + name + '(' + parsedArgs + ')';
+    }
+    printFunctionDeclaration(node, identation) {
+        if (isArrowFunction(node) || !this.h140J05TestBoolOptionalOverloads(node)) {
+            return super.printFunctionDeclaration(node, identation);
+        }
+        const params = node.parameters ?? [];
+        const firstOpt = params.findIndex((p) => p.initializer !== undefined);
+        const name = this.transformFunctionNameIfNeeded(node.name?.text ?? '');
+        const returnType = this.h140J05BoolOverloadReturnType(node);
+        const isVoid = returnType === 'void' || returnType === '';
+        const overloads: string[] = [];
+        for (let arity = firstOpt; arity < params.length; arity++) {
+            const sig = this.h140J05PrintBoolOverloadDefinition(node, identation, arity);
+            const callArgs = params.map((p, idx) => (idx < arity ? this.printNode(p.name, 0) : this.printNode(p.initializer, 0))).join(', ');
+            const stmt = this.getIden(identation + 1) + (isVoid ? '' : 'return ') + `${name}(${callArgs});\n`;
+            overloads.push(sig + this.getBlockOpen(identation) + stmt + this.getBlockClose(identation));
+        }
+        return overloads.join('\n') + '\n' + super.printFunctionDeclaration(node, identation);
+    }
+    h140J05TestBooleanCondition(node): string | undefined {
+        if (!this.h140J05IsTestTier(node)) { return undefined; }
+        const inner = this.unwrapParenthesized(node);
+        if (inner === undefined) { return undefined; }
+        if (isBinaryExpression(inner) && (inner.operatorToken.kind === SyntaxKind.AmpersandAmpersandToken || inner.operatorToken.kind === SyntaxKind.BarBarToken)) {
+            return this.printNode(node, 0);
+        }
+        if (isPropertyAccessExpression(inner)) {
+            if (inner.expression.kind === SyntaxKind.ThisKeyword) {
+                const isBoolProp = this.javaTry(() => {
+                    const d = this.getChecker().getSymbolAtLocation(inner.name)?.valueDeclaration?.resolve();
+                    return d !== undefined && d.kind === SyntaxKind.PropertyDeclaration && (d as any).type?.kind === SyntaxKind.BooleanKeyword;
+                }, false);
+                return isBoolProp ? this.printNode(node, 0) : undefined;
+            }
+            if (isIdentifier(inner.expression) && inner.expression.text === 'exchange'
+                && JAVA_BOOLEAN_BASE_FIELDS.has(`this.${inner.name.text}`)) {
+                return this.printNode(node, 0);
+            }
+            return undefined;
+        }
+        if (!isCallExpression(inner)) { return undefined; }
+        if (this.h140J05IsBaseTestBoolCall(inner)) { return this.printNode(node, 0); }
+        if (!isPropertyAccessExpression(inner.expression)) { return undefined; }
+        const recv = inner.expression.expression;
+        const name = inner.expression.name.text;
+        if (isIdentifier(recv) && recv.text === 'exchange') {
+            if (JAVA_THIS_BOOLEAN_METHODS.has(name)) { return this.printNode(node, 0); }
+            if (name === 'isEmptyString' || name === 'isTickPrecision') {
+                return `Boolean.TRUE.equals(${this.printNode(node, 0)})`;
+            }
+            if (this.h140J05IsExchangeSafeBoolCall(inner)) {
+                return `Boolean.TRUE.equals(${this.printNode(node, 0)})`;
+            }
+        }
+        if (isIdentifier(recv) && recv.text === 'testSharedMethods'
+            && (name === 'isTemporaryFailure' || name === 'tickerExceptionNeedsOhlcv')) {
+            return this.printNode(node, 0);
+        }
+        if (name === 'includes' && inner.arguments.length === 1) {
+            const recvType = this.javaTypeOfNode(recv);
+            if (recvType !== undefined && this.isStringType(recvType.flags)) {
+                const printed = this.printNode(node, 0);
+                if (printed.includes('.contains(')) { return printed; }
+            }
         }
         return undefined;
     }
