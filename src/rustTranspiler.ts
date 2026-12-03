@@ -66,8 +66,8 @@ export const RUST_DECLARED_DICT_LOCALS = {
     DICT: 'dict' as RustDeclaredLocalKind,
     // printed `self.<callee>` -> index of its `optionalArgs` parameter. `safe_dict*` returns `optional_args[0]` whenever the key holds a non-Dict.
     SAFE_CALLEES: { safe_dict_k: 2, safe_dict: 2, safe_dict_n: 2, safe_dict2: 3, } as Record<string, number>,
-    // `&mut` receivers whose writes land inside the container, so a Dict local stays a Dict (`add_element_to_object` / `append_to_array` no-op on a non-container, `set_value` / `remov...
-    KIND_PRESERVING_MUTATORS: new Set([ 'add_element_to_object', 'append_to_array', 'set_value', 'remove', 'get_value_mut', ]),
+    // `&mut` receivers whose writes land inside the container, so a Dict local stays a Dict (`add_element_to_object` / `append_to_array` no-op on a non-container, `remove` / `get_value_mut` mutate in place).
+    KIND_PRESERVING_MUTATORS: new Set([ 'add_element_to_object', 'append_to_array', 'remove', 'get_value_mut', ]),
 };
 /** `x = ..` / `x += ..` — every token that writes a place. */
 function rustIsAssignmentOperator(kind: SyntaxKind): boolean { return kind === SyntaxKind.EqualsToken || (kind >= SyntaxKind.PlusEqualsToken && kind <= SyntaxKind.CaretEqualsToken); }
@@ -1790,6 +1790,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (scalarWrite !== undefined) return scalarWrite;
         const scalarBinary = this.printRustScalarBinary(node); if (scalarBinary !== undefined) return scalarBinary;
         const handleWrite = isAssign ? this.printClientHandleSubscriptionWrite(left, right) : undefined; if (handleWrite !== undefined) return handleWrite;
+        const clientFieldWrite = isAssign ? this.printH131R06ClientFieldWrite(left, right) : undefined; if (clientFieldWrite !== undefined) return clientFieldWrite;
         // Element access assignment: a[b] = v → add_element_to_object(&mut a, &b, v)
         if (isAssign && left.kind === SyntaxKind.ElementAccessExpression) {
             const keys: any[] = [];
@@ -7828,6 +7829,7 @@ export class RustTranspiler extends BaseTranspiler {
                     // a synced safe read after a write reads the same snapshot the `__ch` binding would
                     return this.isNativeWriteTargetBase(p) || first === undefined || this.rustClientHandleLine(p) < first || this.rustHandleSyncedSafeRead(p, plan);
                 }
+                if (RustTranspiler.RUST_H131R06_CLIENT_SCALAR_FIELDS[name] !== undefined && isBinaryExpression(p.parent) && p.parent.left === p && p.parent.operatorToken.kind === SyntaxKind.EqualsToken) return true;
                 return RustTranspiler.RUST_CLIENT_HANDLE_METHODS.has(name) && isCallExpression(p.parent) && p.parent.expression === p;
             }
             if (isCallExpression(p) && p.expression !== r && p.arguments.some((a) => a === r)) {
@@ -14810,9 +14812,9 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return text;
     }
-    // `set_value` / `append_to_array` / `add_element_to_object` take the value by move: a bare local final argument is cloned unless the printer marked it owned (`\u0004`).
+    // `append_to_array` / `add_element_to_object` take the value by move: a bare local final argument is cloned unless the printer marked it owned (`\u0004`).
     static cloneHelperWriteValues(text: string): string {
-        return text.replace(/\b((?:set_value|append_to_array|add_element_to_object)\([^;]*?,\s*)([a-zA-Z_][a-zA-Z0-9_]*)\)(\s*;)/g,
+        return text.replace(/\b((?:append_to_array|add_element_to_object)\([^;]*?,\s*)([a-zA-Z_][a-zA-Z0-9_]*)\)(\s*;)/g,
             (whole: string, prefix: string, ident: string, tail: string) => (ident === 'self' ? whole : `${prefix}${ident}.clone())${tail}`));
     }
     private static rustBalancedClose(text: string, from: number): number {
@@ -38253,6 +38255,31 @@ export class RustTranspiler extends BaseTranspiler {
         const decl: any = this.rustDeclarationOfIdentifier(node);
         if (decl === undefined || decl === node || decl.name === node || !this.rustH131R04ScalarPrecisionParam(decl)) return undefined;
         return `&${super.printIdentifier(node)}`;
+    }
+    // ---- H131-R06: typed client.lastPong / client.keepAlive writes
+    private static readonly RUST_H131R06_CLIENT_SCALAR_FIELDS: { [k: string]: string } = { lastPong: 'set_last_pong', keepAlive: 'set_keep_alive' };
+    printH131R06ClientFieldWrite(left: any, right: any): string | undefined {
+        if (!isPropertyAccessExpression(left)) return undefined;
+        const method = RustTranspiler.RUST_H131R06_CLIENT_SCALAR_FIELDS[String(left.name.text)];
+        if (method === undefined) return undefined;
+        const recvNode: any = this.unwrapParens(left.expression);
+        if (!isIdentifier(recvNode)) return undefined;
+        const isClient = this.rustClientHandleClassType(this.getCheckedTypeOf(recvNode))
+            || (recvNode.text === 'client' && this.rustClientHandlePlan(recvNode) !== undefined);
+        if (!isClient) return undefined;
+        const recv = super.transformIdentifier(recvNode, this.ReservedKeywordsReplacements[recvNode.text] ?? recvNode.text);
+        const unwrapped: any = this.rustSkipWrappers(right);
+        if (isCallExpression(unwrapped) && isPropertyAccessExpression(unwrapped.expression)
+            && unwrapped.expression.expression.kind === SyntaxKind.ThisKeyword
+            && unwrapped.expression.name.text === 'milliseconds' && unwrapped.arguments.length === 0) {
+            return `${recv}.${method}(self.milliseconds())`;
+        }
+        const printed = this.printNode(right, 0).trim();
+        const bare = printed.replace(/^\u0004/, '');
+        if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(bare) && bare !== 'self' && bare !== 'true' && bare !== 'false') {
+            return `${recv}.${method}(&${bare})`;
+        }
+        return `${recv}.${method}(${printed})`;
     }
 }
 (RustTranspiler as any).RUST_BY_REF_GENERATED_READERS = new RegExp((RustTranspiler as any).RUST_BY_REF_GENERATED_READERS.source + '|^safeStringList$');
