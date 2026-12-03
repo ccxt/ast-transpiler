@@ -86,12 +86,14 @@ func GetValue(collection any, key any) any {
 	}
 	if reflectValue.Kind() == reflect.Struct {
 		stringKey := key.(string)
-		stringKeyCapitalized := Capitalize(stringKey)
 		field := reflectValue.FieldByName(stringKey)
 
-		fieldCapitalized := reflectValue.FieldByName(stringKeyCapitalized)
-		if fieldCapitalized.IsValid() {
-			return fieldCapitalized.Interface()
+		if len(stringKey) > 0 {
+			stringKeyCapitalized := strings.ToUpper(stringKey[:1]) + stringKey[1:]
+			fieldCapitalized := reflectValue.FieldByName(stringKeyCapitalized)
+			if fieldCapitalized.IsValid() {
+				return fieldCapitalized.Interface()
+			}
 		}
 
 		if field.IsValid() {
@@ -1218,16 +1220,6 @@ func Remove(dict any, key any) {
 
 	// Remove the key from the map
 	delete(castedDict, keyStr)
-}
-
-func Capitalize(s string) string {
-	if len(s) == 0 {
-		return s
-	}
-	// Convert the first letter to uppercase
-	firstLetter := strings.ToUpper(string(s[0]))
-	// Combine the uppercase first letter with the rest of the string
-	return firstLetter + s[1:]
 }
 
 // ArrayConcat concatenates two arrays in place.

@@ -12518,7 +12518,6 @@ const GO_HELPER_RETURN_TYPES: { [name: string]: string } = {
     'ToLower': 'string',
     'ToUpper': 'string',
     'JsonStringify': 'string',
-    'Capitalize': 'string',
     'this.Uuid': 'string',
     'this.Hmac': 'string',
     'this.Ymdhms': 'string',
