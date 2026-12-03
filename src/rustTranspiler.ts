@@ -2016,6 +2016,7 @@ export class RustTranspiler extends BaseTranspiler {
         }
         // the test crate reaches the runtime's types through `ccxt::`
         if (node.declarations.length === 1 && this.rustBytesLocal(declaration)) return `${indent}let mut ${varName}: ${this.rustTestTierSource(declaration) ? 'ccxt' : 'crate'}::value::Bytes = ${this.rustBytesBareText(this.unwrapParens(declaration.initializer), identation)}`;
+        if (node.declarations.length === 1 && this.rustTestSafePositionDictLocal(declaration)) return `${indent}let mut ${varName}: ccxt::value::Dict = std::sync::Arc::new(${this.rustObjectLiteralBlock(this.rustSkipWrappers(declaration.initializer), identation)})`;
         const scalarDecl = node.declarations.length === 1 ? this.printRustScalarLocalDeclaration(declaration, varName, indent) ?? this.printHandlerTableLocalDeclaration(declaration, varName, indent) ?? this.printWsUrlLocalDeclaration(declaration, varName, indent) ?? this.printWsFlightLocalDeclaration(declaration, varName, indent) ?? this.printWsCacheLocalDeclaration(declaration, varName, indent) : undefined;
         if (scalarDecl !== undefined) return scalarDecl;
         const parsedValue = this.printNode(declaration.initializer, identation).trim();
@@ -38173,6 +38174,27 @@ export class RustTranspiler extends BaseTranspiler {
             printedRows.push(`vec![${elems}]`);
         }
         return `vec![${printedRows.join(', ')}]`;
+    }
+    // ---- H131-R03: concrete Dict typing for test-tier object literals passed only to exchange.safePosition ----
+    rustTestSafePositionDictLocal(declaration: any): boolean {
+        if (!this.rustTestTierSource(declaration) || declaration?.kind !== SyntaxKind.VariableDeclaration || declaration.name?.kind !== SyntaxKind.Identifier || declaration.initializer === undefined) return false;
+        const list: any = declaration.parent;
+        if (list?.kind !== SyntaxKind.VariableDeclarationList || list.declarations?.length !== 1 || (list.flags & NodeFlags.Const) === 0) return false;
+        const literal: any = this.rustSkipWrappers(declaration.initializer);
+        if (!isObjectLiteralExpression(literal) || literal.properties.some((p: any) => p.kind === SyntaxKind.SpreadAssignment || p.name?.kind === SyntaxKind.ComputedPropertyName)) return false;
+        const fn: any = this.rustEnclosingFunction(declaration);
+        if (fn === undefined || isSourceFile(fn)) return false;
+        let uses = 0;
+        const ok = this.rustLocalUsesAll(declaration, String(declaration.name.text), false, (n: any) => {
+            if (this.rustIdentifierIsPropertyName(n)) return n.parent?.kind !== SyntaxKind.ShorthandPropertyAssignment;
+            if (this.rustEnclosingFunction(n) !== fn) return false;
+            const parent: any = n.parent;
+            if (!isCallExpression(parent) || parent.arguments.length !== 1 || parent.arguments[0] !== n || !isPropertyAccessExpression(parent.expression) || String(parent.expression.name.text) !== 'safePosition') return false;
+            if (!isIdentifier(parent.expression.expression)) return false;
+            uses++;
+            return true;
+        });
+        return ok && uses > 0;
     }
 }
 (RustTranspiler as any).RUST_BY_REF_GENERATED_READERS = new RegExp((RustTranspiler as any).RUST_BY_REF_GENERATED_READERS.source + '|^safeStringList$');
