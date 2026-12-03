@@ -20390,7 +20390,7 @@ function installCcxtGoLocalTypes(goTranspiler, unifiedInt64Params = void 0, unif
         if (!this.goIsUnifiedStringParameter(name, i, node) || this.goPrintedArgType(a) === "string") {
           return this.goFormatUnifiedNumericArg(name, i, a, printed);
         }
-        return this.goDerefableStringOperand(a) || ccxtGoEnclosingGuardedStringPointer(this, a) ? "*" + printed : `StringArg(${printed})`;
+        return this.goDerefableStringOperand(a) || ccxtGoEnclosingGuardedStringPointer(this, a) ? "*" + printed : printed;
       }).join(", ");
     };
   }
@@ -30574,6 +30574,9 @@ ${indent}${prefix}, &${name}${tail}`;
     if (!/^[A-Za-z_][\w.]*$/.test(callee)) {
       return void 0;
     }
+    if (callee === "exchange.SafeString" && initializer?.parent?.kind === SyntaxKind5.VariableDeclaration && initializer.parent.type?.kind === SyntaxKind5.TypeReference && initializer.parent.type.typeName?.text === "Str") {
+      return "*string";
+    }
     return GO_NATIVE_CALL_RETURN_TYPES[callee] ?? GO_HELPER_RETURN_TYPES[callee] ?? this.goHostListCalleeType(callee, initializer);
   }
   // strips the wrapping parentheses the source (or an operand) printed around a whole expression, so the inner text can be classified
@@ -36554,7 +36557,12 @@ ${iden}}`;
   // parameter as a Go string: the runner hands it over by reflection and the Go build checks direct callers
   goTestFunctionStringParameterType(param) {
     const fn = param?.parent;
-    if (fn?.kind !== SyntaxKind5.FunctionDeclaration || fn.parent?.kind !== SyntaxKind5.SourceFile || fn.body === void 0 || param.initializer !== void 0 || param.dotDotDotToken !== void 0 || param.questionToken !== void 0 || param.name?.kind !== SyntaxKind5.Identifier || param.type?.kind !== SyntaxKind5.StringKeyword || !/(^|[\\/])ts[\\/]src[\\/](pro[\\/])?test[\\/]Exchange[\\/][^\\/]+\.ts$/.test(String(fn.getSourceFile?.()?.fileName ?? ""))) {
+    if (fn?.kind !== SyntaxKind5.FunctionDeclaration || fn.parent?.kind !== SyntaxKind5.SourceFile || fn.body === void 0 || param.initializer !== void 0 || param.dotDotDotToken !== void 0 || param.questionToken !== void 0 || param.name?.kind !== SyntaxKind5.Identifier || param.type?.kind !== SyntaxKind5.StringKeyword) {
+      return void 0;
+    }
+    const fileName = String(fn.getSourceFile?.()?.fileName ?? "");
+    const allowed = /(^|[\\/])ts[\\/]src[\\/](pro[\\/])?test[\\/]Exchange[\\/][^\\/]+\.ts$/.test(fileName) || /(^|[\\/])ts[\\/]src[\\/]test[\\/]Exchange[\\/]base[\\/]test\.sharedMethods\.ts$/.test(fileName) && fn.name?.text === "fetchBestBidAsk";
+    if (!allowed) {
       return void 0;
     }
     return this.goParameterBodyTakes(fn, param, "string") ? "string" : void 0;
@@ -37373,7 +37381,7 @@ ${iden}}`;
       if (!this.goIsUnifiedStringParameter(name, i, node) || this.goPrintedArgType(a) === "string") {
         return this.goFormatUnifiedNumericArg(name, i, a, printed);
       }
-      return `StringArg(${printed})`;
+      return printed;
     }).join(", ");
   }
   // `string` for a parameter whose declared TS type is string (or a string-literal union) with no
