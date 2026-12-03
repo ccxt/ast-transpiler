@@ -17272,6 +17272,7 @@ export class RustTranspiler extends BaseTranspiler {
         let acc = this.printNode(current, 0);
         for (const link of chain) {
             const { expression: receiver, argumentExpression: key } = link;
+            const testCacheRow = link === chain[0] ? this.printH141R07TestCacheRow(link, node) : undefined; if (testCacheRow !== undefined) { acc = testCacheRow; continue; }
             // ral-wh: an index / variable-key read on a held Dict / List local: the arm `get_value` takes, by reference ral-46h: the inner read of `r[s][tf]` on a typed `OHLCVsBySymbol` resul...
             if (link === chain[0] && chain.length > 1) { const bookField = this.printWsBookFieldRead(link); if (bookField !== undefined) { acc = bookField; continue; } const typedElem = this.printTypedResultElemRead(link); if (typedElem !== undefined) { acc = typedElem; continue; } }
             if (link === chain[0] && chain.length > 1 && isIdentifier(receiver) && this.rustCacheRowNestedReads.has(receiver)) { const rowRead = this.printDictKeyRead(link); if (rowRead !== undefined) { acc = rowRead; continue; } }
@@ -17301,7 +17302,8 @@ export class RustTranspiler extends BaseTranspiler {
             const bucketRead = native === undefined && !keepGetValue && chain.length === 1 ? this.rustLiteralBucketEntryRead(acc, receiver, key, node) : undefined; if (bucketRead !== undefined) { acc = bucketRead; continue; }
             const staticKey = native === undefined && !keepGetValue ? this.staticKeyLookup(key, receiver) : undefined;
             const keysElemRead = native === undefined && staticKey === undefined && !keepGetValue && chain.length === 1 ? this.printKeysElemKeyRead(node) : undefined; if (keysElemRead !== undefined) { acc = keysElemRead; continue; }
-            acc = native ?? (staticKey !== undefined ? `crate::value::get_value_k(&${acc}, ${staticKey})` : `get_value(&${acc}, &${this.rustI64HelperKeyText(key, node) ?? this.printNode(key, 0)})`);
+            const testElem = native === undefined && staticKey === undefined ? this.printH141R07TestElementAccess(acc, receiver, key, link, node) : undefined;
+            acc = native ?? testElem ?? (staticKey !== undefined ? `crate::value::get_value_k(&${acc}, ${staticKey})` : `get_value(&${acc}, &${this.rustI64HelperKeyText(key, node) ?? this.printNode(key, 0)})`);
         }
         return acc;
     }
@@ -39439,6 +39441,172 @@ export class RustTranspiler extends BaseTranspiler {
         const leftText = wrap(left, this.printNode(left, 0));
         const rightText = wrap(right, this.printNode(right, 0));
         return `${leftText} ${operator} ${rightText}`;
+    }
+    // ---- H141-R07: native Map/Vec/OrderBook/Cache indexing in test-tier sources ----
+    private static readonly H141R07_MUTATING_METHODS = new Set([
+        'push', 'pop', 'shift', 'unshift', 'splice', 'append', 'store', 'storeArray', 'limit', 'reset', 'clear',
+    ]);
+    private rustH141R07IsWriteTarget(node: any): boolean {
+        const parent: any = node?.parent;
+        if (parent === undefined) return false;
+        if (isDeleteExpression(parent)) return true;
+        if (isBinaryExpression(parent) && parent.left === node
+            && parent.operatorToken.kind >= SyntaxKind.FirstAssignment
+            && parent.operatorToken.kind <= SyntaxKind.LastAssignment) return true;
+        return isPropertyAccessExpression(parent) && parent.expression === node
+            && RustTranspiler.H141R07_MUTATING_METHODS.has(String(parent.name.text));
+    }
+    private rustH141R07IsOrderBookReceiver(receiverNode: any, depth = 0): boolean {
+        const stripped: any = this.rustSkipWrappers(receiverNode);
+        if (stripped === undefined || depth > 4) return false;
+        const type = this.typeOfNodeIfAny(stripped);
+        const name = type === undefined ? undefined : (this.typeSymbolOf(type) as any)?.name;
+        if (name !== undefined && RustTranspiler.RUST_ORDERBOOK_CLASSES.has(name)) return true;
+        if (isIdentifier(stripped)) {
+            const decl: any = this.rustSingleLocalDeclaration(stripped);
+            const init: any = decl !== undefined && isVariableDeclaration(decl) ? this.rustSkipWrappers(decl.initializer) : undefined;
+            if (init?.kind === SyntaxKind.NewExpression && isIdentifier(init.expression)
+                && RustTranspiler.RUST_ORDERBOOK_CLASSES.has(String(init.expression.text))) return true;
+            if (isCallExpression(init) && isPropertyAccessExpression(init.expression)) {
+                const mName = String(init.expression.name.text);
+                if ((mName === 'limit' || mName === 'reset') && this.rustH141R07IsOrderBookReceiver(init.expression.expression, depth + 1)) return true;
+                if (/^(?:indexed|counted)?[Oo]rderBook$/.test(mName)) return true;
+            }
+        }
+        return false;
+    }
+    private rustH141R07IsOrderBookSide(receiverNode: any): boolean {
+        if (this.rustIsOrderBookSide(receiverNode)) return true;
+        const stripped: any = this.rustSkipWrappers(receiverNode);
+        if (stripped !== undefined && isElementAccessExpression(stripped) && isStringLiteralLikeNode(stripped.argumentExpression)) {
+            const k = String(stripped.argumentExpression.text);
+            return (k === 'bids' || k === 'asks') && this.rustH141R07IsOrderBookReceiver(stripped.expression);
+        }
+        return false;
+    }
+    private rustH141R07WrapRecv(expr: string): string {
+        const t = expr.trim();
+        if (/^(?:&|\*|!|-|if\b|match\b)/.test(t)) return `(${t})`;
+        let depth = 0;
+        let inStr = false;
+        let esc = false;
+        for (let i = 0; i < t.length; i++) {
+            const ch = t[i];
+            if (esc) { esc = false; continue; }
+            if (ch === '\\' && inStr) { esc = true; continue; }
+            if (ch === '"') { inStr = !inStr; continue; }
+            if (inStr) continue;
+            if (ch === '(' || ch === '[' || ch === '{') depth++;
+            else if (ch === ')' || ch === ']' || ch === '}') depth--;
+            else if (depth === 0 && /\s/.test(ch)) return `(${t})`;
+        }
+        return t;
+    }
+    private rustH141R07IsNumericExpr(node: any, depth = 0): boolean {
+        const stripped: any = this.rustSkipWrappers(node);
+        if (stripped === undefined || depth > 3) return false;
+        if (isNumericLiteral(stripped) || this.rustI64CounterUse(stripped)) return true;
+        const t = this.getCheckedTypeOf(stripped);
+        if (t !== undefined && this.primitiveKindOfType(t) === 'number') return true;
+        if (isBinaryExpression(stripped)) {
+            const op = stripped.operatorToken.kind;
+            if (op === SyntaxKind.MinusToken || op === SyntaxKind.AsteriskToken || op === SyntaxKind.SlashToken || op === SyntaxKind.PercentToken) return true;
+            if (op === SyntaxKind.PlusToken && this.rustH141R07IsNumericExpr(stripped.left, depth + 1) && this.rustH141R07IsNumericExpr(stripped.right, depth + 1)) return true;
+        }
+        if (isIdentifier(stripped)) {
+            const decl: any = this.rustSingleLocalDeclaration(stripped);
+            if (decl !== undefined && isVariableDeclaration(decl) && decl.initializer !== undefined) {
+                return this.rustH141R07IsNumericExpr(decl.initializer, depth + 1);
+            }
+        }
+        return false;
+    }
+    printH141R07TestCacheRow(link: any, outerNode: any): string | undefined {
+        if (!this.rustH140R07Enabled(link) || this.rustH141R07IsWriteTarget(outerNode)) return undefined;
+        const recv: any = this.unwrapParens(link.expression);
+        if (!isIdentifier(recv) || this.rustWsCacheLocal(this.rustDeclarationOfIdentifier(recv)) !== 'cache') return undefined;
+        const idx = this.rustWsCacheRowIndex(link.argumentExpression);
+        if (idx === undefined) return undefined;
+        return `${super.printIdentifier(recv)}.row(${idx})`;
+    }
+    printH141R07TestElementAccess(acc: string, receiver: any, key: any, link: any, outerNode: any): string | undefined {
+        if (!this.rustH140R07Enabled(link) || this.rustH141R07IsWriteTarget(outerNode)) return undefined;
+        const trimmedAcc = acc.trim();
+        const recvExpr = this.rustH141R07WrapRecv(trimmedAcc);
+        const keyUnwrapped: any = this.rustSkipWrappers(key);
+        if (keyUnwrapped !== undefined && isStringLiteralLikeNode(keyUnwrapped)) {
+            const kText = String(keyUnwrapped.text);
+            const lit = this.escapeRustStringLiteral(kText);
+            if (RustTranspiler.RUST_ORDERBOOK_READ_FIELDS.has(kText) && this.rustH141R07IsOrderBookReceiver(receiver)) {
+                return `${recvExpr}.book_field("${lit}")`;
+            }
+            if (this.rustDictBearerDeclaration(receiver) !== undefined || this.rustMapParamDeclaration(receiver) !== undefined) {
+                return `${recvExpr}.get("${lit}").cloned().unwrap_or(Value::Null)`;
+            }
+            return `${recvExpr}.as_map().and_then(|__m| __m.get("${lit}")).cloned().unwrap_or(Value::Null)`;
+        }
+        if (this.rustH141R07IsOrderBookSide(receiver)) {
+            const kArg = this.rustI64HelperKeyText(key, outerNode) ?? this.printNode(key, 0).trim();
+            return `ccxt::pro::order_book::Side::of(${trimmedAcc}).level(&${kArg})`;
+        }
+        const isVec = this.rustVecLocalDeclarationOf(receiver) !== undefined
+            || this.rustH140R07TestVecLocalOf(receiver) !== undefined
+            || this.rustH140R07TestVecField(receiver);
+        if (keyUnwrapped !== undefined && isNumericLiteral(keyUnwrapped)) {
+            const idx = Number(keyUnwrapped.text);
+            if (Number.isInteger(idx) && idx >= 0) {
+                return isVec
+                    ? `${recvExpr}.get(${idx}).cloned().unwrap_or(Value::Null)`
+                    : `${recvExpr}.as_array().and_then(|__arr| __arr.get(${idx})).cloned().unwrap_or(Value::Null)`;
+            }
+        }
+        if (keyUnwrapped !== undefined && isBinaryExpression(keyUnwrapped)
+            && keyUnwrapped.operatorToken.kind === SyntaxKind.MinusToken
+            && isPropertyAccessExpression(keyUnwrapped.left) && String(keyUnwrapped.left.name.text) === 'length'
+            && isNumericLiteral(keyUnwrapped.right)) {
+            const sub = Number(keyUnwrapped.right.text);
+            if (Number.isInteger(sub) && sub > 0 && isIdentifier(receiver) && isIdentifier(keyUnwrapped.left.expression)
+                && String(receiver.text) === String(keyUnwrapped.left.expression.text)) {
+                return isVec
+                    ? `${recvExpr}.len().checked_sub(${sub}).and_then(|__i| ${recvExpr}.get(__i)).cloned().unwrap_or(Value::Null)`
+                    : `${recvExpr}.as_array().and_then(|__arr| __arr.len().checked_sub(${sub}).and_then(|__i| __arr.get(__i)).cloned()).unwrap_or(Value::Null)`;
+            }
+        }
+        const keyScalar = isIdentifier(keyUnwrapped)
+            ? (this.rustScalarLocalOf(keyUnwrapped)?.kind ?? this.rustScalarIdentifierKind(keyUnwrapped))
+            : undefined;
+        const rawKey = this.printNode(key, 0).trim();
+        const isBareIdentKey = isIdentifier(keyUnwrapped) && rawKey === super.printIdentifier(keyUnwrapped);
+        if (this.rustI64CounterUse(keyUnwrapped) || (keyScalar === 'int' && isBareIdentKey)) {
+            return isVec
+                ? `usize::try_from(${rawKey}).ok().and_then(|__i| ${recvExpr}.get(__i)).cloned().unwrap_or(Value::Null)`
+                : `${recvExpr}.as_array().and_then(|__arr| usize::try_from(${rawKey}).ok().and_then(|__i| __arr.get(__i)).cloned()).unwrap_or(Value::Null)`;
+        }
+        if (keyScalar === 'oint' && isBareIdentKey) {
+            return isVec
+                ? `${rawKey}.and_then(|__i| usize::try_from(__i).ok()).and_then(|__i| ${recvExpr}.get(__i)).cloned().unwrap_or(Value::Null)`
+                : `${recvExpr}.as_array().and_then(|__arr| ${rawKey}.and_then(|__i| usize::try_from(__i).ok()).and_then(|__i| __arr.get(__i)).cloned()).unwrap_or(Value::Null)`;
+        }
+        const kExpr = this.rustH141R07WrapRecv(rawKey);
+        if (this.rustH141R07IsNumericExpr(keyUnwrapped) || isVec) {
+            return isVec
+                ? `${kExpr}.as_i64().and_then(|__i| usize::try_from(__i).ok()).and_then(|__i| ${recvExpr}.get(__i)).cloned().unwrap_or(Value::Null)`
+                : `${recvExpr}.as_array().and_then(|__arr| ${kExpr}.as_i64().and_then(|__i| usize::try_from(__i).ok()).and_then(|__i| __arr.get(__i)).cloned()).unwrap_or(Value::Null)`;
+        }
+        const isDictBearer = this.rustDictBearerDeclaration(receiver) !== undefined || this.rustMapParamDeclaration(receiver) !== undefined;
+        if (keyScalar === 'str' && isBareIdentKey) {
+            return isDictBearer
+                ? `${recvExpr}.get(${rawKey}.as_str()).cloned().unwrap_or(Value::Null)`
+                : `${recvExpr}.as_map().and_then(|__m| __m.get(${rawKey}.as_str()).cloned()).unwrap_or(Value::Null)`;
+        }
+        if (keyScalar === 'ostr' && isBareIdentKey) {
+            return isDictBearer
+                ? `${rawKey}.as_deref().and_then(|__k| ${recvExpr}.get(__k)).cloned().unwrap_or(Value::Null)`
+                : `${recvExpr}.as_map().and_then(|__m| ${rawKey}.as_deref().and_then(|__k| __m.get(__k)).cloned()).unwrap_or(Value::Null)`;
+        }
+        return isDictBearer
+            ? `${kExpr}.as_str().and_then(|__k| ${recvExpr}.get(__k)).cloned().unwrap_or(Value::Null)`
+            : `${recvExpr}.as_map().and_then(|__m| ${kExpr}.as_str().and_then(|__k| __m.get(__k)).cloned()).unwrap_or(Value::Null)`;
     }
 }
 (RustTranspiler as any).RUST_BY_REF_GENERATED_READERS = new RegExp((RustTranspiler as any).RUST_BY_REF_GENERATED_READERS.source + '|^safeStringList$');
