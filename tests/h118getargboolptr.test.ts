@@ -67,6 +67,10 @@ describe('hx12 H118: trailing Bool = undefined params print *bool directly witho
                     const [ h, p8 ] = this.handleOptionBoolAndParams (p7, 'fetchTickers', 'stock', stockDefault);
                     return p8;
                 }
+                withDefaultBoolParam (params: Dict = {}, removeRepeated = true): Dict {
+                    const [ rr, p1 ] = this.handleOptionBoolAndParams (params, 'fetchOrders', 'removeRepeated', removeRepeated);
+                    return p1;
+                }
             }
         `);
         expect(out).not.toContain('GetArgBoolPtr');
@@ -84,5 +88,6 @@ describe('hx12 H118: trailing Bool = undefined params print *bool directly witho
         expect(out).toContain('this.HandleOptionBoolAndParamsNullable(p6, "createOrder", "hedged", nil)');
         expect(out).toContain('var stockDefault *bool = nil');
         expect(out).toContain('this.HandleOptionBoolAndParamsNullable(p7, "fetchTickers", "stock", stockDefault)');
+        expect(out).toContain('this.HandleOptionBoolAndParamsNullable(params, "fetchOrders", "removeRepeated", &removeRepeated)');
     });
 });

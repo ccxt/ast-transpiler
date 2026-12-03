@@ -13928,10 +13928,15 @@ func New${this.capitalize(this.className)}() *${(this.className)} {
             return printed ? `${printed}, nil` : 'nil';
         }
         const arg = args[slot];
-        if ((arg?.kind === SyntaxKind.Identifier) && (this.goPrintedArgType(arg) === 'bool')) {
-            const text = this.printNode(arg, 0).trim();
-            if (printed.endsWith(`, ${text}`)) { return printed.slice(0, -text.length) + `&${text}`; }
-            if (printed === text) { return `&${text}`; }
+        if (arg?.kind === SyntaxKind.Identifier) {
+            const decl: any = this.goSymbolValueDecl(arg);
+            const isBool = (this.goPrintedArgType(arg) === 'bool')
+                || ((decl?.kind === SyntaxKind.Parameter) && (this.goGetArgParameterType(decl) === 'bool'));
+            if (isBool) {
+                const text = this.printNode(arg, 0).trim();
+                if (printed.endsWith(`, ${text}`)) { return printed.slice(0, -text.length) + `&${text}`; }
+                if (printed === text) { return `&${text}`; }
+            }
         }
         return printed;
     }
@@ -23612,6 +23617,7 @@ ${this.getIden(identation)}PanicOnError(${varName})`;
     goGetArgLocalIsSafe(body, param, goType: string, nilable = false): boolean {
         const name = param.name.text;
         if (this.goGetArgTwinName(goType) === undefined) { return false; } // no twin for this type: keep the `any` box
+        if (nilable && this.goGetArgIsValueType(goType)) { return false; } // a nil default cannot pass to a non-nilable scalar twin
         if (!this.goLocalIsSafeToType(body, param, name, goType)) { return false; }
         if (this.goGetArgIsValueType(goType)) {
             // `x == nil` does not compile for a Go string/bool/int64/float64: keep the box
