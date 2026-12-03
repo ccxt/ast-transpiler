@@ -1000,7 +1000,7 @@ export class RustTranspiler extends BaseTranspiler {
         // ral-65e: a by-id row slice (`&[Market]`)
         if (isIdentifier(node.expression) && this.rustMarketStoreOf(node.expression) !== undefined && this.rust65eByIdListLocal(this.rustMarketStoreOf(node.expression))) return this.printNativeLength(node, receiver);
         if (this.provenListValue(node.expression)) return `${receiver}.as_array().map_or(Value::Int(0), |__a| Value::Int(__a.len() as i64))`;
-        return this.arrLength(node, receiver) ?? this.rustWsCacheAliasLength(node) ?? `get_array_length(&${receiver})`;
+        return this.arrLength(node, receiver) ?? this.rustWsCacheAliasLength(node) ?? this.printH140R07TestLength(node, receiver) ?? `get_array_length(&${receiver})`;
     }
     // `.length` nodes printed as a native `len()` of a place, with that place (the loop-counter bound reads it)
     private rustNativeLengths = new WeakMap<any, string>();
@@ -1839,7 +1839,7 @@ export class RustTranspiler extends BaseTranspiler {
             const ownedRhs = keyStrs.length === 1 && !this.rustIsCaughtErrorIdentifier(right) && isIdentifier(this.unwrapParens(right)) && (isVariableDeclaration(this.rustDeclarationOfIdentifier(this.unwrapParens(right)) ?? right) || isParameterDeclaration(this.rustDeclarationOfIdentifier(this.unwrapParens(right)) ?? right)) ? this.rustOwnedArgText(right, rhs.trim()) : rhs;
             const nativeInsert = keyStrs.length === 1 ? (this.rustBearerDictInsert(baseExpr, keys[0], keyStrs[0], ownedRhs) ?? this.rustMapParamDictInsert(baseExpr, keys[0], keyStrs[0], ownedRhs) ?? this.printCacheHashmapWrite(baseExpr, keys[0], rhs) ?? this.printClientSubFieldWrite(baseExpr, keys[0], keyStrs[0], rhs) ?? this.printNativeBookMetaWrite(baseExpr, keys[0], keyStrs[0], rhs) ?? this.printNativeDictInsert(baseExpr, keys[0], keyStrs[0], rhs) ?? this.rustNativeDictInsert(baseExpr, keys[0], keyStrs[0], rhs)) : undefined;
             if (nativeInsert === undefined && counterKeyText !== undefined) this.rustI64CounterUse(counterKey);
-            return nativeInsert ?? helperWrite;
+            return nativeInsert ?? this.printH140R07TestDictInsert(node, baseExpr, keys, keyStrs, right, rhs) ?? helperWrite;
         }
         // Rebuilding a typed dict bearer from a plain literal (`x = { .. }`)
         if (isAssign && isIdentifier(left) && this.rustDictBearerDeclaration(left) !== undefined && this.rustBearerPlainLiteral(right)) return `${this.printNode(left, 0)} = (${this.rustObjectLiteralBlock(this.rustSkipWrappers(right), identation)})`;
@@ -2001,6 +2001,8 @@ export class RustTranspiler extends BaseTranspiler {
         if (recordElem !== undefined) return recordElem;
         const sideLocal = node.declarations.length === 1 ? this.printBookSideLocal(declaration, indent, varName) : undefined;
         if (sideLocal !== undefined) return sideLocal;
+        const testVecLocal = node.declarations.length === 1 ? this.printH140R07TestVecLocal(declaration, indent, varName) : undefined;
+        if (testVecLocal !== undefined) return testVecLocal;
         if (node.declarations.length === 1 && this.rustOwnedBucketListBind(declaration)) { return `${indent}let mut ${varName}: crate::value::List = ${this.printNode(declaration.initializer, 0).trim()}.into_list()`; }
         const clientCurrent = node.declarations.length === 1 ? this.rustClientCurrentFlag(declaration) : undefined;
         if (clientCurrent !== undefined) return `${indent}let ${varName}: bool = ${clientCurrent}.is_current()`;
@@ -2050,6 +2052,7 @@ export class RustTranspiler extends BaseTranspiler {
         const readBearer = node.declarations.length === 1 ? this.rustReadBearerKindOfDeclaration(declaration) : false;
         if (readBearer === 'list') {
             const handleKeys = this.printClientHandleKeys(declaration.initializer); if (handleKeys !== undefined) return `${indent}let mut ${varName}: Vec<Value> = ${handleKeys}`;
+            const testKeys = this.printH140R07ObjectKeysVec(this.rustSkipWrappers(declaration.initializer)); if (testKeys !== undefined) return `${indent}let mut ${varName}: Vec<Value> = ${testKeys}`;
             if (this.rustAlwaysListProducer(this.rustSkipWrappers(declaration.initializer)) || this.rustDefaultedListRead(this.rustSkipWrappers(declaration.initializer))) return `${indent}let mut ${varName}: crate::value::List = ${paList ?? `${this.rustWsFieldGetText(this.rustSkipWrappers(declaration.initializer), false) ?? parsedValue}.into_list()`}`;
             // stack-90r: a bearer typed only through ral-90rb R2 (compare-left read) or ral-90rg R4 (base tail forward) whose initializer is a call (a fresh result no other node reads) moves ...
             if (this.rust90rMoveBearer(declaration)) return `${indent}let mut ${varName}: crate::value::List = ${paList ?? `${parsedValue}.into_list()`}`;
@@ -12562,11 +12565,11 @@ export class RustTranspiler extends BaseTranspiler {
         return node.members.filter(m => m.kind === SyntaxKind.PropertyDeclaration).map(p => ({ name: this.printNode(p.name, 0), init: p.initializer ? this.printNode(p.initializer, 0) : 'Value::Null', }));
     }
     printStruct(node, identation) {
-        const fieldLines = this.getStructFields(node).map(f => `${this.getIden(identation + 1)}pub ${f.name}: Value,`).join('\n');
+        const fieldLines = this.getStructFields(node).map(f => `${this.getIden(identation + 1)}pub ${f.name}: ${this.rustH140R07TestVecFieldDecl(node, f.name) ? 'Vec<Value>' : 'Value'},`).join('\n');
         return `#[derive(Debug, Clone)]\npub struct ${this.className} {\n${fieldLines}\n}`;
     }
     printNewMethod(node, identation) {
-        const fieldInits = this.getStructFields(node).map(f => `${this.getIden(identation + 2)}${f.name}: ${f.init},`).join('\n');
+        const fieldInits = this.getStructFields(node).map(f => `${this.getIden(identation + 2)}${f.name}: ${this.rustH140R07TestVecFieldDecl(node, f.name) ? 'Vec::new()' : f.init},`).join('\n');
         return `\nimpl ${this.className} {\n${this.getIden(identation + 1)}pub fn new() -> Self {\n${this.getIden(identation + 2)}${this.className} {\n${fieldInits}\n${this.getIden(identation + 2)}}\n${this.getIden(identation + 1)}}\n}`;
     }
     printClass(node, identation) {
@@ -13773,14 +13776,14 @@ export class RustTranspiler extends BaseTranspiler {
         return `&mut <Option<${this.rustWsBookPath(arg, RustTranspiler.RUST_BOOK_TYPE)}>>::from(${text})`;
     }
     printBookSideLocal(declaration: any, indent: string, varName: string): string | undefined {
-        if (!this.rustBookSideLocal(declaration)) return undefined;
+        if (!this.rustBookSideLocal(declaration) && !this.rustH140R07TestSideLocal(declaration)) return undefined;
         const path = this.rustWsBookPath(declaration, 'pro::order_book::Side');
         return `${indent}let mut ${varName}: ${path} = ${path}::of(${this.printNode(declaration.initializer, 0).trim()})`;
     }
     /** `s.length` / `s[i]` on a side handle: the marker's own length and level reads. */
     printBookSideRead(node: any): string | undefined {
         const recv: any = node.expression;
-        if (!this.rustBookSideLocalOf(recv)) return undefined;
+        if (!this.rustBookSideLocalOf(recv) && !this.rustH140R07TestSideLocalOf(recv)) return undefined;
         const name = super.printIdentifier(recv);
         if (isPropertyAccessExpression(node)) return String(node.name.text) === 'length' ? `${name}.length()` : undefined;
         return `${name}.level(&${this.rustI64HelperKeyText(node.argumentExpression, node) ?? this.printNode(node.argumentExpression, 0).trim()})`;
@@ -15186,6 +15189,8 @@ export class RustTranspiler extends BaseTranspiler {
         const handleRead = this.printClientHandleField(node, false); if (handleRead !== undefined) return handleRead;
         const stringMember = this.printStringMemberOfClassParam(node, leftExpr);
         if (stringMember !== undefined) return stringMember;
+        const testVecField = this.printH140R07TestVecFieldRead(node, leftExpr, rightSide);
+        if (testVecField !== undefined) return testVecField;
         return `${leftExpr}.${rightSide}`;
     }
     // ── native container access (`get_value(...)` -> `.get(...)`) ───────────── When the TypeScript checker proves the receiver is a plain Map/List value and the key is a literal, th...
@@ -17893,7 +17898,7 @@ export class RustTranspiler extends BaseTranspiler {
         const h28 = this.h28r05BaseDictParamEnum(node, parsedArg, 'keys'); if (h28 !== undefined) return h28;
         const h29 = this.h29r05OptionsDictEnum(node, parsedArg, 'keys'); if (h29 !== undefined) return h29;
         const h30r07 = this.h30r07ConfigDictEnum(node, parsedArg, 'keys'); if (h30r07 !== undefined) return h30r07;
-        return this.printShadowEnum(node, 'keys') ?? this.printBorrowedKeys(node, 'keys') ?? this.bearerEnum(node, 'keys') ?? this.provenDictFieldEnum(node, parsedArg, 'keys') ?? this.predictionEnum(node, parsedArg, 'keys') ?? this.baseEnum(node, parsedArg, 'keys') ?? this.h26r11FieldAliasEnum(node, parsedArg, 'keys') ?? this.rustClientFreeKeys(node, parsedArg) ?? `object_keys(&${parsedArg})`;
+        return this.printShadowEnum(node, 'keys') ?? this.printBorrowedKeys(node, 'keys') ?? this.bearerEnum(node, 'keys') ?? this.provenDictFieldEnum(node, parsedArg, 'keys') ?? this.predictionEnum(node, parsedArg, 'keys') ?? this.baseEnum(node, parsedArg, 'keys') ?? this.h26r11FieldAliasEnum(node, parsedArg, 'keys') ?? this.rustClientFreeKeys(node, parsedArg) ?? this.printH140R07TestObjectKeys(node, parsedArg) ?? `object_keys(&${parsedArg})`;
     }
     printObjectValuesCall(node, identation, parsedArg = undefined) {
         const h27 = this.h27r06FreshParseEnum(node, parsedArg, 'values'); if (h27 !== undefined) return h27;
@@ -17906,7 +17911,7 @@ export class RustTranspiler extends BaseTranspiler {
     bearerEnum(node: any, kind: 'keys' | 'values'): string | undefined {
         const arg = this.bearerEnumArg(node);
         // a test map's key list copies each key where the helper lent the map
-        if (arg === undefined || this.rustTestTierSource(arg) || this.rustDictBearerDeclaration(arg) === undefined) return undefined;
+        if (arg === undefined || (this.rustTestTierSource(arg) && !(kind === 'keys' && this.rustH140R07Enabled(node))) || this.rustDictBearerDeclaration(arg) === undefined) return undefined;
         const recv = String(arg.text);
         // the keys print like the borrowed-dict form (`printBorrowedKeys`): closure-free, one `Value::Str` per key
         const body = kind === 'keys' ? `${recv}.keys().cloned().map(Value::from).collect()` : `${recv}.values().cloned().collect()`;
@@ -17990,7 +17995,7 @@ export class RustTranspiler extends BaseTranspiler {
             const text = this.rustBearerElementPushText(node, RustTranspiler.cloneIfBareLocal(parsedArg.trim()));
             if (text !== undefined) return text;
         }
-        return this.print66cCachePush(node, parsedArg) ?? this.print80cOptListPush(node, parsedArg) ?? this.printRustVecPush(node, name, parsedArg) ?? this.printBuiltListPush(node, name, parsedArg) ?? this.arrPush(node, name, parsedArg) ?? `append_to_array(&mut ${name}, ${node?.arguments?.length === 1 && parsedArg !== undefined ? this.rustOwnedArgText(node.arguments[0], parsedArg.trim()) : parsedArg})`;
+        return this.print66cCachePush(node, parsedArg) ?? this.print80cOptListPush(node, parsedArg) ?? this.printRustVecPush(node, name, parsedArg) ?? this.printBuiltListPush(node, name, parsedArg) ?? this.arrPush(node, name, parsedArg) ?? this.printH140R07TestArrayPush(node, name, parsedArg) ?? `append_to_array(&mut ${name}, ${node?.arguments?.length === 1 && parsedArg !== undefined ? this.rustOwnedArgText(node.arguments[0], parsedArg.trim()) : parsedArg})`;
     }
     printIncludesCall(node, identation, name = undefined, parsedArg = undefined) {
         const native = this.rustH140R06NativeIncludes(node, name);
@@ -19212,6 +19217,8 @@ export class RustTranspiler extends BaseTranspiler {
         }
         const stringMethod: any = this.rustDeclarationOfIdentifier(node);
         if (stringMethod !== undefined && isVariableDeclaration(stringMethod) && stringMethod.name !== node && this.rustStringMethodLocalInit(stringMethod) !== undefined) return `Value::from(${text}${this.rustVecIsFinalUse(node, String(node.text)) ? '' : '.clone()'})`;
+        const testVecBox = this.printH140R07TestVecLocalBox(node, text);
+        if (testVecBox !== undefined) return testVecBox;
         if (parent === undefined || !(isReturnStatement(parent) || this.rustCastReturnOperand(node) || (isCallExpression(parent) && parent.arguments.some((a) => a === node)
             && this.rustVecBoxingCallee(parent.expression)) || (parent.kind === SyntaxKind.PropertyAssignment && parent.initializer === node))) return text;
         if (this.rustVecLocalDeclarationOf(node) === undefined) return text;
@@ -25159,7 +25166,7 @@ export class RustTranspiler extends BaseTranspiler {
                     if (this.rustWsCacheMethodReceiver(n) || this.rustWsCacheLocalWrite(n, kind === 'opt')) { forms.set(n, 'bare'); return true; }
                     if (this.rustWsCacheFieldWriteBack(n)) { forms.set(n, kind === 'opt' ? 'bare' : 'box'); return true; }
                     if (this.rustWsCacheMapWriteValue(n)) { forms.set(n, 'bare'); return true; }
-                    if (kind === 'opt' && this.rustWsCacheLengthRead(n)) { forms.set(n, 'len'); return true; }
+                    if ((kind === 'opt' || this.rustH140R07Enabled(declaration)) && this.rustWsCacheLengthRead(n)) { forms.set(n, 'len'); return true; }
                     if (this.rustWsCacheBoxUse(n)) { forms.set(n, 'box'); return true; }
                     return false;
                 });
@@ -25294,6 +25301,7 @@ export class RustTranspiler extends BaseTranspiler {
         const recv: any = node.expression;
         if (isIdentifier(recv) && this.rustWsCacheUses.get(recv) === 'llen') return this.printNativeLength(node, super.printIdentifier(recv));
         if (!isIdentifier(recv) || this.rustWsCacheUses.get(recv) !== 'len') return undefined;
+        if (this.rustWsCacheLocal(this.rustDeclarationOfIdentifier(recv)) === 'cache') return `Value::Int(${super.printIdentifier(recv)}.size())`;
         return `Value::Int(CacheSlot::size(&${super.printIdentifier(recv)}))`;
     }
     /** ral-54w: a watched tuple's cache slot: the runtime's marker test converts the slot once. */
@@ -31505,7 +31513,7 @@ export class RustTranspiler extends BaseTranspiler {
     }
     printElementAccessExpressionExceptionIfAny(node) {
         const receiver: any = node?.expression;
-        if (receiver?.kind !== SyntaxKind.Identifier || this.rustVecLocalDeclarationOf(receiver) === undefined || !this.vecReadShape(node)) return super.printElementAccessExpressionExceptionIfAny(node);
+        if (receiver?.kind !== SyntaxKind.Identifier || (this.rustVecLocalDeclarationOf(receiver) === undefined && this.rustH140R07TestVecLocalOf(receiver) === undefined) || !this.vecReadShape(node)) return super.printElementAccessExpressionExceptionIfAny(node);
         const name = this.printNode(receiver, 0).trim();
         const key: any = this.rustStripWrappers(node.argumentExpression);
         // `get_value`'s array arm: an Int index by `as usize` (negative misses), anything else misses.
@@ -38640,6 +38648,262 @@ export class RustTranspiler extends BaseTranspiler {
         };
         clause.block.forEachChild(findDecl);
         return found !== undefined && this.rustH140R06CaughtErrorAliasDecl(found);
+    }
+    // ---- H140-R07: test-tier concrete Vec / Side / Dict native emission ----
+    private rustH140R07TestVecLocals = new WeakMap<Node, boolean>();
+    private rustH140R07TestSideLocals = new WeakMap<Node, boolean>();
+    private rustH140R07TestVecFields = new WeakMap<Node, Set<string>>();
+    private rustH140R07Enabled(node: any): boolean {
+        return (this as any).rustTestNativeHelpers === true && node !== undefined && this.rustTestTierSource(node);
+    }
+    private rustH140R07IsObjectKeysCall(node: any): boolean {
+        return node !== undefined && isCallExpression(node) && node.arguments.length === 1
+            && isPropertyAccessExpression(node.expression) && isIdentifier(node.expression.expression)
+            && String(node.expression.expression.text) === 'Object' && String(node.expression.name.text) === 'keys';
+    }
+    rustH140R07TestVecLocal(declaration: any): boolean {
+        if (declaration?.kind !== SyntaxKind.VariableDeclaration) return false;
+        return this.rustCachedBool(this.rustH140R07TestVecLocals, declaration, () => this.rustH140R07TestVecLocalUncached(declaration));
+    }
+    private rustH140R07TestVecLocalUncached(declaration: any): boolean {
+        if (!this.rustH140R07Enabled(declaration) || !isIdentifier(declaration.name) || declaration.initializer === undefined) return false;
+        if (declaration.parent?.declarations?.length !== 1) return false;
+        const init: any = this.rustSkipWrappers(declaration.initializer);
+        const isArrLit = init !== undefined && isArrayLiteralExpression(init) && !init.elements.some((e: any) => e.kind === SyntaxKind.SpreadElement);
+        const isKeysCall = this.rustH140R07IsObjectKeysCall(init);
+        if (!isArrLit && !isKeysCall) return false;
+        if (this.rustVecLocalIsTyped(declaration) || this.rustReadBearerKindOfDeclaration(declaration) !== false) return false;
+        const fn = this.rustEnclosingFunction(declaration);
+        if (fn === undefined || isSourceFile(fn)) return false;
+        const name = String(declaration.name.text);
+        let pushes = 0;
+        const safe = this.rustLocalUsesAll(declaration, name, false, (n) => {
+            const parent = n.parent;
+            if ((isPropertyAccessExpression(parent) && parent.name === n) || (parent?.kind === SyntaxKind.PropertyAssignment && parent.name === n)) return true;
+            if (this.rustEnclosingFunction(n) !== fn) return false;
+            if (isPropertyAccessExpression(parent) && parent.expression === n) {
+                const member = String(parent.name.text);
+                if (member === 'length') {
+                    const up = parent.parent;
+                    return !(isBinaryExpression(up) && up.left === parent && rustIsAssignmentOperator(up.operatorToken.kind)) && up?.kind !== SyntaxKind.PrefixUnaryExpression && up?.kind !== SyntaxKind.PostfixUnaryExpression;
+                }
+                if (member === 'push' && this.rustVecPushShape(parent.parent, name)) { pushes++; return true; }
+                return false;
+            }
+            if (isElementAccessExpression(parent) && parent.expression === n) return this.vecReadShape(parent);
+            if (isReturnStatement(parent) || this.rustCastReturnOperand(n)) return true;
+            if (isCallExpression(parent) && parent.arguments.some((a: any) => a === n)) return true;
+            return parent?.kind === SyntaxKind.PropertyAssignment && parent.initializer === n;
+        });
+        return safe && pushes > 0;
+    }
+    rustH140R07TestVecLocalOf(node: any): any {
+        if (node?.kind !== SyntaxKind.Identifier) return undefined;
+        const declaration: any = this.rustSingleLocalDeclaration(node);
+        return declaration !== undefined && declaration.name !== node && this.rustH140R07TestVecLocal(declaration) ? declaration : undefined;
+    }
+    printH140R07TestVecLocal(declaration: any, indent: string, varName: string): string | undefined {
+        if (!this.rustH140R07TestVecLocal(declaration)) return undefined;
+        const init: any = this.rustSkipWrappers(declaration.initializer);
+        if (isArrayLiteralExpression(init)) {
+            return `${indent}let mut ${varName}: Vec<Value> = ${this.rustVecNativeLiteral(declaration) ?? 'Vec::new()'}`;
+        }
+        const keysVec = this.printH140R07ObjectKeysVec(init);
+        return keysVec === undefined ? undefined : `${indent}let mut ${varName}: Vec<Value> = ${keysVec}`;
+    }
+    printH140R07TestVecLocalBox(node: any, text: string): string | undefined {
+        if (this.rustH140R07TestVecLocalOf(node) === undefined) return undefined;
+        const parent = node?.parent;
+        if (parent === undefined) return undefined;
+        if (isReturnStatement(parent) || this.rustCastReturnOperand(node)) return `Value::from(${text})`;
+        const isArg = isCallExpression(parent) && parent.arguments.some((a: any) => a === node);
+        const isProp = parent.kind === SyntaxKind.PropertyAssignment && parent.initializer === node;
+        if (!isArg && !isProp) return undefined;
+        let statement: any = parent;
+        while (statement !== undefined && !isStatement(statement)) statement = statement.parent;
+        let mentions = 0;
+        const visit = (m: any) => { if (m.kind === SyntaxKind.Identifier && m.text === node.text) mentions++; m.forEachChild?.(visit); };
+        if (statement !== undefined) visit(statement);
+        const moved = mentions === 1 && (isReturnStatement(statement) || this.rustVecIsFinalUse(node, String(node.text)));
+        return moved ? `Value::from(${text})` : `Value::from(${text}.clone())`;
+    }
+    private rustH140R07ClassVecFields(classNode: any): Set<string> {
+        let cached = this.rustH140R07TestVecFields.get(classNode);
+        if (cached !== undefined) return cached;
+        cached = new Set<string>();
+        this.rustH140R07TestVecFields.set(classNode, cached);
+        if (!this.rustH140R07Enabled(classNode) || !isClassDeclaration(classNode)) return cached;
+        for (const member of classNode.members as any[]) {
+            if (member.kind !== SyntaxKind.PropertyDeclaration || !isIdentifier(member.name)) continue;
+            const init: any = this.rustSkipWrappers(member.initializer);
+            if (init === undefined || !isArrayLiteralExpression(init) || init.elements.length !== 0) continue;
+            if (member.type === undefined || member.type.kind !== SyntaxKind.ArrayType) continue;
+            const fieldName = String(member.name.text);
+            let ok = true;
+            let pushes = 0;
+            const visit = (n: any) => {
+                if (!ok) return;
+                if (isPropertyAccessExpression(n) && n.expression.kind === SyntaxKind.ThisKeyword && isIdentifier(n.name) && String(n.name.text) === fieldName) {
+                    const p: any = n.parent;
+                    if (isPropertyAccessExpression(p) && p.expression === n) {
+                        const m = String(p.name.text);
+                        if (m === 'length') return;
+                        if (m === 'push' && isCallExpression(p.parent) && p.parent.expression === p && p.parent.arguments.length === 1 && p.parent.parent?.kind === SyntaxKind.ExpressionStatement) {
+                            pushes++;
+                            return;
+                        }
+                        ok = false;
+                        return;
+                    }
+                    if (isCallExpression(p) && p.arguments.some((a: any) => a === n)) return;
+                    ok = false;
+                    return;
+                }
+                n.forEachChild?.(visit);
+            };
+            for (const m of classNode.members as any[]) { if (m !== member) visit(m); }
+            if (ok && pushes > 0) cached.add(fieldName);
+        }
+        return cached;
+    }
+    rustH140R07TestVecFieldDecl(classNode: any, fieldName: string): boolean {
+        return this.rustH140R07ClassVecFields(classNode).has(fieldName);
+    }
+    rustH140R07TestVecField(node: any): boolean {
+        if (!this.rustH140R07Enabled(node) || !isPropertyAccessExpression(node) || node.expression.kind !== SyntaxKind.ThisKeyword || !isIdentifier(node.name)) return false;
+        const cls: any = findAncestor(node, isClassDeclaration);
+        return cls !== undefined && this.rustH140R07ClassVecFields(cls).has(String(node.name.text));
+    }
+    printH140R07TestVecFieldRead(node: any, leftExpr: string, rightSide: string): string | undefined {
+        if (!this.rustH140R07TestVecField(node)) return undefined;
+        const parent: any = node.parent;
+        if (isCallExpression(parent) && parent.arguments.some((a: any) => a === node)) {
+            return `Value::from(${leftExpr}.${rightSide}.clone())`;
+        }
+        return undefined;
+    }
+    printH140R07TestArrayPush(node: any, name: string | undefined, parsedArg: string | undefined): string | undefined {
+        if (!this.rustH140R07Enabled(node) || name === undefined || parsedArg === undefined) return undefined;
+        const recv: any = node?.expression?.expression;
+        if (this.rustH140R07TestVecLocalOf(recv) === undefined && !this.rustH140R07TestVecField(recv)) return undefined;
+        const arg = parsedArg.trim();
+        const val = node?.arguments?.length === 1 ? this.rustOwnedArgText(node.arguments[0], arg) : arg;
+        return `${name}.push(${RustTranspiler.cloneIfBareLocal(val)})`;
+    }
+    rustH140R07TestSideLocal(declaration: any): boolean {
+        if (declaration?.kind !== SyntaxKind.VariableDeclaration) return false;
+        return this.rustCachedBool(this.rustH140R07TestSideLocals, declaration, () => this.rustH140R07TestSideLocalUncached(declaration));
+    }
+    private rustH140R07IsSideElementInit(init: any): boolean {
+        if (init === undefined) return false;
+        if (this.rustIsOrderBookSide(init)) return true;
+        if (!isElementAccessExpression(init) || !isIdentifier(init.expression)) return false;
+        const sym: any = (this.typeOfNodeIfAny(init) as any)?.getSymbol?.();
+        if (sym !== undefined && /OrderBookSide$/.test(String(sym.name))) return true;
+        const decl: any = this.rustSingleLocalDeclaration(init.expression);
+        const arr: any = decl !== undefined && isVariableDeclaration(decl) ? this.rustSkipWrappers(decl.initializer) : undefined;
+        return arr !== undefined && isArrayLiteralExpression(arr) && arr.elements.length > 0 && arr.elements.every((e: any) => this.rustIsOrderBookSide(e));
+    }
+    private rustH140R07TestSideLocalUncached(declaration: any): boolean {
+        if (!this.rustH140R07Enabled(declaration) || !isIdentifier(declaration.name) || declaration.initializer === undefined) return false;
+        if (declaration.parent?.declarations?.length !== 1 || (declaration.parent.flags & NodeFlags.Const) === 0) return false;
+        if (!this.rustH140R07IsSideElementInit(this.rustSkipWrappers(declaration.initializer))) return false;
+        const fn = this.rustEnclosingFunction(declaration);
+        if (fn === undefined || isSourceFile(fn)) return false;
+        const name = String(declaration.name.text);
+        let used = false;
+        const safe = this.rustLocalUsesAll(declaration, name, false, (n) => {
+            const p: any = n.parent;
+            if ((isPropertyAccessExpression(p) && p.name === n) || (p?.kind === SyntaxKind.PropertyAssignment && p.name === n)) return true;
+            if (this.rustEnclosingFunction(n) !== fn) return false;
+            if (isPropertyAccessExpression(p) && p.expression === n && String(p.name.text) === 'length' && !this.isNativeWriteTargetBase(p)) { used = true; return true; }
+            if (isElementAccessExpression(p) && p.expression === n && !this.isNativeWriteTargetBase(p) && !isDeleteExpression(p.parent)) { used = true; return true; }
+            return false;
+        });
+        return safe && used;
+    }
+    rustH140R07TestSideLocalOf(node: any): boolean {
+        if (node?.kind !== SyntaxKind.Identifier) return false;
+        const declaration: any = this.rustSingleLocalDeclaration(node);
+        return declaration !== undefined && declaration.name !== node && this.rustH140R07TestSideLocal(declaration);
+    }
+    printH140R07TestLength(node: any, receiver: string): string | undefined {
+        if (!this.rustH140R07Enabled(node)) return undefined;
+        if (this.rustH140R07TestVecLocalOf(node.expression) !== undefined || this.rustH140R07TestVecField(node.expression)) {
+            return this.printNativeLength(node, receiver);
+        }
+        if (this.rustIsOrderBookSide(node.expression)) {
+            return `ccxt::pro::order_book::Side::of(${receiver.trim()}).length()`;
+        }
+        const trimmed = receiver.trim();
+        const place = /^[A-Za-z_][A-Za-z0-9_.]*(?:\([^()]*\))?$/.test(trimmed) ? trimmed : `(${trimmed})`;
+        return this.printNativeLength(node, place);
+    }
+    printH140R07ObjectKeysVec(node: any, parsedArg?: string): string | undefined {
+        if (!this.rustH140R07Enabled(node) || !this.rustH140R07IsObjectKeysCall(node)) return undefined;
+        const cacheMap = this.rustWsCacheHashmapText(this.unwrapParens(node.arguments[0]));
+        if (cacheMap !== undefined) {
+            return `${cacheMap}.keys().cloned().map(Value::from).collect()`;
+        }
+        const bearerArg = this.bearerEnumArg(node);
+        if (bearerArg !== undefined && this.rustDictBearerDeclaration(bearerArg) !== undefined) {
+            return `${String(bearerArg.text)}.keys().cloned().map(Value::from).collect()`;
+        }
+        const text = (parsedArg ?? this.printNode(node.arguments[0], 0)).trim();
+        if (text.includes('\n')) return undefined;
+        const recv = /^[A-Za-z_][A-Za-z0-9_.]*$/.test(text) ? text : `(${text})`;
+        return `${recv}.as_map().into_iter().flat_map(indexmap::IndexMap::keys).cloned().map(Value::from).collect()`;
+    }
+    printH140R07TestObjectKeys(node: any, parsedArg: string | undefined): string | undefined {
+        const vec = this.printH140R07ObjectKeysVec(node, parsedArg);
+        return vec === undefined ? undefined : `Value::Array(${vec})`;
+    }
+    printH140R07TestDictInsert(node: any, baseExpr: any, keys: any[], keyStrs: string[], right: any, rhs: string): string | undefined {
+        if (!this.rustH140R07Enabled(node)) return undefined;
+        const keyToString = (kNode: any, kText: string): string | undefined => {
+            const stripped = this.rustSkipWrappers(kNode);
+            if (stripped !== undefined && isStringLiteralLikeNode(stripped)) {
+                return `"${this.escapeRustStringLiteral(String(stripped.text))}".to_string()`;
+            }
+            const trimmed = kText.trim();
+            if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(trimmed)) return `ccxt::runtime::stringify_param(&${trimmed})`;
+            return undefined;
+        };
+        const rawVal = rhs.trim();
+        const valExpr = this.rustPrintedBoolArg(rawVal) ? `Value::Bool(${rawVal})` : RustTranspiler.cloneIfBareLocal(rawVal);
+        if (keys.length === 1 && isPropertyAccessExpression(baseExpr) && isIdentifier(baseExpr.expression) && String(baseExpr.name.text) === 'options') {
+            const keyArg = keyToString(keys[0], keyStrs[0]);
+            if (keyArg === undefined) return undefined;
+            const exName = this.printNode(baseExpr.expression, 0).trim();
+            const decl: any = this.rustSingleLocalDeclaration(baseExpr.expression);
+            const isTypedExchange = decl !== undefined && isVariableDeclaration(decl) && decl.initializer?.kind === SyntaxKind.NewExpression;
+            if (isTypedExchange) {
+                return `std::sync::Arc::make_mut(&mut ${exName}.options).insert(${keyArg}, ${valExpr})`;
+            }
+            const readsRoot = this.rustHelperWriteReadsRoot(baseExpr.expression, right);
+            const write = (v: string) => `if let Value::Dict(__h0) = &mut ${exName} { if let Some(Value::Dict(__h1)) = std::sync::Arc::make_mut(__h0).get_mut("options") { std::sync::Arc::make_mut(__h1).insert(${keyArg}, ${v}); } }`;
+            return readsRoot ? `{ let __be_tmp = ${rawVal}; ${write('__be_tmp')} }` : write(valExpr);
+        }
+        if (keys.length === 2 && isIdentifier(baseExpr)) {
+            const hopNode = this.rustSkipWrappers(keys[0]);
+            if (hopNode === undefined || !isStringLiteralLikeNode(hopNode)) return undefined;
+            const keyArg = keyToString(keys[1], keyStrs[1]);
+            if (keyArg === undefined) return undefined;
+            const hopLit = this.escapeRustStringLiteral(String(hopNode.text));
+            const rootName = this.printNode(baseExpr, 0).trim();
+            const readsRoot = this.rustHelperWriteReadsRoot(baseExpr, right);
+            const write = (v: string) => `if let Value::Dict(__h0) = &mut ${rootName} { if let Some(Value::Dict(__h1)) = std::sync::Arc::make_mut(__h0).get_mut("${hopLit}") { std::sync::Arc::make_mut(__h1).insert(${keyArg}, ${v}); } }`;
+            return readsRoot ? `{ let __be_tmp = ${rawVal}; ${write('__be_tmp')} }` : write(valExpr);
+        }
+        if (keys.length === 1 && (isIdentifier(baseExpr) || (isPropertyAccessExpression(baseExpr) && baseExpr.expression.kind === SyntaxKind.ThisKeyword))) {
+            const keyArg = keyToString(keys[0], keyStrs[0]);
+            if (keyArg === undefined) return undefined;
+            const rootName = this.printNode(baseExpr, 0).trim();
+            const readsRoot = this.rustHelperWriteReadsRoot(baseExpr, right);
+            const write = (v: string) => `if let Value::Dict(__d) = &mut ${rootName} { std::sync::Arc::make_mut(__d).insert(${keyArg}, ${v}); }`;
+            return readsRoot ? `{ let __be_tmp = ${rawVal}; ${write('__be_tmp')} }` : write(valExpr);
+        }
+        return undefined;
     }
 }
 (RustTranspiler as any).RUST_BY_REF_GENERATED_READERS = new RegExp((RustTranspiler as any).RUST_BY_REF_GENERATED_READERS.source + '|^safeStringList$');
