@@ -2019,6 +2019,8 @@ export class JavaTranspiler extends BaseTranspiler {
         if (returnType === 'java.util.concurrent.CompletableFuture<Object>' && this.javaAsyncVoidName(node)) { returnType = 'java.util.concurrent.CompletableFuture<Void>'; }
         // an internal (non-override) generated method whose every return already prints the native type carries it in its signature (see javaNativeReturnType). Only the boxed default is r...
         if (returnType === this.DEFAULT_RETURN_TYPE) { const native = this.javaNativeReturnType(node); if (native !== undefined) { returnType = native; } }
+        if (returnType === this.DEFAULT_RETURN_TYPE && this.h141J04TestLongReturn(node)) { returnType = 'long'; }
+        if (returnType === this.DEFAULT_RETURN_TYPE && this.h141J04BaseNumberReturn(node)) { returnType = 'Number'; }
         if (returnType === 'java.util.concurrent.CompletableFuture<Object>' && this.h140J05TestAsyncBooleanReturn(node)) { returnType = 'java.util.concurrent.CompletableFuture<Boolean>'; }
         const modifiers = this.METHOD_DEFAULT_ACCESS ? this.METHOD_DEFAULT_ACCESS + " " : "";
         const parsedArgs = paramsPrinter ? paramsPrinter(node) : this.printMethodParameters(node);
@@ -4239,7 +4241,7 @@ export class JavaTranspiler extends BaseTranspiler {
                 return negated ? `(${boxes.map((box) => `${box} == null`).join(' || ')} || ${compare})` : `(${boxes.map((box) => `${box} != null`).join(' && ')} && ${compare})`;
             }
         }
-        return undefined;
+        return this.h141J04PrintTestEquality(node, leftText, rightText, negated);
     }
     // Java primitive kind of a comparison operand; undefined keeps the helper. Proof sources: literals (int/long/double) and expressions the printer's own emitter pins: `var` for-coun...
     javaPrimitiveOperandKind(node) {
@@ -8030,7 +8032,7 @@ export class JavaTranspiler extends BaseTranspiler {
                     this.javaTestDoubleAssumed.delete(declaration);
                 }
             }
-            return undefined;
+            return this.h141J04TestTypedLocalType(declaration);
         } finally {
             this.javaTestLocalProbing.delete(declaration);
         }
@@ -9233,6 +9235,316 @@ export class JavaTranspiler extends BaseTranspiler {
             const left = this.printNode(node.arguments[0], identation).trim();
             const right = this.printNode(node.arguments[1], identation).trim();
             return `java.util.Objects.equals(${left}, ${right})`;
+        }
+        return undefined;
+    }
+    // ---- H141-J04: concrete test-tier equality typing ----
+    h141J04IsTestTier(node): boolean {
+        const fileName = (node?.getSourceFile?.()?.fileName ?? '').replace(/\\/g, '/');
+        return JAVA_TEST_TIER_FILES.test(fileName);
+    }
+    h141J04IsUnshadowedBareCall(node, names: Set<string>): boolean {
+        const inner = this.unwrapPrintTransparentExpression(node);
+        if (inner === undefined || !isCallExpression(inner) || !isIdentifier(inner.expression) || !names.has(inner.expression.text)) {
+            return false;
+        }
+        const shadowed = this.javaTry(() => {
+            const d = this.getChecker().getSymbolAtLocation(inner.expression)?.valueDeclaration?.resolve();
+            return d !== undefined && (isVariableDeclaration(d) || isParameterDeclaration(d));
+        }, false);
+        return !shadowed;
+    }
+    h141J04IsIntCounterDecl(decl): boolean {
+        if (decl === undefined || !isVariableDeclaration(decl) || !isIdentifier(decl.name) || decl.initializer === undefined || this.javaForCounterStatement(decl) !== undefined) {
+            return false;
+        }
+        const init = this.unwrapPrintTransparentExpression(decl.initializer);
+        if (init === undefined || this.javaIntegerLiteralKind(init) === undefined) { return false; }
+        const sym = this.javaTry(() => this.getChecker().getSymbolAtLocation(decl.name));
+        if (sym === undefined) { return false; }
+        return !this.javaLocalIsReassigned(decl.name, (rhs) => {
+            const r = this.unwrapPrintTransparentExpression(rhs);
+            if (r === undefined) { return false; }
+            if (this.javaIntegerLiteralKind(r) !== undefined) { return true; }
+            if (isBinaryExpression(r) && r.operatorToken.kind === SyntaxKind.PlusToken) {
+                const l = this.unwrapPrintTransparentExpression(r.left);
+                const rr = this.unwrapPrintTransparentExpression(r.right);
+                return l !== undefined && isIdentifier(l) && this.javaTry(() => this.getChecker().getSymbolAtLocation(l)) === sym
+                    && rr !== undefined && this.javaIntegerLiteralKind(rr) !== undefined;
+            }
+            return false;
+        }, false);
+    }
+    h141J04BaseNumberReturn(node): boolean {
+        if (node === undefined || !isMethodDeclaration(node) || this.isAsyncFunction(node) || node.body === undefined || !isIdentifier(node.name) || node.name.text !== 'parseToNumeric') {
+            return false;
+        }
+        const fileName = node.getSourceFile().fileName;
+        if (!JAVA_NATIVE_PARAMETER_BASE_FILES.test(fileName) || !this.javaIsPrintedMethod(node)) { return false; }
+        return this.javaEveryReturn(node.body, (stmt) => {
+            const exp = this.unwrapPrintTransparentExpression(stmt.expression);
+            return exp !== undefined && isCallExpression(exp) && isIdentifier(exp.expression)
+                && (exp.expression.text === 'parseFloat' || exp.expression.text === 'parseInt');
+        });
+    }
+    h141J04TestLongReturn(node): boolean {
+        if (node === undefined || !isMethodDeclaration(node) || this.isAsyncFunction(node) || node.body === undefined || !this.h141J04IsTestTier(node)) {
+            return false;
+        }
+        const stmts = node.body.statements ?? [];
+        if (stmts.length === 0 || stmts[stmts.length - 1].kind !== SyntaxKind.ReturnStatement) { return false; }
+        return this.javaEveryReturn(node.body, (stmt) => {
+            const exp = this.unwrapPrintTransparentExpression(stmt.expression);
+            if (exp === undefined || !isIdentifier(exp)) { return false; }
+            return this.h141J04IsIntCounterDecl(this.javaDeclarationOfIdentifier(exp));
+        });
+    }
+    h141J04TestTypedLocalType(declaration): string | undefined {
+        if (declaration === undefined || !isVariableDeclaration(declaration) || !isIdentifier(declaration.name)
+            || declaration.initializer === undefined || !this.h141J04IsTestTier(declaration)) {
+            return undefined;
+        }
+        const enclosing = this.enclosingFunctionLike(declaration);
+        if (enclosing !== undefined && this.h141J04IsIntCounterDecl(declaration) && this.h141J04TestLongReturn(enclosing)) {
+            return 'long';
+        }
+        const init = this.unwrapPrintTransparentExpression(declaration.initializer);
+        if (init === undefined) { return undefined; }
+        if (isCallExpression(init) && this.javaTestExchangeCallName(init) === 'parseToNumeric' && !this.javaLocalHasWriteAtAll(declaration.name)) {
+            return 'Number';
+        }
+        if (!this.javaLengthIntRead(init)) { return undefined; }
+        let sawLongCall = false;
+        const bad = this.javaLocalIsReassigned(declaration.name, (rhs) => {
+            const r = this.unwrapPrintTransparentExpression(rhs);
+            if (r === undefined || !isCallExpression(r) || !isPropertyAccessExpression(r.expression)
+                || r.expression.expression.kind !== SyntaxKind.ThisKeyword) {
+                return false;
+            }
+            const decl = this.javaTry(() => this.javaCalleeDeclaration(r, this.getChecker()));
+            if (decl !== undefined && this.h141J04TestLongReturn(decl)) {
+                sawLongCall = true;
+                return true;
+            }
+            return false;
+        }, false);
+        return !bad && sawLongCall ? 'long' : undefined;
+    }
+    h141J04IsNumericLiteral(node): boolean {
+        const n = this.unwrapPrintTransparentExpression(node);
+        if (n === undefined) { return false; }
+        if (isNumericLiteral(n)) { return !/^0[xXbBoO]/.test(n.text); }
+        return isPrefixUnaryExpression(n) && n.operator === SyntaxKind.MinusToken
+            && isNumericLiteral(n.operand) && !/^0[xXbBoO]/.test(n.operand.text);
+    }
+    h141J04IntLiteralAsLong(node, text: string): string | undefined {
+        const n = this.unwrapPrintTransparentExpression(node);
+        if (n === undefined) { return undefined; }
+        const lit = isPrefixUnaryExpression(n) && n.operator === SyntaxKind.MinusToken ? n.operand : n;
+        if (!isNumericLiteral(lit) || /[.eE]/.test(lit.text) || /^0[xXbBoO]/.test(lit.text)) { return undefined; }
+        const trimmed = text.trim();
+        if (!/^-?\d+L?$/.test(trimmed)) { return undefined; }
+        return trimmed.endsWith('L') ? trimmed : `${trimmed}L`;
+    }
+    h141J04NumericLiteralAsDouble(node, text: string): string | undefined {
+        if (!this.h141J04IsNumericLiteral(node)) { return undefined; }
+        const trimmed = text.trim();
+        if (/^-?\d+L?$/.test(trimmed)) { return `${trimmed.replace(/L$/, '')}.0`; }
+        return /^-?\d*(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(trimmed) ? trimmed : undefined;
+    }
+    h141J04TestLongCall(node): boolean {
+        const n = this.unwrapPrintTransparentExpression(node);
+        if (n === undefined || !isCallExpression(n)) { return false; }
+        if (this.h141J04IsUnshadowedBareCall(n, new Set([ 'crc32' ]))) { return true; }
+        const ex = this.javaTestExchangeCallName(n);
+        return ex !== undefined && new Set([
+            'safeInteger', 'safeInteger2', 'safeIntegerN', 'safeIntegerOmitZero',
+            'safeIntegerProduct', 'safeIntegerProduct2', 'safeIntegerProductN',
+            'safeTimestamp', 'safeTimestamp2', 'safeTimestampN',
+            'parse8601', 'parseDate', 'roundTimeframe',
+        ]).has(ex);
+    }
+    h141J04TestDoubleCall(node): boolean {
+        const n = this.unwrapPrintTransparentExpression(node);
+        if (n === undefined || !isCallExpression(n)) { return false; }
+        if (this.h141J04IsUnshadowedBareCall(n, new Set([ 'parseFloat' ]))) { return true; }
+        const ex = this.javaTestExchangeCallName(n);
+        return ex !== undefined && new Set([
+            'safeFloat', 'safeFloat2', 'safeFloatN',
+            'safeNumber', 'safeNumber2', 'safeNumberN', 'parseNumber',
+        ]).has(ex);
+    }
+    h141J04TestCanonicalNumeric(node): boolean {
+        const n = this.unwrapPrintTransparentExpression(node);
+        if (n === undefined) { return false; }
+        if (isCallExpression(n) && this.javaTestExchangeCallName(n) === 'parseToNumeric') { return true; }
+        if (!isIdentifier(n)) { return false; }
+        const decl = this.javaDeclarationOfIdentifier(n);
+        if (decl === undefined || !isVariableDeclaration(decl) || decl.initializer === undefined) { return false; }
+        const init = this.unwrapPrintTransparentExpression(decl.initializer);
+        return init !== undefined && isCallExpression(init) && this.javaTestExchangeCallName(init) === 'parseToNumeric'
+            && !this.javaLocalHasWriteAtAll(decl.name);
+    }
+    h141J04IsTrackerPair(source, tracker): boolean {
+        if (!isIdentifier(source) || !isIdentifier(tracker)) { return false; }
+        const sourceSym = this.javaTry(() => this.getChecker().getSymbolAtLocation(source));
+        const decl = this.javaDeclarationOfIdentifier(tracker);
+        if (sourceSym === undefined || decl === undefined || !isVariableDeclaration(decl) || !isIdentifier(decl.name)) {
+            return false;
+        }
+        const init = this.unwrapPrintTransparentExpression(decl.initializer);
+        const initNullish = init === undefined || init.kind === SyntaxKind.NullKeyword || this.javaIsUndefinedLiteral(init);
+        if (!initNullish) { return false; }
+        let sawWrite = false;
+        const bad = this.javaLocalIsReassigned(decl.name, (rhs) => {
+            const r = this.unwrapPrintTransparentExpression(rhs);
+            if (r !== undefined && isIdentifier(r) && this.javaTry(() => this.getChecker().getSymbolAtLocation(r)) === sourceSym) {
+                sawWrite = true;
+                return true;
+            }
+            return false;
+        }, false);
+        return !bad && sawWrite;
+    }
+    h141J04IsDedupMapFieldPair(mapRead, fieldRead): boolean {
+        if (!isElementAccessExpression(mapRead) || !isElementAccessExpression(fieldRead)) { return false; }
+        if (!isStringLiteral(fieldRead.argumentExpression) || !isIdentifier(mapRead.expression)) { return false; }
+        const fieldKey = fieldRead.argumentExpression.text;
+        const mapDecl = this.javaDeclarationOfIdentifier(mapRead.expression);
+        if (mapDecl === undefined || !isVariableDeclaration(mapDecl) || !isIdentifier(mapDecl.name) || mapDecl.initializer === undefined) {
+            return false;
+        }
+        const mapInit = this.unwrapPrintTransparentExpression(mapDecl.initializer);
+        if (mapInit === undefined || !isObjectLiteralExpression(mapInit) || (mapInit.properties?.length ?? 0) !== 0) {
+            return false;
+        }
+        if (this.javaLocalHasWriteAtAll(mapDecl.name)) { return false; }
+        const mapSym = this.javaTry(() => this.getChecker().getSymbolAtLocation(mapDecl.name));
+        const scope = this.javaFunctionOrFile(mapDecl.name);
+        if (mapSym === undefined || scope === undefined) { return false; }
+        let sawWrite = false;
+        const bad = this.javaTreeSome(scope, (cur) => {
+            if (!isBinaryExpression(cur) || cur.operatorToken.kind !== SyntaxKind.EqualsToken || !isElementAccessExpression(cur.left)) {
+                return undefined;
+            }
+            if (!isIdentifier(cur.left.expression) || this.javaTry(() => this.getChecker().getSymbolAtLocation(cur.left.expression)) !== mapSym) {
+                return undefined;
+            }
+            const rhs = this.unwrapPrintTransparentExpression(cur.right);
+            if (rhs !== undefined && isElementAccessExpression(rhs) && isStringLiteral(rhs.argumentExpression) && rhs.argumentExpression.text === fieldKey) {
+                sawWrite = true;
+                return undefined;
+            }
+            return true;
+        });
+        return !bad && sawWrite;
+    }
+    h141J04IsSanitizedLocal(node): boolean {
+        if (!isIdentifier(node)) { return false; }
+        const decl = this.javaDeclarationOfIdentifier(node);
+        if (decl === undefined || !isVariableDeclaration(decl) || !isIdentifier(decl.name) || decl.initializer === undefined) {
+            return false;
+        }
+        if (this.javaLocalHasWriteAtAll(decl.name)) { return false; }
+        const init = this.unwrapPrintTransparentExpression(decl.initializer);
+        if (init === undefined || !isConditionalExpression(init)) { return false; }
+        return this.h141J04IsUnshadowedBareCall(init.condition, new Set([ 'isNullValue' ]));
+    }
+    h141J04IsParsedSanitizedLocal(node): boolean {
+        if (!isIdentifier(node)) { return false; }
+        const decl = this.javaDeclarationOfIdentifier(node);
+        if (decl === undefined || !isVariableDeclaration(decl) || !isIdentifier(decl.name) || decl.initializer === undefined) {
+            return false;
+        }
+        const init = this.unwrapPrintTransparentExpression(decl.initializer);
+        if (init === undefined || !this.h141J04IsSanitizedLocal(init)) { return false; }
+        return !this.javaLocalIsReassigned(decl.name, (rhs) => {
+            const r = this.unwrapPrintTransparentExpression(rhs);
+            return r !== undefined && isCallExpression(r) && this.javaTestExchangeCallName(r) === 'parseToNumeric';
+        }, false);
+    }
+    h141J04IsJsonEmptyZeroCheck(eqNode, ident, lit): boolean {
+        if (!isIdentifier(ident) || !isNumericLiteral(lit) || lit.text !== '0') { return false; }
+        const decl = this.javaDeclarationOfIdentifier(ident);
+        if (decl === undefined || !isVariableDeclaration(decl) || !isIdentifier(decl.name) || decl.initializer === undefined || this.javaLocalHasWriteAtAll(decl.name)) {
+            return false;
+        }
+        const init = this.unwrapPrintTransparentExpression(decl.initializer);
+        if (init === undefined || !isElementAccessExpression(init) || !isIdentifier(init.expression)) { return false; }
+        const mapDecl = this.javaDeclarationOfIdentifier(init.expression);
+        const mapInit = mapDecl !== undefined && isVariableDeclaration(mapDecl) ? this.unwrapPrintTransparentExpression(mapDecl.initializer) : undefined;
+        if (mapInit === undefined || !isCallExpression(mapInit) || this.javaTestExchangeCallName(mapInit) !== 'safeDict') { return false; }
+        const sym = this.javaTry(() => this.getChecker().getSymbolAtLocation(decl.name));
+        let cur = eqNode.parent;
+        while (cur !== undefined && (isParenthesizedExpression(cur) || (isBinaryExpression(cur) && cur.operatorToken.kind === SyntaxKind.BarBarToken))) {
+            if (isBinaryExpression(cur)) {
+                const found = this.javaTreeSome(cur, (n) => {
+                    if (!isBinaryExpression(n) || (n.operatorToken.kind !== SyntaxKind.EqualsEqualsEqualsToken && n.operatorToken.kind !== SyntaxKind.EqualsEqualsToken)) {
+                        return undefined;
+                    }
+                    const l = this.unwrapPrintTransparentExpression(n.left);
+                    const r = this.unwrapPrintTransparentExpression(n.right);
+                    const sameId = (x) => x !== undefined && isIdentifier(x) && this.javaTry(() => this.getChecker().getSymbolAtLocation(x)) === sym;
+                    const emptyOrFalse = (x) => x !== undefined && ((isStringLiteral(x) && x.text === '') || x.kind === SyntaxKind.FalseKeyword);
+                    return ((sameId(l) && emptyOrFalse(r)) || (sameId(r) && emptyOrFalse(l))) ? true : undefined;
+                });
+                if (found) { return true; }
+            }
+            cur = cur.parent;
+        }
+        return false;
+    }
+    h141J04PrintTestEquality(node, leftText: string, rightText: string, negated: boolean): string | undefined {
+        if (!this.h141J04IsTestTier(node)) { return undefined; }
+        const left = this.unwrapPrintTransparentExpression(node.left);
+        const right = this.unwrapPrintTransparentExpression(node.right);
+        if (left === undefined || right === undefined) { return undefined; }
+        const eq = (l: string, r: string) => `${negated ? '!' : ''}java.util.Objects.equals(${l}, ${r})`;
+        const leftLong = this.h141J04TestLongCall(left);
+        const rightLong = this.h141J04TestLongCall(right);
+        if (leftLong && rightLong) { return eq(leftText, rightText); }
+        if (leftLong) {
+            const lit = this.h141J04IntLiteralAsLong(right, rightText);
+            if (lit !== undefined) { return eq(leftText, lit); }
+        }
+        if (rightLong) {
+            const lit = this.h141J04IntLiteralAsLong(left, leftText);
+            if (lit !== undefined) { return eq(lit, rightText); }
+        }
+        const leftDouble = this.h141J04TestDoubleCall(left);
+        const rightDouble = this.h141J04TestDoubleCall(right);
+        if (leftDouble && rightDouble) { return eq(leftText, rightText); }
+        if (leftDouble) {
+            const lit = this.h141J04NumericLiteralAsDouble(right, rightText);
+            if (lit !== undefined) { return eq(leftText, lit); }
+        }
+        if (rightDouble) {
+            const lit = this.h141J04NumericLiteralAsDouble(left, leftText);
+            if (lit !== undefined) { return eq(lit, rightText); }
+        }
+        if (this.h141J04IsUnshadowedBareCall(left, new Set([ 'convertAscii' ])) || this.h141J04IsUnshadowedBareCall(right, new Set([ 'convertAscii' ]))) {
+            return eq(leftText, rightText);
+        }
+        if (this.h141J04TestCanonicalNumeric(left) && this.h141J04TestCanonicalNumeric(right)) {
+            return `(${leftText}.doubleValue() ${negated ? '!=' : '=='} ${rightText}.doubleValue())`;
+        }
+        const safeValueNames = new Set([ 'safeValue', 'safeValue2', 'safeValueN' ]);
+        const isSafeVal = (n) => isCallExpression(n) && safeValueNames.has(this.javaTestExchangeCallName(n) ?? '');
+        if ((isSafeVal(left) && this.h141J04IsNumericLiteral(right)) || (isSafeVal(right) && this.h141J04IsNumericLiteral(left))) {
+            return eq(leftText, rightText);
+        }
+        if (this.h141J04IsTrackerPair(left, right) || this.h141J04IsTrackerPair(right, left)) {
+            return eq(leftText, rightText);
+        }
+        if (this.h141J04IsDedupMapFieldPair(left, right) || this.h141J04IsDedupMapFieldPair(right, left)) {
+            return eq(leftText, rightText);
+        }
+        if ((this.h141J04IsSanitizedLocal(left) && this.h141J04IsSanitizedLocal(right))
+            || (this.h141J04IsParsedSanitizedLocal(left) && this.h141J04IsParsedSanitizedLocal(right))) {
+            return eq(leftText, rightText);
+        }
+        if (this.h141J04IsJsonEmptyZeroCheck(node, left, right) || this.h141J04IsJsonEmptyZeroCheck(node, right, left)) {
+            return eq(leftText, rightText);
         }
         return undefined;
     }
