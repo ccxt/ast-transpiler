@@ -14605,7 +14605,7 @@ export class RustTranspiler extends BaseTranspiler {
     }
     // `exchange.m(..)` in a test source, the receiver typed as the base `Exchange` class.
     rustCallsTestExchange(node): boolean {
-        if (!/ts[/]src[/]test[/]/.test(String(node.getSourceFile().fileName))) return false;
+        if (!/ts[/]src[/](?:pro[/])?test[/]/.test(String(node.getSourceFile().fileName))) return false;
         const type: any = this.getChecker().getTypeAtLocation(node.expression.expression);
         // test helpers take the instance as an untyped `exchange: any`
         if (type !== undefined && (type.flags & TypeFlags.Any) !== 0) return node.expression.expression.text === 'exchange';

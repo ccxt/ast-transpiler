@@ -112654,7 +112654,7 @@ ${this.getIden(identation + 1)}let mut ${this.printNode(p.name, 0)}: Value = get
   }
   // `exchange.m(..)` in a test source, the receiver typed as the base `Exchange` class.
   rustCallsTestExchange(node) {
-    if (!/ts[/]src[/]test[/]/.test(String(node.getSourceFile().fileName)))
+    if (!/ts[/]src[/](?:pro[/])?test[/]/.test(String(node.getSourceFile().fileName)))
       return false;
     const type = this.getChecker().getTypeAtLocation(node.expression.expression);
     if (type !== void 0 && (type.flags & TypeFlags6.Any) !== 0)
