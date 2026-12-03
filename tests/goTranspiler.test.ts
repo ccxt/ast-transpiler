@@ -17478,7 +17478,10 @@ describe ('ral-92g2 R1 string-list reader locals', () => {
         '    }\n';
     test ('a safeList2 / safeListN local only nil-tested and joined is a []string read by strings.Join', () => {
         const out = run (body);
-        expect (out).toContain ('var types []string = this.SafeList2Strings(params, "types", "order_types")');
+        expect (out).toContain ('var types []string\n');
+        expect (out).toContain ('for _, k := range []string{"types", "order_types"}');
+        expect (out).toContain ('if v, ok := params[k]; ok && v != nil');
+        expect (out).not.toContain ('SafeList2Strings(');
         expect (out).toContain ('types = []string{"a", "b"}');
         expect (out).toContain ('strings.Join(types, ",")');
         expect (out).toContain ('var ids []string\n');
