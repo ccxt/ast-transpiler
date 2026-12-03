@@ -1742,9 +1742,9 @@ export class CSharpTranspiler extends BaseTranspiler {
             if (text.startsWith('((' + wanted + ')') || text.startsWith('(' + wanted + ')') || text.startsWith('new Dictionary<string, object>') || (text === 'null')) { return undefined; }
             return { text: '((' + wanted + ')' + this.csharpCastOperand(argument, text) + ')', tight: true };
         }
-        const helper = (wanted === 'Int64?') ? 'ToInt64Arg' : (wanted === 'Int64') ? 'ToInt64ArgRequired' : undefined;
+        const helper = (wanted === 'Int64') ? 'ToInt64ArgRequired' : undefined;
         if (helper !== undefined && (text.startsWith(helper + '(') || text.startsWith('ccxt.BaseExchange.' + helper + '('))) { return undefined; }
-        const identity = test ? '' : this.csharpCallSiteIdentityOperand(argument, wanted, text);
+        const identity = this.csharpCallSiteIdentityOperand(argument, wanted, text);
         if (identity === text) { return undefined; }
         if (identity !== '') { return { text: identity, tight: false }; }
         if ((text === 'null') && ((wanted === 'Int64?') || (wanted === 'double?'))) { return undefined; }
@@ -1846,7 +1846,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         const index = method.parameters.indexOf(declaration);
         if (this.csharpCoreArgShadows(method).includes(declaration)) { return 'object'; }
         const configured = this.csharpCoreArgRow(method, this.csharpCoreArgTypes)?.[index] ?? this.csharpCoreArgRow(method, this.csharpSignatureArgTypes)?.[index];
-        return configured ?? this.csharpParamTypes.get(declaration);
+        return configured ?? this.csharpParamTypes.get(declaration) ?? ((typeof this.csharpDeclaredLocalTypeResolver === 'function') ? this.csharpDeclaredLocalTypeResolver(declaration) : undefined);
     }
     // whether the binding is rebound (assignment or ++/--) in the scope's body; an unnamed binding counts as written
     csharpNameIsRebound(binding, scope: any): boolean {
