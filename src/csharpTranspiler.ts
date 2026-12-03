@@ -545,6 +545,7 @@ export class CSharpTranspiler extends BaseTranspiler {
     csharpElementRowLocalSource?: (fileName: string) => boolean;
     // variable declaration -> the concrete C# type this printer named for it (getCSharpLocalType): 'List<object>' / 'Dictionary<string, object>' / 'string' / ... Only declarations the...
     csharpTypedLocals = new WeakMap<Node, string>();
+    csharpTupleSlotTypes = new WeakMap<Node, string>();
     csharpNativeForIncrementors = new WeakSet<Node>();
     // for-counter declaration -> true when csharpInt64ForCounter proved it Int64 (undefined = not asked yet)
     csharpInt64ForCounters = new WeakMap<Node, boolean>();
@@ -735,6 +736,8 @@ export class CSharpTranspiler extends BaseTranspiler {
         if (mapRow !== undefined) { return this.printNode(mapRow, 0); }
         const guardAssign = this.csharpArrayGuardAssignedListName(node);
         if (guardAssign !== undefined) { return guardAssign; }
+        const strGuardFix = this.csharpStringGuardFixIdentName(node);
+        if (strGuardFix !== undefined) { return strGuardFix; }
         if (this.csharpActiveShadows.size > 0) { const shadow = this.csharpShadowNameOf(node); if (shadow !== undefined) { return shadow; } }
         let idValue = node.text;
         if (this.ReservedKeywordsReplacements[idValue]) { idValue = this.ReservedKeywordsReplacements[idValue]; }
@@ -3939,7 +3942,10 @@ export class CSharpTranspiler extends BaseTranspiler {
         const notOperator = isDifferentOperator ? this.NOT_TOKEN : "";
         const target = this.printNode(expression, 0);
         switch (right) {
-        case "string": return notOperator + `(${target} is string)`;
+        case "string": {
+            const bound = (!isDifferentOperator && this.csharpStringGuardParseBinding(node)) ? ` hxStr${node.pos}` : '';
+            return notOperator + `(${target} is string${bound})`;
+        }
         case "number": return notOperator + `(${target} is Int64 || ${target} is int || ${target} is float || ${target} is double)`;
         case "boolean": return notOperator + `(${target} is bool)`;
         case "object": return notOperator + `(${target} is IDictionary<string, object>)`;
@@ -5667,8 +5673,10 @@ export class CSharpTranspiler extends BaseTranspiler {
     // `JSON.parse (x)`: parseJson is an identity wrapper over JsonHelper.Deserialize((string)x), so a read whose emitted declaration is a C# string (or string?) calls the deserializer...
     printJsonParseCall(node, identation, parsedArg = undefined) {
         const arg = node?.arguments?.[0];
+        const guarded = this.csharpStringGuardJsonParseBinding(node);
+        if (guarded !== undefined) { return `JsonHelper.Deserialize(${guarded})`; }
         if ((node?.arguments?.length === 1) && isIdentifier(arg)) {
-            const declared = this.csharpArithmeticOperandType(arg);
+            const declared = this.csharpJsonStringIdentType(arg);
             if ((declared === 'string') || (declared === 'string?')) { return `JsonHelper.Deserialize(${parsedArg})`; }
         }
         if ((node?.arguments?.length === 1) && this.csharpCallReturnsString(node.arguments[0])) { return `JsonHelper.Deserialize((string)${parsedArg})`; }
@@ -5938,6 +5946,7 @@ export class CSharpTranspiler extends BaseTranspiler {
                 const slotDeclaration = (tempType === 'List<string>') ? 'string ' : (((index === 0) && this.csharpBoolSlotBinding(arrayBindingPatternElements[0])) ? 'bool ' : 'var ');
                 const slotCast = (slotDeclaration === 'bool ') ? '(bool)' : '';
                 // a value-tuple holder names each slot's type: the slot is declared with it and read as `.ItemN`
+                if (tupleSlots !== undefined) { this.csharpTupleSlotTypes.set(arrayBindingPatternElements[index], tupleSlots[index]); }
                 const statement = (tupleSlots !== undefined) ? (this.getIden(identation) + `${tupleSlots[index]} ${e} = ${syntheticName}.Item${index + 1}`)
                     : (this.getIden(identation) + `${slotDeclaration}${e} = ${slotCast}` + (tempType ? `${syntheticName}[${index}]` : `((IList<object>) ${syntheticName})[${index}]`));
                 // printStatement adds the last ;
@@ -6717,13 +6726,10 @@ export class CSharpTranspiler extends BaseTranspiler {
         if (declaredMember !== undefined) { return declaredMember; }
         const nativeParse = this.csharpNativeParseCall(node);
         if (nativeParse !== undefined) { return nativeParse; }
-        // the source spelling `this.parseJson (<string call>)` is the same wrapper as `JSON.parse`
+        // the source spelling `this.parseJson (<string expr>)` is the same wrapper as `JSON.parse`
         const callee = node?.expression;
-        if ((callee?.kind === SyntaxKind.PropertyAccessExpression) && (callee.expression?.kind === SyntaxKind.ThisKeyword)
-            && (callee.name?.text === 'parseJson') && (node.arguments?.length === 1)
-            && this.csharpCallReturnsString(node.arguments[0]) && this.csharpCalleeResolves(node)) {
-            return `JsonHelper.Deserialize((string)${this.printNode(node.arguments[0], 0).trim()})`;
-        }
+        const nativeJson = this.csharpNativeParseJsonCall(node);
+        if (nativeJson !== undefined) { return nativeJson; }
         const futureSettle = this.csharpFutureSettleCall(node);
         if (futureSettle !== undefined) { return futureSettle; }
         const printed = super.printCallExpression(node, identation);
@@ -8565,6 +8571,159 @@ export class CSharpTranspiler extends BaseTranspiler {
         if ((fn === undefined) || (this.csharpPromiseAllMentions(fn, declaration) !== elements.length)) { return undefined; }
         for (const stmt of consumed) { this.csharpPromiseAllSkippedStatements.add(stmt); }
         return targets;
+    }
+    // ---- H131-C05: native C# JsonHelper.Deserialize lowering ----
+    csharpJsonStringIdentType(arg): string | undefined {
+        if (!isIdentifier(arg)) { return undefined; }
+        const arithmetic = this.csharpArithmeticOperandType(arg);
+        if (arithmetic !== undefined) { return arithmetic; }
+        const printedParam = this.csharpPrintedParamType(arg);
+        if (printedParam !== undefined) { return printedParam; }
+        const typedLocal = this.csharpTypedLocalType(arg);
+        if (typedLocal !== undefined) { return typedLocal; }
+        const binding = this.csharpReceiverBinding(arg);
+        return (binding === undefined) ? undefined : this.csharpTupleSlotTypes.get(binding);
+    }
+    // native C# string-returning expressions (no cast needed when passed to JsonHelper.Deserialize)
+    csharpStringMethodReturnsString(expr, printed: string): boolean {
+        const call = this.csharpUnparenthesized(expr);
+        if (!isCallExpression(call) || !isPropertyAccessExpression(call.expression)) { return false; }
+        const method = call.expression.name?.text;
+        if ((method === 'trim') || (method === 'trimStart') || (method === 'trimEnd') || (method === 'toLowerCase') || (method === 'toUpperCase')) {
+            return (call.arguments?.length ?? 0) === 0;
+        }
+        if ((method === 'slice') && (call.arguments?.length >= 1) && (call.arguments?.length <= 2)) {
+            const recv = this.csharpUnparenthesized(call.expression.expression);
+            const recvType = this.csharpJsonStringIdentType(recv);
+            return ((recvType === 'string') || (recvType === 'string?')) && !printed.startsWith('slice(') && (printed.indexOf('.Substring(') >= 0);
+        }
+        return false;
+    }
+    // enclosing `if (... && typeof x === 'string')` where every conjunct up to the if-condition is `&&`
+    csharpEnclosingTypeOfStringIf(typeOfBinary): { ifStmt: any, argName: string } | undefined {
+        if ((typeOfBinary?.kind !== SyntaxKind.BinaryExpression) || (typeOfBinary.left?.kind !== SyntaxKind.TypeOfExpression)) { return undefined; }
+        const op = typeOfBinary.operatorToken?.kind;
+        if ((op !== SyntaxKind.EqualsEqualsEqualsToken) && (op !== SyntaxKind.EqualsEqualsToken)) { return undefined; }
+        if (!isStringLiteralLikeNode(typeOfBinary.right) || (typeOfBinary.right.text !== 'string')) { return undefined; }
+        const operand = this.csharpUnparenthesized(typeOfBinary.left.expression);
+        if (!isIdentifier(operand)) { return undefined; }
+        let cur: any = typeOfBinary;
+        while (cur?.parent !== undefined) {
+            const parent: any = cur.parent;
+            if (isParenthesizedExpression(parent)) { cur = parent; continue; }
+            if (isBinaryExpression(parent) && (parent.operatorToken.kind === SyntaxKind.AmpersandAmpersandToken)) { cur = parent; continue; }
+            if (isIfStatement(parent) && (parent.expression === cur)) { return { ifStmt: parent, argName: operand.text }; }
+            return undefined;
+        }
+        return undefined;
+    }
+    // true when `if (... && typeof x === 'string')` has a JSON.parse(x) or fixStringifiedJsonMembers+parseJson body
+    csharpStringGuardParseBinding(typeOfBinary): boolean {
+        const info = this.csharpEnclosingTypeOfStringIf(typeOfBinary);
+        if (info === undefined) { return false; }
+        return this.csharpStringGuardMatchesJsonParse(info.ifStmt, info.argName) || this.csharpStringGuardMatchesFixAndParse(info.ifStmt, info.argName);
+    }
+    csharpStringGuardMatchesJsonParse(ifStmt, argName: string): boolean {
+        const block = ifStmt?.thenStatement;
+        if ((block?.kind !== SyntaxKind.Block) || (block.statements?.length !== 1)) { return false; }
+        const stmt = block.statements[0];
+        if ((stmt?.kind !== SyntaxKind.ExpressionStatement) || !isBinaryExpression(stmt.expression) || (stmt.expression.operatorToken?.kind !== SyntaxKind.EqualsToken)) { return false; }
+        const left = stmt.expression.left;
+        const right = this.csharpUnparenthesized(stmt.expression.right);
+        if (!isIdentifier(left) || (left.text !== argName) || !isCallExpression(right) || (right.arguments?.length !== 1)) { return false; }
+        const callee = right.expression;
+        const arg = this.csharpUnparenthesized(right.arguments[0]);
+        return isPropertyAccessExpression(callee) && isIdentifier(callee.expression) && (callee.expression.text === 'JSON')
+            && (callee.name?.text === 'parse') && isIdentifier(arg) && (arg.text === argName);
+    }
+    csharpStringGuardMatchesFixAndParse(ifStmt, argName: string): boolean {
+        const block = ifStmt?.thenStatement;
+        if ((block?.kind !== SyntaxKind.Block) || (block.statements?.length !== 3)) { return false; }
+        const [ s0, s1, s2 ] = block.statements;
+        if ((s0?.kind !== SyntaxKind.ExpressionStatement) || !isBinaryExpression(s0.expression) || (s0.expression.operatorToken?.kind !== SyntaxKind.EqualsToken)) { return false; }
+        const r0 = this.csharpUnparenthesized(s0.expression.right);
+        if (!isIdentifier(s0.expression.left) || (s0.expression.left.text !== argName) || !isCallExpression(r0) || (r0.arguments?.length !== 1)
+            || !isPropertyAccessExpression(r0.expression) || (r0.expression.expression?.kind !== SyntaxKind.ThisKeyword)
+            || (r0.expression.name?.text !== 'fixStringifiedJsonMembers')) { return false; }
+        const a0 = this.csharpUnparenthesized(r0.arguments[0]);
+        if (!isIdentifier(a0) || (a0.text !== argName)) { return false; }
+        if ((s1?.kind !== SyntaxKind.VariableStatement) || (s1.declarationList?.declarations?.length !== 1)) { return false; }
+        const decl = s1.declarationList.declarations[0];
+        const r1 = this.csharpUnparenthesized(decl?.initializer);
+        if (!isIdentifier(decl?.name) || !isCallExpression(r1) || (r1.arguments?.length !== 1)
+            || !isPropertyAccessExpression(r1.expression) || (r1.expression.expression?.kind !== SyntaxKind.ThisKeyword)
+            || (r1.expression.name?.text !== 'parseJson')) { return false; }
+        const a1 = this.csharpUnparenthesized(r1.arguments[0]);
+        if (!isIdentifier(a1) || (a1.text !== argName)) { return false; }
+        if ((s2?.kind !== SyntaxKind.ExpressionStatement) || !isBinaryExpression(s2.expression) || (s2.expression.operatorToken?.kind !== SyntaxKind.EqualsToken)) { return false; }
+        return isIdentifier(s2.expression.left) && (s2.expression.left.text === argName) && isIdentifier(s2.expression.right) && (s2.expression.right.text === decl.name.text);
+    }
+    csharpFindTypeOfStringGuard(expr, argName: string): any {
+        const u = this.csharpUnparenthesized(expr);
+        if (!isBinaryExpression(u)) { return undefined; }
+        if (u.operatorToken.kind === SyntaxKind.AmpersandAmpersandToken) {
+            return this.csharpFindTypeOfStringGuard(u.right, argName) ?? this.csharpFindTypeOfStringGuard(u.left, argName);
+        }
+        if ((u.left?.kind === SyntaxKind.TypeOfExpression)
+            && ((u.operatorToken.kind === SyntaxKind.EqualsEqualsEqualsToken) || (u.operatorToken.kind === SyntaxKind.EqualsEqualsToken))
+            && isStringLiteralLikeNode(u.right) && (u.right.text === 'string')) {
+            const op = this.csharpUnparenthesized(u.left.expression);
+            if (isIdentifier(op) && (op.text === argName)) { return u; }
+        }
+        return undefined;
+    }
+    csharpStringGuardJsonParseBinding(call): string | undefined {
+        const assign = call?.parent;
+        if (!isBinaryExpression(assign) || (assign.operatorToken.kind !== SyntaxKind.EqualsToken) || (assign.right !== call) || !isIdentifier(assign.left)) { return undefined; }
+        const stmt = assign.parent;
+        const block = stmt?.parent;
+        const ifStmt = block?.parent;
+        if (!isIfStatement(ifStmt) || (ifStmt.thenStatement !== block) || !this.csharpStringGuardMatchesJsonParse(ifStmt, assign.left.text)) { return undefined; }
+        const guard = this.csharpFindTypeOfStringGuard(ifStmt.expression, assign.left.text);
+        return (guard === undefined) ? undefined : `hxStr${guard.pos}`;
+    }
+    csharpStringGuardFixIdentName(node): string | undefined {
+        if (!isIdentifier(node)) { return undefined; }
+        const parent: any = node.parent;
+        let s0: any = undefined;
+        if (isBinaryExpression(parent) && (parent.operatorToken.kind === SyntaxKind.EqualsToken) && (parent.left === node)) {
+            s0 = parent.parent;
+        } else if (isCallExpression(parent) && (parent.arguments?.length === 1) && (parent.arguments[0] === node) && isBinaryExpression(parent.parent)) {
+            s0 = parent.parent.parent;
+        }
+        const block = s0?.parent;
+        const ifStmt = block?.parent;
+        if ((s0?.kind !== SyntaxKind.ExpressionStatement) || (block?.kind !== SyntaxKind.Block) || (block.statements[0] !== s0)
+            || !isIfStatement(ifStmt) || (ifStmt.thenStatement !== block) || !this.csharpStringGuardMatchesFixAndParse(ifStmt, node.text)) { return undefined; }
+        const guard = this.csharpFindTypeOfStringGuard(ifStmt.expression, node.text);
+        return (guard === undefined) ? undefined : `hxStr${guard.pos}`;
+    }
+    csharpNativeParseJsonCall(node): string | undefined {
+        const callee = node?.expression;
+        if ((callee?.kind !== SyntaxKind.PropertyAccessExpression) || (callee.expression?.kind !== SyntaxKind.ThisKeyword)
+            || (callee.name?.text !== 'parseJson') || (node.arguments?.length !== 1)) { return undefined; }
+        const arg = this.csharpUnparenthesized(node.arguments[0]);
+        if (isIdentifier(arg)) {
+            const decl = node.parent;
+            const s1 = decl?.parent?.parent;
+            const block = s1?.parent;
+            const ifStmt = block?.parent;
+            if ((s1?.kind === SyntaxKind.VariableStatement) && (block?.kind === SyntaxKind.Block) && (block.statements[1] === s1)
+                && isIfStatement(ifStmt) && (ifStmt.thenStatement === block) && this.csharpStringGuardMatchesFixAndParse(ifStmt, arg.text)) {
+                const guard = this.csharpFindTypeOfStringGuard(ifStmt.expression, arg.text);
+                if (guard !== undefined) { return `JsonHelper.Deserialize(hxStr${guard.pos})`; }
+            }
+            const declared = this.csharpJsonStringIdentType(arg);
+            if ((declared === 'string') || (declared === 'string?')) { return `JsonHelper.Deserialize(${this.printNode(arg, 0).trim()})`; }
+        }
+        const printedArg = this.printNode(arg, 0).trim();
+        if (this.csharpStringMethodReturnsString(arg, printedArg)) {
+            return `JsonHelper.Deserialize(${printedArg})`;
+        }
+        if (this.csharpCallReturnsString(node.arguments[0]) && this.csharpCalleeResolves(node)) {
+            return `JsonHelper.Deserialize((string)${this.printNode(node.arguments[0], 0).trim()})`;
+        }
+        return undefined;
     }
 }
 // the hand-written declaration of a per-key ws cache member (Exchange.Options.cs), and the classes that derive from ArrayCache
