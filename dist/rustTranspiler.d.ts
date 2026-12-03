@@ -583,7 +583,7 @@ export declare class RustTranspiler extends BaseTranspiler {
     /** Every call site resolving to `method` passes an array literal of plain `Value` identifiers (none is fine: the dispatcher converts). */
     rustStrVecCallSitesOk(method: any, index: number): boolean;
     rustStrVecArgumentOk(arg: any): boolean;
-    /** A plain `Value` local (not a param, not a typed container): `x.to_str_vec()` converts it. */
+    /** A plain `Value` local (not a param, not a typed container): lowered via `as_array()`. */
     rustStrVecValueLocal(node: any): boolean;
     rustNativeStrVecArgumentSlot(params: any, at: number): boolean;
     /** `vec![a.to_string(), ..]` for an array literal landing in a `Vec<String>` slot. */
@@ -4471,7 +4471,9 @@ export declare class RustTranspiler extends BaseTranspiler {
     private rustWsHandleParamWriters;
     private rustWsHandleParamMut;
     rustWsHandleParam(param: any): boolean;
-    rustWsHandleParamLinks(param: any): any[] | undefined;
+    rustWsHandleParamLinks(param: any, routed?: {
+        hit: boolean;
+    }): any[] | undefined;
     /** The caller's own `client` param when `call` passes it bare at `at`. */
     rustWsHandleArgParam(call: any, at: number): any;
     /** The callee's `client` param when bare `client` is argument `n` of a `this.h (..)` call to a method with a body. */
@@ -4617,10 +4619,10 @@ export declare class RustTranspiler extends BaseTranspiler {
     rustH105R01ListIndex(key: any): string | undefined;
     rustH105R01IsValueExpr(recv: any, rd: any, rName: string, printed: string): boolean;
     rustH105R01ProvenArrayValue(recv: any, rd: any, key: any, file: string): boolean;
-    rustH105R01PlainProDict(recv: any, rd: any): boolean;
+    rustH105R01PlainProDict(recv: any, rd: any, key: any): boolean;
     rustH105R01ProvenDictValue(rd: any, isPro: boolean): boolean;
     rustH105R01StrKey(key: any, allowLiteral?: boolean): string | undefined;
-    rustH105R01DictLookup(mapExpr: string, key: any): string | undefined;
+    rustH105R01DictLookup(mapExpr: string, key: any, wrap?: boolean): string | undefined;
     rustStrVecParamSlotUse(call: any, arg: any): boolean;
     rustLentListStrVecLocal(node: any): boolean;
     rustH105DictInit(declaration: any, read: string): string | undefined;
@@ -4657,5 +4659,20 @@ export declare class RustTranspiler extends BaseTranspiler {
     rustH105R06StrKey(key: any, arg1: string): string | undefined;
     rustH105R06NestedSafeDict(call: any, outerArg1: string): string | undefined;
     rustH105R06ElemRecvRead(recv: any, outerKey: any, outerArg1: string): string | undefined;
+    isRustH131IsDictionaryCall(node: any): boolean;
+    printRustH131IsDictionaryExpr(node: any): string | undefined;
+    printRustH131IsDictionaryCall(node: any): string | undefined;
+    rustStrVecElemText(e: any): string;
+    rustStrVecVecLiteralArg(node: any): string | undefined;
+    rustTestSafePositionDictLocal(declaration: any): boolean;
+    private static readonly RUST_H131R04_SCALAR_SINKS;
+    rustH131R04ScalarPrecisionParam(param: any): boolean;
+    rustH131R04IsScalarSinkArg(n: any): boolean;
+    rustH131R04IsNullEqualityOperand(n: any): boolean;
+    rustH131R04ScalarPrecisionNullTest(node: any): string | undefined;
+    printH131R04ScalarPrecisionArg(node: any): string | undefined;
+    private static readonly RUST_H131R06_CLIENT_SCALAR_FIELDS;
+    printH131R06ClientFieldWrite(left: any, right: any): string | undefined;
+    printH131R07BookResetCall(node: any): string | undefined;
 }
 export {};

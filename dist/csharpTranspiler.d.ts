@@ -35,6 +35,7 @@ export declare class CSharpTranspiler extends BaseTranspiler {
     csharpDeclaredMethodReturnType?: (name: string) => string | undefined;
     csharpElementRowLocalSource?: (fileName: string) => boolean;
     csharpTypedLocals: WeakMap<Node, string>;
+    csharpTupleSlotTypes: WeakMap<Node, string>;
     csharpNativeForIncrementors: WeakSet<Node>;
     csharpInt64ForCounters: WeakMap<Node, boolean>;
     csharpListParamDeclarations: WeakSet<Node>;
@@ -47,6 +48,7 @@ export declare class CSharpTranspiler extends BaseTranspiler {
     csharpBaseListParamDeclarations: WeakSet<Node>;
     csharpPromiseAllSites: WeakMap<Node, any>;
     csharpPromiseAllTaskDeclarations: WeakSet<Node>;
+    csharpPromiseAllSkippedStatements: WeakSet<Node>;
     csharpPromiseAllTypedAwaits: Map<string, string>;
     csharpPromiseAllTypedLists: Map<string, string>;
     csharpPromiseAllTypedLocals: Map<string, string>;
@@ -137,6 +139,7 @@ export declare class CSharpTranspiler extends BaseTranspiler {
         declaration: any;
         elements: any[];
         declarations: any[];
+        directSafeListTargets: string[];
     };
     csharpPromiseAllList(initializer: any): any;
     csharpPromiseAllElement(statements: any, index: any, element: any): {
@@ -774,4 +777,22 @@ export declare class CSharpTranspiler extends BaseTranspiler {
     csharpSortListTernary(node: any): string | undefined;
     csharpDeadListStringTypeOfTest(condition: any): boolean;
     csharpGuardedIndexedFilterToArray(node: any): string | undefined;
+    h131c02TypedDictToReadOnlyListArg(argument: any, text: string): {
+        text: string;
+        tight: boolean;
+    } | undefined;
+    h131c02PromiseAllSafeListTargets(statements: any, index: number, declaration: any, elements: any): string[] | undefined;
+    csharpJsonStringIdentType(arg: any): string | undefined;
+    csharpStringMethodReturnsString(expr: any, printed: string): boolean;
+    csharpEnclosingTypeOfStringIf(typeOfBinary: any): {
+        ifStmt: any;
+        argName: string;
+    } | undefined;
+    csharpStringGuardParseBinding(typeOfBinary: any): boolean;
+    csharpStringGuardMatchesJsonParse(ifStmt: any, argName: string): boolean;
+    csharpStringGuardMatchesFixAndParse(ifStmt: any, argName: string): boolean;
+    csharpFindTypeOfStringGuard(expr: any, argName: string): any;
+    csharpStringGuardJsonParseBinding(call: any): string | undefined;
+    csharpStringGuardFixIdentName(node: any): string | undefined;
+    csharpNativeParseJsonCall(node: any): string | undefined;
 }

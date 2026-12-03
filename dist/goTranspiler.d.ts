@@ -98,6 +98,9 @@ export declare const CCXT_GO_HELPER_RETURN_TYPES: {
     'exchange.SafeNumberN': string;
     'exchange.SafeNumberOmitZero': string;
     'exchange.SafeIntegerOmitZero': string;
+    'exchange.SafeInteger': string;
+    'exchange.IsRoundNumber': string;
+    IoDirRead: string;
     'this.ParseNumber': string;
     'exchange.ParseNumber': string;
     'this.NumberToString': string;
