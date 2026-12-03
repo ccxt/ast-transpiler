@@ -4499,11 +4499,11 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
       }
       return { text: "((" + wanted + ")" + this.csharpCastOperand(argument, text) + ")", tight: true };
     }
-    const helper = wanted === "Int64?" ? "ToInt64Arg" : wanted === "Int64" ? "ToInt64ArgRequired" : void 0;
+    const helper = wanted === "Int64" ? "ToInt64ArgRequired" : void 0;
     if (helper !== void 0 && (text.startsWith(helper + "(") || text.startsWith("ccxt.BaseExchange." + helper + "("))) {
       return void 0;
     }
-    const identity = test ? "" : this.csharpCallSiteIdentityOperand(argument, wanted, text);
+    const identity = this.csharpCallSiteIdentityOperand(argument, wanted, text);
     if (identity === text) {
       return void 0;
     }
@@ -4647,7 +4647,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
       return "object";
     }
     const configured = this.csharpCoreArgRow(method, this.csharpCoreArgTypes)?.[index] ?? this.csharpCoreArgRow(method, this.csharpSignatureArgTypes)?.[index];
-    return configured ?? this.csharpParamTypes.get(declaration);
+    return configured ?? this.csharpParamTypes.get(declaration) ?? (typeof this.csharpDeclaredLocalTypeResolver === "function" ? this.csharpDeclaredLocalTypeResolver(declaration) : void 0);
   }
   // whether the binding is rebound (assignment or ++/--) in the scope's body; an unnamed binding counts as written
   csharpNameIsRebound(binding, scope) {
