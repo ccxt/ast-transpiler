@@ -128283,7 +128283,7 @@ ${iden}} }`;
       return init === void 0 || isCallExpression7(init) || isArrayLiteralExpression4(init) || isObjectLiteralExpression4(init) || this.literalKindOfNode(init) === "null" || init.kind === SyntaxKind7.AwaitExpression && isCallExpression7(this.rustSkipWrappers(init.expression)) && this.rustVenueContainerReturnKind(this.rustSkipWrappers(init.expression)) !== void 0 || init.kind === SyntaxKind7.AwaitExpression && isCallExpression7(this.rustSkipWrappers(init.expression)) && this.rustDeclaredEndpointKind(this.rustSkipWrappers(init.expression)) === kind;
     };
     const hashList = _RustTranspiler.RUST_LENT_HASH_LIST_METHODS.has(name) && this.rustScalarListTypeNode(type);
-    const lends = (call, arg) => lendable(arg) && !(hashList && (this.rustVecLocalIsTyped(this.rustDeclaredNode(arg)) || Array.from(call.arguments ?? []).some((a) => a !== arg && isIdentifier4(a) && a.text === arg.text)));
+    const lends = (call, arg) => lendable(arg) && !(kind === "list" && this.rustVecLocalIsTyped(this.rustDeclaredNode(arg))) && !(hashList && Array.from(call.arguments ?? []).some((a) => a !== arg && isIdentifier4(a) && a.text === arg.text));
     if (keysList) {
       const sites = this.rustVenueStrCallSites(method);
       const keysLocal = (arg) => {
