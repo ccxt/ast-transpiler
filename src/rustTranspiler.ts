@@ -15013,6 +15013,8 @@ export class RustTranspiler extends BaseTranspiler {
         if (expression.kind === SyntaxKind.PropertyAccessExpression) {
             const exprText = expression.getText().trim();
             if (exprText === 'console.log') {
+                const nativeLog = this.printH141R04ConsoleLog(node);
+                if (nativeLog !== undefined) return nativeLog;
                 const args = node.arguments;
                 if (args.length === 1) { const argText = this.printNode(args[0], 0).trim(); return `println_val(${argText.startsWith('&') ? argText : `&${argText}`})`; }
                 // Multiple args: print each
@@ -15020,6 +15022,8 @@ export class RustTranspiler extends BaseTranspiler {
                 return `println_val(${argParts})`;
             }
         }
+        const nativeNull = this.printH141R04IsNullValueCall(node);
+        if (nativeNull !== undefined) return nativeNull;
         const typedCall = this.printTypedUnifiedCall(node);
         if (typedCall !== undefined) return typedCall;
         const dynamicCall = this.printDynamicSelfCall(node, identation);
@@ -17669,6 +17673,8 @@ export class RustTranspiler extends BaseTranspiler {
         const scalarCondition = this.printRustScalarLocalCondition(node); if (scalarCondition !== undefined) return idn + scalarCondition;
         // A call to a hand-written `-> bool` fn is already a Rust bool.
         if (this.rustCallPrintsBool(node) || (this.rustBaseTypedReturnKind(node) === 'bool' && this.rustLogicalChainIsCondition(node))) return idn + this.printNode(node, 0);
+        const h141NullCond = this.printH141R04IsNullValueCondition(node);
+        if (h141NullCond !== undefined) return idn + h141NullCond;
         // Checker-proved boolean Value (safe_bool / get_value): native matches!.
         const nativeTruthiness = this.printNativeTruthiness(node);
         if (nativeTruthiness !== undefined) return idn + nativeTruthiness;
@@ -17766,6 +17772,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (inner.kind === SyntaxKind.PrefixUnaryExpression && inner.operator === SyntaxKind.ExclamationToken) { return this.hasNativeComparisonOperand(inner.operand); }
         if (this.nativeEqualityText(inner) !== undefined || this.rustClientHandleIsInTest(inner) || this.printTypedMarketRead(inner, true) !== undefined) return true; // a typed market flag is a bool
         if (this.rustBaseTypedReturnKind(inner) === 'bool' && this.rustLogicalChainIsCondition(inner)) return true; // a hand-written `-> bool` base helper
+        if (this.rustH141R04IsNullValueCall(inner)) return true;
         if (inner.kind === SyntaxKind.BinaryExpression && this.nativeIndexOfLiteralTestText(inner.operatorToken.kind, inner.left, inner.right) !== undefined) return true;
         if (inner.kind === SyntaxKind.BinaryExpression && this.rustScalarOwnsOperand(inner) && this.rustScalarCompareText(inner, true) !== undefined) return true;
         return inner.kind === SyntaxKind.BinaryExpression && this.isLogicalOp(inner.operatorToken.kind) && (this.hasNativeComparisonOperand(inner.left) || this.hasNativeComparisonOperand(inner.right));
@@ -39269,6 +39276,52 @@ export class RustTranspiler extends BaseTranspiler {
         };
         method.body.forEachChild(visit);
         return ok && calls > 0;
+    }
+    // ---- H141-R04: test-tier native println! and isNullValue lowering ----
+    private rustH141R04IsNullValueCall(node: any): boolean {
+        return this.rustH140R07Enabled(node) && isCallExpression(node) && node.arguments.length === 1
+            && isIdentifier(node.expression) && String(node.expression.text) === 'isNullValue';
+    }
+    private rustH141R04IsNullValueExpr(node: any): string {
+        const arg: any = this.unwrapParens(node.arguments[0]);
+        if (isIdentifier(arg)) {
+            if (this.rustStringLocalIdentifierIsTyped(arg) || this.rustNilLocalOfIdentifier(arg) !== undefined) {
+                return `${super.printIdentifier(arg)}.is_none()`;
+            }
+            const kind = this.rustScalarLocalOf(arg)?.kind;
+            if (kind === 'ostr' || kind === 'oint' || kind === 'onum' || kind === 'obool') {
+                return `${super.printIdentifier(arg)}.is_none()`;
+            }
+            if (kind === 'str' || kind === 'int' || kind === 'num' || kind === 'bool') {
+                return 'false';
+            }
+            if (this.rustH140R07TestVecLocalOf(arg) !== undefined || this.rustH140R07TestSideLocalOf(arg)) {
+                return 'false';
+            }
+        }
+        if (this.rustH140R07TestVecField(arg)) {
+            return 'false';
+        }
+        const argText = this.printNode(arg, 0).trim();
+        return `${argText} == Value::Null`;
+    }
+    printH141R04IsNullValueCondition(node: any): string | undefined {
+        const inner: any = this.unwrapParens(node);
+        if (!this.rustH141R04IsNullValueCall(inner)) return undefined;
+        const expr = this.rustH141R04IsNullValueExpr(inner);
+        return expr.includes(' == ') ? `(${expr})` : expr;
+    }
+    printH141R04IsNullValueCall(node: any): string | undefined {
+        if (!this.rustH141R04IsNullValueCall(node)) return undefined;
+        return `Value::Bool(${this.rustH141R04IsNullValueExpr(node)})`;
+    }
+    printH141R04ConsoleLog(node: any): string | undefined {
+        if (!this.rustH140R07Enabled(node)) return undefined;
+        const args = Array.from(node.arguments);
+        if (args.length === 0) return 'println!()';
+        const fmt = args.map(() => '{}').join(' ');
+        const vals = args.map((a: any) => this.printNode(a, 0).trim()).join(', ');
+        return `println!("${fmt}", ${vals})`;
     }
 }
 (RustTranspiler as any).RUST_BY_REF_GENERATED_READERS = new RegExp((RustTranspiler as any).RUST_BY_REF_GENERATED_READERS.source + '|^safeStringList$');
