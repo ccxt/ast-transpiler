@@ -84,7 +84,8 @@ export class Demo {
         expect (go).not.toMatch (/(?<![A-Za-z_.])Mod\(/);
         expect (go).toContain ('this.IsRoundNumber(float64(1000 % *lev))');
         expect (go).toContain ('this.IsRoundNumber(float64(leverage % 2))');
-        expect (go).toContain ('this.IsRoundNumber(Float64Arg(raw))');
+        expect (go).toContain ('this.IsRoundNumber(raw)');
+        expect (go).not.toContain ('Float64Arg');
         expect (go).toContain ('FindNearestCeiling(arr []int64, providedValue int64)');
         expect (go).toContain ('var current int64 = arr[i]');
         expect (go).toContain ('if providedValue <= current');

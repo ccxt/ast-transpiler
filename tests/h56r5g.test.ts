@@ -60,7 +60,8 @@ export class Demo extends Exchange {
         expect (out).toContain ('strings.ToUpper(*marketId)');
         expect (out).not.toMatch (/(?<![.\w])ToUpper\(/);
         expect (out).toContain ('this.CreateOrder("BTC/USDT", "market", "buy", float64(-1))');
-        expect (out).toContain ('this.CreateOrder(symbol, typeVar, side, Float64Arg(amount))');
+        expect (out).toContain ('this.CreateOrder(symbol, typeVar, side, amount)');
+        expect (out).not.toContain ('Float64Arg');
         expect (out).not.toContain ('OpNeg(1)');
     });
 });
