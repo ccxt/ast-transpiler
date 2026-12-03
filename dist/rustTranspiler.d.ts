@@ -4774,5 +4774,14 @@ export declare class RustTranspiler extends BaseTranspiler {
     private rustH141R07IsNumericExpr;
     printH141R07TestCacheRow(link: any, outerNode: any): string | undefined;
     printH141R07TestElementAccess(acc: string, receiver: any, key: any, link: any, outerNode: any): string | undefined;
+    private static readonly H142R06_BOOL_FREE_FNS;
+    private static readonly H142R06_BOOL_METHODS;
+    private rustH142R06IsNativeBoolAssignTarget;
+    rustH142R06TestValueLogical(node: any): boolean;
+    printH142R06TestValueNot(node: any): string | undefined;
+    printH142R06TestAssertCall(node: any, identation: number): string | undefined;
+    private rustH142R06IsNegated;
+    private rustH142R06TextIsNativeBool;
+    printH142R06TestCondition(node: any, printedExpr: string): string | undefined;
 }
 export {};
