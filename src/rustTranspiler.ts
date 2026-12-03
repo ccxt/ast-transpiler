@@ -1845,6 +1845,10 @@ export class RustTranspiler extends BaseTranspiler {
         if (isAssign && isIdentifier(left) && this.rustDictBearerDeclaration(left) !== undefined && this.rustBearerPlainLiteral(right)) return `${this.printNode(left, 0)} = (${this.rustObjectLiteralBlock(this.rustSkipWrappers(right), identation)})`;
         // A typed CaughtError binding stored into a plain `Value` local (`exception = e`)
         if (isAssign && isIdentifier(left) && this.rustIsCaughtErrorIdentifier(right) && this.rustPlainValueBinding(left)) return `${this.printNode(left, 0)} = Value::from(&${this.printNode(right, 0).trim()})`;
+        if (isAssign && isIdentifier(left) && this.rustPlainValueBinding(left)) {
+            const caughtInst = this.rustH140R06CaughtInstanceOfValue(right);
+            if (caughtInst !== undefined) return `${this.printNode(left, 0)} = Value::Bool(${caughtInst})`;
+        }
         // A bearer rebuilt from a fresh-map producer (`x = this.extend(..)`)
         if (isAssign && isIdentifier(left) && this.rustDictBearerDeclaration(left) !== undefined && this.rustDictProducer(right)) { return `${this.printNode(left, 0)} = ${this.printNode(right, 0)}.as_map().cloned().unwrap_or_default()`; }
         // typeof comparisons
@@ -1928,8 +1932,8 @@ export class RustTranspiler extends BaseTranspiler {
         return text.split(`${box}.into_${kind}()`).join(bare).split(`${box}.into_opt_${kind}()`).join(`Some(${bare})`).split(`: ${native} = ${box}`).join(`: ${native} = ${bare}`)
             .split(`${box}.as_array().cloned().unwrap_or_default()`).join(kind === 'list' ? `${bare}.to_vec()` : `${box}.as_array().cloned().unwrap_or_default()`);
     }
-    // `Date.now()` → runtime helper returning current epoch millis.
-    printDateNowCall(node, identation) { return 'date_now()'; }
+    // `Date.now()` → native epoch millis as Value::Int.
+    printDateNowCall(node, identation) { return `Value::Int(${RustTranspiler.RUST_H140R06_DATE_NOW_I64})`; }
     // `str.padStart(len, pad)` / `str.padEnd(len, pad)` → runtime helpers `(&Value, &Value, &Value)`.
     printPadStartCall(node, identation, name, parsedArg, parsedArg2) { return this.printNativeStringPadStart(node, name) ?? `pad_start(${this.ensureRef(name)}, ${this.ensureRef(parsedArg)}, ${this.ensureRef(parsedArg2)})`; }
     printPadEndCall(node, identation, name, parsedArg, parsedArg2) { return this.printNativeStringPadEnd(node, name) ?? `pad_end(${this.ensureRef(name)}, ${this.ensureRef(parsedArg)}, ${this.ensureRef(parsedArg2)})`; }
@@ -2024,6 +2028,7 @@ export class RustTranspiler extends BaseTranspiler {
         // the test crate reaches the runtime's types through `ccxt::`
         if (node.declarations.length === 1 && this.rustBytesLocal(declaration)) return `${indent}let mut ${varName}: ${this.rustTestTierSource(declaration) ? 'ccxt' : 'crate'}::value::Bytes = ${this.rustBytesBareText(this.unwrapParens(declaration.initializer), identation)}`;
         if (node.declarations.length === 1 && this.rustTestSafePositionDictLocal(declaration)) return `${indent}let mut ${varName}: ccxt::value::Dict = std::sync::Arc::new(${this.rustObjectLiteralBlock(this.rustSkipWrappers(declaration.initializer), identation)})`;
+        if (node.declarations.length === 1 && this.rustH140R06CaughtErrorAliasDecl(declaration)) return `${indent}let ${varName}: ccxt::error::CaughtError = ${this.printNode(declaration.initializer, identation).trim()}`;
         const scalarDecl = node.declarations.length === 1 ? this.printRustScalarLocalDeclaration(declaration, varName, indent) ?? this.printHandlerTableLocalDeclaration(declaration, varName, indent) ?? this.printWsUrlLocalDeclaration(declaration, varName, indent) ?? this.printWsFlightLocalDeclaration(declaration, varName, indent) ?? this.printWsCacheLocalDeclaration(declaration, varName, indent) : undefined;
         if (scalarDecl !== undefined) return scalarDecl;
         const parsedValue = this.printNode(declaration.initializer, identation).trim();
@@ -4235,7 +4240,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (isElementAccessExpression(node)) return isIdentifier(node.expression) || this.rustInlineHandleStrSlot(node);
         if (isCallExpression(node) && isIdentifier(node.expression) && RustTranspiler.RUST_STR_RUNTIME_FREE.has(String(node.expression.text))) return true;
         // ral-90rh R1: `parseInt (s)` of one checker-string argument (its kind is proven by rust90rhParseIntInit)
-        if (this.rust90rhParseIntInit(node)) return true;
+        if (this.rust90rhParseIntInit(node) || this.rustH140R06IsDateNowCall(node)) return true;
         if (!isCallExpression(node) || !isPropertyAccessExpression(node.expression) || !this.rustScalarReceiver(node.expression.expression)) return false;
         // any `this.m(..)`: the kind comes from the callee's checker return
         return true;
@@ -4292,6 +4297,7 @@ export class RustTranspiler extends BaseTranspiler {
         const optionDefault = checked === undefined && this.rustHandleOptionLiteralKind(declaration.initializer) === kind;
         if (checked !== expected && !boolTested && !anyLength && !optionDefault && !(kind === 'ostr' && this.rustOptDictStrKeyTernary(declaration.initializer)) && !(kind === 'ostr' && this.rustAnyStrPushElem(this.unwrapParens(declaration.initializer)) && this.rustAnyStrPlaceRead(declaration)) && !(combinatorKind !== undefined && combinatorKind === kind && (kind === 'int' || checked === undefined))
             && !this.h27r02IntToStringSeed(declaration, kind, checked)
+            && !this.rustH140R06IsDateNowCall(declaration.initializer)
             && !(kind === 'int' && checked === undefined && this.rustSafeDictKeyOnlyLocal(declaration))) return undefined;
         const seeded = kind;
         kind = this.rustScalarWidenedKind(declaration, kind);
@@ -4746,6 +4752,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (fresh && this.rustDeclInitPosition(node) && this.rustReaderCaseStrRecv(node) !== undefined) return 'str';
         // ral-54x bitstamp: `Precise.stringLt|Le|Gt|Ge|Eq(a, b)` always answers a `Bool` (`false` on a `Null` operand)
         if (fresh && this.rustPreciseCompareCall(node)) return 'bool';
+        if (this.rustH140R06IsDateNowCall(node)) return 'int';
         const callee: any = node.expression;
         if (!isPropertyAccessExpression(callee) || !this.rustScalarReceiver(callee.expression)) return undefined;
         const name = String(callee.name.text);
@@ -9484,6 +9491,7 @@ export class RustTranspiler extends BaseTranspiler {
         const caseCallee: any = node.expression;
         if (caseRecv !== undefined) return `${caseRecv}.as_str().map(str::${String(caseCallee.name.text) === 'toUpperCase' ? 'to_uppercase' : 'to_lowercase'})`;
         const optBool = kind === 'bool' || kind === 'obool' ? this.rustOptBoolReaderText(kind, node) : undefined; if (optBool !== undefined) return optBool;
+        if (this.rustH140R06IsDateNowCall(node)) return kind === 'int' || kind === 'oint' ? wrap(RustTranspiler.RUST_H140R06_DATE_NOW_I64) : undefined;
         const text = this.printNode(node, 0).trim();
         if (this.rustClockCall(node)) return kind === 'int' || kind === 'oint' ? wrap(`${text}.as_i64().unwrap_or_default()`) : undefined;
         const clock: any = base === 'str' && (this.rustClockString(node) || (this.rustIdString(node) && !this.rustIntToStringShape(node))) && isPropertyAccessExpression(node.expression) ? node.expression.expression : undefined;
@@ -17113,6 +17121,8 @@ export class RustTranspiler extends BaseTranspiler {
             if (strLocal === 'str') return `${name}.trim().parse::<${ty}>().map(Value::${ctor}).unwrap_or(Value::Null)`;
             return `(match ${name}.as_deref() { Some(__parse_s) => __parse_s.trim().parse::<${ty}>().map(Value::${ctor}).unwrap_or(Value::Null), None => Value::Null })`;
         }
+        const foldedNum = this.rustH140R06FoldNumericParseFloat(name, arg);
+        if (foldedNum !== undefined) return foldedNum;
         const type = this.getCheckedTypeOf(arg);
         if (type === undefined || !this.isStringType(type.flags)) return undefined;
         if (isStringLiteralLikeNode(arg)) { const folded = this.foldParsedStringLiteral(name, arg.text); if (folded !== undefined) return folded; }
@@ -17890,7 +17900,7 @@ export class RustTranspiler extends BaseTranspiler {
         const h28 = this.h28r05BaseDictParamEnum(node, parsedArg, 'values'); if (h28 !== undefined) return h28;
         const h29 = this.h29r05OptionsDictEnum(node, parsedArg, 'values'); if (h29 !== undefined) return h29;
         const h30r07 = this.h30r07ConfigDictEnum(node, parsedArg, 'values'); if (h30r07 !== undefined) return h30r07;
-        return this.printShadowEnum(node, 'values') ?? this.printBorrowedKeys(node, 'values') ?? this.bearerEnum(node, 'values') ?? this.provenDictFieldEnum(node, parsedArg, 'values') ?? this.predictionEnum(node, parsedArg, 'values') ?? this.baseEnum(node, parsedArg, 'values') ?? this.h26r11FieldAliasEnum(node, parsedArg, 'values') ?? `object_values(&${parsedArg})`;
+        return this.printShadowEnum(node, 'values') ?? this.printBorrowedKeys(node, 'values') ?? this.bearerEnum(node, 'values') ?? this.provenDictFieldEnum(node, parsedArg, 'values') ?? this.predictionEnum(node, parsedArg, 'values') ?? this.baseEnum(node, parsedArg, 'values') ?? this.h26r11FieldAliasEnum(node, parsedArg, 'values') ?? this.rustH140R06TestObjectValues(node, parsedArg) ?? `object_values(&${parsedArg})`;
     }
     // `Object.keys/values(x)` on a typed bearer — the map's own iterators. A bearer is built from an object literal, so the helper's ws/tag filters have nothing to strip.
     bearerEnum(node: any, kind: 'keys' | 'values'): string | undefined {
@@ -17982,7 +17992,11 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return this.print66cCachePush(node, parsedArg) ?? this.print80cOptListPush(node, parsedArg) ?? this.printRustVecPush(node, name, parsedArg) ?? this.printBuiltListPush(node, name, parsedArg) ?? this.arrPush(node, name, parsedArg) ?? `append_to_array(&mut ${name}, ${node?.arguments?.length === 1 && parsedArg !== undefined ? this.rustOwnedArgText(node.arguments[0], parsedArg.trim()) : parsedArg})`;
     }
-    printIncludesCall(node, identation, name = undefined, parsedArg = undefined) { return `Value::Bool(contains(&${name}, &${parsedArg}))`; }
+    printIncludesCall(node, identation, name = undefined, parsedArg = undefined) {
+        const native = this.rustH140R06NativeIncludes(node, name);
+        if (native !== undefined) return `Value::Bool(${native})`;
+        return `Value::Bool(contains(&${name}, &${parsedArg}))`;
+    }
     printIndexOfCall(node, identation, name = undefined, parsedArg = undefined) { return this.printNativeStringIndexOf(node, name) ?? this.printNativeStringIndexOfString(node, name) ?? this.looseIndexOf(name, parsedArg); }
     printStartsWithCall(node, identation, name = undefined, parsedArg = undefined) {
         const native = this.printNativeStringAffixTest(node, name, 'starts_with') ?? this.printAffixTest(node, name, 'starts_with');
@@ -18033,7 +18047,7 @@ export class RustTranspiler extends BaseTranspiler {
         const name = this.printNode(access.expression, 0).trim();
         return `Value::from(${name}.as_array().cloned().unwrap_or_default().iter().filter_map(Value::as_str).collect::<Vec<_>>().join("${literal}"))`;
     }
-    printSplitCall(node, identation, name = undefined, parsedArg = undefined) { return this.rustStrLocalSplitText(node) ?? this.printNativeStringSplit(node, name) ?? this.printRustSplit(node, name) ?? `split(&${name}, &${parsedArg})`; }
+    printSplitCall(node, identation, name = undefined, parsedArg = undefined) { return this.rustStrLocalSplitText(node) ?? this.printNativeStringSplit(node, name) ?? this.printRustSplit(node, name) ?? this.rustH140R06TestStringSplit(node, name) ?? `split(&${name}, &${parsedArg})`; }
     printConcatCall(node, identation, name = undefined, parsedArg = undefined) { return `concat(${name}.clone(), ${parsedArg}.clone())`; }
     printToFixedCall(node, identation, name = undefined, parsedArg = undefined) { return this.printNativeToFixed(node, name) ?? `to_fixed(&${name}, &${parsedArg})`; }
     printToStringCall(node, identation, name = undefined) {
@@ -18144,10 +18158,10 @@ export class RustTranspiler extends BaseTranspiler {
         });
     }
     printReplaceCall(node, identation, name = undefined, parsedArg = undefined, parsedArg2 = undefined) {
-        return this.rustStrParamAffixText(node) ?? this.printNativeStringReplace(node, name) ?? this.printRustReplace(node, name) ?? this.printReplace(node, name) ?? `replace_str(&${name}, &${parsedArg}, &${parsedArg2})`;
+        return this.rustStrParamAffixText(node) ?? this.printNativeStringReplace(node, name) ?? this.printRustReplace(node, name) ?? this.printReplace(node, name) ?? this.rustH140R06TestStringReplace(node, name) ?? `replace_str(&${name}, &${parsedArg}, &${parsedArg2})`;
     }
     printReplaceAllCall(node, identation, name = undefined, parsedArg = undefined, parsedArg2 = undefined) {
-        return this.printNativeStringReplace(node, name) ?? this.printRustReplace(node, name) ?? this.printReplace(node, name) ?? `replace_all_str(&${name}, &${parsedArg}, &${parsedArg2})`;
+        return this.printNativeStringReplace(node, name) ?? this.printRustReplace(node, name) ?? this.printReplace(node, name) ?? this.rustH140R06TestStringReplace(node, name) ?? `replace_all_str(&${name}, &${parsedArg}, &${parsedArg2})`;
     }
     // `{}` (Display) renders an ExchangeError as `[Kind] message`; `{:?}` would dump the struct fields.
     printThrowStatement(node, identation) {
@@ -18164,8 +18178,7 @@ export class RustTranspiler extends BaseTranspiler {
     }
     rustCaughtErrorBindingProof(catchClause: any): boolean {
         const name = String(catchClause?.variableDeclaration?.name?.text ?? '');
-        // test sources print through their own pipeline, which never had the typed binding
-        if (name === '' || !isIdentifier(catchClause.variableDeclaration.name) || this.rustTestTierSource(catchClause)) return false;
+        if (name === '' || !isIdentifier(catchClause.variableDeclaration.name)) return false;
         let ok = true;
         const visit = (n: any) => {
             if (!ok) return;
@@ -18177,7 +18190,7 @@ export class RustTranspiler extends BaseTranspiler {
         catchClause.block.forEachChild(visit);
         return ok;
     }
-    rustCaughtErrorSink(n: any): boolean {
+    rustCaughtErrorSink(n: any, allowAlias = true): boolean {
         const parent: any = n.parent;
         if (parent?.kind === SyntaxKind.ThrowStatement) return parent.expression === n;
         if (isBinaryExpression(parent)) {
@@ -18188,16 +18201,17 @@ export class RustTranspiler extends BaseTranspiler {
         if (isPropertyAccessExpression(parent) && parent.expression === n && String(parent.name.text) === 'toString' && isCallExpression(parent.parent) && parent.parent.expression === parent && parent.parent.arguments.length === 0) return true;
         if (isCallExpression(parent) && isPropertyAccessExpression(parent.expression)) {
             const callee = String(parent.expression.name.text);
-            if (parent.arguments[0] === n) return callee === 'reject' || (callee === 'exceptionMessage' && parent.expression.expression.kind === SyntaxKind.ThisKeyword);
+            if (parent.arguments[0] === n) return callee === 'reject' || (callee === 'exceptionMessage' && parent.expression.expression.kind === SyntaxKind.ThisKeyword) || (this.rustTestTierSource(n) && callee === 'isTemporaryFailure' && parent.arguments.length === 1);
             if (parent.arguments[1] === n) return callee === 'onError' && parent.expression.expression.kind === SyntaxKind.ThisKeyword && this.rustCalleeIsRuntimeBase(parent);
         }
-        return false;
+        return this.rustH140R06TestCaughtErrorSink(n, allowAlias);
     }
     rustIsCaughtErrorIdentifier(node: any): boolean {
         const n: any = this.unwrapParens(node);
         if (!isIdentifier(n)) return false;
         const clause: any = findAncestor(n, (m: any) => m.kind === SyntaxKind.CatchClause && m.variableDeclaration?.name?.text === n.text);
-        return clause !== undefined && this.rustCatchBindingIsRead(clause.block, String(n.text)) && this.rustCaughtErrorBinding(clause);
+        if (clause !== undefined && this.rustCatchBindingIsRead(clause.block, String(n.text)) && this.rustCaughtErrorBinding(clause)) return true;
+        return this.rustH140R06IsCaughtErrorAlias(n);
     }
     rustCaughtErrorClassName(node: any): string | undefined { const name = isIdentifier(node) ? String(node.text) : ''; return RustTranspiler.RUST_NAME_VALUE_IMPORTS.has(name) && /^[A-Z]/.test(name) ? name : undefined; }
     /** `e instanceof K` over a typed caught binding. */
@@ -18206,7 +18220,8 @@ export class RustTranspiler extends BaseTranspiler {
         const cls = this.rustCaughtErrorClassName(node.right);
         if (!isIdentifier(left) || cls === undefined) return undefined;
         const clause: any = findAncestor(node, (m: any) => m.kind === SyntaxKind.CatchClause && m.variableDeclaration?.name?.text === left.text);
-        if (clause === undefined || !this.rustCatchBindingIsRead(clause.block, String(left.text)) || !this.rustCaughtErrorBinding(clause)) return undefined;
+        const isDirect = clause !== undefined && this.rustCatchBindingIsRead(clause.block, String(left.text)) && this.rustCaughtErrorBinding(clause);
+        if (!isDirect && !this.rustH140R06IsCaughtErrorAlias(left)) return undefined;
         return `${left.text}.${this.rustErrorClassesWithSubclasses.has(cls) ? 'is_instance_of' : 'names'}("${cls}")`;
     }
     // ── ws subscription presence flags (ral-44h; was ccxt build/ rustSubscriptionPresenceFlags) ── `const X = this.safeValue (<client>.subscriptions, key)` whose every read is an `if...
@@ -18324,16 +18339,17 @@ export class RustTranspiler extends BaseTranspiler {
         const name = node.catchClause.variableDeclaration?.name?.text;
         const bind = !read ? 'Err(_)' : 'Err(_try_err)';
         // a try block that cannot panic but by its own `throw new K (..)`: a labelled block, no closure
+        const caughtTy = `${this.rustTestTierSource(node) ? 'ccxt' : 'crate'}::error::CaughtError`;
         if (this.rustTryBlockOnlyOwnThrows(node.tryBlock)) {
-            const payload = caught ? 'crate::error::CaughtError::from_panic(Box::new(_try_err))' : 'panic_to_value(Box::new(_try_err))';
-            const linit = !read ? '' : ` let ${name}: ${caught ? 'crate::error::CaughtError' : 'Value'} = ${payload};`;
+            const payload = caught ? `${caughtTy}::from_panic(Box::new(_try_err))` : 'panic_to_value(Box::new(_try_err))';
+            const linit = !read ? '' : ` let ${name}: ${caught ? caughtTy : 'Value'} = ${payload};`;
             this.rustLabelledTryBlocks.add(node.tryBlock);
             const inner = body(node.tryBlock);
             this.rustLabelledTryBlocks.delete(node.tryBlock);
             // parenthesized: the ccxt post-pass drops the `;` of a line ending in `};`
             return `${iden}let _try_result: Result<bool, String> = ('__try: {\n${inner}\n${iden}});\n` + `${iden}match _try_result { Ok(__try_ret) => return __try_ret, ${bind} => {${linit}\n${body(node.catchClause.block)}\n${iden}} }`;
         }
-        const init = !read ? '' : caught ? ` let ${name}: crate::error::CaughtError = crate::error::CaughtError::from_panic(_try_err);` : ` let ${name}: Value = panic_to_value(_try_err);`;
+        const init = !read ? '' : caught ? ` let ${name}: ${caughtTy} = ${caughtTy}::from_panic(_try_err);` : ` let ${name}: Value = panic_to_value(_try_err);`;
         return `${iden}let _try_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> bool {\n${body(node.tryBlock)}\n${iden}}));\n` +
             `${iden}match _try_result { Ok(__try_ret) => return __try_ret, ${bind} => {${init}\n${body(node.catchClause.block)}\n${iden}} }`;
     }
@@ -38498,6 +38514,132 @@ export class RustTranspiler extends BaseTranspiler {
         if (info.kind === 'array') return `Value::from(vec![${this.rustH140R05ArrayElems(info.arg).join(', ')}])`;
         if (info.kind === 'vec') return `Value::from(${info.finalUse ? info.name : `${info.name}.clone()`})`;
         return `Value::Arr(${info.finalUse ? info.name : `${info.name}.clone()`})`;
+    }
+    // ---- H140-R06: native test-tier lowering for tiny test helpers ----
+    static readonly RUST_H140R06_DATE_NOW_I64 = 'std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)';
+    rustH140R06IsDateNowCall(node: any): boolean {
+        const inner: any = this.unwrapParens(node);
+        return inner !== undefined && isCallExpression(inner) && inner.arguments.length === 0
+            && isPropertyAccessExpression(inner.expression) && isIdentifier(inner.expression.expression)
+            && String(inner.expression.expression.text) === 'Date' && String(inner.expression.name.text) === 'now';
+    }
+    rustH140R06FoldNumericParseFloat(name: string, arg: any): string | undefined {
+        if (name !== 'parseFloat') return undefined;
+        const inner: any = this.rustStripWrappers(arg);
+        if (inner === undefined) return undefined;
+        let sign = '';
+        let litNode: any = inner;
+        if (inner.kind === SyntaxKind.PrefixUnaryExpression && (inner.operator === SyntaxKind.MinusToken || inner.operator === SyntaxKind.PlusToken)) {
+            sign = inner.operator === SyntaxKind.MinusToken ? '-' : '';
+            litNode = this.unwrapParens(inner.operand);
+        }
+        if (litNode === undefined || !isNumericLiteral(litNode)) return undefined;
+        const value = Number(sign + litNode.text);
+        if (!Number.isFinite(value) || Object.is(value, -0)) return undefined;
+        const text = String(value);
+        if (!/^-?[0-9]+(?:\.[0-9]+)?$/.test(text)) return undefined;
+        return `Value::Float(${text.includes('.') ? text : `${text}.0`})`;
+    }
+    rustH140R06NativeIncludes(node: any, receiverText: string | undefined): string | undefined {
+        if (node === undefined || !this.rustTestTierSource(node) || !isCallExpression(node) || !isPropertyAccessExpression(node.expression) || node.arguments?.length !== 1) return undefined;
+        const literal = this.rustNativeStringLiteralArg(node.arguments[0]);
+        if (literal === undefined) return undefined;
+        const recv: any = this.unwrapParens(node.expression.expression);
+        if (isCallExpression(recv) && recv.arguments.length === 0 && isPropertyAccessExpression(recv.expression) && String(recv.expression.name.text) === 'toString') {
+            const target = this.printNode(recv.expression.expression, 0).trim();
+            if (target && !target.includes('\n')) return `format!("{}", ${target}).contains("${literal}")`;
+        }
+        return this.printNativeStringAffixTest(node, receiverText ?? '', 'contains');
+    }
+    rustH140R06TestObjectValues(node: any, parsedArg: string | undefined): string | undefined {
+        const arg: any = this.rustStripWrappers(node?.arguments?.[0]);
+        if (arg === undefined || parsedArg === undefined || !this.rustTestTierSource(node)) return undefined;
+        if (!(isIdentifier(arg) || isPropertyAccessExpression(arg) || isElementAccessExpression(arg) || isCallExpression(arg)) || this.rustParamShadowOf(arg) !== undefined) return undefined;
+        if (!(isIdentifier(arg) && this.rustPlainValueBinding(arg))) {
+            const type = this.typeOfNodeIfAny(arg);
+            const parts: Type[] = type === undefined ? [] : ((type.flags & TypeFlags.Union) ? (typeParts(type) ?? []) : [ type ]);
+            if (parts.some((p) => this.getChecker().isArrayType(p) || this.getChecker().isTupleType(p) || (p.flags & (TypeFlags.StringLike | TypeFlags.NumberLike | TypeFlags.BooleanLike | TypeFlags.BigIntLike)) !== 0)) return undefined;
+        }
+        const text = parsedArg.trim();
+        const recv = /^[A-Za-z_][A-Za-z0-9_]*$/.test(text) ? text : `(${text})`;
+        return `Value::Array(if let Some(__m) = ${recv}.as_map() { __m.values().cloned().collect() } else { Vec::new() })`;
+    }
+    rustH140R06TestStrReceiver(node: any, receiverText: string | undefined): string | undefined {
+        if (node === undefined || !this.rustTestTierSource(node) || !isCallExpression(node) || !isPropertyAccessExpression(node.expression)) return undefined;
+        if (typeof receiverText !== 'string' || receiverText.includes('\n') || receiverText.trim().startsWith('&')) return undefined;
+        const recv: any = this.rustStrCastLocal(node.expression.expression) ?? this.unwrapParens(node.expression.expression);
+        if (recv === undefined || !isIdentifier(recv) || this.rustStringLocalIdentifierIsTyped(recv) || this.rustScalarLocalOf(recv) !== undefined) return undefined;
+        const text = receiverText.trim();
+        return /^[A-Za-z_][A-Za-z0-9_]*$/.test(text) ? text : undefined;
+    }
+    rustH140R06TestStringSplit(node: any, receiverText: string | undefined): string | undefined {
+        if (node?.arguments?.length !== 1) return undefined;
+        const recv = this.rustH140R06TestStrReceiver(node, receiverText);
+        const literal = this.rustNativeStringLiteralArg(node.arguments[0]);
+        if (recv === undefined || literal === undefined) return undefined;
+        return `Value::Array(if let Some(__s) = ${recv}.as_str() { __s.split("${literal}").map(Value::from).collect() } else { Vec::new() })`;
+    }
+    rustH140R06TestStringReplace(node: any, receiverText: string | undefined): string | undefined {
+        if (node?.arguments?.length !== 2) return undefined;
+        const recv = this.rustH140R06TestStrReceiver(node, receiverText);
+        const from = this.rustNativeStringLiteralArg(node.arguments[0]);
+        const to = this.rustNativeStringLiteralArg(node.arguments[1]);
+        if (recv === undefined || from === undefined || to === undefined) return undefined;
+        return `(if let Some(__s) = ${recv}.as_str() { Value::Str(__s.replace("${from}", "${to}").into()) } else { ${recv}.clone() })`;
+    }
+    rustH140R06CaughtInstanceOfValue(node: any): string | undefined {
+        const inst: any = this.unwrapParens(node);
+        if (inst === undefined || !isBinaryExpression(inst) || inst.operatorToken.kind !== SyntaxKind.InstanceOfKeyword) return undefined;
+        return this.printCaughtErrorInstanceOf(inst);
+    }
+    rustH140R06TestCaughtErrorSink(n: any, allowAlias = true): boolean {
+        if (!this.rustTestTierSource(n)) return false;
+        const parent: any = n.parent;
+        if (isCallExpression(parent) && isIdentifier(parent.expression) && parent.arguments.length === 1 && parent.arguments[0] === n) {
+            const callee = String(parent.expression.text);
+            if (callee === 'exceptionMessage') return true;
+            if (allowAlias && callee === 'getRootException' && isVariableDeclaration(parent.parent) && parent.parent.initializer === parent && isIdentifier(parent.parent.name)) {
+                const decl: any = parent.parent;
+                if (((decl.parent?.flags ?? 0) & NodeFlags.Const) === 0) return false;
+                const clause: any = findAncestor(decl, (m: any) => m.kind === SyntaxKind.CatchClause);
+                const aliasName = String(decl.name.text);
+                const catchName = String(clause?.variableDeclaration?.name?.text ?? '');
+                if (clause === undefined || aliasName === '' || aliasName === catchName) return false;
+                let ok = true;
+                const visit = (m: any) => {
+                    if (!ok || m === decl) return;
+                    if (m !== clause.block && (isVariableDeclaration(m) || isParameterDeclaration(m) || isBindingElement(m) || m.kind === SyntaxKind.CatchClause)
+                        && (m.name?.text === aliasName || m.variableDeclaration?.name?.text === aliasName)) { ok = false; return; }
+                    if (isIdentifier(m) && m.text === aliasName && !this.rustIdentifierIsPropertyName(m) && !this.rustCaughtErrorSink(m, false)) { ok = false; return; }
+                    m.forEachChild(visit);
+                };
+                clause.block.forEachChild(visit);
+                return ok;
+            }
+        }
+        return false;
+    }
+    rustH140R06CaughtErrorAliasDecl(decl: any): boolean {
+        if (!this.rustTestTierSource(decl) || !isVariableDeclaration(decl) || !isIdentifier(decl.name) || ((decl.parent?.flags ?? 0) & NodeFlags.Const) === 0) return false;
+        const init: any = this.unwrapParens(decl.initializer);
+        if (init === undefined || !isCallExpression(init) || !isIdentifier(init.expression) || String(init.expression.text) !== 'getRootException' || init.arguments.length !== 1 || !isIdentifier(init.arguments[0])) return false;
+        const argName = String(init.arguments[0].text);
+        const clause: any = findAncestor(decl, (m: any) => m.kind === SyntaxKind.CatchClause && m.variableDeclaration?.name?.text === argName);
+        return clause !== undefined && this.rustCatchBindingIsRead(clause.block, argName) && this.rustCaughtErrorBinding(clause);
+    }
+    rustH140R06IsCaughtErrorAlias(ident: any): boolean {
+        if (!this.rustTestTierSource(ident) || !isIdentifier(ident)) return false;
+        const clause: any = findAncestor(ident, (m: any) => m.kind === SyntaxKind.CatchClause);
+        if (clause === undefined) return false;
+        const target = String(ident.text);
+        let found: any = undefined;
+        const findDecl = (m: any) => {
+            if (found !== undefined || isFunctionLike(m) || (m !== clause && m.kind === SyntaxKind.CatchClause)) return;
+            if (isVariableDeclaration(m) && isIdentifier(m.name) && String(m.name.text) === target) { found = m; return; }
+            m.forEachChild(findDecl);
+        };
+        clause.block.forEachChild(findDecl);
+        return found !== undefined && this.rustH140R06CaughtErrorAliasDecl(found);
     }
 }
 (RustTranspiler as any).RUST_BY_REF_GENERATED_READERS = new RegExp((RustTranspiler as any).RUST_BY_REF_GENERATED_READERS.source + '|^safeStringList$');
