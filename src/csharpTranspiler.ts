@@ -1565,6 +1565,10 @@ export class CSharpTranspiler extends BaseTranspiler {
                     if (index >= args.length) {
                         continue; // an omitted argument prints the parameter's own default
                     }
+                    const argNode: any = args[index];
+                    if (argNode !== undefined && (argNode.kind === SyntaxKind.NullKeyword || argNode.kind === SyntaxKind.UndefinedKeyword || (isIdentifier(argNode) && argNode.text === 'undefined'))) {
+                        continue; // explicit null/undefined prints `null`, assignable to IList<object>
+                    }
                     if (this.csharpListParamArgumentPrintsList(args[index], decide)) {
                         stringCellsUnproved = false;
                         continue; // the argument's own C# declaration already holds a list
