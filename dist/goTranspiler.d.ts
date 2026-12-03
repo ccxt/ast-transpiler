@@ -104,6 +104,7 @@ export declare const CCXT_GO_HELPER_RETURN_TYPES: {
     'this.ParseNumber': string;
     'exchange.ParseNumber': string;
     'this.NumberToString': string;
+    'exchange.NumberToString': string;
     'this.Parse8601': string;
     'this.Iso8601': string;
     'this.ParseToInt': string;
@@ -155,6 +156,9 @@ export declare const CCXT_GO_HELPER_RETURN_TYPES: {
     'this.GetLast_http_response': string;
     'this.CurrencyIds': string;
     'this.ConvertTradingViewToOHLCV': string;
+    'exchange.Parse8601': string;
+    'strings.Contains': string;
+    'math.Abs': string;
 };
 export declare const CCXT_GO_WS_HELPER_RETURN_TYPES: {
     'this.OrderBook': string;

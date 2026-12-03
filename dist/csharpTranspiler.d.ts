@@ -49,9 +49,18 @@ export declare class CSharpTranspiler extends BaseTranspiler {
     csharpPromiseAllSites: WeakMap<Node, any>;
     csharpPromiseAllTaskDeclarations: WeakSet<Node>;
     csharpPromiseAllSkippedStatements: WeakSet<Node>;
+    csharpPromiseAllPushToTaskLocal: WeakMap<Node, {
+        taskVar: string;
+        listName: string;
+        callExpr: any;
+        declare: boolean;
+    }>;
+    csharpPromiseAllListAfterDecls: WeakMap<Node, string[]>;
     csharpPromiseAllTypedAwaits: Map<string, string>;
+    csharpPromiseAllDiscardedAwaits: Set<string>;
     csharpPromiseAllTypedLists: Map<string, string>;
     csharpPromiseAllTypedLocals: Map<string, string>;
+    csharpPromiseAllTaskTypeResolver: ((call: any) => string | undefined) | undefined;
     csharpPromiseAllSlotTypes: WeakMap<Node, string>;
     csharpPromiseAllTypedPlanned: Set<string>;
     csharpHandlerMessageTypes: WeakMap<Node, string>;
@@ -141,6 +150,12 @@ export declare class CSharpTranspiler extends BaseTranspiler {
         declarations: any[];
         directSafeListTargets: string[];
     };
+    csharpPromiseAllFixedLocalList(statements: any, index: any, initializer: any): {
+        elements: any[];
+        skipped: any[];
+        firstIndex: number;
+    } | undefined;
+    csharpPromiseAllStatementPushArg(stmt: any, listDecl: any): any | undefined;
     csharpPromiseAllList(initializer: any): any;
     csharpPromiseAllElement(statements: any, index: any, element: any): {
         text: string;
@@ -163,6 +178,33 @@ export declare class CSharpTranspiler extends BaseTranspiler {
         slots: any[];
     };
     csharpPromiseAllSlotTaskType(call: any): string | undefined;
+    csharpPromiseAllSlot0Plan(statements: any, index: any): {
+        statement: any;
+        declaration: any;
+        elements: any[];
+        declarations: any[];
+        slot0Task: {
+            listName: any;
+            taskVar: string;
+        };
+    };
+    csharpPromiseAllConditionalTasksPlan(statements: any, index: any): {
+        statement: any;
+        declaration: any;
+        elements: any[];
+        declarations: any[];
+        conditionalTasks: {
+            listName: any;
+            items: {
+                stmt: any;
+                callExpr: any;
+                taskVar: string;
+                type: string;
+                conditional: boolean;
+            }[];
+        };
+    };
+    csharpPromiseAllOnlyReadsSlot0(fn: any, declaration: any): boolean;
     csharpPromiseAllNativeStatement(plan: any, identation: any): string;
     csharpPromiseAllKey(node: any): string;
     csharpPromiseAllTypedListRead(receiver: any): string | undefined;
@@ -170,12 +212,14 @@ export declare class CSharpTranspiler extends BaseTranspiler {
     printAwaitExpression(node: any, identation: any): string;
     csharpPromiseAllTypedPlanFunction(fn: any): void;
     csharpPromiseAllTypedPlanAwait(fn: any, awaited: any): void;
+    csharpPromiseAllListAssignTarget(fn: any, targetIdent: any, awaited: any): boolean;
     csharpPromiseAllLocalDeclaration(fn: any, identifier: any): any;
-    csharpPromiseAllListUsesAreProvable(fn: any, list: any, awaitedArgument: any, elements: any): boolean;
+    csharpPromiseAllListUsesAreProvable(fn: any, list: any, awaitedArgument: any, elements: any, literals?: any[]): boolean;
     csharpPromiseAllTypedElement(fn: any, element: any): {
         type: string;
         declaration?: any;
     } | undefined;
+    csharpPromiseAllResolvedTaskType(call: any): string | undefined;
     csharpPromiseAllMentions(fn: any, declaration: any): number;
     csharpImplicitApiTaskType(call: any): string | undefined;
     csharpImplicitApiBodyType(type: any): string | undefined;
