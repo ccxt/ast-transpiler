@@ -1624,15 +1624,6 @@ func GetArgFloat64Ptr(args []any, index int, def *float64) *float64 {
 	return def
 }
 
-func Int64PtrTyped(v any) *int64 {
-	res := GetArgInt64Ptr([]any{v}, 0, nil)
-	if res == nil {
-		return nil
-	}
-	num := *res
-	return &num
-}
-
 func MapTyped(v any) map[string]any {
 	v = DerefScalar(v)
 	if v == nil {
