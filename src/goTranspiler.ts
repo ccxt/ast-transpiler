@@ -11095,7 +11095,7 @@ function goDictParamCallSitesPassMap (go: any, fn: any, index: number): boolean 
         // a base call inside a method the writer replaces by a hand-written Go twin is not printed either
         if ((goIsBaseExchangeFile (fn) && go.goHandWrittenBaseMethods.includes (go.goEnclosingFunction (call)?.name?.text)) || (h29g22OwnParamPassedThrough (go, fn, index, arg))) { continue; }
         if (h30a18MapArg (go, name, call, arg) || h54g49DeclaredMapLocalArg (go, name, arg)) { continue; }
-        if ((go.goPrintedArgType (arg) !== GO_BASE_DICT_PARAM_TYPE) && !goDictParamAwaitedMapArg (go, arg) && !goDictParamTabledSafeDictArg (go, call, arg)
+        if ((go.goPrintedArgType (arg) !== GO_BASE_DICT_PARAM_TYPE) && !(h131g01IsExceptionMapMethod (name) && (go.goPrintedArgType (arg) === h131g01ExceptionMapType ())) && !goDictParamAwaitedMapArg (go, arg) && !goDictParamTabledSafeDictArg (go, call, arg)
             && !goDictParamAwaitedBoxedLocal (go, arg) && !goDictParamMapSlotReadArg (go, arg) && !goDictParamBalanceFieldArg (arg)) { return false; }
     }
     const tree = go.goTsSrcTree (fn.getSourceFile ());
@@ -11173,7 +11173,7 @@ function goDictParamSiblingSiteProven (go: any, tree: any, name: string, site: a
     go.setContext ({ src, 'checker': entry.batch['checker'], program });
     try {
         if (h30a18MapArg (go, name, call, arg) || h54g49DeclaredMapLocalArg (go, name, arg)) { return true; }
-        return (go.goPrintedArgType (arg) === GO_BASE_DICT_PARAM_TYPE) || goDictParamAwaitedMapArg (go, arg) || goDictParamTabledSafeDictArg (go, call, arg) || goDictParamMapSlotReadArg (go, arg) || goDictParamBalanceFieldArg (arg);
+        return (go.goPrintedArgType (arg) === GO_BASE_DICT_PARAM_TYPE) || (h131g01IsExceptionMapMethod (name) && (go.goPrintedArgType (arg) === h131g01ExceptionMapType ())) || goDictParamAwaitedMapArg (go, arg) || goDictParamTabledSafeDictArg (go, call, arg) || goDictParamMapSlotReadArg (go, arg) || goDictParamBalanceFieldArg (arg);
     } catch (e) { return false; } finally {
         go.setContext (saved);
         go.wrapCallMethods = savedWrap;
@@ -11231,7 +11231,7 @@ function goDictParamDerived (go: any, param: any): string | undefined {
         }
         return undefined;
     }
-    return GO_BASE_DICT_PARAM_TYPE;
+    return h131g01IsExceptionMapMethod (method) ? h131g01ExceptionMapType () : GO_BASE_DICT_PARAM_TYPE;
 }
 
 // installs the derivation on a Go printer instance; the main transpiler and the worker both call
@@ -13209,7 +13209,7 @@ function retypeGoProvenFamily (content: string, names: string[], type: string, p
     // the struct->map converters are package-level functions (no `this.` receiver)
     const provenConverter = new RegExp ('^(?:ccxt\\.)?(?:' + converters.join ('|') + ')\\(');
     const proven = (e: string) => e.startsWith (literal) || provenCall.test (e) || provenConverter.test (e) || ((type === 'map[string]any') && (e === 'this.Markets'));
-    const typeRe = type.replace (/[[\]]/g, '\\$&');
+    const typeRe = type.replace (/[.*+?^${}()|[\]\\]/g, '\\$&');
     const head = new RegExp ('\\nfunc \\(this \\*(' + receivers + ')\\) (' + names.join ('|') + ')\\(([^)\\n]*)\\) any \\{\\n', 'g');
     let out = '';
     let cursor = 0;
@@ -22107,7 +22107,7 @@ ${this.getIden(identation)}PanicOnError(${varName})`;
         const dictMapType = (dict?.kind === SyntaxKind.Identifier ? this.goPrintedTypeOfExpression(dict, dictText) : undefined) ?? this.goInOpDictMapType(dict, dictText);
         const keyText = this.printNode(keyNode, 0);
         if (dictText.includes('\n') || keyText.includes('\n')
-            || ((dictMapType !== 'map[string]any') && (dictMapType !== 'map[string]map[string]any') && (!tickerMap || (dictMapType !== 'map[string]Ticker')))) { return undefined; }
+            || ((dictMapType !== 'map[string]any') && (dictMapType !== 'map[string]map[string]any') && (dictMapType !== H131G01_EXCEPTION_MAP_TYPE) && (!tickerMap || (dictMapType !== 'map[string]Ticker')))) { return undefined; }
         const name = this.goIfInOpBindingName(node);
         const guards = guardTexts();
         if ((name === undefined) || guards.some((t) => t.includes('\n'))) { return undefined; }
@@ -22185,7 +22185,7 @@ ${this.getIden(identation)}PanicOnError(${varName})`;
                         keyType = 'string';
                     }
                     if (!dictText.includes('\n') && !keyText.includes('\n')
-                        && ((dictMapType === 'map[string]any') || (dictMapType === 'map[string]map[string]any') || (dictMapType === 'map[string]Ticker'))
+                        && ((dictMapType === 'map[string]any') || (dictMapType === 'map[string]map[string]any') || (dictMapType === H131G01_EXCEPTION_MAP_TYPE) || (dictMapType === 'map[string]Ticker'))
                         && (keyType === 'string')) { reads.push({ inNode: n, dictText, keyText }); }
                 }
             }
@@ -22219,6 +22219,8 @@ ${this.getIden(identation)}PanicOnError(${varName})`;
         'HttpExceptions': 'map[string]any',
         'Headers': 'map[string]any',  // the default request headers, `Dictionary<string>` in the TS base
         'NetworkAliases': 'map[string]any',  // only written as a map literal (exchange_options.go)
+        'CurrenciesMap': 'map[string]map[string]any',
+        'CurrenciesByIdMap': 'map[string]map[string]any',
     };
 
     // the market/currency tables are plain `map[string]any` fields of BaseExchange (go/v4/exchange.go),
@@ -27469,7 +27471,8 @@ ${tryBodyBlock}
             || ((node.parent?.kind === SyntaxKind.VariableDeclaration) && (node.parent.initializer === node));
         const safeDictMapBase = !plainWrite && (baseExpr?.kind === SyntaxKind.Identifier) && (this.goDeclaredTypeOfIdentifier(baseExpr) === undefined)
             && (this.goSafeDictMapLocal(this.goDeclarationOfIdentifier(baseExpr)) === 'map[string]any');
-        if (!literalRow && ((this.goIndexableTypeOf(baseExpr, containerStr) === 'map[string]any') || safeDictMapBase || (this.goBaseCacheField(baseExpr) === 'Balance'))) {
+        const indexableType = this.goIndexableTypeOf(baseExpr, containerStr);
+        if (!literalRow && ((indexableType === 'map[string]any') || (indexableType === H131G01_EXCEPTION_MAP_TYPE) || (indexableType === H131G01_CURRENCY_TABLE_TYPE) || safeDictMapBase || (this.goBaseCacheField(baseExpr) === 'Balance'))) {
             if (this.goKeyIsString(keys[0], keyStrs[0]) && !this.isGoElementAccessAssignmentTarget(node)
                 && !this.goMarketComparisonElementRead(node)) { return this.goElementAccessChain(`${containerStr}[${keyStrs[0]}]`, keyStrs); }
             // a Balance entry read whose `*string` key a guard proves non-nil: the plain index of `*k`,
@@ -50440,7 +50443,7 @@ goChainAround ('printMethodDeclaration', function (prev, node: any, identation: 
     const printed = prev.call (this, node, identation);
     if (goIsBaseExchangeFile (node) && (this.goEnclosingClassName (node) === 'BaseExchange') && (node?.name?.text === 'findBroadlyMatchedKey') && (typeof printed === 'string')) {
         return printed
-            .replace (/^([ \t]*func \(this \*BaseExchange\) FindBroadlyMatchedKey\([^)]*\)) any \{/m, '$1 *string {')
+            .replace (/^([ \t]*func \(this \*BaseExchange\) FindBroadlyMatchedKey\([^\n]*\)) any \{/m, '$1 *string {')
             .replace (/^([ \t]*)return key$/gm, '$1return &key');
     }
     return printed;
@@ -52316,6 +52319,7 @@ function goNilMapParamReturnedDirectly (param, parent) {
     if (fn.modifiers?.some ((m) => m.kind === SyntaxKind.AsyncKeyword)) { return false; }
     // PredictionExchange.SafeOutcome is retyped to return map[string]any, so a nil map parameter stays nil.
     if ((fn.name.text === 'safeOutcome') && (fn.type?.getText?. ()?.trim () === 'PredictionOutcomeHandle')) { return true; }
+    if ((fn.name.text === 'safeCurrency') && (fn.type?.getText?. ()?.trim () === 'CurrencyInterface')) { return true; }
     return goMapReturnCallersKeepNil (fn.getSourceFile?. ()?.fileName, fn.name.text, new Set (), fn.getSourceFile?. ());
 }
 
@@ -55170,4 +55174,178 @@ goChainRewrite('goWsCacheDefaultDeclaration', function (printed: any, statement,
         return `${iden}var ${name} ${type}\n${iden}if ${sk.expr} != nil {\n${iden}\t${name} = ${field}[*${sk.expr}]\n${iden}}`;
     }
     return `${iden}var ${name} ${type} = ${field}[${sk.expr}]`;
+});
+
+// ---- H131-G01: typed Go exception maps and currency views ----
+const H131G01_EXCEPTION_MAP_TYPE = 'map[string]func(...any) error';
+const H131G01_CURRENCY_TABLE_TYPE = 'map[string]map[string]any';
+const H131G01_EXCEPTION_MAP_METHODS = new Set ([ 'throwExactlyMatchedException', 'throwBroadlyMatchedException', 'findBroadlyMatchedKey' ]);
+const H131G01_EXCEPTION_VIEW_TEXTS = new Set ([ 'this.ExceptionsFlat', 'this.ExceptionsExact', 'this.ExceptionsBroad', 'this.ExceptionsWsExact', 'this.ExceptionsWsBroad' ]);
+
+function h131g01IsExceptionMapMethod (name: string): boolean {
+    return H131G01_EXCEPTION_MAP_METHODS.has (name);
+}
+
+function h131g01ExceptionMapType (): string {
+    return H131G01_EXCEPTION_MAP_TYPE;
+}
+
+function h131g01IsExceptionMapCallArg0 (node: any): boolean {
+    let cur = node;
+    while ((cur?.parent?.kind === SyntaxKind.ParenthesizedExpression) || (cur?.parent?.kind === SyntaxKind.AsExpression)) { cur = cur.parent; }
+    const call = cur?.parent;
+    if ((call?.kind !== SyntaxKind.CallExpression) || (call.arguments?.[0] !== cur)) { return false; }
+    const callee = call.expression;
+    return (callee?.kind === SyntaxKind.PropertyAccessExpression) && (callee.expression?.kind === SyntaxKind.ThisKeyword)
+        && H131G01_EXCEPTION_MAP_METHODS.has (String (callee.name?.text ?? ''));
+}
+
+function h131g01IsBaseCurrencyMethod (go: any, node: any, names: string[]): boolean {
+    const fn = go.goEnclosingFunction (node);
+    if ((fn?.kind !== SyntaxKind.MethodDeclaration) || (fn.name?.kind !== SyntaxKind.Identifier) || !names.includes (fn.name.text)) { return false; }
+    const cls = go.goEnclosingClassName (fn);
+    return (cls === 'Exchange') || (cls === 'BaseExchange');
+}
+
+function h131g01IsBinanceGetExceptionsByUrl (go: any, node: any): boolean {
+    const fn = go.goEnclosingFunction (node);
+    if ((fn?.kind !== SyntaxKind.MethodDeclaration) || (fn.name?.kind !== SyntaxKind.Identifier) || (fn.name.text !== 'getExceptionsByUrl')) { return false; }
+    const cls = go.goEnclosingClassName (fn);
+    return (cls === 'binance') || (cls === 'Binance');
+}
+
+function h131g01IsCurrenciesWrite (go: any, statement: any): boolean {
+    const expression: any = statement?.expression;
+    if ((expression?.kind !== SyntaxKind.BinaryExpression) || (expression.operatorToken?.kind !== SyntaxKind.EqualsToken)) { return false; }
+    let target: any = expression.left;
+    while ((target?.kind === SyntaxKind.ElementAccessExpression) || (target?.kind === SyntaxKind.PropertyAccessExpression)) {
+        if (go.isGoThisPropertyAccessExpression (target) && ((target.name?.text === 'currencies') || (target.name?.text === 'currencies_by_id'))) { return true; }
+        target = target.expression;
+    }
+    return false;
+}
+
+function h131g01IsExceptionLiteral (node: any): boolean {
+    if ((node?.kind !== SyntaxKind.ObjectLiteralExpression) || !Array.isArray (node.properties) || (node.properties.length === 0)) { return false; }
+    return node.properties.every ((p: any) => (p.kind === SyntaxKind.PropertyAssignment) && (p.initializer?.kind === SyntaxKind.Identifier));
+}
+
+goChainAround ('printPropertyAccessExpression', function (prev, node, identation) {
+    if (this.isGoThisPropertyAccessExpression (node) && !this.isGoElementAccessAssignmentTarget (node)) {
+        const prop = node.name?.text;
+        if ((prop === 'exceptions') && h131g01IsExceptionMapCallArg0 (node)) {
+            return 'this.ExceptionsFlat';
+        }
+        if ((prop === 'currencies_by_id') && h131g01IsBaseCurrencyMethod (this, node, [ 'safeCurrency', 'currency' ])) {
+            return 'this.CurrenciesByIdMap';
+        }
+        if ((prop === 'currencies') && (node.parent?.kind === SyntaxKind.VariableDeclaration) && (node.parent.initializer === node) && h131g01IsBaseCurrencyMethod (this, node, [ 'currency' ])) {
+            return 'this.CurrenciesMap';
+        }
+    }
+    return prev.call (this, node, identation);
+});
+
+goChainAround ('printObjectLiteralExpression', function (prev, node, identation) {
+    if (h131g01IsExceptionMapCallArg0 (node) && h131g01IsExceptionLiteral (node)) {
+        const level = this.goStatementLevel;
+        const objectBody = this.printObjectLiteralBody (node, level);
+        const formattedObjectBody = objectBody ? '\n' + objectBody + '\n' + this.getIden (level) : objectBody;
+        return `${H131G01_EXCEPTION_MAP_TYPE}{${formattedObjectBody}}`;
+    }
+    if (h131g01IsBinanceGetExceptionsByUrl (this, node) && ((node.properties?.length ?? 0) === 0) && (node.parent?.kind === SyntaxKind.ReturnStatement)) {
+        return `${H131G01_EXCEPTION_MAP_TYPE}{}`;
+    }
+    return prev.call (this, node, identation);
+});
+
+goChainAround ('printVariableStatement', function (prev, node, identation) {
+    const decl = (node?.declarationList?.declarations?.length === 1) ? node.declarationList.declarations[0] : undefined;
+    const init = decl?.initializer;
+    if ((decl?.name?.kind === SyntaxKind.Identifier) && (decl.name.text === 'exceptionsForMarketType')
+        && (init?.kind === SyntaxKind.CallExpression) && (this.goThisCallName (init) === 'safeDict')
+        && ((init.arguments?.length ?? 0) >= 2) && this.isGoThisPropertyAccessExpression (init.arguments[0])
+        && (init.arguments[0].name?.text === 'exceptions') && (init.arguments[1]?.kind === SyntaxKind.Identifier)
+        && h131g01IsBinanceGetExceptionsByUrl (this, node)) {
+        const ind = this.getIden (identation);
+        const key = this.printNode (init.arguments[1], 0).trim ();
+        return `${ind}var exceptionsForMarketType map[string]${H131G01_EXCEPTION_MAP_TYPE} = this.ExceptionsBySection[*${key}]`;
+    }
+    return prev.call (this, node, identation);
+});
+
+goChainAround ('printReturnStatement', function (prev, node, identation) {
+    const expr = node?.expression;
+    if ((expr?.kind === SyntaxKind.CallExpression) && (this.goThisCallName (expr) === 'safeDict')
+        && ((expr.arguments?.length ?? 0) >= 2) && (expr.arguments[0]?.kind === SyntaxKind.Identifier)
+        && (expr.arguments[0].text === 'exceptionsForMarketType') && (expr.arguments[1]?.kind === SyntaxKind.Identifier)
+        && h131g01IsBinanceGetExceptionsByUrl (this, node)) {
+        const ind = this.getIden (identation);
+        const key = this.printNode (expr.arguments[1], 0).trim ();
+        return `${ind}var res ${H131G01_EXCEPTION_MAP_TYPE} = exceptionsForMarketType[${key}]\n${ind}if res != nil {\n${ind}\treturn res\n${ind}}\n${ind}return ${H131G01_EXCEPTION_MAP_TYPE}{}`;
+    }
+    return prev.call (this, node, identation);
+});
+
+goChainAround ('printThrowStatement', function (prev, node, identation) {
+    if ((node?.expression?.kind === SyntaxKind.NewExpression) && (node.expression.expression?.kind === SyntaxKind.ElementAccessExpression)) {
+        const access = node.expression.expression;
+        const container = this.goUnwrapParenthesizedNode (access.expression);
+        const containerStr = this.printNode (container, 0);
+        if (this.goIndexableTypeOf (container, containerStr) === H131G01_EXCEPTION_MAP_TYPE) {
+            const argumentsExp = node.expression.arguments ?? [];
+            const parsedArg = argumentsExp.map ((n: any) => this.printNode (n, 0)).join (',');
+            const newExpression = this.printNode (access, 0);
+            return this.getIden (identation) + `panic(${newExpression}(${parsedArg}))${this.LINE_TERMINATOR}`;
+        }
+    }
+    return prev.call (this, node, identation);
+});
+
+goChainAround ('printExpressionStatement', function (prev, node, identation) {
+    const printed = prev.call (this, node, identation);
+    if ((typeof printed === 'string') && (printed.length > 0) && h131g01IsCurrenciesWrite (this, node)) {
+        return `${printed}\n${this.getIden (identation)}this.RefreshCurrenciesViews()`;
+    }
+    return printed;
+});
+
+goChainRewrite ('goTypeOfInitializer', function (known: any, initializer, printedValue: string) {
+    if (H131G01_EXCEPTION_VIEW_TEXTS.has (printedValue) || printedValue.startsWith (`${H131G01_EXCEPTION_MAP_TYPE}{`) || printedValue.startsWith ('this.GetExceptionsByUrl(')) {
+        return H131G01_EXCEPTION_MAP_TYPE;
+    }
+    if ((printedValue === 'this.CurrenciesMap') || (printedValue === 'this.CurrenciesByIdMap')) {
+        return H131G01_CURRENCY_TABLE_TYPE;
+    }
+    return known;
+});
+
+goChainRewrite ('goIndexableTypeOf', function (known: any, node, printed: string) {
+    if ((printed === 'this.CurrenciesMap') || (printed === 'this.CurrenciesByIdMap')) {
+        return H131G01_CURRENCY_TABLE_TYPE;
+    }
+    if (H131G01_EXCEPTION_VIEW_TEXTS.has (printed)) {
+        return H131G01_EXCEPTION_MAP_TYPE;
+    }
+    return known;
+});
+
+goChainRewrite ('goDeclaredContainerOperand', function (known: any, node) {
+    if ((known !== undefined) || (node?.kind !== SyntaxKind.Identifier)) { return known; }
+    const goType = this.goDeclaredTypeOfIdentifier (node);
+    return ((goType === H131G01_CURRENCY_TABLE_TYPE) || (goType === H131G01_EXCEPTION_MAP_TYPE)) ? goType : undefined;
+});
+
+goChainAround ('printInlineEquality', function (prev, left, right, leftText: string, rightText: string, isEq: boolean) {
+    const shipped = prev.call (this, left, right, leftText, rightText, isEq);
+    if (shipped !== undefined) { return shipped; }
+    const rFam = this.goScalarFamily (right);
+    if ((rFam === 'nil') && (left?.kind === SyntaxKind.ElementAccessExpression)) {
+        const base = this.goUnwrapParenthesizedNode (left.expression);
+        const baseText = this.printNode (base, 0);
+        if (this.goIndexableTypeOf (base, baseText) === H131G01_CURRENCY_TABLE_TYPE) {
+            return isEq ? `(${leftText} == nil)` : `(${leftText} != nil)`;
+        }
+    }
+    return undefined;
 });
