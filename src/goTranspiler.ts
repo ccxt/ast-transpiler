@@ -36998,10 +36998,40 @@ goChainNext('printReturnStatement', function (node, identation) {
         const call: any = goUnwrapTypeExpr (node.expression);
         const args = call.arguments.map ((a) => this.printNode (a, 0).trim ());
         const container: any = goUnwrapTypeExpr (call.arguments[0]);
-        // user options may hold any slice kind ([]string): the typed reader converts it as SafeList does
+        // user options may hold []any or []string: read the typed map natively and convert []string without a runtime helper
         if (goTypedVenueListLiteralLocal (this, call.arguments[2]) && (call.arguments[1]?.kind === SyntaxKind.StringLiteral)
-            && goTypedVenueDescendsFromOptions (this, container, 0)) {
-            return this.printNodeCommentsIfAny (node, identation, this.getIden (identation) + 'return this.SafeListNSliceDefault(' + args[0] + ', []any{' + args[1] + '}, ' + args[2] + ')');
+            && goTypedVenueDescendsFromOptions (this, container, 0) && goH115IsMapContainer (this, container)) {
+            const ind = this.getIden (identation);
+            const i1 = this.getIden (identation + 1);
+            const i2 = this.getIden (identation + 2);
+            const i3 = this.getIden (identation + 3);
+            const used = new Set ([ args[0], args[2] ]);
+            const pick = (candidates: string[], fallback: string): string => {
+                const chosen = candidates.find ((v) => !used.has (v)) ?? fallback;
+                used.add (chosen);
+                return chosen;
+            };
+            const valVar = pick ([ 'v', 'optVal', 'safeVal' ], 'safeOptVal');
+            const okVar = pick ([ 'ok', 'found', 'present' ], 'safeOptOk');
+            const listVar = pick ([ 'list', 'items', 'safeList' ], 'safeOptList');
+            const strsVar = pick ([ 'strs', 'strList', 'safeStrs' ], 'safeOptStrs');
+            const outVar = pick ([ 'out', 'res', 'converted' ], 'safeOptOut');
+            const idxVar = pick ([ 'i', 'idx', 'safeIdx' ], 'safeOptIdx');
+            const elemVar = pick ([ 's', 'elem', 'safeElem' ], 'safeOptElem');
+            return this.printNodeCommentsIfAny (node, identation, [
+                `${ind}if ${valVar}, ${okVar} := ${args[0]}[${args[1]}]; ${okVar} {`,
+                `${i1}if ${listVar}, ${okVar} := ${valVar}.([]any); ${okVar} && ${listVar} != nil {`,
+                `${i2}return ${listVar}`,
+                `${i1}} else if ${strsVar}, ${okVar} := ${valVar}.([]string); ${okVar} && ${strsVar} != nil {`,
+                `${i2}${outVar} := make([]any, len(${strsVar}))`,
+                `${i2}for ${idxVar}, ${elemVar} := range ${strsVar} {`,
+                `${i3}${outVar}[${idxVar}] = ${elemVar}`,
+                `${i2}}`,
+                `${i2}return ${outVar}`,
+                `${i1}}`,
+                `${ind}}`,
+                `${ind}return ${args[2]}`,
+            ].join ('\n'));
         }
         // a typed map member with a never-nil list local default: the comma-ok read answers what SafeList does
         if (goTypedVenueListLiteralLocal (this, call.arguments[2]) && (call.arguments[1]?.kind === SyntaxKind.StringLiteral)
@@ -37623,6 +37653,37 @@ goTernaryJoinWave(function (ternary: any, declaration) {
 
 // Venue `any[]` / `Dict[]` producers returning one const list local read from
 const GO_PAGED_LIST_PRODUCER_CACHE = new WeakMap ();
+function goH115IsMapContainer (goTranspiler: GoTranspiler, expr): boolean {
+    const e = goUnwrapTypeExpr (expr);
+    if ((e?.kind === SyntaxKind.PropertyAccessExpression) && (e.expression?.kind === SyntaxKind.ThisKeyword) && (e.name?.text === 'options')) { return true; }
+    if (e?.kind !== SyntaxKind.Identifier) { return false; }
+    const decl: any = goTranspiler.goSymbolValueDecl (e);
+    if (decl?.kind === SyntaxKind.Parameter) {
+        return (goTranspiler.goGetArgParameterType (decl) === GO_SAFE_DICT_LOCAL_TYPE)
+            || (goTranspiler.goNativeParameterType (decl) === GO_SAFE_DICT_LOCAL_TYPE);
+    }
+    if (decl?.kind === SyntaxKind.VariableDeclaration) {
+        if ((goTranspiler.goSafeDictMapLocal (decl) === GO_SAFE_DICT_LOCAL_TYPE)
+            || (goTranspiler.goSafeDictLocalUnbox (decl) === GO_SAFE_DICT_LOCAL_TYPE)) {
+            return true;
+        }
+    }
+    return (goTranspiler.goDeclaredTypeOfIdentifier (e) === GO_SAFE_DICT_LOCAL_TYPE)
+        || (goTranspiler.goResolvedLocalGoType (e) === GO_SAFE_DICT_LOCAL_TYPE)
+        || (goTranspiler.goPrintedArgType (e) === GO_SAFE_DICT_LOCAL_TYPE);
+}
+function goH115NativeSafeListNArgs (goTranspiler: GoTranspiler, initializer): { container: any, keys: string[] } | undefined {
+    const e = goUnwrapTypeExpr (initializer);
+    const callee = (e?.kind === SyntaxKind.CallExpression) ? e.expression : undefined;
+    if ((callee?.kind !== SyntaxKind.PropertyAccessExpression) || (callee.expression?.kind !== SyntaxKind.ThisKeyword)
+        || (callee.name?.text !== 'safeListN') || (e.arguments.length !== 3)
+        || e.arguments.some ((a) => a.kind === SyntaxKind.SpreadElement)) { return undefined; }
+    const fallback = goUnwrapTypeExpr (e.arguments[2]);
+    if ((fallback?.kind !== SyntaxKind.ArrayLiteralExpression) || (fallback.elements.length !== 0)) { return undefined; }
+    const [ container, keysArg ] = e.arguments;
+    if (!goH115IsMapContainer (goTranspiler, container) || !go92g2StringLiteralArray (keysArg)) { return undefined; }
+    return { container, keys: keysArg.elements.map ((el) => String (el.text)) };
+}
 function goPagedListReader (initializer): string | undefined {
     const e = goUnwrapTypeExpr (initializer);
     const callee = (e?.kind === SyntaxKind.CallExpression) ? e.expression : undefined;
@@ -37630,7 +37691,7 @@ function goPagedListReader (initializer): string | undefined {
         || (e.arguments.length !== 3) || e.arguments.some ((a) => a.kind === SyntaxKind.SpreadElement)) { return undefined; }
     const fallback = goUnwrapTypeExpr (e.arguments[2]);
     if ((fallback?.kind !== SyntaxKind.ArrayLiteralExpression) || (fallback.elements.length !== 0)) { return undefined; }
-    return { 'safeList': 'this.SafeListSlice', 'safeListN': 'this.SafeListNSliceDefault' }[callee.name?.text];
+    return (callee.name?.text === 'safeList') ? 'this.SafeListSlice' : undefined;
 }
 function goPagedListProducerLocal (goTranspiler, node) {
     if ((node?.kind !== SyntaxKind.MethodDeclaration) || (node.body === undefined)) { return undefined; }
@@ -37651,7 +37712,7 @@ function goPagedListProducerLocalUncached (goTranspiler, node) {
     const declaration = [ ...declarations ][0];
     if ((declarations.size !== 1) || (declaration?.kind !== SyntaxKind.VariableDeclaration) || (declaration.name?.kind !== SyntaxKind.Identifier)
         || ((declaration.parent?.flags & NodeFlags.Const) === 0) || (goTranspiler.goEnclosingFunction (declaration) !== node)
-        || (goPagedListReader (declaration.initializer) === undefined)) { return undefined; }
+        || ((goPagedListReader (declaration.initializer) === undefined) && (goH115NativeSafeListNArgs (goTranspiler, declaration.initializer) === undefined))) { return undefined; }
     const local = declaration.name.text;
     const unsafe = goLocalUsesUnsafe(goTranspiler, node.body, declaration, local, 'decl', (n, parent) => {
         return !(((parent?.kind === SyntaxKind.PropertyAccessExpression) && (parent.name?.text === 'length'))
@@ -37668,8 +37729,11 @@ goChainPre('goSafeListLocalUnbox', function (declaration) { return (goPagedListL
 goChainNext('goSafeListUnboxValue', function (declaration, identation: number) {
     if (goPagedListLocalOf (this, declaration)) {
         const call = goUnwrapTypeExpr (declaration.initializer);
-        const args = call.arguments.map ((a, i) => this.printNode (a, i === 0 ? identation : 0).trim ());
-        return goPagedListReader (call) + '(' + args.join (', ') + ')';
+        const reader = goPagedListReader (call);
+        if (reader !== undefined) {
+            const args = call.arguments.map ((a, i) => this.printNode (a, i === 0 ? identation : 0).trim ());
+            return reader + '(' + args.join (', ') + ')';
+        }
     }
     return GO_NEXT;
 });
@@ -47214,8 +47278,8 @@ function goListArgLocal (go: any, declaration: any): boolean {
     const call: any = declaration.initializer;
     const fileName = String (declaration.getSourceFile?.()?.fileName ?? '').replace (/\\/g, '/');
     const scope: any = go.goEnclosingFunction (declaration);
-    if ((scope === undefined) || !/(^|\/)ts\/src\/pro\/[^/]+\.ts$/.test (fileName) || (goPagedListReader (call) !== 'this.SafeListNSliceDefault')
-        || (call.arguments[1]?.kind !== SyntaxKind.ArrayLiteralExpression) || go.goTypeNameIsShadowed (scope, GO_SAFE_LIST_LOCAL_TYPE)) { return false; }
+    if ((scope === undefined) || !/(^|\/)ts\/src\/pro\/[^/]+\.ts$/.test (fileName) || (goH115NativeSafeListNArgs (go, call) === undefined)
+        || go.goTypeNameIsShadowed (scope, GO_SAFE_LIST_LOCAL_TYPE)) { return false; }
     let reader: any;
     try { reader = go.getChecker ().getResolvedSignature (call)?.declaration?.resolve (); } catch (e) { return false; }
     if (!/(^|[\\/])base[\\/](Exchange[^\\/]*|functions[\\/][^\\/]*)\.ts$/.test (String (reader?.getSourceFile?.()?.fileName ?? ''))) { return false; }
@@ -47237,10 +47301,43 @@ function goListArgLocal (go: any, declaration: any): boolean {
     return ok;
 }
 goChainPre ('goSafeListLocalUnbox', function (declaration) { return goListArgLocal (this, declaration) ? GO_SAFE_LIST_LOCAL_TYPE : undefined; });
-goChainNext ('goSafeListUnboxValue', function (declaration, identation: number) {
-    if (!goListArgLocal (this, declaration)) { return GO_NEXT; }
-    const args = declaration.initializer.arguments.map ((a: any, i: number) => this.printNode (a, i === 0 ? identation : 0).trim ());
-    return 'this.SafeListNSliceDefault(' + args.join (', ') + ')';
+goChainNext ('printVariableDeclarationList', function (node, identation: number) {
+    const declaration = node?.declarations?.[0];
+    if ((node?.parent?.kind === SyntaxKind.FirstStatement) && (node?.declarations?.length === 1)
+        && (goPagedListLocalOf (this, declaration) || goListArgLocal (this, declaration))) {
+        const native = goH115NativeSafeListNArgs (this, declaration.initializer);
+        if (native !== undefined) {
+            const name = this.printNode (declaration.name, 0).trim ();
+            const c = this.printNode (native.container, 0).trim ();
+            const used = new Set ([ c, name ]);
+            const pick = (candidates: string[], fallback: string): string => {
+                const chosen = candidates.find ((v) => !used.has (v)) ?? fallback;
+                used.add (chosen);
+                return chosen;
+            };
+            const keyVar = pick ([ 'k', 'listKey', 'safeKey' ], 'safeListKey');
+            const valVar = pick ([ 'v', 'listVal', 'safeVal' ], 'safeListVal');
+            const okVar = pick ([ 'ok', 'found', 'present' ], 'safeListOk');
+            const listVar = pick ([ 'list', 'items', 'safeList' ], 'safeListItems');
+            const keyList = native.keys.map ((k) => JSON.stringify (k)).join (', ');
+            const iden = this.getIden (identation);
+            const i1 = this.getIden (identation + 1);
+            const i2 = this.getIden (identation + 2);
+            const i3 = this.getIden (identation + 3);
+            return [
+                `${iden}var ${name} ${GO_SAFE_LIST_LOCAL_TYPE} = []any{}`,
+                `${iden}for _, ${keyVar} := range []string{${keyList}} {`,
+                `${i1}if ${valVar}, ${okVar} := ${c}[${keyVar}]; ${okVar} && ${valVar} != nil && ${valVar} != "" {`,
+                `${i2}if ${listVar}, ${okVar} := ${valVar}.([]any); ${okVar} && ${listVar} != nil {`,
+                `${i3}${name} = ${listVar}`,
+                `${i2}}`,
+                `${i2}break`,
+                `${i1}}`,
+                `${iden}}`,
+            ].join ('\n');
+        }
+    }
+    return GO_NEXT;
 });
 
 // A nil-declared local read as a map key: `x in m`, `m[x]`, or the key slot of a this.safe* reader. On a `*string`

@@ -46,7 +46,10 @@ describe ('h48g33: venue string[] producer defaulted by a const list-literal loc
             + '        return this.safeList (options, \'settlementCurrencies\', defaultSettle);\n'
             + '    }\n' + caller + '}\n');
         expect (out).toContain (') Settlements(typeVar string) []any {');
-        expect (out).toContain ('return this.SafeListNSliceDefault(options, []any{"settlementCurrencies"}, defaultSettle)');
+        expect (out).toContain ('if v, ok := options["settlementCurrencies"]; ok {');
+        expect (out).toContain ('if list, ok := v.([]any); ok && list != nil {');
+        expect (out).toContain ('} else if strs, ok := v.([]string); ok && strs != nil {');
+        expect (out).not.toContain ('SafeListNSliceDefault(');
         expect (out).not.toContain ('.([]any); ok {');
         expect (out).not.toContain ('SafeListSlice(options');
         expect (out).toContain ('var xs []any = this.Settlements("swap")');
@@ -109,7 +112,9 @@ describe ('h48g33: venue string[] producer defaulted by a const list-literal loc
             + '        return this.safeList (nested, \'settlementCurrencies\', defaultSettle);\n'
             + '    }\n' + caller + '}\n');
         expect (out).not.toContain ('nested["settlementCurrencies"].([]any)');
-        expect (out).toContain ('return this.SafeListNSliceDefault(nested, []any{"settlementCurrencies"}, defaultSettle)');
+        expect (out).not.toContain ('SafeListNSliceDefault(');
+        expect (out).toContain ('if v, ok := nested["settlementCurrencies"]; ok {');
+        expect (out).toContain ('} else if strs, ok := v.([]string); ok && strs != nil {');
         expect (out).toContain (') []any {');
     });
 });

@@ -118,11 +118,14 @@ describe ('h62g08 defaulted safeListN argument local', () => {
             fs.rmSync (tmp, { 'recursive': true, 'force': true });
         }
     };
-    const caller = (read: string, extra = '') => '    handle (message: Dict) {\n        const rows = ' + read + ';\n' + extra + '        this.handleRows (rows, \'spot\');\n    }\n';
+    const caller = (read: string, extra = '') => '    handle (message: Dict = {}) {\n        const rows = ' + read + ';\n' + extra + '        this.handleRows (rows, \'spot\');\n    }\n';
 
     test ('the local is a []any and the callee length is len (fails on the base printer)', () => {
         const out = print (caller ('this.safeListN (message, [ \'a\', \'b\' ], [])') + CALLEE);
-        expect (out).toContain ('var rows []any = this.SafeListNSliceDefault(message, []any{"a", "b"}, []any{})');
+        expect (out).toContain ('var rows []any = []any{}');
+        expect (out).toContain ('for _, k := range []string{"a", "b"} {');
+        expect (out).toContain ('if v, ok := message[k]; ok && v != nil && v != "" {');
+        expect (out).not.toContain ('SafeListNSliceDefault');
         expect (out).toContain ('HandleRows(rows []any, typeVar string)');
         expect (out).toContain ('i < len(rows)');
         expect (out).not.toContain ('GetArrayLength(rows)');
