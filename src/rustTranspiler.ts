@@ -37062,10 +37062,10 @@ export class RustTranspiler extends BaseTranspiler {
             if (rd !== undefined && rd.name !== recv) {
                 const rName = super.transformIdentifier(recv, this.ReservedKeywordsReplacements[recv.text] ?? recv.text);
                 const lKind = rd.kind === SyntaxKind.VariableDeclaration ? this.rustPrintedListKind.get(rd) : undefined;
-                if (lKind === 'list') return `${rName}.get(${listIdx}).and_then(Value::as_dict)`;
-                if (lKind === 'opt') return `(if let Some(__l) = &${rName} { __l.get(${listIdx}).and_then(Value::as_dict) } else { None })`;
+                if (lKind === 'list') return `(if let Some(Value::Dict(__m)) = ${rName}.get(${listIdx}) { Some(std::sync::Arc::clone(__m)) } else { None })`;
+                if (lKind === 'opt') return `(if let Some(__l) = &${rName} { if let Some(Value::Dict(__m)) = __l.get(${listIdx}) { Some(std::sync::Arc::clone(__m)) } else { None } } else { None })`;
                 if (this.rustH105R01IsValueExpr(recv, rd, rName, printed) && this.rustH105R01ProvenArrayValue(recv, rd, key, file)) {
-                    return `${rName}.as_array().map(Vec::as_slice).unwrap_or_default().get(${listIdx}).and_then(Value::as_dict)`;
+                    return `(if let Value::Arr(__l) = &${rName} { if let Some(Value::Dict(__m)) = __l.get(${listIdx}) { Some(std::sync::Arc::clone(__m)) } else { None } } else { None })`;
                 }
             }
         }
@@ -37077,7 +37077,7 @@ export class RustTranspiler extends BaseTranspiler {
                 if (lookup !== undefined) return lookup;
             }
             if (fName === 'outcomes_by_id' && /ts\/src\/(?:prediction\/|base\/PredictionExchange\.ts$)/.test(file)) {
-                const lookup = this.rustH105R01DictLookup('__d', key);
+                const lookup = this.rustH105R01DictLookup('__d', key, false);
                 if (lookup !== undefined) return `(if let Some(__d) = self.outcomes_by_id.as_map() { ${lookup} } else { None })`;
             }
         }
@@ -37088,12 +37088,12 @@ export class RustTranspiler extends BaseTranspiler {
                 const rName = super.transformIdentifier(recv, this.ReservedKeywordsReplacements[recv.text] ?? recv.text);
                 const isPro = /ts\/src\/pro\//.test(file);
                 const dKind = rd.kind === SyntaxKind.VariableDeclaration ? this.rustPrintedDictKind.get(rd) : undefined;
-                if (dKind === 'dict' && (!isPro || this.rustH105R01PlainProDict(recv, rd))) {
+                if (dKind === 'dict' && (!isPro || this.rustH105R01PlainProDict(recv, rd, key))) {
                     const lookup = this.rustH105R01DictLookup(rName, key);
                     if (lookup !== undefined) return lookup;
                 }
                 if (dKind === undefined && this.rustH105R01IsValueExpr(recv, rd, rName, printed) && this.rustH105R01ProvenDictValue(rd, isPro)) {
-                    const lookup = this.rustH105R01DictLookup('__d', key);
+                    const lookup = this.rustH105R01DictLookup('__d', key, false);
                     if (lookup !== undefined) return `(if let Some(__d) = ${rName}.as_map() { ${lookup} } else { None })`;
                 }
             }
@@ -37122,7 +37122,7 @@ export class RustTranspiler extends BaseTranspiler {
             ks.push(kt);
         }
         const tail = ks.slice(1).map((k) => `.at(${k})`).join('');
-        return `self.${field}.get(${ks[0]}).unwrap_or(&crate::value::NULL)${tail}.as_dict()`;
+        return `(if let Value::Dict(__m) = self.${field}.get(${ks[0]}).unwrap_or(&crate::value::NULL)${tail} { Some(std::sync::Arc::clone(__m)) } else { None })`;
     }
     rustH105R01SafeValueListRow(recv: any, key: any): string | undefined {
         if (!isNumericLiteral(key) || !/^\d+$/.test(String(key.text))) return undefined;
@@ -37134,7 +37134,7 @@ export class RustTranspiler extends BaseTranspiler {
         const d: any = this.rustDeclarationOfIdentifier(inner);
         if (d === undefined || d.kind !== SyntaxKind.VariableDeclaration || this.rustPrintedDictKind.get(d) !== 'dict') return undefined;
         const dName = super.transformIdentifier(inner, this.ReservedKeywordsReplacements[inner.text] ?? inner.text);
-        return `(if let Some(Value::Arr(__l)) = ${dName}.get(${JSON.stringify(String(lit.text))}) { __l.get(${String(Number(key.text))}).and_then(Value::as_dict) } else { None })`;
+        return `(if let Some(Value::Arr(__l)) = ${dName}.get(${JSON.stringify(String(lit.text))}) { if let Some(Value::Dict(__m)) = __l.get(${String(Number(key.text))}) { Some(std::sync::Arc::clone(__m)) } else { None } } else { None })`;
     }
     rustH105R01CacheStrKey(key: any): string | undefined {
         const str = this.rustH105R01StrKey(key);
@@ -37206,7 +37206,7 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return false;
     }
-    rustH105R01PlainProDict(recv: any, rd: any): boolean {
+    rustH105R01PlainProDict(recv: any, rd: any, key: any): boolean {
         if ((this as any).rustP22IndexByLocal(recv) || (this as any).rustP22CacheBucketLocal(recv)) return true;
         if (((rd.parent?.flags ?? 0) & NodeFlags.Const) === 0) return false;
         const init: any = this.rustSkipWrappers(rd.initializer);
@@ -37219,7 +37219,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (src === undefined) return false;
         if (isObjectLiteralExpression(src)) return true;
         if (isPropertyAccessExpression(src) && src.expression.kind === SyntaxKind.ThisKeyword && [ 'options', 'urls', 'fees' ].includes(String(src.name.text))) return true;
-        if (isIdentifier(src) && this.rustParamShadowOf(src)?.kind === RUST_PARAM_SHADOWS.MAP) return true;
+        if (isElementAccessExpression(key) && isIdentifier(src) && this.rustParamShadowOf(src)?.kind === RUST_PARAM_SHADOWS.MAP) return true;
         return false;
     }
     rustH105R01ProvenDictValue(rd: any, isPro: boolean): boolean {
@@ -37295,14 +37295,16 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return undefined;
     }
-    rustH105R01DictLookup(mapExpr: string, key: any): string | undefined {
+    rustH105R01DictLookup(mapExpr: string, key: any, wrap = true): string | undefined {
+        const optDict = (expr: string): string => `if let Some(Value::Dict(__m)) = ${expr} { Some(std::sync::Arc::clone(__m)) } else { None }`;
+        const box = (expr: string): string => (wrap ? `(${expr})` : expr);
         const strKey = this.rustH105R01StrKey(key);
-        if (strKey !== undefined) return `${mapExpr}.get(${strKey}).and_then(Value::as_dict)`;
+        if (strKey !== undefined) return box(optDict(`${mapExpr}.get(${strKey})`));
         if (isIdentifier(key)) {
             const sKind = this.rustScalarLocalOf(key)?.kind;
             const kName = super.transformIdentifier(key, this.ReservedKeywordsReplacements[key.text] ?? key.text);
-            if (sKind === 'oint') return `(if let Some(__n) = ${kName} { ${mapExpr}.get(&__n.to_string()).and_then(Value::as_dict) } else { None })`;
-            if (sKind === 'int') return `${mapExpr}.get(&${kName}.to_string()).and_then(Value::as_dict)`;
+            if (sKind === 'oint') return box(`if let Some(__n) = ${kName} { ${optDict(`${mapExpr}.get(&__n.to_string())`)} } else { None }`);
+            if (sKind === 'int') return box(optDict(`${mapExpr}.get(&${kName}.to_string())`));
         }
         if (isElementAccessExpression(key) && isIdentifier(key.expression)) {
             const kd: any = this.rustDeclarationOfIdentifier(key.expression);
@@ -37316,12 +37318,12 @@ export class RustTranspiler extends BaseTranspiler {
                     const arrInit: any = this.rustSkipWrappers(kd.initializer);
                     if (arrInit !== undefined && isArrayLiteralExpression(arrInit) && arrInit.elements.length > 0
                         && arrInit.elements.every((e: any) => isStringLiteral(this.rustSkipWrappers(e)))) {
-                        return `(if let Some(__k) = ${eName}.get(${listIdx}).and_then(Value::as_str) { ${mapExpr}.get(__k).and_then(Value::as_dict) } else { None })`;
+                        return box(`if let Some(__k) = ${eName}.get(${listIdx}).and_then(Value::as_str) { ${optDict(`${mapExpr}.get(__k)`)} } else { None }`);
                     }
                 }
                 // Literal key read off a typed Dict local (e.g. trade['id']).
                 if (isStringLiteral(arg) && this.rustPrintedDictKind.get(kd) === 'dict') {
-                    return `(if let Some(__k) = ${eName}.get(${JSON.stringify(String(arg.text))}).and_then(Value::as_text) { ${mapExpr}.get(__k.as_ref()).and_then(Value::as_dict) } else { None })`;
+                    return box(`if let Some(__k) = ${eName}.get(${JSON.stringify(String(arg.text))}).and_then(Value::as_text) { ${optDict(`${mapExpr}.get(__k.as_ref())`)} } else { None }`);
                 }
             }
         }

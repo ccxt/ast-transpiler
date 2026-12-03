@@ -2,7 +2,7 @@
 // Any doubt (reassignment, `&mut x`, a method outside the read-only list, an index store, a call of x) keeps `mut`.
 
 const READ_METHODS = new Set([
-    'clone', 'as_str', 'as_deref', 'as_ref', 'as_map', 'as_array', 'as_i64', 'as_f64', 'as_bool', 'as_dict', 'as_list',
+    'clone', 'as_str', 'as_deref', 'as_ref', 'as_map', 'as_array', 'as_i64', 'as_f64', 'as_bool', 'as_list',
     'is_some', 'is_none', 'is_null', 'is_empty', 'is_ok', 'is_err', 'len', 'get', 'contains_key', 'contains',
     'starts_with', 'ends_with', 'to_string', 'to_owned', 'to_lowercase', 'to_uppercase', 'trim', 'split', 'iter',
     'keys', 'values', 'unwrap', 'unwrap_or', 'unwrap_or_default', 'unwrap_or_else', 'map', 'and_then', 'cloned',
