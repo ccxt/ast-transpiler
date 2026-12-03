@@ -13,7 +13,7 @@ import {
   tsUtils_exports,
   typeParts,
   typeTarget
-} from "./chunk-C73SHWCB.js";
+} from "./chunk-KPY3GE55.js";
 
 // src/dirname.cjs
 var require_dirname = __commonJS({
@@ -42046,8 +42046,6 @@ ${pad}}`;
         return "GetArgMapSlice";
       case "[]string":
         return "GetArgStringSlice";
-      case "[]any":
-        return "GetArgAnySlice";
       case "string":
         return "GetArgString";
       case "bool":
@@ -76277,8 +76275,8 @@ function goProLockstepPeerIndices(go, fn, paramIndex) {
     return [];
   }
   const declared = String(param.type?.getText?.() ?? "").replace(/\s+/g, "");
-  const isOptional = param.initializer !== void 0;
-  const validType = isOptional ? declared === "Dict[]|undefined" || declared === "Dict[]" : ["string[]", "Market[]", "Dict[]"].includes(declared);
+  const isNullable = declared === "Dict[]|undefined";
+  const validType = param.initializer === void 0 && (isNullable || ["string[]", "Market[]", "Dict[]"].includes(declared));
   if (!validType) {
     return [];
   }
@@ -76343,9 +76341,9 @@ function goProLockstepPeerIndices(go, fn, paramIndex) {
           return false;
         }
         if (argA === void 0) {
-          return isOptional;
+          return false;
         }
-        if (isOptional && go.goIsNilLiteral(argA)) {
+        if (isNullable && go.goIsNilLiteral(argA)) {
           return true;
         }
         if (!siteArgIsAnySlice(argA)) {
@@ -76450,12 +76448,13 @@ function goProLockstepIndexReadOk(go, node, baseExpr, keyNode) {
     return false;
   }
   const baseIdx = fn.parameters.indexOf(baseDecl);
-  const isOptional = baseDecl.initializer !== void 0;
-  const baseGoType = isOptional ? go.goGetArgParameterType(baseDecl) : go.goNativeParameterType(baseDecl);
+  const baseDeclared = String(baseDecl.type?.getText?.() ?? "").replace(/\s+/g, "");
+  const isNullable = baseDeclared === "Dict[]|undefined";
+  const baseGoType = go.goNativeParameterType(baseDecl);
   if (typeof baseGoType !== "string" || !baseGoType.startsWith("[]")) {
     return false;
   }
-  if (isOptional) {
+  if (isNullable) {
     let up = node.parent;
     let guarded = false;
     while (up !== void 0 && up !== fn.body) {
@@ -76530,7 +76529,7 @@ goChainAround("goSliceParameterType", function(prev, fn, param, index) {
     return void 0;
   }
   if (goProLockstepPeerIndices(this, fn, index).length > 0) {
-    return this.goParameterBodyTakes(fn, param, GO_SAFE_LIST_LOCAL_TYPE) ? GO_SAFE_LIST_LOCAL_TYPE : void 0;
+    return this.goLocalIsSafeToType(fn.body, param, param.name.text, GO_SAFE_LIST_LOCAL_TYPE) ? GO_SAFE_LIST_LOCAL_TYPE : void 0;
   }
   if (fn?.parameters?.some((p) => goProLoopIndexParamPeer(this, fn, p) === index)) {
     const sites = this.goSameFileCallsOf(fn, fn.name.text);
@@ -76551,18 +76550,6 @@ goChainAround("goSliceParameterType", function(prev, fn, param, index) {
     }
   }
   return void 0;
-});
-goChainAround("goGetArgParameterType", function(prev, param) {
-  const shipped = prev.call(this, param);
-  if (shipped !== void 0) {
-    return shipped;
-  }
-  const fn = param?.parent;
-  const idx = fn?.parameters?.indexOf(param) ?? -1;
-  if (idx < 0 || param?.initializer === void 0 || goProLockstepPeerIndices(this, fn, idx).length === 0) {
-    return void 0;
-  }
-  return this.goLocalIsSafeToType(fn.body, param, param.name.text, GO_SAFE_LIST_LOCAL_TYPE) ? GO_SAFE_LIST_LOCAL_TYPE : void 0;
 });
 goChainAround("goNativeParameterTypeOf", function(prev, param) {
   const shipped = prev.call(this, param);
