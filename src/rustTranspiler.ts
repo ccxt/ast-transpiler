@@ -532,6 +532,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (mapRow !== undefined) { return this.printNode(mapRow, 0); }
         const name = String(node.text);
         const slotValue = this.printMarketSlotParamValue(node); if (slotValue !== undefined) return slotValue;
+        const scalarPrecArg = this.printH131R04ScalarPrecisionArg(node); if (scalarPrecArg !== undefined) return scalarPrecArg;
         const currencySlot = this.printCurrencySlotParamValue(node) ?? this.printCurrencyLocalValue(node); if (currencySlot !== undefined) return currencySlot;
         const recordBox = this.printRecordElemBox(node); if (recordBox !== undefined) return recordBox;
         const marketValue = this.printTypedMarketValueUse(node);
@@ -1728,6 +1729,7 @@ export class RustTranspiler extends BaseTranspiler {
     private static readonly RUST_TYPEOF_HELPERS = new Map([ ['string', 'is_string'], ['number', 'is_number'], ['boolean', 'is_bool'], ['object', 'is_object'], ['function', 'is_function'], ]);
     printCustomBinaryExpressionIfAny(node, identation) {
         const exchangeFieldOp = this.printExchangeParamFieldOp(node); if (exchangeFieldOp !== undefined) return exchangeFieldOp;
+        const scalarNullOp = this.rustH131R04ScalarPrecisionNullTest(node); if (scalarNullOp !== undefined) return `Value::Bool(${scalarNullOp})`;
         const { left, right } = node;
         const op = node.operatorToken.kind;
         const isAssign = op === SyntaxKind.EqualsToken;
@@ -3478,6 +3480,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (this.rustParamPrintsStrVec(param)) return 'Vec<String>';
         if (this.rustParamReadsByReference(param)) return 'impl KeyRead';
         if (this.rustVenueDictParam(param)) return this.rustVenueDictValueParam(param) ? '&crate::value::Dict' : '&indexmap::IndexMap<String, Value>';
+        if (this.rustH131R04ScalarPrecisionParam(param)) return 'impl crate::value::ScalarArg';
         if (this.rustParamIsLentResponse(param) || this.rustParamIsLentVenue(param) || this.rustSafeDictKeyParam(param) || this.rustLentSlotParam(param) || this.rustPriceSlotParam(param)) return 'impl Into<crate::Value>';
         if (this.rustBookSideParam(param)) return this.rustWsBookPath(param, 'pro::order_book::Side');
         if (this.rustBookParam(param)) return `&mut Option<${this.rustWsBookPath(param, RustTranspiler.RUST_BOOK_TYPE)}>`;
@@ -12586,6 +12589,7 @@ export class RustTranspiler extends BaseTranspiler {
         'Option<&crate::types::Currency>': 'optcurrency', 'crate::pro::order_book::Side': 'side', 'ccxt::pro::order_book::Side': 'side', '&[crate::Value]': 'vlist', 'Vec<Value>': 'mutvec', 'Vec<crate::value::Dict>': 'dictrows',
         'impl crate::value::ExtendHead': 'value', '&indexmap::IndexMap<String, Value>': 'mapref', 'Option<&indexmap::IndexMap<String, Value>>': 'optmapref', '&crate::pro::ws_client::ClientHandle': 'client',
         '&crate::value::Dict': 'dictref', '&mut crate::pro::ws_client::ClientHandle': 'mutclient', '&mut Option<crate::pro::order_book::Book>': 'book', '&mut Option<ccxt::pro::order_book::Book>': 'book',
+        'impl crate::value::ScalarArg': 'value',
     };
     private static readonly RUST_DISPATCH_RETURN_KINDS: Record<string, RustDispatchReturnKind> = {
         '': 'void', 'Value': 'value', 'crate::Value': 'value', 'Option<String>': 'ostr', 'i64': 'int', 'String': 'string', 'bool': 'bool', 'crate::value::Dict': 'dict', 'crate::value::List': 'list',
@@ -17698,6 +17702,8 @@ export class RustTranspiler extends BaseTranspiler {
     nativeEqualityText(node) {
         const inner = this.unwrapParens(node);
         if (inner === undefined || inner.kind !== SyntaxKind.BinaryExpression || !this.isEqualityOp(inner.operatorToken.kind)) return undefined;
+        const scalarNull = this.rustH131R04ScalarPrecisionNullTest(inner);
+        if (scalarNull !== undefined) return scalarNull;
         const first = this.rust70fFirstCharTest(inner);
         if (first !== undefined) return first;
         const charTest = this.rust93reStrCharTest(inner);
@@ -30256,7 +30262,7 @@ export class RustTranspiler extends BaseTranspiler {
     rustParamIsRead(node: any, param: any): boolean { return node.body === undefined || !isIdentifier(param.name) || this.rustScopeNameNodes(node.body, String(param.name.text)).length > 0; }
     /** `let mut params: Value = params.into();` heading a method whose params dict is lent: the body reads the `Value`. */
     rustLentParamsBinding(node: any, identation: number): string {
-        const lent = Array.from(node.parameters ?? []).filter((p: any) => this.rustParamIsLentDict(p) || this.rustParamIsLentList(p) || this.rustParamIsLentResponse(p) || this.rustParamIsLentVenue(p) || this.rustSafeDictKeyParam(p) || this.rustLentSlotParam(p) || this.rustPriceSlotParam(p)
+        const lent = Array.from(node.parameters ?? []).filter((p: any) => this.rustParamIsLentDict(p) || this.rustParamIsLentList(p) || this.rustParamIsLentResponse(p) || this.rustParamIsLentVenue(p) || this.rustSafeDictKeyParam(p) || this.rustLentSlotParam(p) || (this.rustPriceSlotParam(p) && !this.rustH131R04ScalarPrecisionParam(p))
             || (this.rustVenueStrParamType(p) !== undefined && !this.rustVenueStrParamUnbound(p) && !this.rustGroupIntParamUnbound(p) && !this.rustVenueF64ParamUnbound(p) && this.rustParamIsRead(node, p)));
         return lent.filter((p: any) => !this.rustVenueDictParam(p)).map((p: any) => { const name = this.printNode(p.name, 0); return `${this.getIden(identation + 2)}let mut ${name}: Value = ${name}.into();\n`; }).join('');
     }
@@ -38195,6 +38201,56 @@ export class RustTranspiler extends BaseTranspiler {
             return true;
         });
         return ok && uses > 0;
+    }
+    // ---- H131-R04: native ScalarArg precision value slot
+    private static readonly RUST_H131R04_SCALAR_SINKS = new Set([ 'decimalToPrecision', 'numberToString' ]);
+    rustH131R04ScalarPrecisionParam(param: any): boolean {
+        if (!(this as any).rustScalarPrecisionSlot || !this.rustPriceSlotParam(param)) return false;
+        const method: any = param.parent;
+        const paramName = String(param.name.text);
+        const paramSym = this.rustSymbolOf(param.name);
+        for (const n of this.rustScopeNameNodes(method.body, paramName) as any[]) {
+            if (n === param || n === param.name) continue;
+            if (isPropertyAccessExpression(n.parent) && n.parent.name === n) continue;
+            if (paramSym !== undefined && this.rustSymbolOf(n) !== paramSym) continue;
+            if (!isIdentifier(n) || this.rustEnclosingFunction(n) !== method) return false;
+            if (this.rustH131R04IsScalarSinkArg(n) || this.rustH131R04IsNullEqualityOperand(n)) continue;
+            return false;
+        }
+        return true;
+    }
+    rustH131R04IsScalarSinkArg(n: any): boolean {
+        const up: any = n?.parent;
+        return up !== undefined && isCallExpression(up) && up.arguments.length >= 1 && up.arguments[0] === n
+            && isPropertyAccessExpression(up.expression) && up.expression.expression.kind === SyntaxKind.ThisKeyword
+            && RustTranspiler.RUST_H131R04_SCALAR_SINKS.has(String(up.expression.name.text));
+    }
+    rustH131R04IsNullEqualityOperand(n: any): boolean {
+        let cur: any = n;
+        while (cur?.parent !== undefined && isParenthesizedExpression(cur.parent)) cur = cur.parent;
+        const bin: any = cur?.parent;
+        if (bin === undefined || !isBinaryExpression(bin) || !this.isEqualityOp(bin.operatorToken.kind)) return false;
+        const other = bin.left === cur ? this.unwrapParens(bin.right) : (bin.right === cur ? this.unwrapParens(bin.left) : undefined);
+        return other !== undefined && (other.kind === SyntaxKind.NullKeyword || (isIdentifier(other) && other.text === 'undefined'));
+    }
+    rustH131R04ScalarPrecisionNullTest(node: any): string | undefined {
+        if (node === undefined || !isBinaryExpression(node) || !this.isEqualityOp(node.operatorToken.kind)) return undefined;
+        const left = this.unwrapParens(node.left);
+        const right = this.unwrapParens(node.right);
+        const isNil = (e: any) => e !== undefined && (e.kind === SyntaxKind.NullKeyword || (isIdentifier(e) && e.text === 'undefined'));
+        const id = isNil(right) ? left : (isNil(left) ? right : undefined);
+        if (id === undefined || !isIdentifier(id)) return undefined;
+        const decl: any = this.rustDeclarationOfIdentifier(id);
+        if (decl === undefined || !this.rustH131R04ScalarPrecisionParam(decl)) return undefined;
+        const op = node.operatorToken.kind;
+        const neg = op === SyntaxKind.ExclamationEqualsToken || op === SyntaxKind.ExclamationEqualsEqualsToken;
+        return `${neg ? '!' : ''}matches!(crate::value::ScalarArg::scalar(&${super.printIdentifier(id)}), crate::value::ScalarRef::Null)`;
+    }
+    printH131R04ScalarPrecisionArg(node: any): string | undefined {
+        if (!isIdentifier(node) || !this.rustH131R04IsScalarSinkArg(node)) return undefined;
+        const decl: any = this.rustDeclarationOfIdentifier(node);
+        if (decl === undefined || decl === node || decl.name === node || !this.rustH131R04ScalarPrecisionParam(decl)) return undefined;
+        return `&${super.printIdentifier(node)}`;
     }
 }
 (RustTranspiler as any).RUST_BY_REF_GENERATED_READERS = new RegExp((RustTranspiler as any).RUST_BY_REF_GENERATED_READERS.source + '|^safeStringList$');
