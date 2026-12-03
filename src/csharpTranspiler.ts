@@ -6086,10 +6086,11 @@ export class CSharpTranspiler extends BaseTranspiler {
         return written;
     }
     // `x.length` -> `x.Count`, same proof for the checker's array operands; strings keep the `((string)x).Length` branch and every unproven operand keeps getArrayLength
-    csharpNativeLengthExpression(expression): string | undefined { return this.csharpTypedLengthExpression(expression) ?? this.csharpIsArrayGuardedLength(expression); }
+    csharpNativeLengthExpression(expression): string | undefined { return this.csharpTypedLengthExpression(expression) ?? this.csharpIsArrayGuardedLength(expression) ?? this.csharpH141C02ConjArrayGuardLength(expression); }
     csharpTypedLengthExpression(expression): string | undefined {
         const h30c05 = this.h30c05BoundListName(expression); if (h30c05 !== undefined) { return `${h30c05}.Count`; }
         const guardName = this.csharpIsArrayGuardName(expression); if (guardName !== undefined) { return `${guardName}.Count`; }
+        const cacheLen = this.csharpH141C02CacheOrSideLength(expression); if (cacheLen !== undefined) { return cacheLen; }
         if (csharpListParamDeclaration(this, expression)) {
             // a parameter this printer typed as a list: keep getArrayLength's null -> 0 branch
             const declared = this.csharpDeclaredLengthExpression(expression);
@@ -6512,6 +6513,8 @@ export class CSharpTranspiler extends BaseTranspiler {
         const guardTest = this.csharpIsArrayGuardTest(node, parsedArg); if (guardTest !== undefined) { return guardTest; }
         const guardedLength = this.csharpIsArrayLengthGuard(this.csharpIsArrayGuardingIf(node));
         if (guardedLength !== undefined) { return `(((${parsedArg} is IList<object>) || (${parsedArg} is not null && ${parsedArg}.GetType().IsGenericType && ${parsedArg}.GetType().GetGenericTypeDefinition().IsAssignableFrom(typeof(List<>)))) && ${parsedArg} is System.Collections.IList ${guardedLength})`; }
+        const conjGuard = this.csharpH141C02ConjArrayGuardName(node);
+        if (conjGuard !== undefined) { return `(((${parsedArg} is IList<object>) || (${parsedArg} is not null && ${parsedArg}.GetType().IsGenericType && ${parsedArg}.GetType().GetGenericTypeDefinition().IsAssignableFrom(typeof(List<>)))) && ${parsedArg} is System.Collections.IList ${conjGuard})`; }
         // a non-name argument (guarded element read, cast) is evaluated once and bound, not printed three times; a null value is not a list (no GetType on null)
         if (!/^[\w.]+$/.test(String(parsedArg).trim())) {
             const v = 'hxArr' + node.pos;
@@ -9055,7 +9058,103 @@ export class CSharpTranspiler extends BaseTranspiler {
         }
         return undefined;
     }
+    // ---- H141-C02: ArrayCache/OrderBook-side `.Count` and multi-conjunct `Array.isArray` length guards ----
+    csharpH141C02NewClassName(ident): string | undefined {
+        const decl: any = this.csharpReceiverBinding(ident);
+        if (decl?.kind !== SyntaxKind.VariableDeclaration || decl.initializer === undefined) { return undefined; }
+        const init: any = this.csharpUnparenthesized(decl.initializer);
+        if (init?.kind !== SyntaxKind.NewExpression || !isIdentifier(init.expression)) { return undefined; }
+        const scope: any = this.csharpEnclosingFunction(decl);
+        if (scope === undefined || !this.h30c05WritesAll(scope, decl, () => false)) { return undefined; }
+        return init.expression.text;
+    }
+    csharpH141C02CacheOrSideLength(expression): string | undefined {
+        const target: any = this.csharpUnparenthesized(expression);
+        if (isIdentifier(target)) {
+            const cls = this.csharpH141C02NewClassName(target);
+            if (cls !== undefined && CSHARP_H141C02_CACHE_CLASSES.indexOf(cls) >= 0) {
+                return `${this.printNode(target, 0).trim()}.Count`;
+            }
+            return undefined;
+        }
+        if (isElementAccessExpression(target) && isIdentifier(target.expression) && isStringLiteralLikeNode(target.argumentExpression)) {
+            const side = target.argumentExpression.text;
+            if (side !== 'bids' && side !== 'asks') { return undefined; }
+            const cls = this.csharpH141C02NewClassName(target.expression);
+            if (cls !== undefined && CSHARP_H141C02_ORDERBOOK_CLASSES.indexOf(cls) >= 0) {
+                return `${this.printNode(target.expression, 0).trim()}.${side}.Count`;
+            }
+        }
+        return undefined;
+    }
+    csharpH141C02ConjGuardIf(call): any {
+        let node: any = call;
+        let sawAnd = false;
+        while (node.parent !== undefined) {
+            const parent: any = node.parent;
+            if (isParenthesizedExpression(parent)) { node = parent; continue; }
+            if (isBinaryExpression(parent) && parent.operatorToken.kind === SyntaxKind.AmpersandAmpersandToken) {
+                sawAnd = true;
+                node = parent;
+                continue;
+            }
+            if (sawAnd && isIfStatement(parent) && parent.expression === node) { return parent; }
+            return undefined;
+        }
+        return undefined;
+    }
+    csharpH141C02ConjArrayGuardName(call): string | undefined {
+        if (!isCallExpression(call) || call.expression?.getText() !== 'Array.isArray' || call.arguments.length !== 1) { return undefined; }
+        const ifStmt = this.csharpH141C02ConjGuardIf(call);
+        if (ifStmt === undefined) { return undefined; }
+        const arg: any = this.csharpUnparenthesized(call.arguments[0]);
+        if (!isIdentifier(arg)) { return undefined; }
+        const decl: any = this.csharpReceiverBinding(arg);
+        if (decl === undefined || (decl.kind !== SyntaxKind.VariableDeclaration && !isParameterDeclaration(decl))) { return undefined; }
+        let written = false;
+        let reads = 0;
+        this.csharpWalkIdentifiers(ifStmt.thenStatement, (id: any) => {
+            if (written || !this.csharpIsSameDeclaration(id, decl)) { return; }
+            if (this.csharpIsWriteTarget(id)) { written = true; return; }
+            const p: any = id.parent;
+            if (p !== undefined && isPropertyAccessExpression(p) && p.expression === id && p.name?.text === 'length' && this.csharpTypedLengthExpression(id) === undefined) {
+                reads++;
+            }
+        });
+        return (!written && reads > 0) ? `hxLen${call.pos}` : undefined;
+    }
+    csharpH141C02ConjArrayGuardLength(expression): string | undefined {
+        const x: any = this.csharpUnparenthesized(expression);
+        if (!isIdentifier(x)) { return undefined; }
+        let node: any = x;
+        while (node.parent !== undefined && !isFunctionLike(node.parent)) {
+            const parent: any = node.parent;
+            if (isIfStatement(parent) && parent.thenStatement === node) {
+                const found = this.csharpH141C02FindConjArrayCall(parent.expression, x);
+                if (found !== undefined) {
+                    const name = this.csharpH141C02ConjArrayGuardName(found);
+                    if (name !== undefined) { return `${name}.Count`; }
+                }
+            }
+            node = parent;
+        }
+        return undefined;
+    }
+    csharpH141C02FindConjArrayCall(expr, targetIdent): any {
+        const cur: any = this.csharpUnparenthesized(expr);
+        if (cur === undefined) { return undefined; }
+        if (isBinaryExpression(cur) && cur.operatorToken.kind === SyntaxKind.AmpersandAmpersandToken) {
+            return this.csharpH141C02FindConjArrayCall(cur.left, targetIdent) ?? this.csharpH141C02FindConjArrayCall(cur.right, targetIdent);
+        }
+        if (isCallExpression(cur) && cur.expression?.getText() === 'Array.isArray' && cur.arguments.length === 1) {
+            const arg: any = this.csharpUnparenthesized(cur.arguments[0]);
+            if (isIdentifier(arg) && this.csharpIsSameDeclaration(arg, this.csharpReceiverBinding(targetIdent))) { return cur; }
+        }
+        return undefined;
+    }
 }
 // the hand-written declaration of a per-key ws cache member (Exchange.Options.cs), and the classes that derive from ArrayCache
 const CSHARP_CACHE_MAP_DECLARATION = 'IDictionary<string, ccxt.pro.ArrayCache>';
 const CSHARP_ARRAY_CACHE_FAMILY = [ 'ArrayCache', 'ArrayCacheBySymbolById', 'ArrayCacheBySymbolBySide', 'ArrayCacheByOutcomeById' ];
+const CSHARP_H141C02_CACHE_CLASSES = [ 'ArrayCache', 'ArrayCacheByTimestamp', 'ArrayCacheBySymbolById', 'ArrayCacheBySymbolBySide', 'ArrayCacheByOutcomeById' ];
+const CSHARP_H141C02_ORDERBOOK_CLASSES = [ 'OrderBook', 'IndexedOrderBook', 'CountedOrderBook' ];
