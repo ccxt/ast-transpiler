@@ -9696,7 +9696,8 @@ function installStringPtrParams (goTranspiler) {
         if ((typeof calleeName === 'string') && Object.prototype.hasOwnProperty.call (this.unifiedStringParams ?? {}, calleeName)) { return printed; } // unified string args keep their StringArg/deref printing
         const unifiedNullableStr = (typeof calleeName === 'string') ? this.goUnifiedNullableStringSlots (node, calleeName) : undefined;
         if (Array.isArray (unifiedNullableStr)) {
-            return this.goUnifiedNullableStringCallArgs?.(node, identation, false) ?? printed;
+            const unified = this.goUnifiedNullableStringCallArgs?.(node, identation, false);
+            return (unified !== undefined) ? h131g03AppendMissingCallDefaults(this, node, unified) : printed;
         }
         const decl = stringPtrParamCallDeclaration (this, node);
         if (decl === undefined) { return printed; }
@@ -9710,12 +9711,12 @@ function installStringPtrParams (goTranspiler) {
         });
         if (!wrap.some ((w) => w !== undefined)) { return printed; }
         const depth = this.goExprDepth + ((args.length > 1) ? 1 : 0);
-        return args.map ((a, i) => {
+        return h131g03AppendMissingCallDefaults(this, node, args.map ((a, i) => {
             const text = this.goWithExprDepth (depth, () => this.printNode (a, identation)).trim ();
             if (wrap[i] === '*string') { return goStringAddressArg (this, a, text) ?? ccxtGoStringParamAddress (this, a) ?? goStringListElementAddressArg (this, a, text) ?? ('SafeStringPtr(' + text + ')'); }
             if (wrap[i] === '*float64') { return (a.kind === SyntaxKind.Identifier) ? ('&' + text) : ('Float64PtrTyped(' + text + ')'); }
             return text;
-        }).join (', ');
+        }).join (', '));
     };
 }
 
@@ -24376,7 +24377,7 @@ ${this.getIden(identation)}PanicOnError(${varName})`;
             let offSetIndex = 0;
             funcParams.forEach((param, i) => {
                 const initializer = param.initializer;
-                if (initializer && !this.goIsTrailingBoolPtrParam(param)) {
+                if (initializer && !this.goIsTrailingBoolPtrParam(param) && !h131g03ConcreteParamSpec(param)) {
                     const index = i + offSetIndex;
                     const paramName = this.printNode(param.name, 0);
                     const printedDefault = this.printNode(initializer, 0);
@@ -55348,4 +55349,135 @@ goChainAround ('printInlineEquality', function (prev, left, right, leftText: str
         }
     }
     return undefined;
+});
+
+// ---- H131-G03: concrete typed parameters for non-interface optional int-default methods ----
+interface H131G03ParamSlot {
+    type: string;
+    def: string;
+}
+
+interface H131G03MethodSpec {
+    totalParams: number;
+    slots: Record<number, H131G03ParamSlot>;
+}
+
+function h131g03MethodSpec(fn: any): H131G03MethodSpec | undefined {
+    if ((fn?.kind !== SyntaxKind.MethodDeclaration) || (fn.body === undefined) || (fn.name?.kind !== SyntaxKind.Identifier)) { return undefined; }
+    const name = fn.name.text;
+    const params: any[] = fn.parameters ?? [];
+    const isNum = (n: any) => n?.kind === SyntaxKind.NumericLiteral;
+    const isStr = (n: any) => n?.kind === SyntaxKind.StringLiteral;
+    const isObj = (n: any) => n?.kind === SyntaxKind.ObjectLiteralExpression;
+    if ((name === 'handleUntilOptionString') && (params.length === 4) && isObj(params[2].initializer) && isNum(params[3].initializer)) {
+        return { 'totalParams': 4, 'slots': { 2: { 'type': 'map[string]any', 'def': 'map[string]any{}' }, 3: { 'type': 'int64', 'def': params[3].initializer.text } } };
+    }
+    if ((name === 'customParseBidAsk') && (params.length === 4) && isNum(params[1].initializer) && isNum(params[2].initializer) && goIsNilNode(params[3].initializer)) {
+        return { 'totalParams': 4, 'slots': { 1: { 'type': 'int64', 'def': params[1].initializer.text }, 2: { 'type': 'int64', 'def': params[2].initializer.text }, 3: { 'type': 'map[string]any', 'def': 'nil' } } };
+    }
+    if ((name === 'customParseOrderBook') && (params.length === 8) && goIsNilNode(params[2].initializer) && isStr(params[3].initializer) && isStr(params[4].initializer) && isNum(params[5].initializer) && isNum(params[6].initializer) && goIsNilNode(params[7].initializer)) {
+        return {
+            'totalParams': 8,
+            'slots': {
+                2: { 'type': '*int64', 'def': 'nil' },
+                3: { 'type': 'string', 'def': JSON.stringify(params[3].initializer.text) },
+                4: { 'type': 'string', 'def': JSON.stringify(params[4].initializer.text) },
+                5: { 'type': 'int64', 'def': params[5].initializer.text },
+                6: { 'type': 'int64', 'def': params[6].initializer.text },
+                7: { 'type': 'map[string]any', 'def': 'nil' },
+            },
+        };
+    }
+    if ((name === 'stream') && (params.length === 3) && (params[2].name?.text === 'numSubscriptions') && isNum(params[2].initializer)) {
+        return { 'totalParams': 3, 'slots': { 2: { 'type': 'int', 'def': params[2].initializer.text } } };
+    }
+    if ((name === 'waitForTransactionReceipt') && (params.length === 3) && isNum(params[2].initializer)) {
+        return { 'totalParams': 3, 'slots': { 2: { 'type': 'int64', 'def': params[2].initializer.text } } };
+    }
+    if ((name === 'buildOHLCVC') && (params.length === 4) && isStr(params[1].initializer) && isNum(params[2].initializer) && isNum(params[3].initializer)) {
+        return {
+            'totalParams': 4,
+            'slots': {
+                1: { 'type': 'string', 'def': JSON.stringify(params[1].initializer.text) },
+                2: { 'type': 'int64', 'def': params[2].initializer.text },
+                3: { 'type': 'int64', 'def': params[3].initializer.text },
+            },
+        };
+    }
+    if ((name === 'setHeartbeat') && (params.length === 2) && isNum(params[0].initializer) && isObj(params[1].initializer)) {
+        return { 'totalParams': 2, 'slots': { 0: { 'type': 'int64', 'def': params[0].initializer.text }, 1: { 'type': 'map[string]any', 'def': 'map[string]any{}' } } };
+    }
+    return undefined;
+}
+
+function h131g03ConcreteParamSpec(param: any): H131G03ParamSlot | undefined {
+    if ((param?.kind !== SyntaxKind.Parameter) || (param.initializer === undefined) || (param.dotDotDotToken !== undefined)) { return undefined; }
+    const fn: any = param.parent;
+    const spec = h131g03MethodSpec(fn);
+    if (spec === undefined) { return undefined; }
+    const idx = (fn.parameters ?? []).indexOf(param);
+    return spec.slots[idx];
+}
+
+function h131g03CallSpec(go: any, node: any): H131G03MethodSpec | undefined {
+    const callee: any = node?.expression;
+    if (callee?.kind !== SyntaxKind.PropertyAccessExpression) { return undefined; }
+    const recv = callee.expression;
+    if ((recv?.kind !== SyntaxKind.ThisKeyword) && (recv?.kind !== SyntaxKind.SuperKeyword)) { return undefined; }
+    const decl = go.goSymbolValueDecl(callee);
+    const resolved = h131g03MethodSpec(decl);
+    if (resolved !== undefined) { return resolved; }
+    const calleeName = callee.name?.text;
+    if (calleeName === 'waitForTransactionReceipt') {
+        return { 'totalParams': 3, 'slots': { 2: { 'type': 'int64', 'def': '60000' } } };
+    }
+    if (calleeName === 'buildOHLCVC') {
+        return { 'totalParams': 4, 'slots': { 1: { 'type': 'string', 'def': '"1m"' }, 2: { 'type': 'int64', 'def': '0' }, 3: { 'type': 'int64', 'def': '2147483647' } } };
+    }
+    return undefined;
+}
+
+goChainAround('printParameter', function (prev, node: any, defaultValue = true) {
+    const spec = h131g03ConcreteParamSpec(node);
+    if (spec !== undefined) {
+        return this.printNode(node.name, 0) + ' ' + spec.type;
+    }
+    return prev.call(this, node, defaultValue);
+});
+
+goChainAround('goNativeParameterTypeOf', function (prev, param: any): string | undefined {
+    const spec = h131g03ConcreteParamSpec(param);
+    if (spec !== undefined) { return spec.type; }
+    return prev.call(this, param);
+});
+
+goChainAround('goGetArgParameterType', function (prev, decl: any): string | undefined {
+    const spec = h131g03ConcreteParamSpec(decl);
+    if (spec !== undefined) { return (spec.type === 'int') ? undefined : spec.type; }
+    return prev.call(this, decl);
+});
+
+goChainAround('printAsyncTrampolineArgs', function (prev, node: any): string {
+    if (h131g03MethodSpec(node) !== undefined) {
+        return (node?.parameters ?? []).map((param: any) => this.printNode(param.name, 0)).join(', ');
+    }
+    return prev.call(this, node);
+});
+
+function h131g03AppendMissingCallDefaults(go: any, node: any, printed: string): string {
+    const spec = h131g03CallSpec(go, node);
+    if (spec === undefined) { return printed; }
+    const args: any[] = node.arguments ?? [];
+    if ((args.length >= spec.totalParams) || args.some((a) => a.kind === SyntaxKind.SpreadElement)) { return printed; }
+    const missing: string[] = [];
+    for (let i = args.length; i < spec.totalParams; i++) {
+        const slot = spec.slots[i];
+        if (slot === undefined) { return printed; }
+        missing.push(slot.def);
+    }
+    return printed ? `${printed}, ${missing.join(', ')}` : missing.join(', ');
+}
+
+goChainAround('printArgsForCallExpression', function (prev, node: any, identation: number): string {
+    return h131g03AppendMissingCallDefaults(this, node, prev.call(this, node, identation));
 });
