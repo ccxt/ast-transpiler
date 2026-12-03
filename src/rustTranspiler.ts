@@ -1873,6 +1873,7 @@ export class RustTranspiler extends BaseTranspiler {
                 ?? this.print65bWsInKey(left, right) ?? this.bearerInOp(left, right) ?? this.printNativeInOperator(left, right)
                 ?? this.literalInOp(left, right) ?? this.provenDictFieldInOp(left, right) ?? this.rustDictInOp(left, right)
                 ?? (shadow !== undefined ? this.printShadowTypedKeyIn(shadow, left) : undefined)
+                ?? this.printH141R05TestInOp(left, right)
                 ?? `Value::Bool(in_op(&${this.printNode(right, 0)}, &${this.printNode(left, 0)}))`;
         }
         // `+=` / `-=` on regular variables
@@ -18029,7 +18030,7 @@ export class RustTranspiler extends BaseTranspiler {
     }
     printIndexOfCall(node, identation, name = undefined, parsedArg = undefined) { return this.printNativeStringIndexOf(node, name) ?? this.printNativeStringIndexOfString(node, name) ?? this.looseIndexOf(name, parsedArg); }
     printStartsWithCall(node, identation, name = undefined, parsedArg = undefined) {
-        const native = this.printNativeStringAffixTest(node, name, 'starts_with') ?? this.printAffixTest(node, name, 'starts_with');
+        const native = this.printNativeStringAffixTest(node, name, 'starts_with') ?? this.printAffixTest(node, name, 'starts_with') ?? this.printH141R05TestStartsWith(node, name, parsedArg);
         if (native !== undefined) return `Value::Bool(${native})`;
         return `Value::Bool(starts_with(&${name}, &${parsedArg}))`;
     }
@@ -32394,9 +32395,11 @@ export class RustTranspiler extends BaseTranspiler {
         const text = this.printNode(call, 0).trim();
         const fn = name === 'startsWith' ? 'starts_with' : 'ends_with';
         const m = /^Value::Bool\((.*)\)$/s.exec(text);
-        if (m === null || !m[1].startsWith(`${fn}(`) || !this.boolCallBalanced(m[1]) || text.includes('\n')) return undefined;
+        if (m === null || text.includes('\n')) return undefined;
+        const isHelper = m[1].startsWith(`${fn}(`) && this.boolCallBalanced(m[1]);
+        if (!isHelper && !(name === 'startsWith' && this.rustH141R05Enabled(call) && this.peelValueBoolBox(text) === m[1])) return undefined;
         const equals = op === SyntaxKind.EqualsEqualsToken || op === SyntaxKind.EqualsEqualsEqualsToken;
-        return (literal.kind === SyntaxKind.TrueKeyword) === equals ? m[1] : `!${m[1]}`;
+        return (literal.kind === SyntaxKind.TrueKeyword) === equals ? m[1] : (isHelper ? `!${m[1]}` : `!(${m[1]})`);
     }
     /** `fn(...)` whose first `(` closes at the very end (string literals skipped). */
     boolCallBalanced(text: string): boolean {
@@ -39322,6 +39325,69 @@ export class RustTranspiler extends BaseTranspiler {
         const fmt = args.map(() => '{}').join(' ');
         const vals = args.map((a: any) => this.printNode(a, 0).trim()).join(', ');
         return `println!("${fmt}", ${vals})`;
+    }
+    // ---- H141-R05: test-tier native starts_with and in_op emission ----
+    private rustH141R05Enabled(node: any): boolean {
+        return (this as any).rustTestNativeHelpers === true && node !== undefined && this.rustTestTierSource(node);
+    }
+    printH141R05TestStartsWith(node: any, receiverText: string | undefined, parsedArg: string | undefined): string | undefined {
+        if (!this.rustH141R05Enabled(node) || !isCallExpression(node) || !isPropertyAccessExpression(node.expression) || node.arguments?.length !== 1) return undefined;
+        if (typeof receiverText !== 'string' || receiverText.includes('\n') || receiverText.trim().startsWith('&')) return undefined;
+        const recvNode: any = this.rustStrCastLocal(node.expression.expression) ?? this.unwrapParens(node.expression.expression);
+        if (recvNode !== undefined && isIdentifier(recvNode) && (this.rustStringLocalIdentifierIsTyped(recvNode) || this.rustScalarLocalOf(recvNode) !== undefined)) return undefined;
+        const trimmedRecv = receiverText.trim();
+        const recv = /^[A-Za-z_][A-Za-z0-9_.]*$/.test(trimmedRecv) ? trimmedRecv : `(${trimmedRecv})`;
+        const argNode: any = node.arguments[0];
+        const literal = this.rustNativeStringLiteralArg(argNode);
+        if (literal !== undefined) {
+            return literal !== '' ? `${recv}.as_str().unwrap_or("").starts_with("${literal}")` : `matches!(&${recv}, Value::Str(_))`;
+        }
+        const needle: any = this.rustSkipWrappers(argNode);
+        if (needle !== undefined && isIdentifier(needle)) {
+            const scalar = this.rustScalarLocalOf(needle);
+            if (scalar?.kind === 'str' || this.rustStringLocalIdentifierIsTyped(needle)) {
+                return `matches!(${recv}.as_str(), Some(__h) if __h.starts_with(${super.printIdentifier(needle)}.as_str()))`;
+            }
+            if (scalar?.kind === 'ostr') {
+                return `matches!((${recv}.as_str(), ${super.printIdentifier(needle)}.as_deref()), (Some(__h), Some(__p)) if __h.starts_with(__p))`;
+            }
+        }
+        if (typeof parsedArg !== 'string' || parsedArg.includes('\n')) return undefined;
+        const argTrim = parsedArg.trim();
+        if (argTrim === '' || argTrim.startsWith('&')) return undefined;
+        const boxedStr = this.peelValueStrBox(argTrim);
+        if (boxedStr !== undefined) {
+            const raw = boxedStr.endsWith('.into()') ? boxedStr.slice(0, -'.into()'.length).trim()
+                : (boxedStr.endsWith('.to_string()') ? boxedStr.slice(0, -'.to_string()'.length).trim() : undefined);
+            if (raw !== undefined && raw.startsWith('format!(')) {
+                return `matches!(${recv}.as_str(), Some(__h) if __h.starts_with(${raw}.as_str()))`;
+            }
+        }
+        const argPlace = /^[A-Za-z_][A-Za-z0-9_.]*$/.test(argTrim) ? argTrim : `(${argTrim})`;
+        return `matches!((${recv}.as_str(), ${argPlace}.as_str()), (Some(__h), Some(__p)) if __h.starts_with(__p))`;
+    }
+    printH141R05TestInOp(key: any, obj: any): string | undefined {
+        if (!this.rustH141R05Enabled(obj)) return undefined;
+        const recv: any = this.rustSkipWrappers(obj);
+        if (recv === undefined || this.rustExprIsArrayType(recv)) return undefined;
+        const isBearer = isIdentifier(recv) && this.rustDictBearerDeclaration(recv) !== undefined;
+        const objExpr = this.printNode(obj, 0).trim();
+        if (objExpr === '' || objExpr.includes('\n')) return undefined;
+        if (isStringLiteral(key) || isNoSubstitutionTemplateLiteral(key)) {
+            const keyLiteral = this.rustStringLiteralOf(this.printStringLiteral(key));
+            if (keyLiteral === undefined) return undefined;
+            if (isBearer) return `Value::Bool(${String(recv.text)}.contains_key(${keyLiteral}))`;
+            return `Value::Bool(matches!(${this.ensureRef(objExpr)}, Value::Dict(__d) if __d.contains_key(${keyLiteral})))`;
+        }
+        const typedKey = this.rustInKeyTypedText(key);
+        if (typedKey !== undefined) {
+            if (isBearer) return `Value::Bool(${typedKey.startsWith('Some(') ? `${String(recv.text)}.contains_key(${typedKey.slice(5, -1)})` : `matches!(${typedKey}, Some(__k) if ${String(recv.text)}.contains_key(__k))`})`;
+            return `Value::Bool(matches!((${this.ensureRef(objExpr)}, ${typedKey}), (Value::Dict(__d), Some(__k)) if __d.contains_key(__k)))`;
+        }
+        const keyExpr = this.printNode(key, 0).trim();
+        if (keyExpr === '' || keyExpr.includes('\n')) return undefined;
+        if (isBearer) return `Value::Bool(matches!(${this.ensureRef(keyExpr)}, Value::Str(__k) if ${String(recv.text)}.contains_key(__k.as_ref())))`;
+        return `Value::Bool(matches!((${this.ensureRef(objExpr)}, ${this.ensureRef(keyExpr)}), (Value::Dict(__d), Value::Str(__k)) if __d.contains_key(__k.as_ref())))`;
     }
 }
 (RustTranspiler as any).RUST_BY_REF_GENERATED_READERS = new RegExp((RustTranspiler as any).RUST_BY_REF_GENERATED_READERS.source + '|^safeStringList$');
