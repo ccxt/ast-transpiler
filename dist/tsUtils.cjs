@@ -13,7 +13,7 @@
 
 
 
-var _chunkSLNKTM7Ocjs = require('./chunk-SLNKTM7O.cjs');
+var _chunkX4CKKDYQcjs = require('./chunk-X4CKKDYQ.cjs');
 
 
 
@@ -29,5 +29,5 @@ var _chunkSLNKTM7Ocjs = require('./chunk-SLNKTM7O.cjs');
 
 
 
-exports.ModifierFlags = _chunkSLNKTM7Ocjs.ModifierFlags; exports.canHaveModifiers = _chunkSLNKTM7Ocjs.canHaveModifiers; exports.findAncestor = _chunkSLNKTM7Ocjs.findAncestor; exports.getAllSuperTypeNodes = _chunkSLNKTM7Ocjs.getAllSuperTypeNodes; exports.getCombinedNodeFlags = _chunkSLNKTM7Ocjs.getCombinedNodeFlags; exports.getModifiers = _chunkSLNKTM7Ocjs.getModifiers; exports.isClassLike = _chunkSLNKTM7Ocjs.isClassLike; exports.isFunctionLike = _chunkSLNKTM7Ocjs.isFunctionLike; exports.isStringLiteralLike = _chunkSLNKTM7Ocjs.isStringLiteralLike; exports.signatureDeclaration = _chunkSLNKTM7Ocjs.signatureDeclaration; exports.symbolDeclarations = _chunkSLNKTM7Ocjs.symbolDeclarations; exports.symbolValueDeclaration = _chunkSLNKTM7Ocjs.symbolValueDeclaration; exports.typeParts = _chunkSLNKTM7Ocjs.typeParts; exports.typeTarget = _chunkSLNKTM7Ocjs.typeTarget;
+exports.ModifierFlags = _chunkX4CKKDYQcjs.ModifierFlags; exports.canHaveModifiers = _chunkX4CKKDYQcjs.canHaveModifiers; exports.findAncestor = _chunkX4CKKDYQcjs.findAncestor; exports.getAllSuperTypeNodes = _chunkX4CKKDYQcjs.getAllSuperTypeNodes; exports.getCombinedNodeFlags = _chunkX4CKKDYQcjs.getCombinedNodeFlags; exports.getModifiers = _chunkX4CKKDYQcjs.getModifiers; exports.isClassLike = _chunkX4CKKDYQcjs.isClassLike; exports.isFunctionLike = _chunkX4CKKDYQcjs.isFunctionLike; exports.isStringLiteralLike = _chunkX4CKKDYQcjs.isStringLiteralLike; exports.signatureDeclaration = _chunkX4CKKDYQcjs.signatureDeclaration; exports.symbolDeclarations = _chunkX4CKKDYQcjs.symbolDeclarations; exports.symbolValueDeclaration = _chunkX4CKKDYQcjs.symbolValueDeclaration; exports.typeParts = _chunkX4CKKDYQcjs.typeParts; exports.typeTarget = _chunkX4CKKDYQcjs.typeTarget;
 //# sourceMappingURL=tsUtils.cjs.map
