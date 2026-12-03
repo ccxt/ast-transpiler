@@ -4498,8 +4498,8 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
       }
       return { text: "((" + wanted + ")" + this.csharpCastOperand(argument, text) + ")", tight: true };
     }
-    const helper = wanted === "Int64?" ? "ToInt64Arg" : wanted === "Int64" ? "ToInt64ArgRequired" : wanted === "double?" ? "ToDoubleArg" : "ToDoubleArgRequired";
-    if (text.startsWith(helper + "(") || text.startsWith("ccxt.BaseExchange." + helper + "(")) {
+    const helper = wanted === "Int64?" ? "ToInt64Arg" : wanted === "Int64" ? "ToInt64ArgRequired" : wanted === "double" ? "ToDoubleArgRequired" : void 0;
+    if (helper !== void 0 && (text.startsWith(helper + "(") || text.startsWith("ccxt.BaseExchange." + helper + "("))) {
       return void 0;
     }
     const identity = test ? "" : this.csharpCallSiteIdentityOperand(argument, wanted, text);
@@ -4509,17 +4509,20 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
     if (identity !== "") {
       return { text: identity, tight: false };
     }
-    if (text === "null" && (helper === "ToInt64Arg" || helper === "ToDoubleArg")) {
+    if (text === "null" && (wanted === "Int64?" || wanted === "double?")) {
       return void 0;
     }
     const literal2 = /^(-?)(\d+)(\.\d+)?$/.exec(text);
     if (literal2 !== null) {
-      if (helper === "ToDoubleArg" || helper === "ToDoubleArgRequired") {
+      if (wanted === "double?" || wanted === "double") {
         return { text: text + "d", tight: false };
       }
       if (literal2[3] === void 0) {
         return { text: text + "L", tight: false };
       }
+    }
+    if (helper === void 0) {
+      return void 0;
     }
     return { text: "ccxt.BaseExchange." + helper + "(" + text + ")", tight: true };
   }
