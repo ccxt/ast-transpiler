@@ -159,7 +159,8 @@ describe ('rust: H131-R07 small Value/pro helpers (reset0, on_pong, resolve_list
         }, 'pro/demo.ts');
         expect (out).toContain ('pub fn handleOrderRequest(&self, client: &crate::pro::ws_client::ClientHandle');
         expect (out).toContain ('client.resolve_list(orders, messageHash.as_deref())');
-        expect (out).toContain ('self.handleOrderRequest(&crate::pro::ws_client::ClientHandle::from_value(&client)');
+        expect (out).toContain ('pub fn handleMessage(&self, client: &crate::pro::ws_client::ClientHandle');
+        expect (out).toContain ('self.handleOrderRequest(client, message);');
     });
 
     test ('positive: immutable callee of typed handleMessage lends client directly without as_value()', () => {
@@ -186,7 +187,7 @@ describe ('rust: H131-R07 small Value/pro helpers (reset0, on_pong, resolve_list
         expect (out).not.toContain ('client.as_value()');
     });
 
-    test ('negative: subscriptions-mutating callee of override handleMessage stays boxed', () => {
+    test ('positive: subscriptions-mutating callee of override handleMessage takes &mut ClientHandle', () => {
         const pro =
             "import demoRest from '../demo.js';\n" +
             "import Client from '../base/ws/Client.js';\n" +
@@ -205,7 +206,8 @@ describe ('rust: H131-R07 small Value/pro helpers (reset0, on_pong, resolve_list
             'demo.ts': "import { Exchange } from './base/Exchange.js';\nexport default class demo extends Exchange {}\n",
             'pro/demo.ts': pro,
         }, 'pro/demo.ts');
-        expect (out).toContain ('pub fn handleSub(&self, client: Value');
-        expect (out).not.toContain ('pub fn handleSub(&self, client: &mut crate::pro::ws_client::ClientHandle');
+        expect (out).toContain ('pub fn handleSub(&self, client: &mut crate::pro::ws_client::ClientHandle');
+        expect (out).toContain ('pub fn handleMessage(&self, client: &mut crate::pro::ws_client::ClientHandle');
+        expect (out).not.toContain ('pub fn handleSub(&self, client: Value');
     });
 });
