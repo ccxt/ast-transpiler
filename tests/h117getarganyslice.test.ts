@@ -45,7 +45,7 @@ describe ('H117: Go GetArgAnySlice removal', () => {
             markets.push (this.market (symbols[i]));
             messageHashes.push ('t:' + symbols[i]);
         }
-        return await this.watchPublicMultiple ('trade', markets, messageHashes, params, undefined);
+        return await this.watchPublicMultiple ('trade', markets, messageHashes, undefined, params);
     }
     async watchCandles (symbols: string[], params: Dict = {}) {
         const markets: Market[] = [];
@@ -56,9 +56,9 @@ describe ('H117: Go GetArgAnySlice removal', () => {
             messageHashes.push ('c:' + symbols[i]);
             subscriptionParams.push (this.extend (params, {}));
         }
-        return await this.watchPublicMultiple ('candle', markets, messageHashes, params, subscriptionParams);
+        return await this.watchPublicMultiple ('candle', markets, messageHashes, subscriptionParams, params);
     }
-    async watchPublicMultiple (streamType: string, markets: Market[], messageHashes: string[], params: Dict, subscriptionParams: Dict[] | undefined) {
+    async watchPublicMultiple (streamType: string, markets: Market[], messageHashes: string[], subscriptionParams: Dict[] | undefined, params: Dict = {}) {
         for (let i = 0; i < messageHashes.length; i++) {
             const m = markets[i];
             const rp = (subscriptionParams === undefined) ? params : subscriptionParams[i];
@@ -67,7 +67,8 @@ describe ('H117: Go GetArgAnySlice removal', () => {
         }
     }
 `);
-        expect (out).toContain ('params map[string]any, subscriptionParams []any');
+        expect (out).toContain ('subscriptionParams []any, optionalArgs ...any');
+        expect (out).toContain ('var params map[string]any = GetArgMap(optionalArgs, 0, map[string]any{})');
         expect (out).toContain ('rp = subscriptionParams[i]');
         expect (out).not.toContain ('GetArgAnySlice');
         expect (out).not.toContain ('GetValue(subscriptionParams');

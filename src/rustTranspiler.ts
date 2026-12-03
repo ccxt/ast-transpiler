@@ -29703,8 +29703,8 @@ export class RustTranspiler extends BaseTranspiler {
         };
         // ral-tf: a hash / topic list slot binds only where a caller holds a list that is not already a `Vec` (which boxes anyway)
         const hashList = RustTranspiler.RUST_LENT_HASH_LIST_METHODS.has(name) && this.rustScalarListTypeNode(type);
-        // (a list named twice in one call is boxed at its other slot anyway)
-        const lends = (call: any, arg: any): boolean => lendable(arg) && !(hashList && (this.rustVecLocalIsTyped(this.rustDeclaredNode(arg)) || Array.from(call.arguments ?? []).some((a: any) => a !== arg && isIdentifier(a) && a.text === arg.text)));
+        // (a Vec<Value> local or a list named twice in one call is boxed at the call site anyway)
+        const lends = (call: any, arg: any): boolean => lendable(arg) && !(kind === 'list' && this.rustVecLocalIsTyped(this.rustDeclaredNode(arg))) && !(hashList && Array.from(call.arguments ?? []).some((a: any) => a !== arg && isIdentifier(a) && a.text === arg.text));
         if (keysList) {
             const sites: any[] = this.rustVenueStrCallSites(method);
             const keysLocal = (arg: any): boolean => {
