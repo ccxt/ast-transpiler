@@ -1624,32 +1624,6 @@ func GetArgFloat64Ptr(args []any, index int, def *float64) *float64 {
 	return def
 }
 
-func GetArgBoolPtr(args []any, index int, def *bool) *bool {
-	if len(args) <= index {
-		return def
-	}
-	val := args[index]
-	if (val == nil) || goArgIsEmptyList(val) {
-		return def
-	}
-	if res, isPtr := val.(*bool); isPtr {
-		if res == nil {
-			return def
-		}
-		return res
-	}
-	// A typed nil pointer is an omitted argument.
-	if val = DerefScalar(val); val == nil {
-		return def
-	} else {
-		if res, isBool := val.(bool); isBool {
-			return &res
-		}
-	}
-	goArgPanic("GetArgBoolPtr", index, args[index])
-	return def
-}
-
 func Int64PtrTyped(v any) *int64 {
 	res := GetArgInt64Ptr([]any{v}, 0, nil)
 	if res == nil {
