@@ -159,9 +159,10 @@ function fetchTickersHelperTest (exchange: any, skippedProperties: object, argSy
 `);
         expect (out).toContain ('var response []any = nil');
         expect (out).toContain ('len(response)');
-        expect (out).toContain ('argSymbols []any');
+        // H141-G05 concretely types fetchTickersHelperTest argSymbols as []string and GetFetchCache as []map[string]any
+        expect (out).toContain ('argSymbols []string');
         expect (out).toContain ('len(argSymbols)');
-        expect (out).toContain ('var cache []any = exchange.GetFetchCache()');
+        expect (out).toContain ('var cache []map[string]any = exchange.GetFetchCache()');
         expect (out).toContain ('len(cache)');
         expect (out).toContain ('len(exchange.Symbols)');
         expect (out).not.toContain ('GetArrayLength(');

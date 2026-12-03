@@ -384,7 +384,8 @@ describe('Go test helper native typing (MapTyped, ObjectValues, SafeBoolPtr, Tup
                 testTicker (exchange, skippedProperties, 'fetchTickers', {}, checkedSymbol);
             }
         `);
-        expect(out).toContain('FetchTickersHelperTest(exchange any, skippedProperties any, argSymbols []string, argParams map[string]any)');
+        // H141-G07 also concretely types skippedProperties as map[string]any
+        expect(out).toContain('FetchTickersHelperTest(exchange any, skippedProperties map[string]any, argSymbols []string, argParams map[string]any)');
         expect(out).toContain('[]string{symbol}');
         expect(out).toContain('var checkedSymbol *string = nil');
         expect(out).toContain('if checkedSymbol != nil {');

@@ -101,7 +101,8 @@ describe('java test-tier native boolean conditions, locals, returns, and optiona
         expect(testOut).toContain('Boolean awaited = (this.probe(true)).join();');
         expect(testOut).toContain('getCliArgValue("--a") || getCliArgValue("--b")');
         expect(testOut).toContain('if (!isSync() && this.wsTests && exchange.alias && ioFileExists("f"))');
-        expect(testOut).toContain('if (isNullValue(entry) && exists && Boolean.TRUE.equals(disabled) && !Boolean.TRUE.equals(awaited))');
+        // H141-J03 lowers isNullValue(entry) to java.util.Objects.equals(entry, null)
+        expect(testOut).toContain('if (java.util.Objects.equals(entry, null) && exists && Boolean.TRUE.equals(disabled) && !Boolean.TRUE.equals(awaited))');
         expect(testOut).toContain('if (exchange.inArray(method, new java.util.ArrayList<Object>(java.util.Arrays.asList())) && exchange.isDictionary(entry) && !Boolean.TRUE.equals(exchange.isEmptyString(method)) && Boolean.TRUE.equals(exchange.isTickPrecision()))');
         expect(testOut).toContain('if (Boolean.TRUE.equals(exchange.safeBool(entry, "ok", false)) && !testSharedMethods.isTemporaryFailure(e))');
         expect(testOut).toContain('if (testSharedMethods.tickerExceptionNeedsOhlcv(e, exchange, entry) && !String.valueOf(method).contains("BidsAsks"))');

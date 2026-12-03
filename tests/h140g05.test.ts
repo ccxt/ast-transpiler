@@ -127,11 +127,12 @@ describe('Go test helper native typing (Subtract, mathAbs, Contains, GetArgMap)'
             }
             export default testFetchTickers;
         `);
-        expect(out).toContain('func FetchTickersHelperTest(exchange any, skippedProperties any, argSymbols any, argParams map[string]any) <-chan any');
+        // H141-G05 concretely types fetchTickersHelperTest argSymbols as []string
+        expect(out).toContain('func FetchTickersHelperTest(exchange any, skippedProperties any, argSymbols []string, argParams map[string]any) <-chan any');
         expect(out).toContain('go fetchTickersHelperTestBody(ch, exchange, skippedProperties, argSymbols, argParams)');
-        expect(out).toContain('func fetchTickersHelperTestBody(ch chan any, exchange any, skippedProperties any, argSymbols any, argParams map[string]any) any');
+        expect(out).toContain('func fetchTickersHelperTestBody(ch chan any, exchange any, skippedProperties any, argSymbols []string, argParams map[string]any) any');
         expect(out).toContain('FetchTickersHelperTest(exchange, skippedProperties, nil, map[string]any{})');
-        expect(out).toContain('FetchTickersHelperTest(exchange, skippedProperties, []any{symbol}, map[string]any{})');
+        expect(out).toContain('FetchTickersHelperTest(exchange, skippedProperties, []string{symbol}, map[string]any{})');
         expect(out).not.toContain('GetArgMap(');
         expect(out).not.toContain('optionalArgs');
     });

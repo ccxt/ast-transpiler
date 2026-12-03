@@ -210,8 +210,9 @@ class testMainClass {
     }
 }
 `);
-        expect(out).toContain('func (this *testMainClass) Init(exchangeId any, symbolArgv any, methodArgv *string)');
-        expect(out).toContain('func (this *testMainClass) initBody(ch chan any, exchangeId any, symbolArgv any, methodArgv *string)');
+        // H141-G05 also concretely types exchangeId and symbolArgv as *string
+        expect(out).toContain('func (this *testMainClass) Init(exchangeId *string, symbolArgv *string, methodArgv *string)');
+        expect(out).toContain('func (this *testMainClass) initBody(ch chan any, exchangeId *string, symbolArgv *string, methodArgv *string)');
         expect(out).toContain('func (this *testMainClass) CheckIfSpecificTestIsChosen(methodArgv *string)');
         expect(out).toContain('strings.Split(*methodArgv, ",")');
         expect(out).toContain('func (this *testMainClass) GetTickerVolume(exchange any, ticker any) float64');

@@ -95,7 +95,10 @@ describe ('h131g05: Go JsonParse elimination (this.ParseJson, exchange.ParseJson
         expect (out).toContain ('value = nil\n');
         expect (out).toContain ('_ = json.Unmarshal([]byte(keyValue[1]), &value)');
         expect (out).toContain ('var roundtrip any\n');
-        expect (out).toContain ('_ = json.Unmarshal([]byte(JsonStringify(b)), &roundtrip)');
+        // H141-G05 eliminates JsonStringify in favor of direct json.Marshal bytes
+        expect (out).toContain ('roundtripBytes, _ := json.Marshal(b)');
+        expect (out).toContain ('_ = json.Unmarshal(roundtripBytes, &roundtrip)');
+        expect (out).not.toContain ('JsonStringify(');
         expect (out).toContain ('a = exchange.ParseJson(a)');
         expect (out).toContain ('request = exchange.ParseJson(exchange.Last_request_body)');
     });
