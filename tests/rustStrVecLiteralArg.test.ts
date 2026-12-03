@@ -28,8 +28,10 @@ describe ('a list literal in a typed Vec<String> slot', () => {
         expect (out).toContain ('watch_orders_for_symbols(vec![]');
         expect (out).not.toContain ('to_str_vec()');
     });
-    test ('negative: a boxed local keeps to_str_vec', () => {
+    test ('negative: a boxed local uses as_array lowering instead of vec! literal', () => {
         const out = run ('boxed', 'box');
-        expect (out).toContain ('.to_str_vec()');
+        expect (out).toContain ('box_val.as_array().into_iter().flatten().map(ToString::to_string).collect()');
+        expect (out).not.toContain ('watch_orders_for_symbols(vec![');
+        expect (out).not.toContain ('.to_str_vec()');
     });
 });

@@ -163,7 +163,7 @@ export const rustDispatch = {
         case 'opti64': return `args.get(${i}).and_then(crate::Value::as_i64)`;
         case 'i64': return `args.get(${i}).and_then(crate::Value::as_i64).unwrap_or_default()`;
         case 'optstrvec': return `${arg}.to_opt_str_vec()`;
-        case 'strvecvec': return `${arg}.to_str_vec_vec()`;
+        case 'strvecvec': return `args.get(${i}).and_then(crate::Value::as_array).into_iter().flatten().map(|r| r.as_array().into_iter().flatten().map(ToString::to_string).collect()).collect()`;
         case 'orderreqs': return `crate::types::FromRaw::from_raw(${arg})`;
         case 'flag': return `args.get(${i}).is_some_and(crate::Value::is_truthy)`;
         case 'dict': return `${arg}.into_dict()`;
@@ -198,6 +198,7 @@ export const rustDispatch = {
         switch (kind) {
         case 'slice': return rustDispatch.sliceArg(i);
         case 'strvec': return rustDispatch.arg(kind, i);
+        case 'strvecvec': return rustDispatch.arg(kind, i);
         case 'flag': return `args.get(${i}).map(|v| v.is_truthy()).unwrap_or(false)`;
         case 'map': return rustDispatch.mapArg(i);
         case 'value': return `args.get(${i}).cloned().unwrap_or(crate::Value::Null)`;
@@ -3736,7 +3737,7 @@ export class RustTranspiler extends BaseTranspiler {
             && this.isDeclaredValueIdentifier(e) && !this.rustStringLocalIdentifierIsTyped(e)
             && this.rustDeclarationOfIdentifier(e)?.kind !== SyntaxKind.BindingElement);
     }
-    /** A plain `Value` local (not a param, not a typed container): `x.to_str_vec()` converts it. */
+    /** A plain `Value` local (not a param, not a typed container): lowered via `as_array()`. */
     rustStrVecValueLocal(node): boolean {
         if (!isIdentifier(node) || !this.isDeclaredValueIdentifier(node)) return false;
         const declaration: any = this.rustDeclarationOfIdentifier(node);
@@ -3754,9 +3755,9 @@ export class RustTranspiler extends BaseTranspiler {
     rustStrVecArgumentText(node, identation): string {
         const inner: any = this.rustSkipWrappers(node);
         if (inner !== undefined && this.rustLentListStrVecLocal(inner)) return `${super.printIdentifier(inner)}.iter().map(Value::to_string).collect()`;
-        if (inner !== undefined && this.rustStrVecValueLocal(inner)) return `${this.printNode(inner, 0).trim()}.to_str_vec()`;
+        if (inner !== undefined && this.rustStrVecValueLocal(inner)) return `${this.printNode(inner, 0).trim()}.as_array().into_iter().flatten().map(ToString::to_string).collect()`;
         if (inner === undefined || !isArrayLiteralExpression(inner)) return this.printNode(node, identation).trim();
-        return `vec![${Array.from(inner.elements as any).map((e: any) => `${this.printNode(e, 0).trim()}.to_string()`).join(', ')}]`;
+        return `vec![${Array.from(inner.elements as any).map((e: any) => this.rustStrVecElemText(e)).join(', ')}]`;
     }
     printStrVecParamJoin(node): string | undefined {
         const access: any = node?.expression;
@@ -13035,10 +13036,14 @@ export class RustTranspiler extends BaseTranspiler {
             if (p.rustType === 'f64') return `${recv}.as_f64().unwrap_or_default()`;
             if (p.rustType === 'Option<f64>') return `${recv}.as_f64()`;
             if (p.rustType === 'bool') return `${recv}.as_bool().unwrap_or_default()`;
-            // a list literal in a `Vec<String>` slot builds the vector from its elements' text
+            // a list literal in a `Vec<String>` or `Vec<Vec<String>>` slot builds the vector from its elements' text
             if (p.rustType === 'Vec<String>' && isArrayLiteralExpression(this.rustSkipWrappers(args[i]))) return this.rustStrVecArgumentText(args[i], 0);
-            if (p.rustType === 'Vec<String>') return `${recv}.to_str_vec()`;
-            if (p.rustType === 'Vec<Vec<String>>') return `${recv}.to_str_vec_vec()`;
+            if (p.rustType === 'Vec<String>') return `${recv}.as_array().into_iter().flatten().map(ToString::to_string).collect()`;
+            if (p.rustType === 'Vec<Vec<String>>') {
+                const lit2d = this.rustStrVecVecLiteralArg(args[i]);
+                if (lit2d !== undefined) return lit2d;
+                return `${recv}.as_array().into_iter().flatten().map(|r| r.as_array().into_iter().flatten().map(ToString::to_string).collect()).collect()`;
+            }
             if (p.rustType === 'Option<Vec<String>>') return `${recv}.to_opt_str_vec()`;
             if (p.rustType.startsWith('crate::types::') || p.rustType.startsWith('Vec<crate::types::')) return `crate::types::FromRaw::from_raw(${RustTranspiler.cloneIfBareLocal(v)})`;
             return RustTranspiler.cloneIfBareLocal(v);
@@ -38145,6 +38150,29 @@ export class RustTranspiler extends BaseTranspiler {
     printRustH131IsDictionaryCall(node: any): string | undefined {
         const expr = this.printRustH131IsDictionaryExpr(node);
         return expr === undefined ? undefined : `Value::Bool(${expr})`;
+    }
+    // ---- H131-R02: native Vec<Vec<String>> literal lowering ----
+    rustStrVecElemText(e: any): string {
+        const inner: any = this.rustSkipWrappers(e);
+        if (inner !== undefined && isIdentifier(inner) && this.rustScalarLocalOf(inner)?.kind === 'str') {
+            return `${super.printIdentifier(inner)}.to_string()`;
+        }
+        const v = this.printNode(e, 0).trim();
+        const needsParens = inner !== undefined && (isBinaryExpression(inner) || isConditionalExpression(inner));
+        return `${needsParens ? `(${v})` : v}.to_string()`;
+    }
+    rustStrVecVecLiteralArg(node: any): string | undefined {
+        const outer: any = this.rustSkipWrappers(node);
+        if (outer === undefined || !isArrayLiteralExpression(outer)) return undefined;
+        const rows: any[] = Array.from(outer.elements as any);
+        const printedRows: string[] = [];
+        for (const row of rows) {
+            const inner: any = this.rustSkipWrappers(row);
+            if (inner === undefined || !isArrayLiteralExpression(inner)) return undefined;
+            const elems = Array.from(inner.elements as any).map((e: any) => this.rustStrVecElemText(e)).join(', ');
+            printedRows.push(`vec![${elems}]`);
+        }
+        return `vec![${printedRows.join(', ')}]`;
     }
 }
 (RustTranspiler as any).RUST_BY_REF_GENERATED_READERS = new RegExp((RustTranspiler as any).RUST_BY_REF_GENERATED_READERS.source + '|^safeStringList$');

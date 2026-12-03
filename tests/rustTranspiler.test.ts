@@ -7533,8 +7533,9 @@ describe('rust string[] parameter used only by join', () => {
         expect(output).toContain('fn fetchNoCaller(&self, ids: Vec<String>');
     });
 
-    test('a plain Value local caller converts with to_str_vec', () => {
-        expect(output).toContain('self.fetchByIds(chunk.to_str_vec()');
+    test('a plain Value local caller converts natively without to_str_vec', () => {
+        expect(output).toContain('self.fetchByIds(chunk.as_array().into_iter().flatten().map(ToString::to_string).collect()');
+        expect(output).not.toContain('.to_str_vec()');
     });
 
     test('a param that is also indexed keeps the Value box', () => {
