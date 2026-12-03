@@ -4342,6 +4342,7 @@ export class JavaTranspiler extends BaseTranspiler {
         }
         const rowPut = this.javaRowContainerPut(left, baseExpr, keys, right, lastKey, rhs); if (rowPut !== undefined) { return rowPut; }
         if (keys.length === 1 && this.javaLoopBoundedListWrite(node, baseExpr, keys[0])) { return `${acc}.set(${lastKey}, ${rhs})`; }
+        const h140Write = this.h140J01PrintTestElementWrite(left, baseExpr, keys, right, acc, lastKey, rhs); if (h140Write !== undefined) { return h140Write; }
         return `Helpers.addElementToObject(${acc}, ${lastKey}, ${rhs})`;
     }
     // a local the Java print declares with the class of a TS interface from ts/src/base/types.ts: every such class is a TypedMap view (a Map<String, Object>), so get/put bind on the d...
@@ -6064,6 +6065,8 @@ export class JavaTranspiler extends BaseTranspiler {
     }
     // `Object.values(m)` over a ws Client map, or a local the printer declares `Map<String, Object>` and nothing else writes: the helper's only surviving branch is the `Map.values()` ...
     printObjectValuesCall(node, _identation, parsedArg = undefined) {
+        const h140Values = this.h140J01PrintTestObjectValues(node);
+        if (h140Values !== undefined) { return h140Values; }
         const argument = node?.arguments?.[0];
         if (argument !== undefined && this.javaWsClientMapReceiver(argument)) { return this.javaArrayListCopy(this.printNode(argument, 0), 'values'); }
         const single = argument !== undefined && node.arguments.length === 1 && isIdentifier(argument);
@@ -8497,6 +8500,12 @@ export class JavaTranspiler extends BaseTranspiler {
             return { kind: testCall === 'safeNumber' ? 'double' : 'long', nonNull };
         }
         if (testCall === 'parse8601') { return { kind: 'long', nonNull: false }; }
+        if (testCall === 'precisionFromString') { return { kind: 'int', nonNull: true }; }
+        if (testCall === 'parseNumber') { return { kind: 'double', nonNull: false }; }
+        if (isPropertyAccessExpression(node.expression) && isIdentifier(node.expression.expression)
+            && node.expression.expression.text === 'Math' && node.expression.name?.text === 'abs') {
+            return { kind: 'double', nonNull: true };
+        }
         const decl: any = this.javaTry(() => this.javaCalleeDeclaration(node));
         if (decl === undefined) { return undefined; }
         const retType = this.javaTry(() => this.javaNativeReturnType(decl));
@@ -8565,7 +8574,8 @@ export class JavaTranspiler extends BaseTranspiler {
         return inner;
     }
     printJavaTestTierComparison(left, right, op): string | undefined {
-        if (!this.javaTestTierTypedPromises || (op !== SyntaxKind.LessThanToken && op !== SyntaxKind.GreaterThanToken)) { return undefined; }
+        if (!this.javaTestTierTypedPromises || (op !== SyntaxKind.LessThanToken && op !== SyntaxKind.GreaterThanToken
+            && op !== SyntaxKind.LessThanEqualsToken && op !== SyntaxKind.GreaterThanEqualsToken)) { return undefined; }
         const l = this.javaTestTierNumericOperand(left);
         const r = this.javaTestTierNumericOperand(right);
         if (l === undefined || r === undefined) { return undefined; }
@@ -8583,6 +8593,14 @@ export class JavaTranspiler extends BaseTranspiler {
         if (op === SyntaxKind.GreaterThanToken) {
             const parts = [!l.nonNull ? `${a} != null` : undefined, !r.nonNull ? `(${b} == null || ${cmp})` : cmp];
             return `(${parts.filter((x) => x !== undefined).join(' && ')})`;
+        }
+        if (op === SyntaxKind.GreaterThanEqualsToken) {
+            const inner = !l.nonNull ? `(${a} != null && ${cmp})` : cmp;
+            return !r.nonNull ? `(${b} == null || ${inner})` : (inner.startsWith('(') ? inner : `(${inner})`);
+        }
+        if (op === SyntaxKind.LessThanEqualsToken) {
+            const inner = !r.nonNull ? `(${b} != null && ${cmp})` : cmp;
+            return !l.nonNull ? `(${a} == null || ${inner})` : (inner.startsWith('(') ? inner : `(${inner})`);
         }
         const parts = [!r.nonNull ? `${b} != null` : undefined, !l.nonNull ? `(${a} == null || ${cmp})` : cmp];
         return `(${parts.filter((x) => x !== undefined).join(' && ')})`;
@@ -8672,6 +8690,61 @@ export class JavaTranspiler extends BaseTranspiler {
         }
         if (guarded === undefined) { return undefined; }
         return `(${objText} != null && ${guarded}${objText}.containsKey(${keyText}))`;
+    }
+    // ---- H140-J01: Java test-tier native objectValues and map writes ----
+    h140J01IsTestMapField(access): boolean {
+        const name = String(access?.name?.text ?? '');
+        const isExchangeMap = this.javaTestExchangeReceiver(access?.expression)
+            && ['markets', 'has', 'timeframes', 'features', 'options', 'currencies', 'urls'].includes(name);
+        const isTestFiles = access?.expression?.kind === SyntaxKind.ThisKeyword && name === 'testFiles';
+        return isExchangeMap || isTestFiles;
+    }
+    h140J01PrintTestObjectValues(node): string | undefined {
+        if (!this.javaTestTierTypedPromises || !this.h131J05IsTestTier(node) || node?.arguments?.length !== 1) { return undefined; }
+        const argument = node.arguments[0];
+        if (isPropertyAccessExpression(argument) && this.h140J01IsTestMapField(argument)) {
+            const receiver = this.printNode(argument, 0);
+            return `(${receiver} == null ? new java.util.ArrayList<Object>() : ${this.javaArrayListCopy(receiver, 'values')})`;
+        }
+        if (this.javaDeclaredMapReceiver(argument)) {
+            const receiver = this.printNode(argument, 0);
+            return `(${receiver} == null ? new java.util.ArrayList<Object>() : ${this.javaArrayListCopy(receiver, 'values')})`;
+        }
+        if (isIdentifier(argument) && JAVA_DECLARED_LIST_TYPES.test(this.javaDeclaredTypeOf(argument) ?? '')) {
+            const receiver = this.printNode(argument, 0);
+            return `(${receiver} == null ? new java.util.ArrayList<Object>() : new java.util.ArrayList<Object>(${receiver}))`;
+        }
+        return undefined;
+    }
+    h140J01IsPlainTestMapExpr(expr): boolean {
+        const node = this.unwrapPrintTransparentExpression(expr);
+        return node !== undefined && (isObjectLiteralExpression(node) || this.h131J05TestExchangeMapCall(node));
+    }
+    h140J01IsPlainTestMapLocal(baseExpr): boolean {
+        const decl: any = this.javaDeclarationOfIdentifier(baseExpr);
+        if (decl === undefined || !isVariableDeclaration(decl) || decl.initializer === undefined) { return false; }
+        if (!this.h140J01IsPlainTestMapExpr(decl.initializer)) { return false; }
+        return !this.javaLocalIsReassigned(baseExpr, (rhs) => this.h140J01IsPlainTestMapExpr(rhs));
+    }
+    h140J01PrintTestElementWrite(left, baseExpr, keys: any[], right, acc: string, lastKey: string, rhs: string): string | undefined {
+        if (!this.javaTestTierTypedPromises || !this.h131J05IsTestTier(left) || keys.length !== 1) { return undefined; }
+        const key = keys[0];
+        const stringKey = isStringLiteralLikeNode(key) || this.javaDeclaredStringType(key)
+            || this.javaTry(() => this.isJavaStringType(this.getChecker().getTypeAtLocation(key)), false);
+        if (!stringKey) { return undefined; }
+        const nonNullVal = this.javaPrintsNonNullValue(right) || !this.elementWriteValueMayBeNull(right);
+        if (isPropertyAccessExpression(baseExpr) && this.javaTestExchangeReceiver(baseExpr.expression) && baseExpr.name?.text === 'options') {
+            if (this.isNullishLiteral(this.unwrapPrintTransparentExpression(right))) { return `${acc}.remove(${lastKey})`; }
+            if (nonNullVal) { return `${acc}.put(${lastKey}, ${rhs})`; }
+            return undefined;
+        }
+        if (this.h131J05TestMapReceiver(baseExpr) && nonNullVal) {
+            return `${acc}.put(${lastKey}, ${rhs})`;
+        }
+        if (isIdentifier(baseExpr) && this.javaDeclaredMapReceiver(baseExpr) && this.h140J01IsPlainTestMapLocal(baseExpr)) {
+            return `${acc}.put(${lastKey}, ${rhs})`;
+        }
+        return undefined;
     }
 }
 // `this.parseNumber ('0.0025')` inside a `tiers` row is a constant: BaseExchange.parseNumber returns the Double of Double.parseDouble(text), which is the correctly rounded value t...
