@@ -831,6 +831,9 @@ export declare class GoTranspiler extends BaseTranspiler {
     printFunctionDefinition(node: any, identation: any): string;
     printGoSignature(node: any, identation: any, receiver: string): string;
     printMethodParameters(node: any): any;
+    goIsTrailingBoolPtrParam(param: any): boolean;
+    goHoistBoolPtrLiteralArgs(body: string): string;
+    goFormatTrailingBoolPtrCallArgs(node: any, identation: number, printed: string): string;
     printParameter(node: any, defaultValue?: boolean): string;
     printParameterType(node: any): string;
     printFunctionType(node: any): string;

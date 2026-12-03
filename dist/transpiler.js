@@ -28783,7 +28783,13 @@ var GO_NIL_INIT_POINTER_READ_RULE = {
     [SyntaxKind5.DoStatement]: goReadIsExpression,
     [SyntaxKind5.ForStatement]: goReadIsCondition,
     [SyntaxKind5.ConditionalExpression]: goReadIsCondition,
-    [SyntaxKind5.CallExpression]: goNilInitAnyArgByPrint,
+    [SyntaxKind5.CallExpression]: (parent, current, goTranspiler) => {
+      if (goNilInitAnyArgByPrint(parent, current, goTranspiler)) {
+        return true;
+      }
+      const name = parent.expression?.kind === SyntaxKind5.PropertyAccessExpression ? parent.expression.name?.text : void 0;
+      return name === "handleOptionBoolAndParams" && parent.arguments?.[3] === current || name === "handleOptionBoolAndParams2" && parent.arguments?.[4] === current || name === "handleParamBool" && parent.arguments?.[2] === current || name === "handleParamBool2" && parent.arguments?.[3] === current || name === "handleTriggerOptionAndParams" && parent.arguments?.[2] === current;
+    },
     [SyntaxKind5.PropertyAssignment]: goReadIsInitializer
   }
 };
@@ -30122,7 +30128,7 @@ func New${this.capitalize(this.className)}() *${this.className} {
   printMethodDeclaration(node, identation) {
     const methodDef = this.printMethodDefinition(node, identation);
     const isAsync = this.isAsyncFunction(node);
-    const funcBody = this.printFunctionBody(node, identation, isAsync);
+    const funcBody = this.goHoistBoolPtrLiteralArgs(this.printFunctionBody(node, identation, isAsync));
     if (!isAsync) {
       return this.goProvenReturnRetype(node, methodDef + funcBody);
     }
@@ -30165,7 +30171,7 @@ func New${this.capitalize(this.className)}() *${this.className} {
     }
     const isAsync = this.isAsyncFunction(node);
     const functionDef = this.printFunctionDefinition(node, identation);
-    const funcBody = this.printFunctionBody(node, identation, isAsync);
+    const funcBody = this.goHoistBoolPtrLiteralArgs(this.printFunctionBody(node, identation, isAsync));
     if (!isAsync) {
       return functionDef + funcBody;
     }
@@ -30293,9 +30299,114 @@ func New${this.capitalize(this.className)}() *${this.className} {
     }
     return required.join(", ");
   }
+  // A sync method whose sole defaulted parameter is a trailing `x: Bool = undefined` takes `*bool` directly instead of `optionalArgs ...any`.
+  goIsTrailingBoolPtrParam(param) {
+    if (param?.kind !== SyntaxKind5.Parameter || param.dotDotDotToken !== void 0 || param.initializer === void 0) {
+      return false;
+    }
+    if (!goIsNilNode(param.initializer)) {
+      return false;
+    }
+    if (param.type?.getText?.().trim() !== "Bool") {
+      return false;
+    }
+    const fn = param.parent;
+    if (!fn || ![SyntaxKind5.MethodDeclaration, SyntaxKind5.FunctionDeclaration].includes(fn.kind) || fn.body === void 0) {
+      return false;
+    }
+    if (["safeBool", "safeBool2", "safeBoolN", "handleOptionBoolAndParams", "handleOptionBoolAndParams2"].includes(fn.name?.text)) {
+      return false;
+    }
+    if (this.isAsyncFunction(fn)) {
+      return false;
+    }
+    const params = fn.parameters ?? [];
+    if (params.length === 0 || params[params.length - 1] !== param) {
+      return false;
+    }
+    for (let i = 0; i < params.length - 1; i++) {
+      if (params[i].initializer !== void 0 || params[i].dotDotDotToken !== void 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+  goHoistBoolPtrLiteralArgs(body) {
+    if (!/\b(?:HandleParamBool2?|HandleTriggerOptionAndParams)\(/.test(body)) {
+      return body;
+    }
+    const used = /* @__PURE__ */ new Set();
+    const alloc = () => {
+      for (let n = 1; ; n++) {
+        const candidate = n === 1 ? "argBool" : `argBool${n}`;
+        if (!used.has(candidate) && !new RegExp(`\\b${candidate}\\b`).test(body)) {
+          used.add(candidate);
+          return candidate;
+        }
+      }
+    };
+    const re = /^([ \t]*)([^\n]*\b(?:this(?:\.Exchange)?|exchange)\.(?:HandleParamBool2?|HandleTriggerOptionAndParams)\([^\n]*),\s*(true|false)(\)+(?:\s*(?:\/\/[^\n]*)?)?)$/gm;
+    return body.replace(re, (_m, indent, prefix, lit, tail) => {
+      const name = alloc();
+      return `${indent}${name} := ${lit}
+${indent}${prefix}, &${name}${tail}`;
+    });
+  }
+  goFormatTrailingBoolPtrCallArgs(node, identation, printed) {
+    const callee = node.expression;
+    if (callee?.kind !== SyntaxKind5.PropertyAccessExpression) {
+      return printed;
+    }
+    const recv = callee.expression;
+    const isSelf = recv?.kind === SyntaxKind5.ThisKeyword || recv?.kind === SyntaxKind5.SuperKeyword || isIdentifierNamed(recv, "exchange");
+    if (!isSelf) {
+      return printed;
+    }
+    const calleeName = callee.name?.text;
+    let slot;
+    if (calleeName === "handleOptionBoolAndParams" && ccxtGoTupleBoolCallIsNullable(node)) {
+      slot = 3;
+    } else if (calleeName === "handleOptionBoolAndParams2" && ccxtGoTupleBoolCallIsNullable(node)) {
+      slot = 4;
+    } else if (calleeName === "handleParamBool" || calleeName === "handleTriggerOptionAndParams") {
+      slot = 2;
+    } else if (calleeName === "handleParamBool2") {
+      slot = 3;
+    } else {
+      const decl = this.goSymbolValueDecl(callee);
+      const params = decl?.parameters ?? [];
+      if (params.length > 0 && this.goIsTrailingBoolPtrParam(params[params.length - 1])) {
+        slot = params.length - 1;
+      }
+    }
+    if (slot === void 0) {
+      return printed;
+    }
+    const args = node.arguments ?? [];
+    if (args.some((a) => a.kind === SyntaxKind5.SpreadElement)) {
+      return printed;
+    }
+    if (args.length <= slot) {
+      return printed ? `${printed}, nil` : "nil";
+    }
+    const arg = args[slot];
+    if (arg?.kind === SyntaxKind5.Identifier && this.goPrintedArgType(arg) === "bool") {
+      const text = this.printNode(arg, 0).trim();
+      if (printed.endsWith(`, ${text}`)) {
+        return printed.slice(0, -text.length) + `&${text}`;
+      }
+      if (printed === text) {
+        return `&${text}`;
+      }
+    }
+    return printed;
+  }
   printParameter(node, defaultValue = true) {
     const name = this.printNode(node.name, 0);
     const initializer = node.initializer;
+    if (this.goIsTrailingBoolPtrParam(node)) {
+      return name + " *bool";
+    }
     const type = this.printParameterType(node);
     if (defaultValue && initializer) {
       return "optional";
@@ -36439,6 +36550,9 @@ ${iden}}`;
     return this.goParameterBodyTakes(fn, param, "string") ? "string" : void 0;
   }
   goNativeParameterTypeOf(param) {
+    if (this.goIsTrailingBoolPtrParam(param)) {
+      return "*bool";
+    }
     if (param.initializer !== void 0 || param.dotDotDotToken !== void 0) {
       return void 0;
     }
@@ -42064,8 +42178,6 @@ ${pad}}`;
         return "GetArgInt64Ptr";
       case "*float64":
         return "GetArgFloat64Ptr";
-      case "*bool":
-        return "GetArgBoolPtr";
     }
     return void 0;
   }
@@ -42922,7 +43034,7 @@ ${pad}}`;
       let offSetIndex = 0;
       funcParams.forEach((param, i) => {
         const initializer = param.initializer;
-        if (initializer) {
+        if (initializer && !this.goIsTrailingBoolPtrParam(param)) {
           const index = i + offSetIndex;
           const paramName = this.printNode(param.name, 0);
           const printedDefault = this.printNode(initializer, 0);
@@ -43190,12 +43302,10 @@ ${this.getIden(identation)}${returnStatement}`;
     }
     const dictArgs = node.arguments && node.arguments.length > 1 ? this.goWithExprDepth(this.goExprDepth + 1, () => goDictParamCallArgs(this, node, identation)) : goDictParamCallArgs(this, node, identation);
     if (dictArgs !== void 0) {
-      return dictArgs;
+      return this.goFormatTrailingBoolPtrCallArgs(node, identation, dictArgs);
     }
-    if (node.arguments && node.arguments.length > 1) {
-      return this.goWithExprDepth(this.goExprDepth + 1, () => super.printArgsForCallExpression(node, identation));
-    }
-    return super.printArgsForCallExpression(node, identation);
+    const raw = node.arguments && node.arguments.length > 1 ? this.goWithExprDepth(this.goExprDepth + 1, () => super.printArgsForCallExpression(node, identation)) : super.printArgsForCallExpression(node, identation);
+    return this.goFormatTrailingBoolPtrCallArgs(node, identation, raw);
   }
   // the printed parameter a call's argument lands in, or undefined when the printer cannot name it: an overload has no body, a variadic tail prints into `optionalArgs`
   goCallParamAt(call, index) {
