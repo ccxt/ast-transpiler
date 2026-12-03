@@ -332,7 +332,7 @@ function csharpStripOuterParens(text: string): string {
     return stripped;
 }
 // C# collection types this printer can name whose members replace the helpers
-const CSHARP_NATIVE_COLLECTION_TYPES = [ 'List<object>', 'IList<object>', 'IReadOnlyList<object>', 'List<Dictionary<string, object>>', 'Dictionary<string, object>', 'IDictionary<string, object>' ];
+const CSHARP_NATIVE_COLLECTION_TYPES = [ 'List<object>', 'IList<object>', 'IReadOnlyList<object>', 'List<Dictionary<string, object>>', 'List<List<ccxt.MarketInterface>>', 'Dictionary<string, object>', 'IDictionary<string, object>' ];
 // C# types isEqual's own branches can compare an element with: the box an element read yields is unboxed with `as`, which answers null for every other box
 const CSHARP_SCALAR_ELEMENT_BOOL = 1;
 const CSHARP_SCALAR_ELEMENT_STRING = 2;
@@ -568,10 +568,15 @@ export class CSharpTranspiler extends BaseTranspiler {
     csharpPromiseAllSites = new WeakMap<Node, any>();
     csharpPromiseAllTaskDeclarations = new WeakSet<Node>();
     csharpPromiseAllSkippedStatements = new WeakSet<Node>();
-    // `await Promise.all (list)` over implicit-API tasks of ONE plain T -> List<Task<T>> + Task.WhenAll. Keyed by position (csharpPromiseAllKey): a declaration reached through the che...
+    csharpPromiseAllPushToTaskLocal = new WeakMap<Node, { taskVar: string, listName: string, callExpr: any, declare: boolean }>();
+    csharpPromiseAllListAfterDecls = new WeakMap<Node, string[]>();
+    // `await Promise.all (list)` over tasks of ONE concrete T -> List<Task<T>> + Task.WhenAll. Keyed by position (csharpPromiseAllKey).
     csharpPromiseAllTypedAwaits = new Map<string, string>();
+    csharpPromiseAllDiscardedAwaits = new Set<string>();
     csharpPromiseAllTypedLists = new Map<string, string>();
     csharpPromiseAllTypedLocals = new Map<string, string>();
+    // optional host resolver returning the concrete C# T of a `Task<T>` call safe for native Task.WhenAll
+    csharpPromiseAllTaskTypeResolver: ((call: any) => string | undefined) | undefined = undefined;
     // typed slots of a destructured WhenAll: an endpoint may answer null, so only null-safe reads use them
     csharpPromiseAllSlotTypes = new WeakMap<Node, string>();
     csharpPromiseAllTypedPlanned = new Set<string>();
@@ -1025,13 +1030,18 @@ export class CSharpTranspiler extends BaseTranspiler {
     }
     printVariableStatement(node, identation) {
         if (this.annotatedMapRowSource(node?.declarationList?.declarations?.[0]) !== undefined) { return ''; }
+        if (this.csharpPromiseAllSkippedStatements.has(node)) { return ''; }
         const plan = this.csharpPromiseAllSites.get(node);
         if (plan === undefined) {
             if (this.isCJSRequireStatement(node)) { return ""; }
             const printed = this.printVariableDeclarationList(node.declarationList, identation);
             const declared = /^\s*([\w<>,.?[\] ]+?)\s+[A-Za-z_]\w*\s*(?:=[^=]|$)/.exec(printed);
             if ((declared !== null) && (node.declarationList?.declarations?.length === 1)) { this.csharpPrintedDeclarationTypes.set(node.declarationList.declarations[0], declared[1]); }
-            return this.printNodeCommentsIfAny(node, identation, printed + this.LINE_TERMINATOR);
+            const afterDecls = this.csharpPromiseAllListAfterDecls.get(node);
+            const suffix = (afterDecls !== undefined)
+                ? afterDecls.map((line) => '\n' + this.getIden(identation) + line + this.LINE_TERMINATOR).join('')
+                : '';
+            return this.printNodeCommentsIfAny(node, identation, printed + this.LINE_TERMINATOR + suffix);
         }
         return this.printNodeCommentsIfAny(node, identation, this.csharpPromiseAllNativeStatement(plan, identation));
     }
@@ -1039,41 +1049,96 @@ export class CSharpTranspiler extends BaseTranspiler {
         const statements = block?.statements;
         if (statements === undefined) { return; }
         for (let index = 0; index < statements.length; index++) {
-            const plan = this.csharpPromiseAllPlanStatement(statements, index) ?? this.csharpPromiseAllSlotsPlan(statements, index);
+            const plan = this.csharpPromiseAllPlanStatement(statements, index) ?? this.csharpPromiseAllSlotsPlan(statements, index) ?? this.csharpPromiseAllSlot0Plan(statements, index) ?? this.csharpPromiseAllConditionalTasksPlan(statements, index);
             if (plan !== undefined) { this.csharpPromiseAllSites.set(statements[index], plan); for (const declaration of plan.declarations) { this.csharpPromiseAllTaskDeclarations.add(declaration); } }
         }
     }
-    // `const r = await Promise.all ([...])` over 2..8 elements, each one a typed task the helper passes through: nothing else about the statement may change
+    // `const r = await Promise.all ([...])` or fixed straight-line local list over 2..8 plain tasks
     csharpPromiseAllPlanStatement(statements, index) {
         const statement = statements[index];
         if (statement?.kind !== SyntaxKind.VariableStatement) { return undefined; }
         const declarations = statement.declarationList?.declarations;
         if ((declarations === undefined) || (declarations.length !== 1)) { return undefined; }
-        const elements = this.csharpPromiseAllList(declarations[0].initializer);
-        if ((elements === undefined) || ((declarations[0].parent?.flags & NodeFlags.Const) === 0)) {
+        if ((declarations[0].parent?.flags & NodeFlags.Const) === 0) {
             return undefined; // a `let` may be rewritten with another shape, which the List<object> local would refuse
+        }
+        let elements = this.csharpPromiseAllList(declarations[0].initializer);
+        const skipped: any[] = [];
+        let checkIndex = index;
+        if (elements === undefined) {
+            const localList = this.csharpPromiseAllFixedLocalList(statements, index, declarations[0].initializer);
+            if (localList === undefined) { return undefined; }
+            elements = localList.elements;
+            skipped.push(...localList.skipped);
+            checkIndex = localList.firstIndex;
         }
         const parsed = [];
         const taskDeclarations = [];
+        const implicitTypes = new Set<string>();
+        let allImplicit = true;
         for (const element of elements) {
-            const resolved = this.csharpPromiseAllElement(statements, index, element);
+            const resolved = this.csharpPromiseAllElement(statements, checkIndex, element);
             if (resolved === undefined) { return undefined; }
             parsed.push(resolved);
             if (resolved.declaration !== undefined) { taskDeclarations.push(resolved.declaration); }
+            const implicitCall = (element?.kind === SyntaxKind.Identifier) ? this.csharpReceiverBinding(element)?.initializer : element;
+            const implicitType = this.csharpImplicitApiTaskType(implicitCall);
+            if (implicitType !== undefined) { implicitTypes.add(implicitType); } else { allImplicit = false; }
         }
-        const directSafeListTargets = this.h131c02PromiseAllSafeListTargets(statements, index, declarations[0], elements);
+        // homogeneous implicit-API lists (local list, or inline List<object> literal) belong to the typed List<Task<T>> plan
+        if (allImplicit && (implicitTypes.size === 1) && ((skipped.length === 1) || ((skipped.length === 0) && implicitTypes.has('List<object>')))) { return undefined; }
+        for (const stmt of skipped) { this.csharpPromiseAllSkippedStatements.add(stmt); }
+        const directSafeListTargets = (skipped.length === 0) ? this.h131c02PromiseAllSafeListTargets(statements, index, declarations[0], elements) : undefined;
         return { statement, declaration: declarations[0], elements: parsed, declarations: taskDeclarations, directSafeListTargets };
+    }
+    // consecutive straight-line `const ps = [...]; ps.push(...); const r = await Promise.all(ps);` with no other uses of ps
+    csharpPromiseAllFixedLocalList(statements, index, initializer): { elements: any[], skipped: any[], firstIndex: number } | undefined {
+        if (initializer?.kind !== SyntaxKind.AwaitExpression) { return undefined; }
+        const call = initializer.expression;
+        if ((call?.kind !== SyntaxKind.CallExpression) || (call.expression?.getText() !== 'Promise.all') || (call.arguments?.length !== 1)) { return undefined; }
+        const arg = call.arguments[0];
+        if (arg?.kind !== SyntaxKind.Identifier) { return undefined; }
+        const fn = this.csharpEnclosingFunction(statements[index]);
+        if (fn === undefined) { return undefined; }
+        const listDecl = this.csharpPromiseAllLocalDeclaration(fn, arg);
+        if ((listDecl === undefined) || ((listDecl.parent?.flags & NodeFlags.Const) === 0) || (listDecl.initializer?.kind !== SyntaxKind.ArrayLiteralExpression)) { return undefined; }
+        const listStmt = listDecl.parent.parent;
+        const listPos = statements.indexOf(listStmt);
+        if ((listPos < 0) || (listPos >= index)) { return undefined; }
+        const pushed: any[] = [];
+        const skipped: any[] = [ listStmt ];
+        for (let k = listPos + 1; k < index; k++) {
+            const pushArg = this.csharpPromiseAllStatementPushArg(statements[k], listDecl);
+            if (pushArg === undefined) { return undefined; }
+            pushed.push(pushArg);
+            skipped.push(statements[k]);
+        }
+        if (this.csharpPromiseAllMentions(fn, listDecl) !== (pushed.length + 1)) { return undefined; }
+        const elements = [ ...listDecl.initializer.elements, ...pushed ];
+        if ((elements.length < 2) || (elements.length > 8)) { return undefined; }
+        return { elements, skipped, firstIndex: listPos };
+    }
+    // top-level `<list>.push(<one arg>);` statement targeting `listDecl`, or undefined
+    csharpPromiseAllStatementPushArg(stmt, listDecl): any | undefined {
+        if (stmt?.kind !== SyntaxKind.ExpressionStatement) { return undefined; }
+        const call = stmt.expression;
+        if ((call?.kind !== SyntaxKind.CallExpression) || (call.arguments?.length !== 1)) { return undefined; }
+        const callee = call.expression;
+        if ((callee?.kind !== SyntaxKind.PropertyAccessExpression) || (callee.name?.text !== 'push') || (callee.expression?.kind !== SyntaxKind.Identifier)) { return undefined; }
+        const binding = this.csharpReceiverBinding(callee.expression);
+        if ((binding === undefined) || (this.csharpPromiseAllKey(binding) !== this.csharpPromiseAllKey(listDecl))) { return undefined; }
+        return call.arguments[0];
     }
     // the element list of `await Promise.all ([...])`, or undefined for every other shape
     csharpPromiseAllList(initializer) {
         if (initializer?.kind !== SyntaxKind.AwaitExpression) { return undefined; }
         const call = initializer.expression;
-        if ((call?.kind !== SyntaxKind.CallExpression) || (call.expression?.getText() !== 'Promise.all')) { return undefined; }
-        const list = call.arguments?.[0];
+        if ((call?.kind !== SyntaxKind.CallExpression) || (call.expression?.getText() !== 'Promise.all') || (call.arguments?.length !== 1)) { return undefined; }
+        const list = call.arguments[0];
         if ((list?.kind !== SyntaxKind.ArrayLiteralExpression) || (list.elements.length < 2) || (list.elements.length > 8)) { return undefined; }
         return list.elements;
     }
-    // one element: a `this.<name> (...)` call the printer resolves (an unresolved callee prints callDynamically, which returns object), or a const local declared earlier in the same b...
+    // one element: a `this.<name> (...)` call the printer resolves (an unresolved callee prints callDynamically, which returns object), or a const local declared earlier in the same block
     csharpPromiseAllElement(statements, index, element) {
         if (element?.kind === SyntaxKind.CallExpression) {
             const expression = element.expression;
@@ -1090,8 +1155,15 @@ export class CSharpTranspiler extends BaseTranspiler {
         if (!singleDeclarator || (position < 0) || (position >= index)) { return undefined; }
         return this.csharpPromiseAllValueIsPlain(element) ? { text: this.printNode(element, 0).trim(), declaration } : undefined;
     }
-    // the awaited value of the element's Promise survives PromiseAll unchanged: FromTyped's switch covers the struct families and FromDictList reboxes List<Dictionary<...>> only, so a...
+    // the awaited value of the element's Promise survives PromiseAll unchanged: FromTyped's switch covers the struct families and FromDictList reboxes List<Dictionary<...>> only
     csharpPromiseAllValueIsPlain(element) {
+        const call = (element?.kind === SyntaxKind.Identifier) ? this.csharpReceiverBinding(element)?.initializer : element;
+        if (call?.kind === SyntaxKind.CallExpression) {
+            const implicit = this.csharpImplicitApiTaskType(call);
+            if ((implicit === 'Dictionary<string, object>') || (implicit === 'List<object>') || (implicit === 'string')) { return true; }
+            const hostType = (typeof this.csharpPromiseAllTaskTypeResolver === 'function') ? this.csharpPromiseAllTaskTypeResolver(call) : undefined;
+            if ((hostType === 'object') || (hostType === 'Dictionary<string, object>') || (hostType === 'IDictionary<string, object>') || (hostType === 'List<object>') || (hostType === 'IList<object>') || (hostType === 'string')) { return true; }
+        }
         const checker: any = this.checkerOrUndefined();
         if (checker === undefined) { return false; }
         let type;
@@ -1181,9 +1253,171 @@ export class CSharpTranspiler extends BaseTranspiler {
         if ((declaration?.kind !== SyntaxKind.MethodDeclaration) || (declaration.type !== undefined) || (this.csharpPrintedReturnType(declaration) !== 'Task<object>')) { return undefined; }
         return 'object';
     }
+    // `const r = await Promise.all (promises)` where slot 0 is unconditionally populated first, every other push is a task, and `r` is only ever read at index 0 via `this.safeDict(r, 0, ...)`
+    csharpPromiseAllSlot0Plan(statements, index) {
+        const statement = statements[index];
+        const declaration = statement?.declarationList?.declarations?.[0];
+        if ((statement?.kind !== SyntaxKind.VariableStatement) || (statement.declarationList.declarations.length !== 1)
+            || ((statement.declarationList.flags & NodeFlags.Const) === 0) || (declaration.name?.kind !== SyntaxKind.Identifier)) {
+            return undefined;
+        }
+        const awaited = declaration.initializer;
+        const call = (awaited?.kind === SyntaxKind.AwaitExpression) ? awaited.expression : undefined;
+        if ((call?.kind !== SyntaxKind.CallExpression) || (call.expression?.getText() !== 'Promise.all') || (call.arguments?.length !== 1)) { return undefined; }
+        const arg = call.arguments[0];
+        if (arg?.kind !== SyntaxKind.Identifier) { return undefined; }
+        const fn = this.csharpEnclosingFunction(statement);
+        if ((fn === undefined) || !this.csharpPromiseAllOnlyReadsSlot0(fn, declaration)) { return undefined; }
+        const listDecl = this.csharpPromiseAllLocalDeclaration(fn, arg);
+        if ((listDecl === undefined) || ((listDecl.parent?.flags & NodeFlags.Const) === 0) || (listDecl.initializer?.kind !== SyntaxKind.ArrayLiteralExpression)) { return undefined; }
+        const listPos = statements.indexOf(listDecl.parent.parent);
+        if ((listPos < 0) || (listPos >= index)) { return undefined; }
+        const pushed: any[] = [];
+        const extraLiterals: any[] = [];
+        if (!this.csharpPromiseAllListUsesAreProvable(fn, listDecl, arg, pushed, extraLiterals) || (extraLiterals.length > 0)) { return undefined; }
+        const initElems = listDecl.initializer.elements;
+        let taskVar: string | undefined = undefined;
+        let taskDecl: any = undefined;
+        let pushStmt: { stmt: any, taskVar: string, listName: string, callExpr: any } | undefined = undefined;
+        let otherElements: any[] = [];
+        if (initElems.length === 1) {
+            const resolved0 = this.csharpPromiseAllElement(statements, listPos, initElems[0]);
+            if ((resolved0 === undefined) || (resolved0.declaration === undefined)) { return undefined; }
+            taskVar = resolved0.text;
+            taskDecl = resolved0.declaration;
+            otherElements = pushed;
+        } else if ((initElems.length === 0) && (listPos + 1 < index)) {
+            const firstPushStmt = statements[listPos + 1];
+            const firstPushArg = this.csharpPromiseAllStatementPushArg(firstPushStmt, listDecl);
+            if ((firstPushArg === undefined) || (pushed.length < 2) || (pushed[0] !== firstPushArg)) { return undefined; }
+            const resolved0 = this.csharpPromiseAllElement(statements, listPos + 1, firstPushArg);
+            if ((resolved0 === undefined) || (resolved0.declaration !== undefined)) { return undefined; }
+            taskVar = 'hxauTask' + firstPushStmt.pos + '_0';
+            pushStmt = { stmt: firstPushStmt, taskVar, listName: listDecl.name.text, callExpr: firstPushArg };
+            otherElements = pushed.slice(1);
+        } else {
+            return undefined;
+        }
+        if (otherElements.length === 0) { return undefined; }
+        for (const other of otherElements) {
+            const isTask = (other?.kind === SyntaxKind.CallExpression) && ((this.csharpPromiseAllResolvedTaskType(other) !== undefined) || this.csharpPromiseAllIsThisTaskCall(other));
+            if (!isTask) { return undefined; }
+        }
+        this.csharpPromiseAllTypedLists.set(this.csharpPromiseAllKey(listDecl), '__TASK__');
+        this.csharpPromiseAllTypedLists.set(this.csharpPromiseAllKey(listDecl.initializer), '__TASK__');
+        if (pushStmt !== undefined) { this.csharpPromiseAllPushToTaskLocal.set(pushStmt.stmt, { taskVar: pushStmt.taskVar, listName: pushStmt.listName, callExpr: pushStmt.callExpr, declare: true }); }
+        return { statement, declaration, elements: [], declarations: (taskDecl !== undefined) ? [ taskDecl ] : [], slot0Task: { listName: listDecl.name.text, taskVar } };
+    }
+    // `const r = await Promise.all (list)` where `list` is `const list = []` populated by heterogeneous concrete-typed `.push(call)` statements directly or in top-level `if` blocks
+    csharpPromiseAllConditionalTasksPlan(statements, index) {
+        const statement = statements[index];
+        const declaration = statement?.declarationList?.declarations?.[0];
+        if ((statement?.kind !== SyntaxKind.VariableStatement) || (statement.declarationList.declarations.length !== 1)
+            || ((statement.declarationList.flags & NodeFlags.Const) === 0) || (declaration.name?.kind !== SyntaxKind.Identifier)) {
+            return undefined;
+        }
+        const awaited = declaration.initializer;
+        const call = (awaited?.kind === SyntaxKind.AwaitExpression) ? awaited.expression : undefined;
+        if ((call?.kind !== SyntaxKind.CallExpression) || (call.expression?.getText() !== 'Promise.all') || (call.arguments?.length !== 1)) { return undefined; }
+        const arg = call.arguments[0];
+        if (arg?.kind !== SyntaxKind.Identifier) { return undefined; }
+        const fn = this.csharpEnclosingFunction(statement);
+        if (fn === undefined) { return undefined; }
+        const listDecl = this.csharpPromiseAllLocalDeclaration(fn, arg);
+        if ((listDecl === undefined) || ((listDecl.parent?.flags & NodeFlags.Const) === 0)
+            || (listDecl.initializer?.kind !== SyntaxKind.ArrayLiteralExpression) || (listDecl.initializer.elements.length !== 0)) {
+            return undefined;
+        }
+        const listStmt = listDecl.parent.parent;
+        const listPos = statements.indexOf(listStmt);
+        if ((listPos < 0) || (listPos >= index)) { return undefined; }
+        const pushed: any[] = [];
+        const extraLiterals: any[] = [];
+        if (!this.csharpPromiseAllListUsesAreProvable(fn, listDecl, arg, pushed, extraLiterals) || (extraLiterals.length > 0)) { return undefined; }
+        if ((pushed.length < 2) || (pushed.length > 8)) { return undefined; }
+        const allowed = new Set([ 'object', 'List<object>', 'IList<object>', 'Dictionary<string, object>', 'IDictionary<string, object>', 'string', 'bool', 'List<ccxt.MarketInterface>' ]);
+        const items: Array<{ stmt: any, callExpr: any, taskVar: string, type: string, conditional: boolean }> = [];
+        const distinctTypes = new Set<string>();
+        for (let i = 0; i < pushed.length; i++) {
+            const pushArg = pushed[i];
+            const pushStmt = pushArg?.parent?.parent;
+            if ((pushStmt?.kind !== SyntaxKind.ExpressionStatement) || (this.csharpPromiseAllStatementPushArg(pushStmt, listDecl) !== pushArg)) { return undefined; }
+            const taskType = this.csharpPromiseAllResolvedTaskType(pushArg);
+            if ((taskType === undefined) || !allowed.has(taskType)) { return undefined; }
+            let conditional = false;
+            const directPos = statements.indexOf(pushStmt);
+            if ((directPos > listPos) && (directPos < index)) {
+                conditional = false;
+            } else {
+                const enclosingIf = (pushStmt.parent?.kind === SyntaxKind.Block) ? pushStmt.parent.parent : pushStmt.parent;
+                if ((enclosingIf?.kind !== SyntaxKind.IfStatement) || (enclosingIf.elseStatement !== undefined)) { return undefined; }
+                const ifPos = statements.indexOf(enclosingIf);
+                if ((ifPos <= listPos) || (ifPos >= index)) { return undefined; }
+                conditional = true;
+            }
+            distinctTypes.add(taskType);
+            items.push({ stmt: pushStmt, callExpr: pushArg, taskVar: 'hxauTask' + statement.pos + '_' + i, type: taskType, conditional });
+        }
+        // homogeneous plain lists belong to the typed List<Task<T>> plan
+        if (distinctTypes.size < 2) { return undefined; }
+        const listName = listDecl.name.text;
+        const afterDecls: string[] = [];
+        for (const item of items) {
+            if (item.conditional) { afterDecls.push(`Task<${item.type}> ${item.taskVar} = null`); }
+            this.csharpPromiseAllPushToTaskLocal.set(item.stmt, { taskVar: item.taskVar, listName, callExpr: item.callExpr, declare: !item.conditional });
+        }
+        if (afterDecls.length > 0) { this.csharpPromiseAllListAfterDecls.set(listStmt, afterDecls); }
+        this.csharpPromiseAllTypedLists.set(this.csharpPromiseAllKey(listDecl), '__TASK__');
+        this.csharpPromiseAllTypedLists.set(this.csharpPromiseAllKey(listDecl.initializer), '__TASK__');
+        return { statement, declaration, elements: [], declarations: [], conditionalTasks: { listName, items } };
+    }
+    // true when every mention of `declaration` in `fn` is `this.safeDict(<name>, 0[, ...])`
+    csharpPromiseAllOnlyReadsSlot0(fn, declaration): boolean {
+        const key = this.csharpPromiseAllKey(declaration);
+        let count = 0;
+        let ok = true;
+        const visit = (n: any) => {
+            if (!ok) { return; }
+            if ((n.kind === SyntaxKind.Identifier) && (n.text === declaration.name.text) && (n.pos !== declaration.name.pos)
+                && !((n.parent?.kind === SyntaxKind.PropertyAccessExpression) && (n.parent.name === n))) {
+                const binding = this.csharpReceiverBinding(n);
+                if ((binding !== undefined) && (this.csharpPromiseAllKey(binding) === key)) {
+                    count++;
+                    const call = n.parent;
+                    const callee = (call?.kind === SyntaxKind.CallExpression) ? call.expression : undefined;
+                    const isSafeDict0 = (callee?.kind === SyntaxKind.PropertyAccessExpression) && (callee.expression?.kind === SyntaxKind.ThisKeyword)
+                        && (callee.name?.text === 'safeDict') && (call.arguments?.[0] === n) && (call.arguments?.length >= 2)
+                        && (call.arguments[1]?.kind === SyntaxKind.NumericLiteral) && (Number(call.arguments[1].text) === 0);
+                    if (!isSafeDict0) { ok = false; }
+                }
+            }
+            n.forEachChild(visit);
+        };
+        fn.body.forEachChild(visit);
+        return ok && (count > 0);
+    }
     csharpPromiseAllNativeStatement(plan, identation) {
         const indent = this.getIden(identation);
         const lines = [];
+        if (plan.slot0Task !== undefined) {
+            lines.push('await Task.WhenAll(' + plan.slot0Task.listName + ')' + this.LINE_TERMINATOR);
+            lines.push('List<object> ' + this.printNode(plan.declaration.name, 0).trim() + ' = new List<object> { ' + plan.slot0Task.taskVar + '.Result }' + this.LINE_TERMINATOR);
+            return lines.map((line) => indent + line).join('\n');
+        }
+        if (plan.conditionalTasks !== undefined) {
+            const target = this.printNode(plan.declaration.name, 0).trim();
+            lines.push('await Task.WhenAll(' + plan.conditionalTasks.listName + ')' + this.LINE_TERMINATOR);
+            lines.push('List<object> ' + target + ' = new List<object>() {}' + this.LINE_TERMINATOR);
+            for (const item of plan.conditionalTasks.items) {
+                const val = (item.type === 'List<ccxt.MarketInterface>') ? `ccxt.BaseExchange.FromMarketInterfaceList(${item.taskVar}.Result)` : `${item.taskVar}.Result`;
+                if (item.conditional) {
+                    lines.push(`if (${item.taskVar} != null) { ${target}.Add(${val}); }`);
+                } else {
+                    lines.push(`${target}.Add(${val})` + this.LINE_TERMINATOR);
+                }
+            }
+            return lines.map((line) => indent + line).join('\n');
+        }
         if (plan.slots !== undefined) {
             // each slot reads its own task: the helper's re-box is the identity on these plain T
             lines.push('await Task.WhenAll(' + plan.slots.map((slot) => slot.task).join(', ') + ')' + this.LINE_TERMINATOR);
@@ -1243,13 +1477,27 @@ export class CSharpTranspiler extends BaseTranspiler {
         const indent = this.getIden(identation);
         const awaited = 'await Task.WhenAll(' + this.printNode(declaration.initializer.expression.arguments[0], 0) + ')';
         const lines = [ indent + taskType + '[] ' + holder + ' = ' + awaited ];
-        elements.forEach((element, index) => { this.csharpPromiseAllSlotTypes.set(element, taskType); lines.push(indent + 'var ' + names[index] + ' = ' + holder + '[' + index + ']'); });
+        const detype = (taskType === 'ccxt.Ticker') ? 'ccxt.BaseExchange.FromTicker'
+            : ((taskType === 'List<ccxt.Order>') ? 'ccxt.BaseExchange.FromOrderList' : undefined);
+        const slotType = (detype === 'ccxt.BaseExchange.FromTicker') ? 'Dictionary<string, object>'
+            : ((detype === 'ccxt.BaseExchange.FromOrderList') ? 'List<object>' : taskType);
+        elements.forEach((element, index) => {
+            this.csharpPromiseAllSlotTypes.set(element, slotType);
+            const rhs = (detype !== undefined) ? (detype + '(' + holder + '[' + index + '])') : (holder + '[' + index + ']');
+            lines.push(indent + 'var ' + names[index] + ' = ' + rhs);
+        });
         return lines.join(';\n');
     }
     printAwaitExpression(node, identation) {
         const discarded = this.csharpPromiseAllDiscardedTasks(node);
         if (discarded !== undefined) { return `await Task.WhenAll(new Task[] {${discarded.map((element) => this.printNode(element, 0).trim()).join(', ')}})`; }
-        if (this.csharpPromiseAllTypedAwaits.has(this.csharpPromiseAllKey(node))) { return `new List<object>(await Task.WhenAll(${this.printNode(node.expression.arguments[0], 0)}))`; }
+        const key = this.csharpPromiseAllKey(node);
+        if (this.csharpPromiseAllDiscardedAwaits.has(key)) { return `await Task.WhenAll(${this.printNode(node.expression.arguments[0], 0)})`; }
+        const typedAwait = this.csharpPromiseAllTypedAwaits.get(key);
+        if (typedAwait !== undefined) {
+            const wrapper = (typedAwait === 'List<ccxt.MarketInterface>') ? 'List<List<ccxt.MarketInterface>>' : 'List<object>';
+            return `new ${wrapper}(await Task.WhenAll(${this.printNode(node.expression.arguments[0], 0)}))`;
+        }
         return super.printAwaitExpression(node, identation);
     }
     // plan every `const r = await Promise.all (list)` of one function (nested functions plan themselves)
@@ -1264,25 +1512,37 @@ export class CSharpTranspiler extends BaseTranspiler {
     csharpPromiseAllTypedPlanAwait(fn, awaited) {
         const call = awaited.expression;
         if ((call?.kind !== SyntaxKind.CallExpression) || (call.expression?.getText() !== 'Promise.all') || (call.arguments?.length !== 1)) { return; }
-        // the result is bound by a single-declarator `const|let r = ...` / `const [a, b] = ...` of this function
-        const declaration = awaited.parent;
-        if ((declaration?.kind !== SyntaxKind.VariableDeclaration) || (declaration.initializer !== awaited)
-            || ((declaration.name?.kind === SyntaxKind.Identifier) && (((declaration.parent as any)?.flags & NodeFlags.Const) === 0)) // a `let` may be written with another shape
-            || !this.csharpIsSingleDeclarator(declaration)
-            || (declaration.parent.parent?.kind !== SyntaxKind.VariableStatement)
-            || this.csharpPromiseAllSites.has(declaration.parent.parent)) {
-            return; // a statement the Promise.all plan above prints stays its
+        const discarded = (awaited.parent?.kind === SyntaxKind.ExpressionStatement);
+        if (discarded && (this.csharpPromiseAllDiscardedTasks(awaited) !== undefined)) { return; }
+        let validSlot = discarded;
+        if (!validSlot) {
+            const declaration = awaited.parent;
+            if ((declaration?.kind === SyntaxKind.VariableDeclaration) && (declaration.initializer === awaited)
+                && !((declaration.name?.kind === SyntaxKind.Identifier) && (((declaration.parent as any)?.flags & NodeFlags.Const) === 0))
+                && this.csharpIsSingleDeclarator(declaration)
+                && (declaration.parent.parent?.kind === SyntaxKind.VariableStatement)
+                && !this.csharpPromiseAllSites.has(declaration.parent.parent)) {
+                validSlot = true;
+            } else if ((declaration?.kind === SyntaxKind.BinaryExpression) && (declaration.operatorToken?.kind === SyntaxKind.EqualsToken)
+                && (declaration.right === awaited) && (declaration.parent?.kind === SyntaxKind.ExpressionStatement)
+                && (declaration.left?.kind === SyntaxKind.Identifier) && this.csharpPromiseAllListAssignTarget(fn, declaration.left, awaited)) {
+                validSlot = true;
+            }
         }
+        if (!validSlot) { return; }
         const argument = call.arguments[0];
         let list: any = undefined; // the declaration holding the list, when the argument is a local
         let literal: any = undefined; // the array literal that starts the list
+        const literals: any[] = [];
         const elements: any[] = [];
         if (argument.kind === SyntaxKind.ArrayLiteralExpression) {
             literal = argument;
+            literals.push(literal);
         } else if (argument.kind === SyntaxKind.Identifier) {
             list = this.csharpPromiseAllLocalDeclaration(fn, argument);
             literal = list?.initializer;
-            if ((literal?.kind !== SyntaxKind.ArrayLiteralExpression) || !this.csharpPromiseAllListUsesAreProvable(fn, list, argument, elements)) { return; }
+            if ((literal?.kind !== SyntaxKind.ArrayLiteralExpression) || !this.csharpPromiseAllListUsesAreProvable(fn, list, argument, elements, literals)) { return; }
+            literals.unshift(literal);
         } else {
             return;
         }
@@ -1291,20 +1551,59 @@ export class CSharpTranspiler extends BaseTranspiler {
             return; // an empty list says nothing about the element type
         }
         let taskType: string | undefined = undefined;
-        const taskLocals: any[] = [];
+        let mixedDiscarded = false;
+        const taskLocals: { declaration: any, type: string }[] = [];
         for (const element of elements) {
             const resolved = this.csharpPromiseAllTypedElement(fn, element);
-            if ((resolved === undefined) || ((taskType !== undefined) && (taskType !== resolved.type))) {
-                return; // mixed Task<T> elements: no single WhenAll overload
+            if (resolved === undefined) { return; }
+            if (resolved.type === '__TASK__') {
+                if (!discarded) { return; }
+                mixedDiscarded = true;
+            } else {
+                if ((taskType !== undefined) && (taskType !== resolved.type)) {
+                    if (!discarded) { return; }
+                    mixedDiscarded = true;
+                }
+                taskType = resolved.type;
             }
-            taskType = resolved.type;
-            if (resolved.declaration !== undefined) { taskLocals.push(resolved.declaration); }
+            if (resolved.declaration !== undefined) { taskLocals.push({ declaration: resolved.declaration, type: resolved.type }); }
         }
-        if (taskType === undefined) { return; }
-        this.csharpPromiseAllTypedAwaits.set(this.csharpPromiseAllKey(awaited), taskType);
-        this.csharpPromiseAllTypedLists.set(this.csharpPromiseAllKey(literal), taskType);
-        if (list !== undefined) { this.csharpPromiseAllTypedLists.set(this.csharpPromiseAllKey(list), taskType); }
-        for (const local of taskLocals) { this.csharpPromiseAllTypedLocals.set(this.csharpPromiseAllKey(local), taskType); }
+        if ((taskType === undefined) && !mixedDiscarded) { return; }
+        const isDestructured = (awaited.parent?.kind === SyntaxKind.VariableDeclaration) && (awaited.parent.name?.kind === SyntaxKind.ArrayBindingPattern);
+        if (((taskType === 'ccxt.Ticker') || (taskType === 'List<ccxt.Order>')) && !discarded && !isDestructured) { return; }
+        const listTaskType = mixedDiscarded ? '__TASK__' : taskType;
+        if (discarded) {
+            this.csharpPromiseAllDiscardedAwaits.add(this.csharpPromiseAllKey(awaited));
+        } else {
+            this.csharpPromiseAllTypedAwaits.set(this.csharpPromiseAllKey(awaited), taskType);
+        }
+        for (const lit of literals) { this.csharpPromiseAllTypedLists.set(this.csharpPromiseAllKey(lit), listTaskType); }
+        if (list !== undefined) { this.csharpPromiseAllTypedLists.set(this.csharpPromiseAllKey(list), listTaskType); }
+        for (const local of taskLocals) { this.csharpPromiseAllTypedLocals.set(this.csharpPromiseAllKey(local.declaration), local.type); }
+    }
+    // true when `target = await Promise.all(...)` assigns to a local initialized to undefined/null/[] whose every other write is an array literal
+    csharpPromiseAllListAssignTarget(fn, targetIdent, awaited): boolean {
+        const decl = this.csharpPromiseAllLocalDeclaration(fn, targetIdent);
+        if (decl === undefined) { return false; }
+        const init = decl.initializer;
+        const okInit = (init === undefined) || (init.kind === SyntaxKind.NullKeyword) || ((init.kind === SyntaxKind.Identifier) && (init.text === 'undefined'))
+            || (init.kind === SyntaxKind.ArrayLiteralExpression);
+        if (!okInit) { return false; }
+        const key = this.csharpPromiseAllKey(decl);
+        let ok = true;
+        const visit = (n: any) => {
+            if (!ok) { return; }
+            if ((n.kind === SyntaxKind.BinaryExpression) && (n.left?.kind === SyntaxKind.Identifier) && (n.left.text === decl.name.text)
+                && (n.operatorToken?.kind >= SyntaxKind.FirstAssignment) && (n.operatorToken?.kind <= SyntaxKind.LastAssignment)) {
+                const binding = this.csharpReceiverBinding(n.left);
+                if ((binding !== undefined) && (this.csharpPromiseAllKey(binding) === key)) {
+                    if ((n.operatorToken.kind !== SyntaxKind.EqualsToken) || ((n.right !== awaited) && (n.right?.kind !== SyntaxKind.ArrayLiteralExpression))) { ok = false; }
+                }
+            }
+            n.forEachChild(visit);
+        };
+        fn.body.forEachChild(visit);
+        return ok;
     }
     // the single-declarator `const|let name = [...]` statement of this function an identifier names
     csharpPromiseAllLocalDeclaration(fn, identifier) {
@@ -1316,8 +1615,8 @@ export class CSharpTranspiler extends BaseTranspiler {
         }
         return declaration;
     }
-    // every mention of the local other than its declaration is `name.push (x)` as a statement, a `.length` read, or the awaited argument itself; the pushed values join `elements`
-    csharpPromiseAllListUsesAreProvable(fn, list, awaitedArgument, elements): boolean {
+    // every mention of the local other than its declaration is `name.push (x)` as a statement, `name = [...]` as a statement, a `.length` read, or the awaited argument itself
+    csharpPromiseAllListUsesAreProvable(fn, list, awaitedArgument, elements, literals: any[] = []): boolean {
         const name = list.name.text;
         const listKey = this.csharpPromiseAllKey(list);
         let provable = true;
@@ -1330,7 +1629,13 @@ export class CSharpTranspiler extends BaseTranspiler {
                     const access = n.parent;
                     const call = access?.parent;
                     const sameFunction = this.csharpEnclosingFunction(n)?.pos === fn.pos;
-                    if (!sameFunction || (access?.kind !== SyntaxKind.PropertyAccessExpression) || (access.expression !== n)) {
+                    if (!sameFunction) {
+                        provable = false;
+                    } else if ((access?.kind === SyntaxKind.BinaryExpression) && (access.left === n) && (access.operatorToken?.kind === SyntaxKind.EqualsToken)
+                        && (access.parent?.kind === SyntaxKind.ExpressionStatement) && (access.right?.kind === SyntaxKind.ArrayLiteralExpression)) {
+                        literals.push(access.right);
+                        elements.push(...access.right.elements);
+                    } else if ((access?.kind !== SyntaxKind.PropertyAccessExpression) || (access.expression !== n)) {
                         provable = false;
                     } else if (access.name?.text === 'push') {
                         if ((call?.kind !== SyntaxKind.CallExpression) || (call.expression !== access) || (call.arguments?.length !== 1)
@@ -1350,16 +1655,22 @@ export class CSharpTranspiler extends BaseTranspiler {
         fn.body.forEachChild(visit);
         return provable;
     }
-    // one list element: a `this.<endpoint> (...)` call, or a local read nowhere else whose only initializer is such a call; the T of its Task<T>
+    // one list element: a provable task call, or a local read nowhere else whose only initializer is such a call; the T of its Task<T>
     csharpPromiseAllTypedElement(fn, element): { type: string, declaration?: any } | undefined {
-        if (element?.kind === SyntaxKind.CallExpression) { const type = this.csharpImplicitApiTaskType(element); return (type === undefined) ? undefined : { type }; }
+        if (element?.kind === SyntaxKind.CallExpression) { const type = this.csharpPromiseAllResolvedTaskType(element); return (type === undefined) ? undefined : { type }; }
         if (element?.kind !== SyntaxKind.Identifier) { return undefined; }
         const declaration = this.csharpPromiseAllLocalDeclaration(fn, element);
-        const type = (declaration?.initializer === undefined) ? undefined : this.csharpImplicitApiTaskType(declaration.initializer);
+        const type = (declaration?.initializer === undefined) ? undefined : this.csharpPromiseAllResolvedTaskType(declaration.initializer);
         if ((type === undefined) || (this.csharpPromiseAllMentions(fn, declaration) !== 1)) {
             return undefined; // a task local is declared, listed once, and read nowhere else
         }
         return { type, declaration };
+    }
+    // concrete C# T of a Task<T> call: implicit-API endpoint first, then optional host resolver
+    csharpPromiseAllResolvedTaskType(call): string | undefined {
+        const implicit = this.csharpImplicitApiTaskType(call);
+        if (implicit !== undefined) { return implicit; }
+        return (typeof this.csharpPromiseAllTaskTypeResolver === 'function') ? this.csharpPromiseAllTaskTypeResolver(call) : undefined;
     }
     csharpPromiseAllMentions(fn, declaration): number {
         const key = this.csharpPromiseAllKey(declaration);
@@ -2848,6 +3159,14 @@ export class CSharpTranspiler extends BaseTranspiler {
     }
     printExpressionStatement(node, identation) {
         if (this.csharpPromiseAllSkippedStatements.has(node)) { return ''; }
+        const pushLocal = this.csharpPromiseAllPushToTaskLocal.get(node);
+        if (pushLocal !== undefined) {
+            const indent = this.getIden(identation);
+            const lhs = pushLocal.declare ? ('var ' + pushLocal.taskVar) : pushLocal.taskVar;
+            const text = indent + lhs + ' = ' + this.printNode(pushLocal.callExpr, 0).trim() + this.LINE_TERMINATOR
+                + '\n' + indent + pushLocal.listName + '.Add(' + pushLocal.taskVar + ')' + this.LINE_TERMINATOR;
+            return this.printNodeCommentsIfAny(node, identation, text);
+        }
         const printed = super.printExpressionStatement(node, identation);
         if (printed === '') { return printed; }
         const refresh = this.csharpMemberRefreshStatement(node, identation);
@@ -5905,15 +6224,19 @@ export class CSharpTranspiler extends BaseTranspiler {
         }
         if ((declaration?.initializer !== undefined) && (declaration.name?.kind === SyntaxKind.Identifier)
             && this.csharpPromiseAllTypedAwaits.has(this.csharpPromiseAllKey(declaration.initializer))) {
-            // the awaited result prints `new List<object>(await Task.WhenAll (...))`, a List<object>
-            return this.getIden(identation) + 'List<object> ' + this.printNode(declaration.name) + ' = ' + this.printNode(declaration.initializer, identation).trimStart();
+            // the awaited result prints `new List<...>(await Task.WhenAll (...))`
+            const taskType = this.csharpPromiseAllTypedAwaits.get(this.csharpPromiseAllKey(declaration.initializer));
+            const resultType = (taskType === 'List<ccxt.MarketInterface>') ? 'List<List<ccxt.MarketInterface>>' : 'List<object>';
+            return this.getIden(identation) + resultType + ' ' + this.printNode(declaration.name) + ' = ' + this.printNode(declaration.initializer, identation).trimStart();
         }
         if ((declaration?.initializer !== undefined) && (declaration.name?.kind === SyntaxKind.Identifier)) {
             // a promise list / task local the typed Task.WhenAll plan reads is declared with the Task<T> it holds
             const listType = this.csharpPromiseAllTypedLists.get(this.csharpPromiseAllKey(declaration));
             const localType = this.csharpPromiseAllTypedLocals.get(this.csharpPromiseAllKey(declaration));
             if ((listType !== undefined) || (localType !== undefined)) {
-                const taskDeclared = (listType !== undefined) ? `List<Task<${listType}>>` : `Task<${localType}>`;
+                const taskDeclared = (listType !== undefined)
+                    ? ((listType === '__TASK__') ? 'List<Task>' : `List<Task<${listType}>>`)
+                    : ((localType === '__TASK__') ? 'Task' : `Task<${localType}>`);
                 return this.getIden(identation) + taskDeclared + ' ' + this.printNode(declaration.name) + ' = ' + this.printNode(declaration.initializer, identation).trimStart();
             }
         }
@@ -6177,7 +6500,9 @@ export class CSharpTranspiler extends BaseTranspiler {
         const taskType = this.csharpPromiseAllTypedLists.get(this.csharpPromiseAllKey(node));
         const printed = this.csharpPromiseAllPrintList(node);
         // same list text, the element type names the tasks it holds
-        return (taskType === undefined) ? printed : 'new List<Task<' + taskType + '>>' + printed.substring('new List<object>'.length);
+        if (taskType === undefined) { return printed; }
+        const listOpen = (taskType === '__TASK__') ? 'new List<Task>' : ('new List<Task<' + taskType + '>>');
+        return listOpen + printed.substring('new List<object>'.length);
     }
     // check this out later
     printArrayIsArrayCall(node, identation, parsedArg = undefined) {
@@ -6505,6 +6830,11 @@ export class CSharpTranspiler extends BaseTranspiler {
     csharpDeclaredCollectionType(expression): string | undefined {
         const named = this.csharpTypedLocalType(expression);
         if (named !== undefined && CSHARP_NATIVE_COLLECTION_TYPES.indexOf(named) >= 0) { return named; }
+        const decl: any = this.csharpReceiverBinding(expression);
+        if ((decl?.kind === SyntaxKind.VariableDeclaration) && (decl.initializer !== undefined)) {
+            const taskType = this.csharpPromiseAllTypedAwaits.get(this.csharpPromiseAllKey(decl.initializer));
+            if (taskType !== undefined) { return (taskType === 'List<ccxt.MarketInterface>') ? 'List<List<ccxt.MarketInterface>>' : 'List<object>'; }
+        }
         if (this.csharpDeclaredLocalTypeResolver === undefined) { return undefined; }
         const declaration = this.getChecker().getSymbolAtLocation(expression)?.valueDeclaration?.resolve();
         if (declaration === undefined) { return undefined; }
