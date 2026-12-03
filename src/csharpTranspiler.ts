@@ -1742,17 +1742,18 @@ export class CSharpTranspiler extends BaseTranspiler {
             if (text.startsWith('((' + wanted + ')') || text.startsWith('(' + wanted + ')') || text.startsWith('new Dictionary<string, object>') || (text === 'null')) { return undefined; }
             return { text: '((' + wanted + ')' + this.csharpCastOperand(argument, text) + ')', tight: true };
         }
-        const helper = (wanted === 'Int64?') ? 'ToInt64Arg' : (wanted === 'Int64') ? 'ToInt64ArgRequired' : (wanted === 'double?') ? 'ToDoubleArg' : 'ToDoubleArgRequired';
-        if (text.startsWith(helper + '(') || text.startsWith('ccxt.BaseExchange.' + helper + '(')) { return undefined; }
+        const helper = (wanted === 'Int64?') ? 'ToInt64Arg' : (wanted === 'Int64') ? 'ToInt64ArgRequired' : (wanted === 'double') ? 'ToDoubleArgRequired' : undefined;
+        if (helper !== undefined && (text.startsWith(helper + '(') || text.startsWith('ccxt.BaseExchange.' + helper + '('))) { return undefined; }
         const identity = test ? '' : this.csharpCallSiteIdentityOperand(argument, wanted, text);
         if (identity === text) { return undefined; }
         if (identity !== '') { return { text: identity, tight: false }; }
-        if ((text === 'null') && ((helper === 'ToInt64Arg') || (helper === 'ToDoubleArg'))) { return undefined; }
+        if ((text === 'null') && ((wanted === 'Int64?') || (wanted === 'double?'))) { return undefined; }
         const literal = /^(-?)(\d+)(\.\d+)?$/.exec(text);
         if (literal !== null) {
-            if ((helper === 'ToDoubleArg') || (helper === 'ToDoubleArgRequired')) { return { text: text + 'd', tight: false }; }
+            if ((wanted === 'double?') || (wanted === 'double')) { return { text: text + 'd', tight: false }; }
             if (literal[3] === undefined) { return { text: text + 'L', tight: false }; }
         }
+        if (helper === undefined) { return undefined; }
         return { text: 'ccxt.BaseExchange.' + helper + '(' + text + ')', tight: true };
     }
     // a dictionary argument whose C# expression is already typed: a declared IDictionary base member, a chain of getter-only entry views (exceptions['ws']['exact'] -> this.exceptionsW...
