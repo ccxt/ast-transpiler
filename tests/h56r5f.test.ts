@@ -33,7 +33,7 @@ export class Demo {
         const t = new Transpiler ({ go: { useTypeScriptChecker: true } });
         installCcxtGoLocalTypes (t.goTranspiler);
         const out = t.transpileGoByPath (file).content;
-        expect (out).toContain ('var parsedFeeDetail, _ = JsonParse(feeDetail).(map[string]any)');
+        expect (out).toContain ('var parsedFeeDetail, _ = this.ParseJson(feeDetail).(map[string]any)');
         expect (out).not.toContain ('ObjectValues(');
         expect (out).toContain ('for _, objectValue := range parsedFeeDetail');
     });

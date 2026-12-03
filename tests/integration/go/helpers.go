@@ -740,16 +740,6 @@ func ObjectValues(v any) []any {
 	return values
 }
 
-func JsonParse(jsonStr2 any) any {
-	jsonStr := jsonStr2.(string)
-	var result any
-	err := json.Unmarshal([]byte(jsonStr), &result)
-	if err != nil {
-		return nil
-	}
-	return result
-}
-
 func IsArray(v any) bool {
 	if v == nil {
 		return false

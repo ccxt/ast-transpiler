@@ -55,30 +55,30 @@ describe ('go JSON.parse into a declared List local', () => {
     afterAll (() => fs.rmSync (path.join (__dirname, 'files', 'tmp-h65g13'), { recursive: true, force: true }));
 
     test ('positive: the declared list is a comma-ok read and its length is len', () => {
-        expect (out).toMatch (/var info, _ = JsonParse\(s\)\.\(\[\]any\)/);
+        expect (out).toMatch (/var info, _ = this\.ParseJson\(s\)\.\(\[\]any\)/);
         expect (out).toMatch (/var infoLength int = len\(info\)/);
         expect (out).not.toMatch (/GetArrayLength\(info\)/);
     });
 
     test ('negative: an unannotated local keeps the box and the helper', () => {
-        expect (out).toMatch (/var loose any = JsonParse\(s\)/);
+        expect (out).toMatch (/var loose any = this\.ParseJson\(s\)/);
         expect (out).toMatch (/GetArrayLength\(loose\)/);
     });
 
     test ('negative: a rebound local is not asserted', () => {
-        expect (out).not.toMatch (/again, _ = JsonParse/);
+        expect (out).not.toMatch (/again, _ = this\.ParseJson/);
     });
 
     test ('negative: a local that escapes into an untyped call keeps the box', () => {
-        expect (out).not.toMatch (/leaked, _ = JsonParse/);
+        expect (out).not.toMatch (/leaked, _ = this\.ParseJson/);
         expect (out).toMatch (/GetArrayLength\(leaked\)/);
     });
 
     test ('negative: an element read keeps the box', () => {
-        expect (out).not.toMatch (/picked, _ = JsonParse/);
+        expect (out).not.toMatch (/picked, _ = this\.ParseJson/);
     });
 
     test ('negative: a Dict annotation is not a list', () => {
-        expect (out).not.toMatch (/record, _ = JsonParse\(s\)\.\(\[\]any\)/);
+        expect (out).not.toMatch (/record, _ = this\.ParseJson\(s\)\.\(\[\]any\)/);
     });
 });

@@ -12685,7 +12685,7 @@ const GO_NIL_INIT_POINTER_READ_RULE = {
 };
 
 // printed calls whose Go result is a JSON decode: map/slice/scalar or nil, never a
-const GO_JSON_PARSE_CALLS = [ 'Json', 'JsonParse', 'ParseJson', 'ParseJSON' ];
+const GO_JSON_PARSE_CALLS = [ 'Json', 'ParseJson', 'ParseJSON' ];
 
 // Hand-written CCXT fields whose Go type is a plain `bool` (go/v4/exchange.go,
 const GO_BOOL_FIELDS = new Set([
@@ -25513,7 +25513,9 @@ ${this.getIden(identation)}${returnStatement}`;
         return !observed && this.goLocalIsSafeToType(scope, declaration, name, GO_SAFE_LIST_LOCAL_TYPE);
     }
 
-    printJsonParseCall(node, identation, parsedArg = undefined) { return `JsonParse(${parsedArg})`; }
+    printJsonParseCall(node, identation, parsedArg = undefined) {
+        return (this.className !== 'undefined') ? `this.ParseJson(${parsedArg})` : `ParseJSON(${parsedArg})`;
+    }
 
     printJsonStringifyCall(node, identation, parsedArg = undefined) {
         return `JsonStringify(${parsedArg})`; // make this customizable
@@ -55718,4 +55720,79 @@ goChainRewrite('printExpressionStatement', function (shipped: any, node, identat
         }
     }
     return shipped;
+});
+
+// ---- H131-G05: Go native JSON parsing and exchange.ParseJson for jsonParse ----
+function h131g05IsBareCall(node: any, name: string, argCount: number): boolean {
+    const call: any = goUnwrapParens(node);
+    return (call?.kind === SyntaxKind.CallExpression)
+        && (call.expression?.kind === SyntaxKind.Identifier)
+        && (call.expression.text === name)
+        && ((call.arguments?.length ?? 0) === argCount);
+}
+
+function h131g05HasExchangeBinding(fn: any): boolean {
+    if (fn === undefined) { return false; }
+    if (fn.parameters?.some((p: any) => (p.name?.kind === SyntaxKind.Identifier) && (p.name.text === 'exchange'))) { return true; }
+    if (fn.body?.kind !== SyntaxKind.Block) { return false; }
+    for (const stmt of fn.body.statements ?? []) {
+        if (stmt.kind !== SyntaxKind.VariableStatement) { continue; }
+        for (const decl of stmt.declarationList?.declarations ?? []) {
+            if ((decl.name?.kind === SyntaxKind.Identifier) && (decl.name.text === 'exchange')) { return true; }
+        }
+    }
+    return false;
+}
+
+// `const x = jsonParse(jsonStringify(e))`: decode the guaranteed string directly with encoding/json
+goChainAround('goJsonParseMapLocalDeclaration', function (prev, statement, declaration, identation) {
+    const printed = prev.call(this, statement, declaration, identation);
+    if ((printed !== undefined) || (statement?.parent?.kind !== SyntaxKind.FirstStatement)
+        || (declaration?.kind !== SyntaxKind.VariableDeclaration) || (declaration.name?.kind !== SyntaxKind.Identifier)
+        || (declaration.parent?.declarations?.length !== 1) || (declaration.type !== undefined)
+        || !h131g05IsBareCall(declaration.initializer, 'jsonParse', 1) || !this.goStdlibImportIsPlaceable()) { return printed; }
+    const inner: any = goUnwrapParens(goUnwrapParens(declaration.initializer).arguments[0]);
+    if (!h131g05IsBareCall(inner, 'jsonStringify', 1)) { return printed; }
+    const scope: any = this.goEnclosingFunction(declaration);
+    if ((scope !== undefined) && (this.goScopeIdents(scope, 'json').length > 0)) { return printed; }
+    this.goFileStdlibImports.add('encoding/json');
+    const iden = this.getIden(identation);
+    const name = this.printNode(declaration.name, 0);
+    const jsonStr = this.printNode(inner, identation).trim();
+    return `${iden}var ${name} any\n${iden}_ = json.Unmarshal([]byte(${jsonStr}), &${name})`;
+});
+
+// `x = jsonParse(x)` where x was initialized from a []string element and never written elsewhere
+goChainNext('printExpressionStatement', function (node, identation) {
+    const expr: any = node?.expression;
+    if ((expr?.kind !== SyntaxKind.BinaryExpression) || (expr.operatorToken?.kind !== SyntaxKind.EqualsToken)
+        || (expr.left?.kind !== SyntaxKind.Identifier) || !h131g05IsBareCall(expr.right, 'jsonParse', 1)
+        || !this.goStdlibImportIsPlaceable()) { return GO_NEXT; }
+    const arg: any = goUnwrapParens(goUnwrapParens(expr.right).arguments[0]);
+    if ((arg?.kind !== SyntaxKind.Identifier) || (arg.text !== expr.left.text)) { return GO_NEXT; }
+    const scope: any = this.goEnclosingFunction(node);
+    if ((scope === undefined) || (this.goScopeIdents(scope, 'json').length > 0)) { return GO_NEXT; }
+    const decl: any = this.goValueDecl(expr.left);
+    if ((decl?.kind !== SyntaxKind.VariableDeclaration) || (decl.initializer === undefined)) { return GO_NEXT; }
+    const init: any = goUnwrapParens(decl.initializer);
+    if ((init?.kind !== SyntaxKind.ElementAccessExpression) || (init.expression?.kind !== SyntaxKind.Identifier)
+        || (this.goDeclaredTypeOfIdentifier(init.expression) !== GO_STRING_LIST_LOCAL_TYPE)) { return GO_NEXT; }
+    const name = expr.left.text;
+    const otherWrite = this.goScopeIdents(scope, name).some((id: any) => (id !== decl.name) && (id !== expr.left)
+        && (this.goValueDecl(id) === decl) && this.goWritesOrRebindsName(id, name, []));
+    if (otherWrite) { return GO_NEXT; }
+    const raw = this.printNode(init, 0).trim();
+    if (raw.startsWith('GetValue(') || raw.startsWith('ccxt.GetValue(') || raw.includes('\n')) { return GO_NEXT; }
+    this.goFileStdlibImports.add('encoding/json');
+    const iden = this.getIden(identation);
+    return this.printNodeCommentsIfAny(node, identation, `${iden}${name} = nil\n${iden}_ = json.Unmarshal([]byte(${raw}), &${name})`);
+});
+
+// `jsonParse(x)` in a test method that binds `exchange`: route through exchange.ParseJson(x)
+goChainPre('printCallExpression', function (node, identation) {
+    if (!h131g05IsBareCall(node, 'jsonParse', 1)) { return undefined; }
+    const fn: any = this.goEnclosingFunction(node);
+    if (!h131g05HasExchangeBinding(fn)) { return undefined; }
+    const argText = this.printNode(node.arguments[0], identation).trim();
+    return `exchange.ParseJson(${argText})`;
 });
