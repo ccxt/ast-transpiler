@@ -1886,7 +1886,7 @@ export class RustTranspiler extends BaseTranspiler {
         // Native equality on unwrapped payloads when the checker proves the variants line up (see printNativeEqualityComparison); the bool is boxed like the other Value helpers.
         if (op === SyntaxKind.EqualsEqualsToken || op === SyntaxKind.EqualsEqualsEqualsToken ||
             op === SyntaxKind.ExclamationEqualsToken || op === SyntaxKind.ExclamationEqualsEqualsToken) {
-            const nativeEquality = this.printNativeEqualityComparison(left, right, op);
+            const nativeEquality = this.printNativeEqualityComparison(left, right, op) ?? this.printH141R06TestEquality(left, right, op);
             if (nativeEquality) return `Value::Bool(${nativeEquality})`;
         }
         // a condition already prints its logical natively; a value slot takes the typed operand-returning form
@@ -17763,7 +17763,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (first !== undefined) return first;
         const charTest = this.rust93reStrCharTest(inner);
         if (charTest !== undefined) return charTest;
-        return this.printNativeEqualityComparison(inner.left, inner.right, inner.operatorToken.kind);
+        return this.printNativeEqualityComparison(inner.left, inner.right, inner.operatorToken.kind) ?? this.printH141R06TestEquality(inner.left, inner.right, inner.operatorToken.kind);
     }
     unwrapParens(node) { let inner = node; while (inner !== undefined && inner.kind === SyntaxKind.ParenthesizedExpression) inner = inner.expression; return inner; }
     // Does `node` carry a native payload compare in a position where the old text started with a bool helper? The post-pass types locals by that token.
@@ -39388,6 +39388,57 @@ export class RustTranspiler extends BaseTranspiler {
         if (keyExpr === '' || keyExpr.includes('\n')) return undefined;
         if (isBearer) return `Value::Bool(matches!(${this.ensureRef(keyExpr)}, Value::Str(__k) if ${String(recv.text)}.contains_key(__k.as_ref())))`;
         return `Value::Bool(matches!((${this.ensureRef(objExpr)}, ${this.ensureRef(keyExpr)}), (Value::Dict(__d), Value::Str(__k)) if __d.contains_key(__k.as_ref())))`;
+    }
+    // ---- H141-R06: test-tier concrete equality emission ----
+    printH141R06TestEquality(left: any, right: any, op: any): string | undefined {
+        if (!this.rustH140R07Enabled(left)) return undefined;
+        const operator = (op === SyntaxKind.EqualsEqualsToken || op === SyntaxKind.EqualsEqualsEqualsToken) ? '==' : '!=';
+        const leftLiteral = this.literalKindOfNode(left);
+        const rightLiteral = this.literalKindOfNode(right);
+        const wrap = (n: any, text: string) => {
+            const inner = this.unwrapParens(n);
+            return (isBinaryExpression(inner) || inner?.kind === SyntaxKind.ConditionalExpression) ? `(${text})` : text;
+        };
+        if (leftLiteral !== undefined && rightLiteral !== undefined) {
+            return `${this.printNode(left, 0)} ${operator} ${this.printNode(right, 0)}`;
+        }
+        if (leftLiteral !== undefined || rightLiteral !== undefined) {
+            const literal = leftLiteral !== undefined ? left : right;
+            const literalKind = leftLiteral ?? rightLiteral;
+            const other = leftLiteral !== undefined ? right : left;
+            const otherText = wrap(other, this.printNode(other, 0));
+            const typedStringLocal = this.rustStringLocalIdentifierIsTyped(other);
+            if (literalKind === 'null') {
+                if (typedStringLocal) return `${otherText}.${operator === '==' ? 'is_none' : 'is_some'}()`;
+                if (this.printsValueExpression(other) || this.rustReadPrintsValue(other) || isPropertyAccessExpression(this.unwrapParens(other))) {
+                    return `${otherText} ${operator} Value::Null`;
+                }
+                return undefined;
+            }
+            if (!this.printsValueExpression(other)) return undefined;
+            if (literalKind === 'boolean') {
+                if (typedStringLocal) return undefined;
+                const value = literal.kind === SyntaxKind.TrueKeyword ? 'true' : 'false';
+                return `${otherText}.as_bool() ${operator} Some(${value})`;
+            }
+            if (literalKind === 'number') {
+                if (typedStringLocal) return undefined;
+                const text = this.numericLiteralF64Text(literal);
+                if (text === undefined) return undefined;
+                return `${otherText}.as_f64() ${operator} Some(${text})`;
+            }
+            if (literalKind === 'string') {
+                if (literal.text in this.StringLiteralReplacements) return undefined;
+                const accessor = typedStringLocal ? 'as_deref' : 'as_str';
+                return `${otherText}.${accessor}() ${operator} Some(${this.quotedStringLiteral(literal.text)})`;
+            }
+            return undefined;
+        }
+        if (!this.printsValueExpression(left) || !this.printsValueExpression(right)) return undefined;
+        if (this.rustStringLocalIdentifierIsTyped(left) !== this.rustStringLocalIdentifierIsTyped(right)) return undefined;
+        const leftText = wrap(left, this.printNode(left, 0));
+        const rightText = wrap(right, this.printNode(right, 0));
+        return `${leftText} ${operator} ${rightText}`;
     }
 }
 (RustTranspiler as any).RUST_BY_REF_GENERATED_READERS = new RegExp((RustTranspiler as any).RUST_BY_REF_GENERATED_READERS.source + '|^safeStringList$');
