@@ -13484,7 +13484,7 @@ export class RustTranspiler extends BaseTranspiler {
     rustBookSideLocalUncached(declaration: any): boolean {
         if (!isIdentifier(declaration.name) || declaration.parent?.declarations?.length !== 1 || (declaration.parent.flags & NodeFlags.Const) === 0) return false;
         const file = String(declaration.getSourceFile?.()?.fileName ?? '');
-        if (!/ts[/]src[/](pro|prediction)[/]/.test(file) || /ts[/]src[/](pro[/])?test[/]/.test(file)) return false;
+        if (!/ts[/]src[/](pro|prediction)[/]/.test(file) || (/ts[/]src[/](pro[/])?test[/]/.test(file) && !this.rustH140R02IsBookSideTestFile(file))) return false;
         const init: any = this.rustSkipWrappers(declaration.initializer);
         const symbol: any = (this.typeOfNodeIfAny(declaration.name) as any)?.getSymbol?.();
         const scope = this.rustEnclosingFunction(declaration);
@@ -38296,6 +38296,10 @@ export class RustTranspiler extends BaseTranspiler {
         const decl: any = this.rustDeclarationOfIdentifier(recv);
         if (decl === undefined || this.rustWsBookLocal(decl) === undefined) return undefined;
         return `${super.printIdentifier(recv)}.reset(Value::Null)`;
+    }
+    // ---- H140-R02: allow OrderBookSide locals in pro base WS tests ----
+    rustH140R02IsBookSideTestFile(file: string): boolean {
+        return /ts[/]src[/]pro[/]test[/]base[/]/.test(file);
     }
 }
 (RustTranspiler as any).RUST_BY_REF_GENERATED_READERS = new RegExp((RustTranspiler as any).RUST_BY_REF_GENERATED_READERS.source + '|^safeStringList$');
