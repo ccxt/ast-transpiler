@@ -1166,7 +1166,9 @@ export class JavaTranspiler extends BaseTranspiler {
             const declaration = this.javaDeclarationOfIdentifier(arg);
             if (declaration !== undefined && isParameterDeclaration(declaration) && declaration.initializer === undefined && this.javaNativeParameterType(declaration) === type && !this.javaParameterIsWritten(declaration)) return true;
         }
-        if (type === JAVA_NATIVE_RETURN_LIST_TYPE && this.javaPrintsListArgument(arg)) { return true; }
+        if (type === JAVA_NATIVE_RETURN_LIST_TYPE && (this.javaPrintsListArgument(arg) || (this.javaTestTierTypedPromises && this.javaTestExchangeCallName(arg) === 'safeList'))) { return true; }
+        if (this.javaTestTierTypedPromises && (type === 'Integer' || type === 'int') && isNumericLiteral(arg) && this.javaIntegerLiteralKind(arg) === 'int') { return true; }
+        if (this.javaTestTierTypedPromises && type === 'java.util.List<?>' && isIdentifier(arg) && JAVA_DECLARED_LIST_TYPES.test(this.javaDeclaredTypeOf(arg) ?? '')) { return true; }
         if (type !== 'String') { return false; }
         if (isStringLiteralLikeNode(arg)) { return true; }
         // ral-84j1: an element-read local the embedding layer declares a Java String
@@ -2846,6 +2848,9 @@ export class JavaTranspiler extends BaseTranspiler {
         // a receiver the embedding pass declared a java.util.List (`List<Object> response = (this.someRequest(..)).join()` — a typed list return bound to a local, or a list parameter the ...
         const declared = this.javaDeclaredTypeOf(expression);
         if (declared !== undefined && JAVA_DECLARED_LIST_TYPES.test(declared)) { return `(${leftSide} == null ? 0 : ${leftSide}.size())`; }
+        if (isPropertyAccessExpression(expression) && this.javaTestExchangeReceiver(expression.expression) && expression.name?.text === 'symbols') {
+            return `(${leftSide} == null ? 0 : ${leftSide}.size())`;
+        }
         return `${this.ARRAY_LENGTH_WRAPPER_OPEN}${leftSide}${this.ARRAY_LENGTH_WRAPPER_CLOSE}`;
     }
     // checker proof that the value is printed as a java.util.HashMap: TS object shapes (interfaces, object literals, aliases) become HashMaps, while class instances are real Java obje...
@@ -4418,7 +4423,7 @@ export class JavaTranspiler extends BaseTranspiler {
             const rightKind = this.javaPrimitiveOperandKind(right);
             const orderingSafe = op === SyntaxKind.GreaterThanToken || (leftKind !== 'double' && rightKind !== 'double');
             if (leftKind !== undefined && rightKind !== undefined && orderingSafe) { return `${this.printNode(left, 0)} ${this.SupportedKindNames[op]} ${this.printNode(right, 0)}`; }
-            const declaredCompare = this.printDeclaredNumericComparison(left, right, op) ?? this.printJavaStringComparison(left, right, op);
+            const declaredCompare = this.printDeclaredNumericComparison(left, right, op) ?? this.printJavaStringComparison(left, right, op) ?? this.printJavaTestTierComparison(left, right, op);
             if (declaredCompare !== undefined) { return declaredCompare; }
         }
         // only print the operands when this op is actually handled here; otherwise the base printBinaryExpression prints them, and doing it eagerly means every unhandled binary expression...
@@ -4426,6 +4431,7 @@ export class JavaTranspiler extends BaseTranspiler {
             const leftText = this.printNode(left, 0);
             const rightText = this.printNode(right, 0);
             const arithmetic = this.printInlineHelperArithmetic(left, right, leftText, rightText, op)
+                ?? this.printJavaTestTierArithmetic(node, left, right, leftText, rightText, op)
                 ?? this.printDeclaredBoxArithmetic(node, left, right, leftText, rightText, op)
                 ?? this.printIntegralCallArithmetic(left, right, leftText, rightText, op)
                 ?? this.printFloorLongProduct(left, right, leftText, rightText, op)
@@ -4705,6 +4711,7 @@ export class JavaTranspiler extends BaseTranspiler {
     }
     // `this.parseToInt(x)` resolving into the base Exchange: BaseExchange.java returns `Double.parseDouble(..).longValue()` boxed, which throws rather than answer null
     javaBaseParseToIntCall(node): boolean {
+        if (this.javaTestExchangeCallName(node) === 'parseToInt' && (node.arguments?.length ?? 0) === 1) { return true; }
         if (this.javaThisCallName(node) !== 'parseToInt') { return false; }
         const fileName = this.javaTry(() => this.javaCalleeFileName(node)) ?? '';
         return /(^|[\\/])ts[\\/]src[\\/]base[\\/]Exchange(\.nooverloads\.\d+)?\.ts$/.test(fileName);
@@ -4824,6 +4831,9 @@ export class JavaTranspiler extends BaseTranspiler {
     // Helpers.add normalizes Integer to Long, boxes Long for integral operands and Double otherwise (null in -> null out), so native `+` over proven numeric non-null operands gives th...
     // `this.milliseconds()` / `this.seconds()`: the hand-written Java declares both `public Long` over a primitive time value, so the box is never null. Only a signature resolving int...
     javaBaseTimeLongCall(node) {
+        if (this.javaTestTierTypedPromises && isCallExpression(node) && isPropertyAccessExpression(node.expression)
+            && isIdentifier(node.expression.expression) && node.expression.expression.text === 'Date'
+            && node.expression.name?.text === 'now' && (node.arguments?.length ?? 0) === 0) { return true; }
         if (this.javaTestExchangeCallName(node) === 'milliseconds' || this.javaTestExchangeCallName(node) === 'seconds') { return true; }
         if (this.javaTestTierExchangeCall(node, ['milliseconds', 'seconds'])) { return true; }
         const name = this.javaThisCallName(node);
@@ -4873,7 +4883,14 @@ export class JavaTranspiler extends BaseTranspiler {
             && JAVA_ASSIGNMENT_OPERATOR_KINDS.has(current.parent.operatorToken.kind)) || undefined);
     }
     // `x.length` on a String/List receiver prints `((String)x).length()` / `((java.util.List<?>)x).size()` — a Java int on every path printJavaLength takes
-    javaLengthIntRead(node) { if (node?.kind !== SyntaxKind.PropertyAccessExpression || node.name?.text !== 'length') { return false; } return this.javaLengthKind(node.expression) !== undefined; }
+    javaLengthIntRead(node) {
+        if (node?.kind !== SyntaxKind.PropertyAccessExpression || node.name?.text !== 'length') { return false; }
+        if (this.javaLengthKind(node.expression) !== undefined) { return true; }
+        if (!this.javaTestTierTypedPromises) { return false; }
+        const declared = this.javaDeclaredTypeOf(node.expression);
+        if (declared !== undefined && JAVA_DECLARED_LIST_TYPES.test(declared)) { return true; }
+        return isPropertyAccessExpression(node.expression) && this.javaTestExchangeReceiver(node.expression.expression) && node.expression.name?.text === 'symbols';
+    }
     // the kind of a nested native `+` this rule prints, or undefined when it keeps the helper the numeric kind of one `+` operand; the embedding layer extends this operand table
     javaWidenedNumericKind(node): string | undefined { return this.javaProvableNumericKind(node, true, true); }
     javaWidenedAddKind(node) {
@@ -6009,7 +6026,21 @@ export class JavaTranspiler extends BaseTranspiler {
         const wsMap = this.javaWsClientMapReceiver(argument) || this.javaHandlerTableIdentifier(argument);
         if (!wsMap && isPropertyAccessExpression(argument)) { return this.printNativeBaseMapFieldKeys(argument); }
         // a final ws Client map or a pass-declared Map local: the key copy binds on its own type, exactly the helper's synchronized map branch
-        if (wsMap || this.javaDeclaredMapReceiver(argument)) { return this.javaArrayListCopy(this.printNode(argument, 0), 'keySet'); }
+        if (wsMap) { return this.javaArrayListCopy(this.printNode(argument, 0), 'keySet'); }
+        if (this.javaDeclaredMapReceiver(argument)) {
+            const receiver = this.printNode(argument, 0);
+            const fileName = String(node?.getSourceFile?.()?.fileName ?? '').replace(/\\/g, '/');
+            if (this.javaTestTierTypedPromises && JAVA_TEST_TIER_FILES.test(fileName)) {
+                const decl: any = isIdentifier(argument) ? this.javaDeclarationOfIdentifier(argument) : undefined;
+                const isConstObjLit = decl !== undefined && isVariableDeclaration(decl)
+                    && (getCombinedNodeFlags(decl) & NodeFlags.Const) === NodeFlags.Const
+                    && decl.initializer !== undefined && isObjectLiteralExpression(this.unwrapParenthesized(decl.initializer));
+                if (!isConstObjLit) {
+                    return `(${receiver} == null ? new java.util.ArrayList<Object>() : ${this.javaArrayListCopy(receiver, 'keySet')})`;
+                }
+            }
+            return this.javaArrayListCopy(receiver, 'keySet');
+        }
         const type = this.checkerOrUndefined()?.getTypeAtLocation(argument);
         if (type === undefined || !this.isJavaMapStructureType(type)) { return undefined; }
         return this.javaArrayListCopy(`((java.util.Map<String, Object>)${this.printNode(argument, 0)})`, 'keySet');
@@ -6017,6 +6048,8 @@ export class JavaTranspiler extends BaseTranspiler {
     javaArrayListCopy(text, accessor) { return `new java.util.ArrayList<Object>(${text}.${accessor}())`; }
     // `Object.keys(this.<f>)` where f is a BaseExchange field the hand-written Java declares Map<String, Object>: the key copy of that Map, an empty list for the null the field may ho...
     printNativeBaseMapFieldKeys(access) {
+        const testKeys = this.printNativeTestMapFieldKeys(access);
+        if (testKeys !== undefined) { return testKeys; }
         if (access.expression.kind !== SyntaxKind.ThisKeyword) { return undefined; }
         const name = String(access.name.text);
         if (!JAVA_DECLARED_MAP_FIELD_NAMES.has(name) || this.javaOwnerStoreFields.has(name)) { return undefined; }
@@ -7068,7 +7101,7 @@ export class JavaTranspiler extends BaseTranspiler {
             return false;
         }
         const fileName = String(declaration.getSourceFile?.()?.fileName ?? '').replace(/\\/g, '/');
-        if (JAVA_TEST_TIER_FILES.test(fileName)) { return false; }
+        if (JAVA_TEST_TIER_FILES.test(fileName) && !this.javaTestTierTypedPromises) { return false; }
         const checker = this.getChecker();
         const symbol = checker.getSymbolAtLocation(declaration.name);
         const scope = this.javaFunctionOrFile(declaration);
@@ -7118,6 +7151,9 @@ export class JavaTranspiler extends BaseTranspiler {
         if (node?.parent?.kind !== SyntaxKind.AwaitExpression || this.h27J06Declaration(argument) === undefined) { return undefined; }
         const future = 'java.util.concurrent.CompletableFuture';
         const list = this.printNode(argument, 0);
+        if (this.javaTestTierTypedPromises && node.parent.parent?.kind === SyntaxKind.ExpressionStatement) {
+            return `${future}.allOf(${list}.toArray(new ${future}<?>[0]))`;
+        }
         return `${future}.allOf(${list}.toArray(new ${future}<?>[0])).thenApply((promiseAllDone) -> ` + `new java.util.ArrayList<Object>(${list}.stream().<Object>map(${future}::join).toList()))`;
     }
     h28J06Cache: WeakMap<any, boolean>;
@@ -7136,7 +7172,7 @@ export class JavaTranspiler extends BaseTranspiler {
             return false;
         }
         const fileName = String(declaration.getSourceFile?.()?.fileName ?? '').replace(/\\/g, '/');
-        if (JAVA_TEST_TIER_FILES.test(fileName)) { return false; }
+        if (JAVA_TEST_TIER_FILES.test(fileName) && !this.javaTestTierTypedPromises) { return false; }
         const checker = this.getChecker();
         const futureCall = (element) => isCallExpression(element) && this.isPromiseType(checker.getTypeAtLocation(element));
         if (!(declaration.initializer.elements as unknown as Expression[]).every(futureCall)) { return false; }
@@ -7186,6 +7222,9 @@ export class JavaTranspiler extends BaseTranspiler {
         if (node?.parent?.kind !== SyntaxKind.AwaitExpression || this.h28J06Declaration(argument) === undefined) { return undefined; }
         const future = 'java.util.concurrent.CompletableFuture';
         const list = this.printNode(argument, 0);
+        if (this.javaTestTierTypedPromises && node.parent.parent?.kind === SyntaxKind.ExpressionStatement) {
+            return `${future}.allOf(${list}.toArray(new ${future}<?>[0]))`;
+        }
         return `${future}.allOf(${list}.toArray(new ${future}<?>[0])).thenApply((promiseAllDone) -> ` + `new java.util.ArrayList<Object>(${list}.stream().<Object>map(${future}::join).toList()))`;
     }
     // `const c: Dict = {}` whose only uses are `k in c`, `c[k] = { .. }` (a fresh non-null map), `const e = c[k]` row locals, `Object.keys (c)` and plain call arguments: every value i...
@@ -7612,6 +7651,7 @@ export class JavaTranspiler extends BaseTranspiler {
         if (node === undefined || !isCallExpression(node) || !isPropertyAccessExpression(node.expression) || !this.javaTestFile(node)) { return undefined; }
         const recv = node.expression.expression;
         if (!isIdentifier(recv)) { return undefined; }
+        if (this.javaTestExchangeReceiver(recv)) { return String(node.expression.name?.text ?? ''); }
         const decl: any = this.javaDeclarationOfIdentifier(recv);
         if (decl === undefined || !isParameterDeclaration(decl)) { return undefined; }
         const checker: any = this.checkerOrUndefined();
@@ -7748,9 +7788,18 @@ export class JavaTranspiler extends BaseTranspiler {
             printed = super.printFunctionDefinition(node, identation);
         }
         const nativeReturn = this.javaTestFunctionNativeReturnType(node);
-        if (nativeReturn === undefined) { return printed; }
-        const target = this.isAsyncFunction(node) ? `${this.PROMISE_TYPE_KEYWORD}<${this.DEFAULT_RETURN_TYPE}>` : this.DEFAULT_RETURN_TYPE;
-        return printed.replace(` ${target} `, ` ${nativeReturn} `);
+        if (nativeReturn !== undefined) {
+            const target = this.isAsyncFunction(node) ? `${this.PROMISE_TYPE_KEYWORD}<${this.DEFAULT_RETURN_TYPE}>` : this.DEFAULT_RETURN_TYPE;
+            return printed.replace(` ${target} `, ` ${nativeReturn} `);
+        }
+        if (this.javaTestTierTypedPromises) {
+            const native = this.javaNativeReturnType(node);
+            if (native !== undefined) {
+                const name = this.transformFunctionNameIfNeeded(node.name?.text ?? '');
+                return printed.replace(` ${this.DEFAULT_RETURN_TYPE} ${name}(`, ` ${native} ${name}(`);
+            }
+        }
+        return printed;
     }
     javaTestFunctionNativeReturnType(fn): string | undefined {
         if (fn === undefined || !isFunctionDeclaration(fn) || fn.body === undefined || !this.javaTestFile(fn) || this.javaTestReturnProbing.has(fn)) { return undefined; }
@@ -8344,6 +8393,225 @@ export class JavaTranspiler extends BaseTranspiler {
         const l = needLong && !isIntLit(right) ? `((long) ${leftText})` : asLong(left, leftText);
         const r = asLong(right, rightText);
         return `(${l} ${sym} ${r})`;
+    }
+    // ---- H131-J04: typed test-tier native emission (Promise.all, exchange.* fields/methods, numeric ops)
+    javaTestTierTypedPromises = false;
+    javaTestExchangeReceiver(node): boolean {
+        if (node === undefined || !isIdentifier(node) || node.text !== 'exchange') { return false; }
+        const fileName = String(node.getSourceFile?.()?.fileName ?? '').replace(/\\/g, '/');
+        if (!JAVA_TEST_TIER_FILES.test(fileName) || !this.javaIdentifierPrintsDeclaredName(node)) { return false; }
+        const decl = this.javaDeclarationOfIdentifier(node);
+        return decl !== undefined && (isParameterDeclaration(decl) || isVariableDeclaration(decl));
+    }
+    printNativeTestMapFieldKeys(access): string | undefined {
+        const fileName = String(access?.getSourceFile?.()?.fileName ?? '').replace(/\\/g, '/');
+        if (!JAVA_TEST_TIER_FILES.test(fileName)) { return undefined; }
+        const name = String(access.name?.text ?? '');
+        const isExchangeMap = this.javaTestExchangeReceiver(access.expression)
+            && ['markets', 'has', 'timeframes', 'features', 'options', 'currencies', 'urls'].includes(name);
+        const isTestFiles = access.expression.kind === SyntaxKind.ThisKeyword && name === 'testFiles';
+        if (!isExchangeMap && !isTestFiles) { return undefined; }
+        const receiver = this.printNode(access, 0);
+        return `(${receiver} == null ? new java.util.ArrayList<Object>() : ${this.javaArrayListCopy(receiver, 'keySet')})`;
+    }
+    javaTestTierGuardedNonNull(node): boolean {
+        const checker: any = this.checkerOrUndefined();
+        const symbol = checker?.getSymbolAtLocation(node);
+        if (symbol === undefined) { return false; }
+        const provesPositive = (test, truthy): boolean => {
+            if (test === undefined) { return false; }
+            if (isParenthesizedExpression(test)) { return provesPositive(test.expression, truthy); }
+            if (!isBinaryExpression(test)) { return false; }
+            const op = test.operatorToken.kind;
+            if (op === SyntaxKind.AmpersandAmpersandToken && truthy) {
+                return provesPositive(test.left, true) || provesPositive(test.right, true);
+            }
+            if (truthy && (op === SyntaxKind.GreaterThanToken || op === SyntaxKind.GreaterThanEqualsToken)) {
+                const left = this.unwrapParenthesized(test.left);
+                return isIdentifier(left) && checker.getSymbolAtLocation(left) === symbol;
+            }
+            return false;
+        };
+        const isAssertFalse = (stmt): boolean => {
+            const check = (s) => isExpressionStatement(s) && isCallExpression(s.expression)
+                && isIdentifier(s.expression.expression) && s.expression.expression.text === 'assert'
+                && s.expression.arguments.length >= 1 && s.expression.arguments[0].kind === SyntaxKind.FalseKeyword;
+            if (check(stmt)) { return true; }
+            return isBlock(stmt) && stmt.statements.length > 0 && check(stmt.statements[stmt.statements.length - 1]);
+        };
+        let current: any = node;
+        while (current.parent !== undefined) {
+            const parent: any = current.parent;
+            if (isIfStatement(parent) && parent.thenStatement === current && provesPositive(parent.expression, true)) { return true; }
+            if (isBinaryExpression(parent) && parent.operatorToken.kind === SyntaxKind.AmpersandAmpersandToken && parent.right === current && provesPositive(parent.left, true)) { return true; }
+            if (isBlock(parent)) {
+                for (const sibling of parent.statements) {
+                    if (sibling === current) { break; }
+                    if (isExpressionStatement(sibling) && isCallExpression(sibling.expression)
+                        && isIdentifier(sibling.expression.expression) && sibling.expression.expression.text === 'assert'
+                        && sibling.expression.arguments.length >= 1 && this.javaTestProvesNonNull(sibling.expression.arguments[0], symbol, true)) {
+                        return true;
+                    }
+                    if (isIfStatement(sibling) && this.javaTestProvesNonNull(sibling.expression, symbol, false) && isAssertFalse(sibling.thenStatement)) {
+                        return true;
+                    }
+                }
+            }
+            current = parent;
+        }
+        return false;
+    }
+    javaTestTierInitNonNull(node, depth: number): boolean {
+        const decl: any = this.javaDeclarationOfIdentifier(node);
+        if (decl === undefined) { return false; }
+        if (isParameterDeclaration(decl)) {
+            if (this.javaOperandIsNonNullNumber(node)) { return true; }
+            const tsType = this.javaTry(() => this.getChecker().getTypeAtLocation(decl));
+            return tsType !== undefined && (tsType.flags === TypeFlags.Number || tsType.flags === TypeFlags.NumberLiteral);
+        }
+        if (!isVariableDeclaration(decl) || decl.initializer === undefined) { return false; }
+        if (this.javaTestTierNumericOperand(decl.initializer, depth + 1)?.nonNull !== true) { return false; }
+        if ((getCombinedNodeFlags(decl) & NodeFlags.Const) === NodeFlags.Const) { return true; }
+        const checker: any = this.checkerOrUndefined();
+        const symbol = checker?.getSymbolAtLocation(decl.name);
+        const scope = this.javaFunctionOrFile(decl);
+        if (symbol === undefined || scope === undefined) { return false; }
+        const bad = this.javaTreeSome(scope, (current) => {
+            if (!isBinaryExpression(current) || !JAVA_ASSIGNMENT_OPERATOR_KINDS.has(current.operatorToken.kind)) { return undefined; }
+            if (!isIdentifier(current.left) || checker.getSymbolAtLocation(current.left) !== symbol) { return undefined; }
+            if (current.operatorToken.kind !== SyntaxKind.EqualsToken) { return true; }
+            return this.javaTestTierNumericOperand(current.right, depth + 1)?.nonNull !== true;
+        });
+        return !bad;
+    }
+    javaTestTierNumericCall(node, depth: number): { kind: 'long' | 'int' | 'double', nonNull: boolean } | undefined {
+        if (!isCallExpression(node)) { return undefined; }
+        const testCall = this.javaTestExchangeCallName(node);
+        if (testCall === 'safeNumber' || testCall === 'safeInteger') {
+            const defArg = node.arguments?.[2];
+            const nonNull = defArg !== undefined && this.javaTestTierNumericOperand(defArg, depth + 1)?.nonNull === true;
+            return { kind: testCall === 'safeNumber' ? 'double' : 'long', nonNull };
+        }
+        if (testCall === 'parse8601') { return { kind: 'long', nonNull: false }; }
+        const decl: any = this.javaTry(() => this.javaCalleeDeclaration(node));
+        if (decl === undefined) { return undefined; }
+        const retType = this.javaTry(() => this.javaNativeReturnType(decl));
+        if (retType !== 'Double' && retType !== 'Long' && retType !== 'Integer' && retType !== 'double' && retType !== 'long' && retType !== 'int') { return undefined; }
+        const kind = (retType === 'Double' || retType === 'double') ? 'double' : (retType === 'Integer' || retType === 'int') ? 'int' : 'long';
+        let nonNull = retType === retType.toLowerCase();
+        if (!nonNull && decl.body !== undefined) {
+            let seenReturn = false;
+            const bad = this.javaTreeSome(decl.body, (cur) => {
+                if (cur !== decl && (isFunctionDeclaration(cur) || isFunctionExpression(cur) || isArrowFunction(cur) || isMethodDeclaration(cur))) { return false; }
+                if (!isReturnStatement(cur)) { return undefined; }
+                seenReturn = true;
+                return cur.expression === undefined || this.javaTestTierNumericOperand(cur.expression, depth + 1)?.nonNull !== true;
+            });
+            nonNull = seenReturn && !bad;
+        }
+        return { kind, nonNull };
+    }
+    javaTestTierNumericOperand(node, depth = 0): { kind: 'long' | 'int' | 'double', nonNull: boolean } | undefined {
+        if (!this.javaTestTierTypedPromises || node === undefined || depth > 12) { return undefined; }
+        const fileName = String(node.getSourceFile?.()?.fileName ?? '').replace(/\\/g, '/');
+        if (!JAVA_TEST_TIER_FILES.test(fileName)) { return undefined; }
+        let inner = node;
+        while (inner !== undefined && (isParenthesizedExpression(inner) || isAsExpression(inner) || inner.kind === SyntaxKind.NonNullExpression)) { inner = inner.expression; }
+        if (inner === undefined) { return undefined; }
+        if (isNumericLiteral(inner)) {
+            if (/^0[xXbBoO]/.test(inner.text)) { return undefined; }
+            return { kind: /[.eE]/.test(inner.text) ? 'double' : (this.javaIntegerLiteralKind(inner) ?? 'long'), nonNull: true };
+        }
+        if (this.javaBaseTimeLongCall(inner) || this.javaBaseParseToIntCall(inner)) { return { kind: 'long', nonNull: true }; }
+        if (this.javaBaseIntCall(inner)) { return { kind: 'int', nonNull: true }; }
+        if (this.javaLengthIntRead(inner)) { return { kind: 'int', nonNull: true }; }
+        if (this.isJavaPrimitiveForCounter(inner) || this.javaPrintedIntCounter(inner)) { return { kind: 'int', nonNull: true }; }
+        if (isCallExpression(inner)) { return this.javaTestTierNumericCall(inner, depth); }
+        if (isIdentifier(inner) && this.javaIdentifierPrintsDeclaredName(inner)) {
+            const declared = this.javaDeclaredNumericFamily(inner);
+            if (declared === undefined) { return undefined; }
+            const kind = (declared === 'Double' || declared === 'double') ? 'double'
+                : (declared === 'Integer' || declared === 'int') ? 'int' : 'long';
+            const prim = declared === declared.toLowerCase();
+            const nonNull = prim || this.javaNullGuardAdmitsRead(inner) || this.javaTestTierGuardedNonNull(inner) || this.javaTestTierInitNonNull(inner, depth);
+            return { kind, nonNull };
+        }
+        if (isConditionalExpression(inner)) {
+            const t = this.javaTestTierNumericOperand(inner.whenTrue, depth + 1);
+            const f = this.javaTestTierNumericOperand(inner.whenFalse, depth + 1);
+            if (t !== undefined && f !== undefined) {
+                return { kind: (t.kind === 'double' || f.kind === 'double') ? 'double' : 'long', nonNull: t.nonNull && f.nonNull };
+            }
+        }
+        if (isBinaryExpression(inner)) {
+            const op = inner.operatorToken.kind;
+            if (op !== SyntaxKind.PlusToken && op !== SyntaxKind.MinusToken && op !== SyntaxKind.AsteriskToken && op !== SyntaxKind.SlashToken) { return undefined; }
+            if (op === SyntaxKind.PlusToken && (this.javaScalarFamily(inner.left) === 'string' || this.javaScalarFamily(inner.right) === 'string' || this.javaProvableString(inner.left) || this.javaProvableString(inner.right))) { return undefined; }
+            const l = this.javaTestTierNumericOperand(inner.left, depth + 1);
+            const r = this.javaTestTierNumericOperand(inner.right, depth + 1);
+            if (l !== undefined && r !== undefined && l.nonNull && r.nonNull) {
+                return { kind: op === SyntaxKind.SlashToken || l.kind === 'double' || r.kind === 'double' ? 'double' : 'long', nonNull: true };
+            }
+        }
+        return undefined;
+    }
+    javaUnwrapTestExpr(node) {
+        let inner = node;
+        while (inner !== undefined && (isParenthesizedExpression(inner) || isAsExpression(inner) || inner.kind === SyntaxKind.NonNullExpression)) { inner = inner.expression; }
+        return inner;
+    }
+    printJavaTestTierComparison(left, right, op): string | undefined {
+        if (!this.javaTestTierTypedPromises || (op !== SyntaxKind.LessThanToken && op !== SyntaxKind.GreaterThanToken)) { return undefined; }
+        const l = this.javaTestTierNumericOperand(left);
+        const r = this.javaTestTierNumericOperand(right);
+        if (l === undefined || r === undefined) { return undefined; }
+        const a = this.printNode(left, 0);
+        const b = this.printNode(right, 0);
+        const cmp = `${a} ${this.SupportedKindNames[op]} ${b}`;
+        if (l.nonNull && r.nonNull) { return `(${cmp})`; }
+        const leftInner = this.javaUnwrapTestExpr(left);
+        const rightInner = this.javaUnwrapTestExpr(right);
+        if (op === SyntaxKind.GreaterThanToken && !l.nonNull && r.nonNull && isCallExpression(leftInner) && isNumericLiteral(rightInner)) {
+            const fallback = l.kind === 'double' ? (b.includes('.') || /[eE]/.test(b) ? b : `${b}.0`) : `${b}L`;
+            return `(java.util.Objects.requireNonNullElse(${a}, ${fallback}) > ${b})`;
+        }
+        if ((!l.nonNull && !this.javaRepeatableOperand(leftInner)) || (!r.nonNull && !this.javaRepeatableOperand(rightInner))) { return undefined; }
+        if (op === SyntaxKind.GreaterThanToken) {
+            const parts = [!l.nonNull ? `${a} != null` : undefined, !r.nonNull ? `(${b} == null || ${cmp})` : cmp];
+            return `(${parts.filter((x) => x !== undefined).join(' && ')})`;
+        }
+        const parts = [!r.nonNull ? `${b} != null` : undefined, !l.nonNull ? `(${a} == null || ${cmp})` : cmp];
+        return `(${parts.filter((x) => x !== undefined).join(' && ')})`;
+    }
+    printJavaTestTierArithmetic(node, left, right, leftText: string, rightText: string, op): string | undefined {
+        if (!this.javaTestTierTypedPromises) { return undefined; }
+        if (op !== SyntaxKind.PlusToken && op !== SyntaxKind.MinusToken && op !== SyntaxKind.AsteriskToken && op !== SyntaxKind.SlashToken) { return undefined; }
+        if (op === SyntaxKind.PlusToken && (this.javaScalarFamily(left) === 'string' || this.javaScalarFamily(right) === 'string' || this.javaProvableString(left) || this.javaProvableString(right))) { return undefined; }
+        const l = this.javaTestTierNumericOperand(left);
+        const r = this.javaTestTierNumericOperand(right);
+        if (l === undefined || r === undefined || !l.nonNull || !r.nonNull) { return undefined; }
+        const litDouble = (n, t: string) => isNumericLiteral(n) ? (t.includes('.') || /[eE]/.test(t) ? t : `${t}.0`) : undefined;
+        if (op === SyntaxKind.SlashToken) {
+            if (l.kind === 'double' || r.kind === 'double') {
+                return `(${litDouble(left, leftText) ?? leftText} / ${litDouble(right, rightText) ?? rightText})`;
+            }
+            const ld = litDouble(left, leftText);
+            if (ld !== undefined) { return `(${ld} / ${rightText})`; }
+            const rd = litDouble(right, rightText);
+            if (rd !== undefined) { return `(${leftText} / ${rd})`; }
+            return `(((double) ${leftText}) / ${rightText})`;
+        }
+        const sym = op === SyntaxKind.PlusToken ? '+' : op === SyntaxKind.MinusToken ? '-' : '*';
+        if (l.kind === 'double' || r.kind === 'double') {
+            return `(${litDouble(left, leftText) ?? leftText} ${sym} ${litDouble(right, rightText) ?? rightText})`;
+        }
+        if (l.kind === 'long' || r.kind === 'long') {
+            return `(${isNumericLiteral(left) ? this.javaPrintOperandAsLong(left, leftText) : leftText} ${sym} ${isNumericLiteral(right) ? this.javaPrintOperandAsLong(right, rightText) : rightText})`;
+        }
+        if (isNumericLiteral(left) || isNumericLiteral(right)) {
+            return `(${isNumericLiteral(left) ? this.javaPrintOperandAsLong(left, leftText) : leftText} ${sym} ${isNumericLiteral(right) ? this.javaPrintOperandAsLong(right, rightText) : rightText})`;
+        }
+        return `(((long) ${leftText}) ${sym} ${rightText})`;
     }
 }
 // `this.parseNumber ('0.0025')` inside a `tiers` row is a constant: BaseExchange.parseNumber returns the Double of Double.parseDouble(text), which is the correctly rounded value t...
