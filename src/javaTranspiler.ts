@@ -3635,6 +3635,8 @@ export class JavaTranspiler extends BaseTranspiler {
     printCheckerTypedElementAccessRead(node) {
         const wsClientRead = this.javaWsClientMapRead(node);
         if (wsClientRead !== undefined) { return wsClientRead; }
+        const h140J04Read = this.h140J04TestElementRead(node);
+        if (h140J04Read !== undefined) { return h140J04Read; }
         const key = node.argumentExpression;
         const isStringKey = isStringLiteralLikeNode(key);
         const isNumberKey = isNumericLiteral(key);
@@ -8832,6 +8834,119 @@ export class JavaTranspiler extends BaseTranspiler {
     h140J03TestTierStringConcat(left, right): boolean {
         if (!this.javaTestTierFile(left)) { return false; }
         return this.h140J03TestTierLeftIsString(left) && this.h140J03TestTierConcatRightSafe(right);
+    }
+    // ---- H140-J04: typed test-tier Map/List element reads ----
+    h140J04TestElementRead(node): string | undefined {
+        if (!this.h131J05IsTestTier(node) || this.javaElementReadClaimed(node)) { return undefined; }
+        return this.h140J04TestExchangeIdRead(node) ?? this.h140J04TestMapFieldRead(node) ?? this.h140J04TestListRead(node) ?? this.h140J04TestStringMapRead(node) ?? this.h140J04TestMapAsRead(node) ?? this.h140J04TestMapListKeyRead(node);
+    }
+    h140J04TestExchangeIdRead(node): string | undefined {
+        if (!isIdentifier(node.expression) || node.expression.text !== 'exchange') { return undefined; }
+        if (!isStringLiteralLikeNode(node.argumentExpression) || node.argumentExpression.text !== 'id') { return undefined; }
+        return 'exchange.id';
+    }
+    h140J04TestMapKeyRead(target: string, key): string | undefined {
+        if (isStringLiteralLikeNode(key)) {
+            return `(${target} == null ? null : ${target}.get(${this.printNode(key, 0)}))`;
+        }
+        const operand = isAsExpression(key) && key.type?.kind === SyntaxKind.StringKeyword ? key.expression : key;
+        if (isIdentifier(operand) && this.javaRepeatableOperand(operand) && !this.javaKeyPrintsPrimitive(operand)) {
+            const keyType = this.javaTry(() => this.getChecker().getTypeAtLocation(key));
+            if (keyType === undefined || this.getChecker().isArrayType(keyType) || this.getChecker().isTupleType(keyType)) { return undefined; }
+            const keyText = this.printNode(key, 0);
+            if (this.isJavaStringType(keyType) || this.javaDeclaredStringType(operand)) {
+                return this.javaNullGuardedGet(target, this.printNode(operand, 0), keyText);
+            }
+            return `(${target} == null || !(${keyText} instanceof String) ? null : ${target}.get(${keyText}))`;
+        }
+        if (isElementAccessExpression(key) && this.javaPrimitiveCounterIndex(key.argumentExpression)) {
+            const keyListType = this.javaDeclaredTypeOf(key.expression) ?? '';
+            if (JAVA_DECLARED_LIST_TYPES.test(keyListType)) {
+                const keyText = this.printNode(key, 0);
+                if (!keyText.startsWith('(') || keyText.includes('Helpers.')) { return undefined; }
+                if (/^(java\.util\.)?(List|ArrayList)<String>$/.test(keyListType)) {
+                    return this.javaNullGuardedGet(target, keyText, keyText);
+                }
+                return `(${target} == null || !(${keyText} instanceof String) ? null : ${target}.get(${keyText}))`;
+            }
+        }
+        return undefined;
+    }
+    h140J04TestMapFieldRead(node): string | undefined {
+        if (!this.h131J05TestMapReceiver(node.expression)) { return undefined; }
+        return this.h140J04TestMapKeyRead(this.printNode(node.expression, 0), node.argumentExpression);
+    }
+    h140J04TestStringMapRead(node): string | undefined {
+        const expr = node.expression;
+        if (!isIdentifier(expr) || !this.javaIdentifierKeepsDeclaredName(expr)) { return undefined; }
+        const declared = this.javaDeclaredTypeOf(expr);
+        if (declared === undefined || !/^(java\.util\.)?(Map|HashMap)\s*<\s*String\s*,\s*String\s*>$/.test(declared)) { return undefined; }
+        return this.h140J04TestMapKeyRead(this.printNode(expr, 0), node.argumentExpression);
+    }
+    h140J04TestMapAsRead(node): string | undefined {
+        const unwrapped = this.unwrapParenthesized(node.expression);
+        if (unwrapped === undefined || !isAsExpression(unwrapped)) { return undefined; }
+        const inner = this.unwrapParenthesized(unwrapped.expression);
+        if (inner === undefined || !isIdentifier(inner) || !this.javaDeclaredMapReceiver(inner)) { return undefined; }
+        return this.h140J04TestMapKeyRead(this.printNode(inner, 0), node.argumentExpression);
+    }
+    h140J04TestMapListKeyRead(node): string | undefined {
+        if (!this.javaDeclaredMapReceiver(node.expression)) { return undefined; }
+        const key = node.argumentExpression;
+        if (!isElementAccessExpression(key) || !this.javaPrimitiveCounterIndex(key.argumentExpression)) { return undefined; }
+        return this.h140J04TestMapKeyRead(this.printNode(node.expression, 0), key);
+    }
+    h140J04TestListRead(node): string | undefined {
+        let recv = node.expression;
+        const unwrapped = this.unwrapParenthesized(recv);
+        if (unwrapped !== undefined && isAsExpression(unwrapped)) {
+            const inner = this.unwrapParenthesized(unwrapped.expression);
+            if (inner !== undefined && isIdentifier(inner) && JAVA_DECLARED_LIST_TYPES.test(this.javaDeclaredTypeOf(inner) ?? '')) {
+                recv = inner;
+            }
+        }
+        const declared = this.javaDeclaredTypeOf(recv);
+        if (declared === undefined || !JAVA_DECLARED_LIST_TYPES.test(declared)) { return undefined; }
+        const key = node.argumentExpression;
+        const target = this.printNode(recv, 0);
+        if (isNumericLiteral(key)) {
+            const index = Number(key.text);
+            if (!Number.isInteger(index) || index < 0 || index > 2147483647) { return undefined; }
+            const indexText = this.printNode(key, 0);
+            return `(${target} == null || ${indexText} >= ${target}.size() ? null : ${target}.get(${indexText}))`;
+        }
+        if (this.javaPrimitiveCounterIndex(key)) {
+            const indexText = this.printNode(key, 0);
+            return `(${target} == null || ${indexText} < 0 || ${indexText} >= ${target}.size() ? null : ${target}.get(${indexText}))`;
+        }
+        const unwrappedKey = this.unwrapParenthesized(key);
+        if (isIdentifier(recv) && unwrappedKey !== undefined && isBinaryExpression(unwrappedKey)
+            && unwrappedKey.operatorToken.kind === SyntaxKind.MinusToken
+            && isPropertyAccessExpression(unwrappedKey.left) && isIdentifier(unwrappedKey.left.expression)
+            && unwrappedKey.left.expression.text === recv.text && unwrappedKey.left.name.text === 'length'
+            && isNumericLiteral(unwrappedKey.right) && unwrappedKey.right.text === '1') {
+            return `(${target} == null || ${target}.size() < 1 ? null : ${target}.get(${target}.size() - 1))`;
+        }
+        if (unwrappedKey !== undefined && isIdentifier(unwrappedKey) && this.javaRepeatableOperand(unwrappedKey)) {
+            const keyDeclType = this.javaDeclaredTypeOf(unwrappedKey);
+            const indexText = this.printNode(unwrappedKey, 0);
+            if (keyDeclType === 'int') {
+                return `(${target} == null || ${indexText} < 0 || ${indexText} >= ${target}.size() ? null : ${target}.get(${indexText}))`;
+            }
+            if (keyDeclType === 'long') {
+                return `(${target} == null || ((int) ${indexText}) < 0 || ((int) ${indexText}) >= ${target}.size() ? null : ${target}.get((int) ${indexText}))`;
+            }
+            if (keyDeclType === 'Long' || keyDeclType === 'Integer') {
+                return `(${target} == null || ${indexText} == null || ${indexText}.intValue() < 0 || ${indexText}.intValue() >= ${target}.size() ? null : ${target}.get(${indexText}.intValue()))`;
+            }
+        }
+        if (this.javaRepeatableIntegerExpression(key, 0) && this.javaNonNullableNumberType(key)) {
+            const indexText = this.printNode(key, 0);
+            if (indexText.includes('Helpers.') || indexText.includes('()') || indexText.includes(' ? ')) { return undefined; }
+            const narrowed = indexText.startsWith('(') ? `((int) ${indexText})` : `((int) (${indexText}))`;
+            return `(${target} == null || ${narrowed} < 0 || ${narrowed} >= ${target}.size() ? null : ${target}.get(${narrowed}))`;
+        }
+        return undefined;
     }
 }
 // `this.parseNumber ('0.0025')` inside a `tiers` row is a constant: BaseExchange.parseNumber returns the Double of Double.parseDouble(text), which is the correctly rounded value t...
