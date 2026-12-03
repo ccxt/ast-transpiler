@@ -6276,7 +6276,7 @@ describe('native `bool` parameters', () => {
     });
 
     test('an optional `boolean` binds the truthiness the use sites applied', () => {
-        expect(venue).toContain('let roundUp: bool = get_arg(optional_args, 0, Value::Bool(false)).is_truthy();');
+        expect(venue).toContain('let roundUp: bool = optional_args.get(0).and_then(Value::as_bool).unwrap_or(false);');
         expect(venue).toContain('if roundUp {');
         expect(venue).not.toContain('is_true(&roundUp)');
     });
@@ -17027,7 +17027,7 @@ describe('ral-45e: a bool local handed to an OPTIONAL native-`bool` venue parame
     };
     test('the local is bool, the optional slot gets Value::Bool(x)', () => {
         const text = out();
-        expect(text).toContain('let isUnified: bool = get_arg(optional_args, 1, Value::Bool(false)).is_truthy();');
+        expect(text).toContain('let isUnified: bool = optional_args.get(1).and_then(Value::as_bool).unwrap_or(false);');
         expect(text).toMatch(/let mut isUnified: bool = /);
         expect(text).toMatch(/self\.tradeType\(&\[Value::Bool\(true\), Value::Bool\(isUnified\), /);
     });

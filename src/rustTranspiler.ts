@@ -165,7 +165,7 @@ export const rustDispatch = {
         case 'optstrvec': return `${arg}.to_opt_str_vec()`;
         case 'strvecvec': return `args.get(${i}).and_then(crate::Value::as_array).into_iter().flatten().map(|r| r.as_array().into_iter().flatten().map(ToString::to_string).collect()).collect()`;
         case 'orderreqs': return `crate::types::FromRaw::from_raw(${arg})`;
-        case 'flag': return `args.get(${i}).is_some_and(crate::Value::is_truthy)`;
+        case 'flag': return `args.get(${i}).and_then(crate::Value::as_bool).unwrap_or(false)`;
         case 'dict': return `${arg}.into_dict()`;
         case 'list': return `match args.get(${i}) { Some(crate::Value::Arr(__a)) => std::sync::Arc::clone(__a), _ => Default::default() }`;
         case 'optdict': return `${arg}.into_opt_dict()`;
@@ -199,7 +199,7 @@ export const rustDispatch = {
         case 'slice': return rustDispatch.sliceArg(i);
         case 'strvec': return rustDispatch.arg(kind, i);
         case 'strvecvec': return rustDispatch.arg(kind, i);
-        case 'flag': return `args.get(${i}).map(|v| v.is_truthy()).unwrap_or(false)`;
+        case 'flag': return `args.get(${i}).and_then(crate::Value::as_bool).unwrap_or(false)`;
         case 'map': return rustDispatch.mapArg(i);
         case 'value': return `args.get(${i}).cloned().unwrap_or(crate::Value::Null)`;
         case 'optmarket': return rustDispatch.arg(kind, i);
@@ -224,7 +224,7 @@ export const rustDispatch = {
         switch (kind) {
         case 'str': return `${v}.as_str().unwrap_or_default()`;
         case 'optstr': return `${v}.as_str()`;
-        case 'flag': return `${v}.is_truthy()`;
+        case 'flag': return `${v}.as_bool().unwrap_or(false)`;
         case 'dict': case 'list': case 'optdict': case 'optlist': return `${v}.into_${kind.replace('opt', 'opt_')}()`;
         case 'orderreqs': return `crate::types::FromRaw::from_raw(${v})`;
         // a market slot of `DerivedExchange` is itself typed
@@ -7827,7 +7827,7 @@ export class RustTranspiler extends BaseTranspiler {
                     if (isPropertyAccessExpression(p.parent) && p.parent.expression === p) return false;
                     const first = plan.firstWrite.get(name);
                     // a synced safe read after a write reads the same snapshot the `__ch` binding would
-                    return this.isNativeWriteTargetBase(p) || first === undefined || this.rustClientHandleLine(p) < first || this.rustHandleSyncedSafeRead(p, plan);
+                    return this.isNativeWriteTargetBase(p) || first === undefined || this.rustClientHandleLine(p) < first || this.rustHandleSyncedSafeRead(p, plan) || this.rustH140R04ClientHandleLiveRead(p, name);
                 }
                 if (RustTranspiler.RUST_H131R06_CLIENT_SCALAR_FIELDS[name] !== undefined && isBinaryExpression(p.parent) && p.parent.left === p && p.parent.operatorToken.kind === SyntaxKind.EqualsToken) return true;
                 return RustTranspiler.RUST_CLIENT_HANDLE_METHODS.has(name) && isCallExpression(p.parent) && p.parent.expression === p;
@@ -14406,8 +14406,8 @@ export class RustTranspiler extends BaseTranspiler {
         const optionalInits = optionalParams.map((p, idx) => {
             const defaultVal = p.initializer ? this.printNode(p.initializer, 0) : 'Value::Null';
             const name = this.printNode(p.name, 0);
-            // A native-`bool` optional keeps the truthiness the use sites applied.
-            if (this.rustParamPrintsBool(p)) { return `${this.getIden(identation + 2)}let ${name}: bool = get_arg(optional_args, ${idx}, ${defaultVal}).is_truthy();\n`; }
+            // A native-`bool` optional reads its typed Value::Bool slot directly.
+            if (this.rustParamPrintsBool(p)) { return `${this.getIden(identation + 2)}let ${name}: bool = ${this.rustH140R04OptionalBoolInit(idx, defaultVal)};\n`; }
             if (this.rustParamsDictSlot(p)) return `${this.getIden(identation + 2)}let ${name}: crate::value::Dict = get_arg_dict(optional_args, ${idx});\n`;
             const optScalar = this.rustOptArgScalarKind(p);
             if (optScalar !== undefined) return `${this.getIden(identation + 2)}let ${name}: ${optScalar === 'oint' ? 'Option<i64>' : 'Option<f64>'} = get_arg(optional_args, ${idx}, ${defaultVal}).${optScalar === 'oint' ? 'as_i64()' : 'as_f64()'};\n`;
@@ -38334,6 +38334,35 @@ export class RustTranspiler extends BaseTranspiler {
             if (slot !== undefined && slot !== param && this.rustWsHandleParam(slot) && this.rustWsHandleParamMut.has(slot)) return true;
         }
         return false;
+    }
+    // ---- H140-R04: live client handle reads after writes & typed optional bool init ----
+    rustH140R04ClientHandleLiveRead(p: any, name: string): boolean {
+        if (RustTranspiler.RUST_CLIENT_HANDLE_NAMES[name] === undefined || this.rustClientHandleWholeWrite(p, name)) return false;
+        if (isElementAccessExpression(p.parent) && p.parent.expression === p && !this.isNativeWriteTargetBase(p.parent)) {
+            const arg: any = this.unwrapParens(p.parent.argumentExpression);
+            return this.rustWsStrKey(p.parent.argumentExpression) || isStringLiteral(arg) || isElementAccessExpression(arg) || isIdentifier(arg);
+        }
+        const up: any = this.rustSkipWrappersUp(p.parent);
+        if (name === 'subscriptions' && isCallExpression(up) && up.arguments.length === 2 && this.unwrapParens(up.arguments[0]) === p
+            && isPropertyAccessExpression(up.expression) && up.expression.expression.kind === SyntaxKind.ThisKeyword
+            && String(up.expression.name.text) === 'safeDict' && this.rustCalleeIsRuntimeBase(up)) {
+            const key: any = this.unwrapParens(up.arguments[1]);
+            const outer: any = this.rustSkipWrappersUp(up.parent);
+            if (((isStringLiteral(key) && !(key.text in this.StringLiteralReplacements)) || this.rustWsStrKey(key))
+                && outer !== undefined && isCallExpression(outer) && outer.arguments.length >= 2 && this.rustSkipWrappers(outer.arguments[0]) === up
+                && isPropertyAccessExpression(outer.expression) && outer.expression.expression.kind === SyntaxKind.ThisKeyword
+                && RUST_PARAM_SHADOWS.SAFE_READS.has(String(outer.expression.name.text))
+                && isStringLiteral(this.unwrapParens(outer.arguments[1])) && !/^\d*$/.test(this.unwrapParens(outer.arguments[1]).text)
+                && this.rustCalleeIsRuntimeBase(outer)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    rustH140R04OptionalBoolInit(idx: number, defaultVal: string): string {
+        if (defaultVal === 'Value::Bool(true)') return `optional_args.get(${idx}).and_then(Value::as_bool).unwrap_or(true)`;
+        if (defaultVal === 'Value::Bool(false)' || defaultVal === 'Value::Null') return `optional_args.get(${idx}).and_then(Value::as_bool).unwrap_or(false)`;
+        return `get_arg(optional_args, ${idx}, ${defaultVal}).as_bool().unwrap_or(false)`;
     }
 }
 (RustTranspiler as any).RUST_BY_REF_GENERATED_READERS = new RegExp((RustTranspiler as any).RUST_BY_REF_GENERATED_READERS.source + '|^safeStringList$');
