@@ -56415,3 +56415,237 @@ goChainRewrite('goNativeArithmetic', function (known: any, node: any, leftText?:
     const sep = this.goBinarySeparator(sym, rf.text, node.left, node.right);
     return { 'goType': 'float64', 'text': `${lf.text}${sep}${sym}${sep}${rf.text}` };
 });
+
+// Native isDictionary lowering via comma-ok map[string]any assertions and static folding.
+const GO_IS_DICT_SENTINEL = '__GO_IS_DICT_SENTINEL__';
+const goIsDictFnUsedNames = new WeakMap<object, Set<string>>();
+const goIsDictCallPairs = new WeakMap<object, { mapVar: string, okVar: string }>();
+
+function goIsDictCall(node: any): boolean {
+    if ((node?.kind !== SyntaxKind.CallExpression) || ((node.arguments?.length ?? 0) !== 1)) { return false; }
+    const expr: any = node.expression;
+    if ((expr?.kind !== SyntaxKind.PropertyAccessExpression) || (expr.name?.text !== 'isDictionary')) { return false; }
+    const recv: any = goUnwrapTypeExpr(expr.expression);
+    return (recv?.kind === SyntaxKind.ThisKeyword) || ((recv?.kind === SyntaxKind.Identifier) && (recv.text === 'exchange'));
+}
+
+function goIsDictStaticBoolExpr(go: any, call: any): string | undefined {
+    if (!goIsDictCall(call)) { return undefined; }
+    const arg: any = goUnwrapTypeExpr(call.arguments[0]);
+    if (arg === undefined) { return undefined; }
+    if (arg.kind === SyntaxKind.ObjectLiteralExpression) { return 'true'; }
+    if ((arg.kind === SyntaxKind.ArrayLiteralExpression) || goIsNilNode(arg)
+        || (arg.kind === SyntaxKind.StringLiteral) || (arg.kind === SyntaxKind.NoSubstitutionTemplateLiteral)
+        || (arg.kind === SyntaxKind.TemplateExpression) || (arg.kind === SyntaxKind.NumericLiteral)
+        || (arg.kind === SyntaxKind.TrueKeyword) || (arg.kind === SyntaxKind.FalseKeyword)) { return 'false'; }
+    if ((arg.kind === SyntaxKind.PrefixUnaryExpression)
+        && ((arg.operator === SyntaxKind.MinusToken) || (arg.operator === SyntaxKind.PlusToken))
+        && (arg.operand?.kind === SyntaxKind.NumericLiteral)) { return 'false'; }
+    // `exchange.markets` prints `exchange.GetMarkets()` (`map[string]any`) in Go tests
+    if ((arg.kind === SyntaxKind.PropertyAccessExpression)
+        && (arg.expression?.kind === SyntaxKind.Identifier) && (arg.expression.text === 'exchange')
+        && (arg.name?.text === 'markets')) {
+        return `(${go.printNode(arg, 0).trim()} != nil)`;
+    }
+    if (arg.kind === SyntaxKind.Identifier) {
+        const declared = go.goDeclaredTypeOfIdentifier(arg) ?? go.goPrintedArgType(arg);
+        if (declared === 'map[string]any') { return `(${go.printNode(arg, 0).trim()} != nil)`; }
+        if ((declared !== undefined) && (declared !== 'any') && (declared !== 'interface{}')
+            && (declared !== 'Dict') && (declared !== 'OrderBookInterface')) { return 'false'; }
+    }
+    return undefined;
+}
+
+function goIsDictCollectDynamicCalls(go: any, root: any): any[] | undefined {
+    const calls: any[] = [];
+    let blocked = false;
+    const visit = (n: any, conditional: boolean): void => {
+        if (blocked || (n === undefined)) { return; }
+        if ((n.kind === SyntaxKind.FunctionExpression) || (n.kind === SyntaxKind.ArrowFunction)
+            || (n.kind === SyntaxKind.FunctionDeclaration) || (n.kind === SyntaxKind.ClassExpression)
+            || (n.kind === SyntaxKind.ClassDeclaration) || (n.kind === SyntaxKind.Block)) { return; }
+        if (goIsDictCall(n)) {
+            if (goIsDictStaticBoolExpr(go, n) !== undefined) { return; }
+            const arg: any = goUnwrapTypeExpr(n.arguments[0]);
+            if (conditional && (arg?.kind !== SyntaxKind.Identifier)) { blocked = true; return; }
+            calls.push(n);
+            return;
+        }
+        if (n.kind === SyntaxKind.BinaryExpression) {
+            const op = n.operatorToken?.kind;
+            if ((op === SyntaxKind.AmpersandAmpersandToken) || (op === SyntaxKind.BarBarToken)) {
+                visit(n.left, conditional);
+                visit(n.right, true);
+                return;
+            }
+        }
+        if (n.kind === SyntaxKind.ConditionalExpression) {
+            visit(n.condition, conditional);
+            visit(n.whenTrue, true);
+            visit(n.whenFalse, true);
+            return;
+        }
+        n.forEachChild((child: any) => visit(child, conditional));
+    };
+    visit(root, false);
+    return blocked ? undefined : calls;
+}
+
+function goIsDictAllocPair(go: any, call: any, memoize: boolean): { mapVar: string, okVar: string } | undefined {
+    if (memoize && goIsDictCallPairs.has(call)) { return goIsDictCallPairs.get(call); }
+    const scope: any = go.goEnclosingFunction(call) ?? call.getSourceFile?.() ?? call;
+    const idents: Set<string> = go.goScopeIndex(scope).idents;
+    if (idents.has('any')) { return undefined; }
+    let used = goIsDictFnUsedNames.get(scope);
+    if (used === undefined) {
+        used = new Set<string>();
+        goIsDictFnUsedNames.set(scope, used);
+    }
+    const pick = (base: string): string => {
+        for (let i = 1; ; i++) {
+            const cand = (i === 1) ? base : `${base}${i}`;
+            if (!idents.has(cand) && (!memoize || !used!.has(cand))) {
+                if (memoize) { used!.add(cand); }
+                return cand;
+            }
+        }
+    };
+    const pair = { 'mapVar': pick('dictVal'), 'okVar': pick('isDict') };
+    if (memoize) { goIsDictCallPairs.set(call, pair); }
+    return pair;
+}
+
+function goIsDictSplicePrefixes(printed: string, prefixBlock: string): string {
+    const lines = printed.split('\n');
+    let idx = 0;
+    while (idx < lines.length) {
+        const trimmed = lines[idx].trim();
+        if ((trimmed === '') || trimmed.startsWith('//') || trimmed.startsWith('/*') || trimmed.startsWith('*')) {
+            idx++;
+        } else {
+            break;
+        }
+    }
+    lines.splice(idx, 0, prefixBlock);
+    return lines.join('\n');
+}
+
+function goIsDictWithHoist(go: any, exprRoot: any, identation: number, renderFn: () => string): string | undefined {
+    if (go._goIsDictSub !== undefined) { return undefined; }
+    const calls = goIsDictCollectDynamicCalls(go, exprRoot);
+    if ((calls === undefined) || (calls.length === 0)) { return undefined; }
+    const ind = go.getIden(identation);
+    const prefixes: string[] = [];
+    const sub = new Map<any, string>();
+    for (const call of calls) {
+        const pair = goIsDictAllocPair(go, call, true);
+        if (pair === undefined) { return undefined; }
+        const argText = go.printNode(call.arguments[0], 0).trim();
+        if (argText.includes('\n')) { return undefined; }
+        prefixes.push(`${ind}${pair.mapVar}, ${pair.okVar} := ${argText}.(map[string]any)`);
+        sub.set(call, `(${pair.okVar} && ${pair.mapVar} != nil)`);
+    }
+    go._goIsDictSub = sub;
+    let printed: string;
+    try {
+        printed = renderFn();
+    } finally {
+        go._goIsDictSub = undefined;
+    }
+    if (typeof printed !== 'string') { return printed; }
+    return goIsDictSplicePrefixes(printed, prefixes.join('\n'));
+}
+
+goChainPre('printCallExpression', function (node: any) {
+    if (this._goIsDictSub?.has(node)) { return this._goIsDictSub.get(node); }
+    return goIsDictStaticBoolExpr(this, node);
+});
+
+goChainPre('goNativeCondition', function (node: any) {
+    if (!goIsDictCall(node)) { return undefined; }
+    if (this._goIsDictSub?.has(node)) { return this._goIsDictSub.get(node); }
+    return goIsDictStaticBoolExpr(this, node);
+});
+
+goChainPre('goTypeOfInitializer', function (node: any) {
+    if (goIsDictCall(node)) { return 'bool'; }
+    return undefined;
+});
+
+goChainPre('goScalarFamily', function (node: any) {
+    if (goIsDictCall(node) && (this._goIsDictSub?.has(node) || (goIsDictStaticBoolExpr(this, node) !== undefined))) { return 'bool'; }
+    return undefined;
+});
+
+goChainAround('printCondition', function (prev, node: any, identation: number) {
+    const parent = node?.parent;
+    if ((parent?.kind === SyntaxKind.IfStatement) && (parent.expression === node)
+        && (this._goIsDictSub === undefined) && (this.goIsArraySubstitution === undefined) && (this.goTypeofStringSubstitution === undefined)) {
+        const calls = goIsDictCollectDynamicCalls(this, node);
+        if ((calls !== undefined) && (calls.length === 1)
+            && (this.goInOpIfInitClause(node) === undefined) && (this.goTypeofStringIfInitClause(node) === undefined) && (this.goIsArrayIfInitClause(node) === undefined)) {
+            const call = calls[0];
+            const pair = goIsDictAllocPair(this, call, true);
+            if (pair !== undefined) {
+                const argText = this.printNode(call.arguments[0], 0).trim();
+                if (!argText.includes('\n')) {
+                    this._goIsDictSub = new Map([[ call, GO_IS_DICT_SENTINEL ]]);
+                    let text: any;
+                    try {
+                        text = prev.call(this, node, 0);
+                    } finally {
+                        this._goIsDictSub = undefined;
+                    }
+                    if ((typeof text === 'string') && !text.includes('\n') && (text.split(GO_IS_DICT_SENTINEL).length === 2)) {
+                        let cond = text.trim();
+                        for (;;) {
+                            const collapsed = cond.split('(' + GO_IS_DICT_SENTINEL + ')').join(GO_IS_DICT_SENTINEL);
+                            if (collapsed === cond) { break; }
+                            cond = collapsed;
+                        }
+                        const replacement = (cond === GO_IS_DICT_SENTINEL) ? `${pair.okVar} && ${pair.mapVar} != nil` : `(${pair.okVar} && ${pair.mapVar} != nil)`;
+                        return `${this.getIden(identation)}${pair.mapVar}, ${pair.okVar} := ${argText}.(map[string]any); ${cond.split(GO_IS_DICT_SENTINEL).join(replacement)}`;
+                    }
+                }
+            }
+        }
+    }
+    return prev.call(this, node, identation);
+});
+
+goChainAround('printIfStatement', function (prev, node: any, identation: number) {
+    if ((node?.parent?.kind !== SyntaxKind.IfStatement) && (this._goIsDictSub === undefined)) {
+        const calls = goIsDictCollectDynamicCalls(this, node.expression);
+        const needHoist = (calls !== undefined) && ((calls.length > 1) || ((calls.length === 1)
+            && ((this.goInOpIfInitClause(node.expression) !== undefined) || (this.goTypeofStringIfInitClause(node.expression) !== undefined) || (this.goIsArrayIfInitClause(node.expression) !== undefined))));
+        if (needHoist) {
+            const hoisted = goIsDictWithHoist(this, node.expression, identation, () => prev.call(this, node, identation));
+            if (hoisted !== undefined) { return hoisted; }
+        }
+    }
+    return prev.call(this, node, identation);
+});
+
+goChainAround('printVariableDeclarationList', function (prev, node: any, identation: number) {
+    if ((node?.parent?.kind === SyntaxKind.VariableStatement) && (node.declarations?.length === 1) && (node.declarations[0].initializer !== undefined)) {
+        const hoisted = goIsDictWithHoist(this, node.declarations[0].initializer, identation, () => prev.call(this, node, identation));
+        if (hoisted !== undefined) { return hoisted; }
+    }
+    return prev.call(this, node, identation);
+});
+
+goChainAround('printExpressionStatement', function (prev, node: any, identation: number) {
+    if (node?.expression !== undefined) {
+        const hoisted = goIsDictWithHoist(this, node.expression, identation, () => prev.call(this, node, identation));
+        if (hoisted !== undefined) { return hoisted; }
+    }
+    return prev.call(this, node, identation);
+});
+
+goChainAround('printReturnStatement', function (prev, node: any, identation: number) {
+    if (node?.expression !== undefined) {
+        const hoisted = goIsDictWithHoist(this, node.expression, identation, () => prev.call(this, node, identation));
+        if (hoisted !== undefined) { return hoisted; }
+    }
+    return prev.call(this, node, identation);
+});
