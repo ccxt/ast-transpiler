@@ -1148,7 +1148,8 @@ export class JavaTranspiler extends BaseTranspiler {
         // ral-84j1: an element-read local the embedding layer declares with the parameter's json-box type
         if (type === JAVA_NATIVE_RETURN_MAP_TYPE && isIdentifier(arg) && String(this.javaDeclaredElementLocalType(arg, arg.text) ?? '').replace(/\s+/g, '').replace(/^java\.util\./, '') === 'Map<String,Object>') return true;
         // an object literal prints a `HashMap<String, Object>` instance, already a Map
-        if (type === JAVA_NATIVE_RETURN_MAP_TYPE && (isObjectLiteralExpression(arg) || this.javaBaseMapOverloadCall(arg) || this.javaBaseDeclaredMapCacheField(this.unwrapPrintTransparentExpression(arg)))) return true;
+        if (type === JAVA_NATIVE_RETURN_MAP_TYPE && (isObjectLiteralExpression(arg) || this.javaBaseMapOverloadCall(arg) || this.h131J05TestExchangeMapCall(arg) || this.javaBaseDeclaredMapCacheField(this.unwrapPrintTransparentExpression(arg)))) return true;
+        if (type === JAVA_NATIVE_RETURN_MAP_TYPE && this.h131J05IsTestTier(arg) && (this.javaIsUndefinedLiteral(arg) || (this.javaDeclaredMapReceiver(arg) && this.javaIdentifierPrintsDeclaredName(arg)))) return true;
         // a parameter of the enclosing method printed with this very Map type, read under its own name
         if (type === JAVA_NATIVE_RETURN_MAP_TYPE && isIdentifier(arg) && this.javaArgumentHasType(arg, type) && this.printNode(arg, 0).trim() === this.javaTry(() => this.printNode(this.javaDeclarationOfIdentifier(arg)?.name, 0).trim())) return true;
         // a parameter of the enclosing method printed String, read under its own name
@@ -1562,6 +1563,7 @@ export class JavaTranspiler extends BaseTranspiler {
         const slot = this.javaParameterSlot(node, method, testTier);
         if (slot === undefined) { return undefined; }
         const { checker, type } = slot;
+        if (testTier && this.h131J05TestSkippedPropertiesParam(node)) { return JAVA_NATIVE_DICT_PARAMETER_TYPE; }
         const baseList = testTier ? undefined : this.javaBaseListParameterTypeOf(node, method, type, checker);
         if (baseList !== undefined) { return baseList; }
         const symbol = this.javaParameterAliasSymbol(node, type, checker);
@@ -3807,7 +3809,7 @@ export class JavaTranspiler extends BaseTranspiler {
     javaElementWriteMapSource(value): boolean {
         const node = this.unwrapPrintTransparentExpression(value);
         if (node === undefined) { return false; }
-        return isObjectLiteralExpression(node) || this.javaFreshExtendMap(node) || this.javaFreshMapBaseCall(node);
+        return isObjectLiteralExpression(node) || this.javaFreshExtendMap(node) || this.javaFreshMapBaseCall(node) || this.h131J05TestExchangeMapCall(node);
     }
     // a value whose Java print can never be null: non-null literals and fresh containers
     javaPrintsNonNullValue(node): boolean {
@@ -4360,6 +4362,8 @@ export class JavaTranspiler extends BaseTranspiler {
         const keyType = this.getChecker().getTypeAtLocation(left);
         const objText = this.printNode(right, 0);
         const keyText = this.printNode(left, 0);
+        const testIn = this.h131J05PrintTestInExpression(left, right, keyType, objText, keyText);
+        if (testIn !== undefined) { return testIn; }
         // A key the checker does not prove a Java String: the helper's map branch and containsKey both answer false for it, and the null test keeps ConcurrentHashMap/TreeMap receivers fro...
         let guarded: string | undefined;
         if (this.isJavaStringType(keyType) || this.javaDeclaredStringType(left)) {
@@ -8612,6 +8616,62 @@ export class JavaTranspiler extends BaseTranspiler {
             return `(${isNumericLiteral(left) ? this.javaPrintOperandAsLong(left, leftText) : leftText} ${sym} ${isNumericLiteral(right) ? this.javaPrintOperandAsLong(right, rightText) : rightText})`;
         }
         return `(((long) ${leftText}) ${sym} ${rightText})`;
+    }
+    // ---- H131-J05: typed test-tier map receivers for native inOp ----
+    h131J05IsTestTier(node): boolean {
+        const fileName = (node?.getSourceFile?.()?.fileName ?? '').replace(/\\/g, '/');
+        return JAVA_TEST_TIER_FILES.test(fileName);
+    }
+    h131J05TestSkippedPropertiesParam(node): boolean {
+        const fileName = (node?.getSourceFile?.()?.fileName ?? '').replace(/\\/g, '/');
+        if (fileName.endsWith('/tests.helpers.ts')) { return false; }
+        return (node?.name as any)?.text === 'skippedProperties'
+            && (node.type?.kind === SyntaxKind.ObjectKeyword || node.type?.kind === SyntaxKind.AnyKeyword);
+    }
+    // BaseExchange.extend(a, b), deepExtend(...), and safeDict(o, k, {}) return Map<String, Object>
+    h131J05TestExchangeMapCall(arg): boolean {
+        const node = this.unwrapPrintTransparentExpression(arg);
+        if (node === undefined || !this.h131J05IsTestTier(node) || !isCallExpression(node)
+            || !isPropertyAccessExpression(node.expression) || !isIdentifier(node.expression.expression)
+            || node.expression.expression.text !== 'exchange') {
+            return false;
+        }
+        const name = node.expression.name.text;
+        const args = node.arguments;
+        return (name === 'extend' && args.length === 2)
+            || name === 'deepExtend'
+            || (name === 'safeDict' && args.length === 3 && isObjectLiteralExpression(this.unwrapPrintTransparentExpression(args[2])));
+    }
+    h131J05TestMapReceiver(right): boolean {
+        const node = this.unwrapParenthesized(right);
+        if (node === undefined || !isPropertyAccessExpression(node) || !this.h131J05IsTestTier(node)) { return false; }
+        const field = node.name.text;
+        if (node.expression.kind === SyntaxKind.ThisKeyword) {
+            if (field !== 'skippedMethods' && field !== 'checkedPublicTests' && field !== 'testFiles') { return false; }
+            return this.javaTry(() => {
+                const d = this.getChecker().getSymbolAtLocation(node.name)?.valueDeclaration?.resolve();
+                return d !== undefined && d.kind === SyntaxKind.PropertyDeclaration && isObjectLiteralExpression((d as any).initializer);
+            }, false);
+        }
+        if (isIdentifier(node.expression) && node.expression.text === 'exchange') {
+            return field === 'has' || field === 'currencies' || field === 'markets'
+                || field === 'urls' || field === 'options' || field === 'api'
+                || field === 'timeframes' || field === 'features';
+        }
+        return false;
+    }
+    h131J05PrintTestInExpression(left, right, keyType, objText: string, keyText: string): string | undefined {
+        if (!this.h131J05IsTestTier(right)) { return undefined; }
+        if (!this.javaDeclaredMapReceiver(right) && !this.h131J05TestMapReceiver(right)) { return undefined; }
+        let guarded: string | undefined;
+        if (this.isJavaStringType(keyType) || this.javaDeclaredStringType(left) || this.javaOperandPrintsPrimitiveNumber(left)) {
+            guarded = '';
+        } else if (this.javaSideEffectFreeReference(left) && !this.isNullishLiteral(left)
+            && left.kind !== SyntaxKind.TrueKeyword && left.kind !== SyntaxKind.FalseKeyword) {
+            guarded = `${keyText} != null && `;
+        }
+        if (guarded === undefined) { return undefined; }
+        return `(${objText} != null && ${guarded}${objText}.containsKey(${keyText}))`;
     }
 }
 // `this.parseNumber ('0.0025')` inside a `tiers` row is a constant: BaseExchange.parseNumber returns the Double of Double.parseDouble(text), which is the correctly rounded value t...
