@@ -5564,7 +5564,7 @@ export function installCcxtGoLocalTypes (goTranspiler, unifiedInt64Params = unde
             return args.map ((a, i) => {
                 const printed = flat ? this.printNode (a, 0) : this.goWithExprDepth (depth, () => this.printNode (a, identation)).trim ();
                 if (!this.goIsUnifiedStringParameter (name, i, node) || (this.goPrintedArgType (a) === 'string')) { return this.goFormatUnifiedNumericArg (name, i, a, printed); }
-                return (this.goDerefableStringOperand (a) || ccxtGoEnclosingGuardedStringPointer (this, a)) ? ('*' + printed) : `StringArg(${printed})`;
+                return (this.goDerefableStringOperand (a) || ccxtGoEnclosingGuardedStringPointer (this, a)) ? ('*' + printed) : printed;
             }).join (', ');
         };
     }
@@ -14070,6 +14070,8 @@ func New${this.capitalize(this.className)}() *${(this.className)} {
         if (open <= 0 || !this.isWholePrintedCall(value, open)) { return undefined; }
         const callee = value.substring(0, open);
         if (!/^[A-Za-z_][\w.]*$/.test(callee)) { return undefined; }
+        if ((callee === 'exchange.SafeString') && (initializer?.parent?.kind === SyntaxKind.VariableDeclaration)
+            && (initializer.parent.type?.kind === SyntaxKind.TypeReference) && (initializer.parent.type.typeName?.text === 'Str')) { return '*string'; }
         return GO_NATIVE_CALL_RETURN_TYPES[callee] ?? GO_HELPER_RETURN_TYPES[callee] ?? this.goHostListCalleeType(callee, initializer);
     }
 
@@ -19065,8 +19067,11 @@ ${this.getIden(identation)}PanicOnError(${varName})`;
         const fn: any = param?.parent;
         if ((fn?.kind !== SyntaxKind.FunctionDeclaration) || (fn.parent?.kind !== SyntaxKind.SourceFile) || (fn.body === undefined)
             || (param.initializer !== undefined) || (param.dotDotDotToken !== undefined) || (param.questionToken !== undefined)
-            || (param.name?.kind !== SyntaxKind.Identifier) || (param.type?.kind !== SyntaxKind.StringKeyword)
-            || !(/(^|[\\/])ts[\\/]src[\\/](pro[\\/])?test[\\/]Exchange[\\/][^\\/]+\.ts$/).test(String(fn.getSourceFile?.()?.fileName ?? ''))) { return undefined; }
+            || (param.name?.kind !== SyntaxKind.Identifier) || (param.type?.kind !== SyntaxKind.StringKeyword)) { return undefined; }
+        const fileName = String(fn.getSourceFile?.()?.fileName ?? '');
+        const allowed = (/(^|[\\/])ts[\\/]src[\\/](pro[\\/])?test[\\/]Exchange[\\/][^\\/]+\.ts$/).test(fileName)
+            || ((/(^|[\\/])ts[\\/]src[\\/]test[\\/]Exchange[\\/]base[\\/]test\.sharedMethods\.ts$/).test(fileName) && (fn.name?.text === 'fetchBestBidAsk'));
+        if (!allowed) { return undefined; }
         return this.goParameterBodyTakes(fn, param, 'string') ? 'string' : undefined;
     }
 
@@ -19680,7 +19685,7 @@ ${this.getIden(identation)}PanicOnError(${varName})`;
         return args.map((a, i) => {
             const printed = flat ? this.printNode(a, 0) : this.goWithExprDepth(depth, () => this.printNode(a, identation)).trim();
             if (!this.goIsUnifiedStringParameter(name, i, node) || (this.goPrintedArgType(a) === 'string')) { return this.goFormatUnifiedNumericArg(name, i, a, printed); }
-            return `StringArg(${printed})`;
+            return printed;
         }).join(', ');
     }
 

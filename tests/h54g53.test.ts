@@ -50,7 +50,8 @@ describe ('h54g53 const string-default copy of an optional Str parameter', () =>
     });
     test ('negative: a let copy keeps the box', () => {
         const out = print (M ('        let sideResolved: string = \'\';\n        if (side !== undefined) {\n            sideResolved = side;\n        }\n'));
-        expect (out).toContain ('StringArg(sideResolved)');
+        expect (out).not.toContain ('StringArg(');
+        expect (out).not.toContain ('var sideResolved string');
         expect (out).not.toContain ('GetArgStringPtr(optionalArgs, 0');
     });
 });

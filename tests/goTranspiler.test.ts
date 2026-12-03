@@ -7584,7 +7584,7 @@ describe('unified string parameters (unifiedStringParams)', () => {
         const output = unified.transpileGo(input).content;
         expect(output).toContain('func (this *Test) createOrderBody(ch chan any, symbol any, typeVar string, side string, amount any) any {');
         expect(output).toContain('typeVar == "LIMIT"');
-        expect(output).toContain('this.CreateOrder(symbol, "market", StringArg(side), 0)');
+        expect(output).toContain('this.CreateOrder(symbol, "market", side, 0)');
         expect(output).toContain('this.CreateOrder(symbol, "market", side, amount)');
         expect(output).toContain('createMarketOrderBody(ch chan any, symbol any, side string, amount any) any {');
     });
@@ -20399,9 +20399,10 @@ describe('a nil-guarded *string tuple slot passed to a unified string param is d
         expect(out).toContain('this.ConvertTypeToAccount(*marketType)');
         expect(out).not.toContain('StringArg(marketType)');
     });
-    test('negative: without a guard the slot keeps StringArg', () => {
+    test('negative: without a guard the slot is not dereferenced', () => {
         const out = run("    m (params = {}) {\n        const [ marketType, p ] = this.handleMarketTypeAndParams ('x', undefined, params);\n        return this.convertTypeToAccount (marketType);\n    }\n");
-        expect(out).toContain('ConvertTypeToAccount(StringArg(marketType))');
+        expect(out).toContain('ConvertTypeToAccount(marketType)');
+        expect(out).not.toContain('StringArg(');
     });
     test('negative: a rebound slot keeps StringArg inside the guard', () => {
         const out = run("    m (params = {}) {\n        let [ marketType, p ] = this.handleMarketTypeAndParams ('x', undefined, params);\n        let a: string = undefined;\n        if (marketType !== undefined) {\n            marketType = undefined;\n            a = this.convertTypeToAccount (marketType);\n        }\n        return a;\n    }\n");
