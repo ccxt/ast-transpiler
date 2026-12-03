@@ -3482,6 +3482,7 @@ export class RustTranspiler extends BaseTranspiler {
     rustParamType(param): string {
         if (this.rustR24RowsParam(param) || this.rustR14RowsParam(param)) return 'Vec<crate::value::Dict>';
         if (this.rustExchangeParam(param)) return '&crate::exchange::Exchange';
+        if (this.rustDescribeExchangeParam(param)) return '&impl crate::exchange_generated::ExchangeBase';
         if (this.rustHeadSeedParam(param)) return 'impl crate::value::ExtendHead';
         const groupMap = this.rustGroupMapParamType(param); if (groupMap !== undefined) return groupMap;
         if (this.rustSafeMarketIdParam(param) === true) return 'Option<&str>';
@@ -39239,6 +39240,35 @@ export class RustTranspiler extends BaseTranspiler {
             }
         }
         return false;
+    }
+    // ---- H141-R03: base-exchange parameters whose every use is `.describe()` print `&impl ExchangeBase` ----
+    rustDescribeExchangeParam(param: any): boolean {
+        if (param === undefined || !isParameterDeclaration(param) || !isIdentifier(param.name)) return false;
+        const method: any = param.parent;
+        if (method === undefined || !isMethodDeclaration(method) || method.body === undefined || !RustTranspiler.rustIsBaseExchangeFile(method.getSourceFile().fileName)) return false;
+        const checker: any = this.checkerOrUndefined();
+        if (checker === undefined) return false;
+        const symbol = checker.getSymbolAtLocation(param.name);
+        if (symbol === undefined) return false;
+        let ok = true;
+        let calls = 0;
+        const visit = (n: any) => {
+            if (!ok) return;
+            if (isIdentifier(n) && n !== param.name && String(n.text) === String(param.name.text) && checker.getSymbolAtLocation(n) === symbol) {
+                const prop = n.parent;
+                const call = prop?.parent;
+                if (prop !== undefined && isPropertyAccessExpression(prop) && prop.expression === n && isIdentifier(prop.name) && String(prop.name.text) === 'describe'
+                    && call !== undefined && isCallExpression(call) && call.expression === prop && call.arguments.length === 0) {
+                    calls++;
+                    return;
+                }
+                ok = false;
+                return;
+            }
+            n.forEachChild(visit);
+        };
+        method.body.forEachChild(visit);
+        return ok && calls > 0;
     }
 }
 (RustTranspiler as any).RUST_BY_REF_GENERATED_READERS = new RegExp((RustTranspiler as any).RUST_BY_REF_GENERATED_READERS.source + '|^safeStringList$');
