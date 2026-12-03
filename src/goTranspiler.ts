@@ -12750,7 +12750,7 @@ const GO_MARKET_LOCAL_TYPE = 'map[string]any';
 const GO_MARKET_PRODUCER_METHODS = [ 'parseMarket', 'getMarketFromSymbols', 'getMarketFromClientAndMessage', 'createExpiredOptionMarket', 'rfqConversionMarket', 'getCurrencyFromChaincode' ];
 
 // base accessors/builders whose generated Go result is already the market dictionary
-const GO_MARKET_MAP_CALLS = [ 'Market', 'SafeMarket', 'SafeMarketStructure', 'Extend', 'DeepExtend', 'MapTyped', 'MarketTyped' ];
+const GO_MARKET_MAP_CALLS = [ 'Market', 'SafeMarket', 'SafeMarketStructure', 'Extend', 'DeepExtend', 'MapTyped' ];
 
 // Go struct fields of the typed market / currency rows (go/v4/exchange_types.go): ts key -> [Go field, Go type],
 // or a value struct's { go, fields }. `info`, pointer structs and non-map collections are left out.
@@ -52198,7 +52198,7 @@ goChainRewrite('printVariableDeclarationList', function (printed: any, node, ide
     const lead = /^(?:\n|[ \t]*\/\/[^\n]*\n)*/.exec(printed)?.[0] ?? '';
     const iden = this.getIden(identation);
     const inner = this.getIden(identation + 1);
-    return `${lead}${iden}var ${parts.name} map[string]any = MarketTyped(${parts.xs}[${parts.idx}])\n${iden}if ${parts.name} == nil {\n${inner}${parts.name} = map[string]any{}\n${iden}}`;
+    return `${lead}${iden}var ${parts.name}, _ = ${parts.xs}[${parts.idx}].(map[string]any)\n${iden}if ${parts.name} == nil {\n${inner}${parts.name} = map[string]any{}\n${iden}}`;
 });
 
 goChainPre('printElementAccessExpression', function (node) {
@@ -52318,9 +52318,10 @@ function goNilMapParamReturnedDirectly (param, parent) {
     const fn = param.parent;
     if ((fn?.kind !== SyntaxKind.MethodDeclaration) || (fn.name?.kind !== SyntaxKind.Identifier) || !goMapReturnMethodAnnotation (fn)) { return false; }
     if (fn.modifiers?.some ((m) => m.kind === SyntaxKind.AsyncKeyword)) { return false; }
-    // PredictionExchange.SafeOutcome is retyped to return map[string]any, so a nil map parameter stays nil.
+    // PredictionExchange.SafeOutcome and BaseExchange.SafeMarket return map[string]any, so a nil map parameter stays nil.
     if ((fn.name.text === 'safeOutcome') && (fn.type?.getText?. ()?.trim () === 'PredictionOutcomeHandle')) { return true; }
     if ((fn.name.text === 'safeCurrency') && (fn.type?.getText?. ()?.trim () === 'CurrencyInterface')) { return true; }
+    if ((fn.name.text === 'safeMarket') && (fn.type?.getText?. ()?.trim () === 'MarketInterface')) { return true; }
     return goMapReturnCallersKeepNil (fn.getSourceFile?. ()?.fileName, fn.name.text, new Set (), fn.getSourceFile?. ());
 }
 
@@ -55480,4 +55481,241 @@ function h131g03AppendMissingCallDefaults(go: any, node: any, printed: string): 
 
 goChainAround('printArgsForCallExpression', function (prev, node: any, identation: number): string {
     return h131g03AppendMissingCallDefaults(this, node, prev.call(this, node, identation));
+});
+
+// ---- H131-G04: pointer-free market row producers & native market table returns
+const H131G04_PTR_TYPES = new Set([ '*string', '*int64', '*float64', '*bool' ]);
+const H131G04_PTR_CALLEES = new Set([
+    'parseNumber', 'parse8601', 'convertExpireDate', 'convertMarketIdExpireDate', 'convertExpireDateToMarketIdDate',
+    'safeString', 'safeString2', 'safeStringN', 'safeStringLower', 'safeStringUpper',
+    'safeInteger', 'safeInteger2', 'safeNumber', 'safeFloat', 'safeBool', 'safeCurrencyCode',
+]);
+const h131g04NilPropNodes = new WeakSet<any>();
+
+function h131g04IsThisField (node: any, field: string): boolean {
+    const inner: any = goUnwrapTypeNonNull(node);
+    return (inner?.kind === SyntaxKind.PropertyAccessExpression)
+        && (inner.expression?.kind === SyntaxKind.ThisKeyword)
+        && (inner.name?.text === field);
+}
+
+function h131g04IsMarketsMapExpr (go: any, node: any): boolean {
+    const inner: any = goUnwrapTypeNonNull(node);
+    if (h131g04IsThisField(inner, 'markets')) { return true; }
+    if (inner?.kind !== SyntaxKind.Identifier) { return false; }
+    const decl: any = go.goValueDecl(inner);
+    return (decl?.kind === SyntaxKind.VariableDeclaration)
+        && (((decl.parent?.flags ?? 0) & NodeFlags.Const) !== 0)
+        && h131g04IsThisField(decl.initializer, 'markets');
+}
+
+function h131g04IsMarketsByIdMapExpr (go: any, node: any): boolean {
+    const inner: any = goUnwrapTypeNonNull(node);
+    if (h131g04IsThisField(inner, 'markets_by_id')) { return true; }
+    if (inner?.kind !== SyntaxKind.Identifier) { return false; }
+    const decl: any = go.goValueDecl(inner);
+    return (decl?.kind === SyntaxKind.VariableDeclaration)
+        && (((decl.parent?.flags ?? 0) & NodeFlags.Const) !== 0)
+        && h131g04IsThisField(decl.initializer, 'markets_by_id');
+}
+
+function h131g04IsMarketsByIdListExpr (go: any, node: any): boolean {
+    const inner: any = goUnwrapTypeNonNull(node);
+    if (inner?.kind !== SyntaxKind.Identifier) { return false; }
+    const decl: any = go.goValueDecl(inner);
+    if ((decl?.kind !== SyntaxKind.VariableDeclaration) || (((decl.parent?.flags ?? 0) & NodeFlags.Const) === 0)) { return false; }
+    const init: any = goUnwrapTypeNonNull(decl.initializer);
+    if (goIsThisCall(init, 'safeList') && (init.arguments?.length >= 2) && h131g04IsMarketsByIdMapExpr(go, init.arguments[0])) { return true; }
+    return (init?.kind === SyntaxKind.ElementAccessExpression) && h131g04IsMarketsByIdMapExpr(go, init.expression);
+}
+
+function h131g04IsMarketAccessorMethod (fn: any): boolean {
+    if ((fn?.kind !== SyntaxKind.MethodDeclaration) || (fn.name?.kind !== SyntaxKind.Identifier)) { return false; }
+    if (fn.modifiers?.some((m: any) => m.kind === SyntaxKind.AsyncKeyword)) { return false; }
+    const name = fn.name.text;
+    return ((name === 'market') || (name === 'safeMarket')) && (fn.type?.getText?.()?.trim() === 'MarketInterface');
+}
+
+function h131g04FreshName (go: any, fn: any, base: string): string {
+    const used = new Set<string>();
+    if (fn !== undefined) {
+        go.goDescendantsOf(fn).forEach((n: any) => {
+            if (n.kind === SyntaxKind.Identifier) { used.add(n.text); }
+        });
+    }
+    if (!used.has(base)) { return base; }
+    let idx = 2;
+    while (used.has(base + String(idx))) { idx += 1; }
+    return base + String(idx);
+}
+
+function h131g04ScalarPointerExpr (go: any, expr: any): boolean {
+    const inner: any = goUnwrapTypeNonNull(expr);
+    if (inner === undefined) { return false; }
+    if (inner.kind === SyntaxKind.Identifier) {
+        const printedType = goPrintedConstLocalType(go, inner);
+        if ((printedType !== undefined) && (printedType !== 'any')) { return H131G04_PTR_TYPES.has(printedType); }
+        const t = go.goDeclaredTypeOfIdentifier(inner) ?? go.goResolvedLocalGoType(inner) ?? go.goPrintedArgType?.(inner);
+        if ((t !== undefined) && (t !== 'any')) { return H131G04_PTR_TYPES.has(t); }
+        const decl: any = go.goValueDecl(inner);
+        if ((decl?.kind === SyntaxKind.VariableDeclaration) && (decl.initializer !== undefined)) {
+            const init: any = goUnwrapTypeNonNull(decl.initializer);
+            if (init?.kind === SyntaxKind.ConditionalExpression) {
+                return h131g04ScalarPointerExpr(go, init.whenTrue) || h131g04ScalarPointerExpr(go, init.whenFalse);
+            }
+        }
+        return false;
+    }
+    if ((inner.kind === SyntaxKind.CallExpression) && (inner.expression?.kind === SyntaxKind.PropertyAccessExpression)
+        && (inner.expression.expression?.kind === SyntaxKind.ThisKeyword)
+        && (inner.expression.name?.kind === SyntaxKind.Identifier)
+        && H131G04_PTR_CALLEES.has(inner.expression.name.text)) {
+        return true;
+    }
+    return false;
+}
+
+function h131g04EmitPlainObjectLiteral (go: any, fn: any, objLit: any, baseName: string, identation: number): { varName: string, lines: string } | undefined {
+    const ptrProps: { prop: any, keyText: string, valNode: any }[] = [];
+    for (const prop of (objLit.properties ?? [])) {
+        if ((prop.kind !== SyntaxKind.PropertyAssignment) || (prop.name?.kind !== SyntaxKind.StringLiteral)) { continue; }
+        if (h131g04ScalarPointerExpr(go, prop.initializer)) {
+            ptrProps.push({ prop, 'keyText': go.printNode(prop.name, 0).trim(), 'valNode': prop.initializer });
+        }
+    }
+    if (ptrProps.length === 0) { return undefined; }
+    const varName = h131g04FreshName(go, fn, baseName);
+    const tmpName = h131g04FreshName(go, fn, 'ptrVal');
+    const iden = go.getIden(identation);
+    const inner = go.getIden(identation + 1);
+    const prevLevel = go.goStatementLevel;
+    go.goStatementLevel = identation;
+    for (const item of ptrProps) { h131g04NilPropNodes.add(item.prop); }
+    let printedObj = '';
+    try {
+        printedObj = go.printObjectLiteralExpression(objLit, identation);
+    } finally {
+        for (const item of ptrProps) { h131g04NilPropNodes.delete(item.prop); }
+        go.goStatementLevel = prevLevel;
+    }
+    const stmts: string[] = [ `${iden}var ${varName} map[string]any = ${printedObj}` ];
+    for (const item of ptrProps) {
+        const unwrapped: any = goUnwrapTypeNonNull(item.valNode);
+        const valStr = go.printNode(item.valNode, 0).trim();
+        if (unwrapped?.kind === SyntaxKind.Identifier) {
+            stmts.push(`${iden}if ${valStr} != nil {\n${inner}${varName}[${item.keyText}] = *${valStr}\n${iden}}`);
+        } else {
+            stmts.push(`${iden}if ${tmpName} := ${valStr}; ${tmpName} != nil {\n${inner}${varName}[${item.keyText}] = *${tmpName}\n${iden}}`);
+        }
+    }
+    return { varName, 'lines': stmts.join('\n') };
+}
+
+goChainAround('printPropertyAssignment', function (prev, node, identation) {
+    if (h131g04NilPropNodes.has(node)) {
+        const nameAsString = this.printNode(node.name, 0);
+        const trailingComment = this.printTraillingComment(node, identation);
+        const propClose = this.PROPERTY_ASSIGNMENT_CLOSE ? ' ' + this.PROPERTY_ASSIGNMENT_CLOSE : '';
+        return this.getIden(identation) + this.withSpace(this.PROPERTY_ASSIGNMENT_OPEN) + nameAsString + this.PROPERTY_ASSIGNMENT_TOKEN + ' nil' + propClose + (trailingComment ? ' ' + trailingComment : '');
+    }
+    return prev.call(this, node, identation);
+});
+
+goChainRewrite('printVariableDeclarationList', function (printed: any, node, identation) {
+    if ((typeof printed !== 'string') || (node?.declarations?.length !== 1) || (node?.parent?.kind !== SyntaxKind.FirstStatement)) { return printed; }
+    if (((node.flags ?? 0) & NodeFlags.Const) === 0) { return printed; }
+    const decl: any = node.declarations[0];
+    if ((decl?.name?.kind !== SyntaxKind.Identifier) || (decl.initializer === undefined)) { return printed; }
+    const fn: any = this.goEnclosingFunction(decl);
+    if (!h131g04IsMarketAccessorMethod(fn)) { return printed; }
+    const init: any = goUnwrapTypeNonNull(decl.initializer);
+    if ((init?.kind !== SyntaxKind.ElementAccessExpression)
+        || !(h131g04IsMarketsMapExpr(this, init.expression) || h131g04IsMarketsByIdListExpr(this, init.expression))) { return printed; }
+    const m = /^((?:\n|[ \t]*\/\/[^\n]*\n)*)([ \t]*)var (\w+) any = ([^\n]+)$/.exec(printed);
+    if ((m === null) || (m[3] !== decl.name.text)) { return printed; }
+    return `${m[1]}${m[2]}var ${m[3]}, _ = ${m[4]}.(map[string]any)`;
+});
+
+goChainRewrite('printReturnStatement', function (shipped: any, node, identation) {
+    if ((typeof shipped !== 'string') || (node?.expression === undefined) || this.isInsideAsyncFunction(node)) { return shipped; }
+    const fn: any = this.goEnclosingFunction(node);
+    if (fn?.kind !== SyntaxKind.MethodDeclaration) { return shipped; }
+    const fnName = (fn.name?.kind === SyntaxKind.Identifier) ? fn.name.text : '';
+    const expr: any = goUnwrapTypeNonNull(node.expression);
+    const iden = this.getIden(identation);
+    if ((fnName === 'createExpiredOptionMarket') && (expr?.kind === SyntaxKind.ObjectLiteralExpression)) {
+        const built = h131g04EmitPlainObjectLiteral(this, fn, expr, 'expiredMarket', identation);
+        if (built === undefined) { return shipped; }
+        const lead = /^(?:\n|[ \t]*\/\/[^\n]*\n)*/.exec(shipped)?.[0] ?? '';
+        return `${lead}${built.lines}\n${iden}return ${built.varName}`;
+    }
+    if (!h131g04IsMarketAccessorMethod(fn) || (expr?.kind !== SyntaxKind.ElementAccessExpression)) { return shipped; }
+    const isMap = h131g04IsMarketsMapExpr(this, expr.expression);
+    const isList = !isMap && h131g04IsMarketsByIdListExpr(this, expr.expression);
+    if (!isMap && !isList) { return shipped; }
+    const varName = h131g04FreshName(this, fn, isMap ? 'foundMarket' : 'firstMarket');
+    const single = /^((?:\n|[ \t]*\/\/[^\n]*\n)*)([ \t]*)return ([^\n]+)$/.exec(shipped);
+    if (single !== null) {
+        return `${single[1]}${single[2]}var ${varName}, _ = ${single[3]}.(map[string]any)\n${single[2]}return ${varName}`;
+    }
+    const guarded = /^((?:\n|[ \t]*\/\/[^\n]*\n)*)([ \t]*)if ([^\n]+) \{\n([ \t]*)return ([^\n]+)\n\2\}\n\2return nil$/.exec(shipped);
+    if (guarded !== null) {
+        return `${guarded[1]}${guarded[2]}if ${guarded[3]} {\n${guarded[4]}var ${varName}, _ = ${guarded[5]}.(map[string]any)\n${guarded[4]}return ${varName}\n${guarded[2]}}\n${guarded[2]}return nil`;
+    }
+    const iife = /^((?:\n|[ \t]*\/\/[^\n]*\n)*)([ \t]*)return func\(\) any \{\n[ \t]*if ([^\n]+) \{\n[ \t]*return ([^\n]+)\n[ \t]*\}\n[ \t]*return nil\n[ \t]*\}\(\)$/.exec(shipped);
+    if (iife !== null) {
+        const bodyInd = this.getIden(identation + 1);
+        return `${iife[1]}${iife[2]}if ${iife[3]} {\n${bodyInd}var ${varName}, _ = ${iife[4]}.(map[string]any)\n${bodyInd}return ${varName}\n${iife[2]}}\n${iife[2]}return nil`;
+    }
+    return shipped;
+});
+
+goChainRewrite('printExpressionStatement', function (shipped: any, node, identation) {
+    if ((typeof shipped !== 'string') || (node?.expression === undefined)) { return shipped; }
+    const fn: any = this.goEnclosingFunction(node);
+    if ((fn?.kind !== SyntaxKind.MethodDeclaration) || (fn.name?.kind !== SyntaxKind.Identifier)) { return shipped; }
+    const fnName = fn.name.text;
+    const expr: any = goUnwrapTypeNonNull(node.expression);
+    const iden = this.getIden(identation);
+    const inner = this.getIden(identation + 1);
+    // deref pointer writes on market rows inside safeMarket / PredictionExchange.setMarkets
+    if (((fnName === 'safeMarket') || (fnName === 'setMarkets')) && (expr?.kind === SyntaxKind.BinaryExpression)
+        && (expr.operatorToken?.kind === SyntaxKind.EqualsToken) && (expr.left?.kind === SyntaxKind.ElementAccessExpression)
+        && (expr.left.expression?.kind === SyntaxKind.Identifier) && (expr.left.argumentExpression?.kind === SyntaxKind.StringLiteral)
+        && h131g04ScalarPointerExpr(this, expr.right)) {
+        const target = expr.left.expression.text;
+        const isSafeMarketRow = (fnName === 'safeMarket') && (target === 'result');
+        const isPredSetMarketsRow = (fnName === 'setMarkets') && (target === 'copy') && this.goIsPredictionFile?.(fn);
+        if (isSafeMarketRow || isPredSetMarketsRow) {
+            const keyStr = this.printNode(expr.left.argumentExpression, 0).trim();
+            const valStr = this.printNode(expr.right, 0).trim();
+            const unwrapped: any = goUnwrapTypeNonNull(expr.right);
+            const lead = /^(?:\n|[ \t]*\/\/[^\n]*\n)*/.exec(shipped)?.[0] ?? '';
+            if (unwrapped?.kind === SyntaxKind.Identifier) {
+                if (this.goHasEnclosingNilGuard(unwrapped) || this.goHasExitingNilGuard(unwrapped)) {
+                    return `${lead}${iden}${target}[${keyStr}] = *${valStr}`;
+                }
+                return `${lead}${iden}if ${valStr} != nil {\n${inner}${target}[${keyStr}] = *${valStr}\n${iden}} else {\n${inner}${target}[${keyStr}] = nil\n${iden}}`;
+            }
+            const tmpName = h131g04FreshName(this, fn, 'ptrVal');
+            return `${lead}${iden}if ${tmpName} := ${valStr}; ${tmpName} != nil {\n${inner}${target}[${keyStr}] = *${tmpName}\n${iden}} else {\n${inner}${target}[${keyStr}] = nil\n${iden}}`;
+        }
+    }
+    // deref pointer properties on market rows pushed into a list passed directly to this.setMarkets(...)
+    if ((expr?.kind === SyntaxKind.CallExpression) && (expr.expression?.kind === SyntaxKind.PropertyAccessExpression)
+        && (expr.expression.expression?.kind === SyntaxKind.Identifier) && (expr.expression.name?.text === 'push')
+        && (expr.arguments?.length === 1)) {
+        const arrName = expr.expression.expression.text;
+        const arg: any = goUnwrapTypeNonNull(expr.arguments[0]);
+        if ((arg?.kind === SyntaxKind.ObjectLiteralExpression) && (fn.body !== undefined)
+            && this.hasNodeWhere(fn.body, (n: any) => goIsThisCall(n, 'setMarkets') && (n.arguments?.length >= 1)
+                && (goUnwrapTypeNonNull(n.arguments[0])?.kind === SyntaxKind.Identifier)
+                && (goUnwrapTypeNonNull(n.arguments[0]).text === arrName))) {
+            const built = h131g04EmitPlainObjectLiteral(this, fn, arg, 'marketRow', identation);
+            if (built === undefined) { return shipped; }
+            const lead = /^(?:\n|[ \t]*\/\/[^\n]*\n)*/.exec(shipped)?.[0] ?? '';
+            return `${lead}${built.lines}\n${iden}${arrName} = append(${arrName}, ${built.varName})`;
+        }
+    }
+    return shipped;
 });
