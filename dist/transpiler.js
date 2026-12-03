@@ -13,7 +13,7 @@ import {
   tsUtils_exports,
   typeParts,
   typeTarget
-} from "./chunk-KPY3GE55.js";
+} from "./chunk-6FGPFSEW.js";
 
 // src/dirname.cjs
 var require_dirname = __commonJS({
@@ -119336,6 +119336,9 @@ ${this.getIden(identation + 1)}let mut ${this.printNode(p.name, 0)}: Value = get
     const nativeNull = this.printH141R04IsNullValueCall(node);
     if (nativeNull !== void 0)
       return nativeNull;
+    const nativeTestHelper = this.printH142R05TestHelperCall(node);
+    if (nativeTestHelper !== void 0)
+      return nativeTestHelper;
     const typedCall = this.printTypedUnifiedCall(node);
     if (typedCall !== void 0)
       return typedCall;
@@ -150281,6 +150284,99 @@ ${pad}})`;
       return isDictBearer ? `${rawKey}.as_deref().and_then(|__k| ${recvExpr}.get(__k)).cloned().unwrap_or(Value::Null)` : `${recvExpr}.as_map().and_then(|__m| ${rawKey}.as_deref().and_then(|__k| __m.get(__k)).cloned()).unwrap_or(Value::Null)`;
     }
     return isDictBearer ? `${kExpr}.as_str().and_then(|__k| ${recvExpr}.get(__k)).cloned().unwrap_or(Value::Null)` : `${recvExpr}.as_map().and_then(|__m| ${kExpr}.as_str().and_then(|__k| __m.get(__k)).cloned()).unwrap_or(Value::Null)`;
+  }
+  // ---- H142-R05: test-tier native getRootException / convertAscii / exceptionMessage / jsonStringify / jsonParse ----
+  rustH142R05IsShadowed(ident) {
+    const decl = this.rustDeclarationOfIdentifier(ident);
+    if (decl === void 0)
+      return false;
+    if (decl.kind === SyntaxKind7.Parameter || decl.kind === SyntaxKind7.VariableDeclaration || decl.kind === SyntaxKind7.BindingElement)
+      return true;
+    const fn = this.rustEnclosingFunction(ident);
+    return decl.kind === SyntaxKind7.FunctionDeclaration && fn !== void 0 && findAncestor(decl, (m) => m === fn) !== void 0;
+  }
+  rustH142R05HelperArg(node, name) {
+    if (!this.rustH140R07Enabled(node) || !isCallExpression7(node) || node.arguments.length !== 1)
+      return void 0;
+    if (!isIdentifier4(node.expression) || String(node.expression.text) !== name)
+      return void 0;
+    if (this.rustH142R05IsShadowed(node.expression))
+      return void 0;
+    return node.arguments[0];
+  }
+  rustH142R05ToJsonValueExpr(argNode) {
+    const unwrapped = this.rustSkipWrappers(argNode);
+    if (unwrapped !== void 0 && isIdentifier4(unwrapped)) {
+      const ident = super.transformIdentifier(unwrapped, this.ReservedKeywordsReplacements[unwrapped.text] ?? unwrapped.text);
+      if (this.rustVecLocalDeclarationOf(unwrapped) !== void 0 || this.rustH140R07TestVecLocalOf(unwrapped) !== void 0) {
+        return `serde_json::Value::Array(${ident}.iter().map(serde_json::Value::from).collect())`;
+      }
+      if (this.rustDictBearerDeclaration(unwrapped) !== void 0 || this.rustMapParamDeclaration(unwrapped) !== void 0) {
+        return `serde_json::Value::Object(${ident}.iter().map(|(__k, __v)| (__k.clone(), serde_json::Value::from(__v))).collect())`;
+      }
+      const scalar = this.rustScalarLocalOf(unwrapped)?.kind ?? this.rustScalarIdentifierKind(unwrapped);
+      if (this.rustStringLocalIdentifierIsTyped(unwrapped) || scalar === "ostr" || scalar === "str" || scalar === "int" || scalar === "num" || scalar === "bool" || this.rustI64CounterUse(unwrapped)) {
+        return `serde_json::json!(${ident})`;
+      }
+    }
+    const argText = this.printNode(argNode, 0).trim();
+    if (argText === "" || argText.includes("\n"))
+      return void 0;
+    const refExpr = argText.startsWith("&") ? argText : `&${this.rustH141R07WrapRecv(argText)}`;
+    return `serde_json::Value::from(${refExpr})`;
+  }
+  printH142R05TestHelperCall(node) {
+    if (!this.rustH140R07Enabled(node) || !isCallExpression7(node) || node.arguments.length !== 1 || !isIdentifier4(node.expression))
+      return void 0;
+    const name = String(node.expression.text);
+    if (name !== "getRootException" && name !== "convertAscii" && name !== "exceptionMessage" && name !== "jsonStringify" && name !== "jsonParse")
+      return void 0;
+    if (this.rustH142R05IsShadowed(node.expression))
+      return void 0;
+    const arg = node.arguments[0];
+    if (name === "getRootException" || name === "convertAscii") {
+      const argText2 = this.printNode(arg, 0).trim();
+      if (argText2 === "" || argText2.includes("\n"))
+        return void 0;
+      const inner = this.unwrapParens(arg);
+      return isBinaryExpression5(inner) || inner?.kind === SyntaxKind7.ConditionalExpression ? `(${argText2})` : argText2;
+    }
+    if (name === "exceptionMessage") {
+      const unwrapped2 = this.unwrapParens(arg);
+      if (!this.rustIsCaughtErrorIdentifier(unwrapped2))
+        return void 0;
+      return `Value::from(${super.printIdentifier(unwrapped2)}.message())`;
+    }
+    if (name === "jsonStringify") {
+      const jsonExpr = this.rustH142R05ToJsonValueExpr(arg);
+      if (jsonExpr === void 0)
+        return void 0;
+      return `Value::Str(serde_json::to_string(&${jsonExpr}).unwrap_or_default().into())`;
+    }
+    const innerStringify = this.rustH142R05HelperArg(this.unwrapParens(arg), "jsonStringify");
+    if (innerStringify !== void 0) {
+      const jsonExpr = this.rustH142R05ToJsonValueExpr(innerStringify);
+      if (jsonExpr !== void 0)
+        return `Value::from(${jsonExpr})`;
+    }
+    const unwrapped = this.rustSkipWrappers(arg);
+    if (unwrapped !== void 0 && (isStringLiteral3(unwrapped) || isNoSubstitutionTemplateLiteral(unwrapped))) {
+      return `serde_json::from_str::<serde_json::Value>(${this.quotedStringLiteral(String(unwrapped.text))}).map(Value::from).unwrap_or(Value::Null)`;
+    }
+    if (unwrapped !== void 0 && isIdentifier4(unwrapped)) {
+      const ident = super.transformIdentifier(unwrapped, this.ReservedKeywordsReplacements[unwrapped.text] ?? unwrapped.text);
+      const scalar = this.rustScalarLocalOf(unwrapped)?.kind ?? this.rustScalarIdentifierKind(unwrapped);
+      if (scalar === "str") {
+        return `serde_json::from_str::<serde_json::Value>(${ident}.as_str()).map(Value::from).unwrap_or(Value::Null)`;
+      }
+      if (this.rustStringLocalIdentifierIsTyped(unwrapped) || scalar === "ostr") {
+        return `${ident}.as_deref().and_then(|__s| serde_json::from_str::<serde_json::Value>(__s).ok()).map(Value::from).unwrap_or(Value::Null)`;
+      }
+    }
+    const argText = this.printNode(arg, 0).trim();
+    if (argText === "" || argText.includes("\n"))
+      return void 0;
+    return `${this.rustH141R07WrapRecv(argText)}.as_str().and_then(|__s| serde_json::from_str::<serde_json::Value>(__s).ok()).map(Value::from).unwrap_or(Value::Null)`;
   }
 };
 // node kinds the printer types that the core per-file prefetch leaves to single round trips
