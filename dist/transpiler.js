@@ -13,7 +13,7 @@ import {
   tsUtils_exports,
   typeParts,
   typeTarget
-} from "./chunk-KPY3GE55.js";
+} from "./chunk-6FGPFSEW.js";
 
 // src/dirname.cjs
 var require_dirname = __commonJS({
@@ -30418,6 +30418,7 @@ var GoTranspiler = class extends BaseTranspiler {
     // Per-SourceFile PropertyAccessExpression index keyed by property name (avoids whole-file AST scans).
     this.goSfPropAccessCache = /* @__PURE__ */ new WeakMap();
     this.wrapCallMethods = [];
+    this.syncWrapCallMethods = [];
     // inherited method name -> indexes of required params that print `string` on the base and every
     // override (the caller audits all declarations); other callers convert through StringArg
     this.unifiedStringParams = {};
@@ -30724,6 +30725,7 @@ var GoTranspiler = class extends BaseTranspiler {
     this.applyUserOverrides(config);
     this.wrapThisCalls = config["wrapThisCalls"] ?? false;
     this.wrapCallMethods = config["wrapCallMethods"] ?? [];
+    this.syncWrapCallMethods = config["syncWrapCallMethods"] ?? [];
     this.asyncMethodSuffix = config["asyncMethodSuffix"] ?? "";
     this.asyncSuffixExemptPaths = (config["asyncSuffixExemptPaths"] ?? []).map((p) => new RegExp(p));
     this.unifiedStringParams = config["unifiedStringParams"] ?? {};
@@ -35435,7 +35437,7 @@ ${this.getIden(identation)}PanicOnError(${parsedName})`;
         return h29g06;
       }
       const stm = this.getIden(identation) + "var " + varName + " " + declaredType + " = " + declaredValue;
-      if (parsedValue.startsWith("<-this.callInternal(")) {
+      if (parsedValue.startsWith("<-this.callInternal(") && !h142g02IsSyncCallInternal(this, parsedValue)) {
         return `
 ${stm}
 ${this.getIden(identation)}PanicOnError(${varName})`;
@@ -46202,7 +46204,7 @@ ${this.getIden(identation)}return nil`;
         return `${this.printNode(left, 0)} = ${boxedRow}`;
       }
       const rightSide = this.goWithExprDepth(this.goExprDepth + 1, () => this.printNode(right, 0));
-      if (right?.kind === SyntaxKind5.AwaitExpression || rightSide.startsWith("<-this.callInternal")) {
+      if (right?.kind === SyntaxKind5.AwaitExpression || rightSide.startsWith("<-this.callInternal") && !h142g02IsSyncCallInternal(this, rightSide)) {
         const leftParsed = this.printNode(left, 0);
         const awaited = right?.kind === SyntaxKind5.AwaitExpression ? this.printNode(right, identation) : rightSide;
         return `
@@ -87229,6 +87231,10 @@ goChainAround("printVariableStatement", function(prev, node, identation) {
   }
   return prev.call(this, node, identation);
 });
+function h142g02IsSyncCallInternal(go, text) {
+  const m = /^<-this\.callInternal\("(\w+)"/.exec(text);
+  return m !== null && Array.isArray(go.syncWrapCallMethods) && go.syncWrapCallMethods.includes(m[1]);
+}
 
 // src/javaTranspiler.ts
 init_esm_shims();

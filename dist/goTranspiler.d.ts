@@ -752,6 +752,7 @@ export declare class GoTranspiler extends BaseTranspiler {
     binaryExpressionsWrappers: any;
     wrapThisCalls: boolean;
     wrapCallMethods: string[];
+    syncWrapCallMethods: string[];
     unifiedStringParams: {
         [method: string]: number[];
     };
