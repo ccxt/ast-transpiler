@@ -904,6 +904,8 @@ export class JavaTranspiler extends BaseTranspiler {
         if (type === JAVA_STRING_LIST_TYPE && JAVA_TEST_TIER_FILES.test(arg.getSourceFile().fileName.replace(/\\/g, '/'))) {
             const localList = this.javaTestLocalStringListArg(arg, printed);
             if (localList !== undefined) { return localList; }
+            const litList = this.javaStringListLiteral(arg);
+            if (litList !== undefined) { return litList; }
             return printed; // test-tier receivers print a dynamic call, whose argument slot is Object
         }
         if (type === JAVA_STRING_LIST_TYPE && !this.javaNativeArgumentAlreadyTyped(arg, type)) {
@@ -1170,8 +1172,9 @@ export class JavaTranspiler extends BaseTranspiler {
         if (type === JAVA_NATIVE_RETURN_LIST_TYPE && (this.javaPrintsListArgument(arg) || (this.javaTestTierTypedPromises && this.javaTestExchangeCallName(arg) === 'safeList'))) { return true; }
         if (this.javaTestTierTypedPromises && (type === 'Integer' || type === 'int') && isNumericLiteral(arg) && this.javaIntegerLiteralKind(arg) === 'int') { return true; }
         if (this.javaTestTierTypedPromises && type === 'java.util.List<?>' && isIdentifier(arg) && JAVA_DECLARED_LIST_TYPES.test(this.javaDeclaredTypeOf(arg) ?? '')) { return true; }
+        if (this.javaTestTierTypedPromises && (type === 'io.github.ccxt.types.Order' || type === JAVA_STRING_LIST_TYPE || type === 'Exchange') && isIdentifier(arg) && this.javaDeclaredTypeOf(arg) === type) { return true; }
         if (type !== 'String') { return false; }
-        if (isStringLiteralLikeNode(arg)) { return true; }
+        if (isStringLiteralLikeNode(arg) || this.h140J02TestDtoStringRead(arg)) { return true; }
         // ral-84j1: an element-read local the embedding layer declares a Java String
         return this.javaProvableString(arg) || (isIdentifier(arg) && this.javaDeclaredStringElementLocal(arg, arg.text));
     }
@@ -1193,6 +1196,8 @@ export class JavaTranspiler extends BaseTranspiler {
         return javaFeeTierLiteral(node) ?? this.printJavaWsReceiverCall(node, identation) ?? this.javaSpawnAsyncDirectCall(node, identation) ?? super.printCallExpression(node, identation);
     }
     printDynamicCall(node, identation) {
+        const testConst = this.h140J02PrintTestConstDynamicCall(node, identation);
+        if (testConst !== undefined) { return testConst; }
         // reflection helper: the Java runtime provides callDynamically(Object, String, Object[])
         const elementAccess = node.expression;
         if (elementAccess?.kind === SyntaxKind.ElementAccessExpression) {
@@ -3683,7 +3688,7 @@ export class JavaTranspiler extends BaseTranspiler {
             // the checker leaves the receiver boxed: a declared List still reads natively
             return this.javaDeclaredListElementRead(node, false);
         }
-        if (isIdentifier(node.expression) && (this.javaAnnotatedListLocal(this.javaDeclarationOfIdentifier(node.expression)) || this.javaTestTypedListLocalType(this.javaDeclarationOfIdentifier(node.expression)) !== undefined)) { return this.javaDeclaredListElementRead(node, false); }
+        if (isIdentifier(node.expression) && (this.javaAnnotatedListLocal(this.javaDeclarationOfIdentifier(node.expression)) || this.javaTestTypedListLocalType(this.javaDeclarationOfIdentifier(node.expression)) !== undefined || (this.javaTestFile(node) && JAVA_DECLARED_LIST_TYPES.test(this.javaDeclaredTypeOf(node.expression) ?? '')))) { return this.javaDeclaredListElementRead(node, false); }
         if (!this.javaSideEffectFreeReference(node.expression) || this.javaStringElementsReceiver(node.expression)) { return undefined; }
         // `Helpers.GetValue` returns null for a null receiver and off range; List.get throws on both, so the native read carries both guards. `||` short-circuits and the receiver is side-...
         const target = this.printNode(node.expression, 0);
@@ -3691,7 +3696,7 @@ export class JavaTranspiler extends BaseTranspiler {
         const keyText = this.printNode(key, 0);
         return `(${target} == null || ${keyText} >= ${list}.size() ? null : ${list}.get(${keyText}))`;
     }
-    printElementAccessExpression(node, identation) { return this.printJavaHandlerElementRead(node) ?? this.printCheckerTypedElementAccessRead(node) ?? super.printElementAccessExpression(node, identation); }
+    printElementAccessExpression(node, identation) { return this.h140J02PrintTestDtoStringRead(node) ?? this.printJavaHandlerElementRead(node) ?? this.printCheckerTypedElementAccessRead(node) ?? super.printElementAccessExpression(node, identation); }
     // ral-87j2: `methods[key]` on a proven handler table prints the typed table's own get (the table is a fresh non-null HashMap<String, String>; get answers null for a missing or nul...
     printJavaHandlerElementRead(node) {
         if (!isElementAccessExpression(node) || !isIdentifier(node.expression)) { return undefined; }
@@ -7772,6 +7777,14 @@ export class JavaTranspiler extends BaseTranspiler {
                 });
                 return ok ? 'Double' : undefined;
             }
+            if (node.type !== undefined && isTypeReferenceNode(node.type) && isIdentifier(node.type.typeName) && node.type.typeName.text === 'Str' && this.javaIsUndefinedLiteral(node.initializer)) {
+                const ok = calls.every((call) => {
+                    const arg = call.arguments[idx];
+                    return arg === undefined || arg.kind === SyntaxKind.NullKeyword || this.javaIsUndefinedLiteral(arg)
+                        || this.javaNativeArgumentAlreadyTyped(arg, 'String') || this.javaDeclaredTypeOf(arg) === 'String';
+                });
+                return ok ? 'String' : undefined;
+            }
             return undefined;
         } finally {
             this.javaTestParamProbing.delete(node);
@@ -7803,7 +7816,8 @@ export class JavaTranspiler extends BaseTranspiler {
             const native = this.javaNativeReturnType(node);
             if (native !== undefined) {
                 const name = this.transformFunctionNameIfNeeded(node.name?.text ?? '');
-                return printed.replace(` ${this.DEFAULT_RETURN_TYPE} ${name}(`, ` ${native} ${name}(`);
+                const target = this.isAsyncFunction(node) ? `${this.PROMISE_TYPE_KEYWORD}<${this.DEFAULT_RETURN_TYPE}>` : this.DEFAULT_RETURN_TYPE;
+                return printed.replace(` ${target} ${name}(`, ` ${native} ${name}(`);
             }
         }
         return printed;
@@ -8745,6 +8759,50 @@ export class JavaTranspiler extends BaseTranspiler {
             return `${acc}.put(${lastKey}, ${rhs})`;
         }
         return undefined;
+    }
+    // ---- H140-J02: typed test-tier exchange dispatch ----
+    h140J02TestDtoStringRead(node): boolean {
+        const u = this.unwrapPrintTransparentExpression(node);
+        if (u === undefined || !isElementAccessExpression(u) || !this.javaTestFile(u)) { return false; }
+        const key = this.unwrapPrintTransparentExpression(u.argumentExpression);
+        if (key === undefined || !isStringLiteral(key) || key.text !== 'id') { return false; }
+        const recv = this.unwrapPrintTransparentExpression(u.expression);
+        if (recv === undefined || !isIdentifier(recv)) { return false; }
+        const declType = this.javaDeclaredTypeOf(recv);
+        return declType === 'io.github.ccxt.types.Order' || declType === 'io.github.ccxt.types.LedgerEntry';
+    }
+    h140J02PrintTestDtoStringRead(node): string | undefined {
+        if (this.isLeftSideOfAssignment(node) || !this.h140J02TestDtoStringRead(node)) { return undefined; }
+        const target = this.printNode(node.expression, 0).trim();
+        return `(${target} == null ? null : ${target}.id)`;
+    }
+    h140J02PrintTestConstDynamicCall(node, identation): string | undefined {
+        if (!this.javaTestFile(node)) { return undefined; }
+        const elementAccess = node.expression;
+        if (elementAccess?.kind !== SyntaxKind.ElementAccessExpression) { return undefined; }
+        const recv = elementAccess.expression;
+        const keyExpr = elementAccess.argumentExpression;
+        if (!isIdentifier(recv) || recv.text !== 'exchange' || !isIdentifier(keyExpr)) { return undefined; }
+        const decl: any = this.javaDeclarationOfIdentifier(keyExpr);
+        if (decl === undefined || !isVariableDeclaration(decl) || decl.initializer === undefined) { return undefined; }
+        if ((getCombinedNodeFlags(decl) & NodeFlags.Const) !== NodeFlags.Const) { return undefined; }
+        const init = this.unwrapPrintTransparentExpression(decl.initializer);
+        if (init === undefined || !isStringLiteral(init) || !/^[A-Za-z_]\w*$/.test(init.text)) { return undefined; }
+        const methodName = init.text;
+        const methodDecl = this.javaTry(() => {
+            const checker: any = this.checkerOrUndefined();
+            const recvType = checker?.getTypeAtLocation(recv);
+            const prop = recvType?.getProperty?.(methodName);
+            const d = prop?.valueDeclaration?.resolve() ?? prop?.declarations?.[0]?.resolve();
+            if (d !== undefined) { return this.javaMethodImplementation(d); }
+            const base = this.baseExchangeMethodsByName().get(methodName);
+            return base?.length === 1 ? this.javaMethodImplementation(base[0]) : undefined;
+        });
+        if (methodDecl === undefined || !isMethodDeclaration(methodDecl)) { return undefined; }
+        const target = this.printNode(recv, 0);
+        const full = this.javaFullArityArguments(methodDecl, node.arguments ?? [], identation);
+        const args = full !== undefined ? full : (node.arguments?.map((n) => this.printNode(n, identation).trimStart()).join(', ') ?? '');
+        return `${target}.${this.transformMethodNameIfNeeded(methodName)}(${args})`;
     }
 }
 // `this.parseNumber ('0.0025')` inside a `tiers` row is a constant: BaseExchange.parseNumber returns the Double of Double.parseDouble(text), which is the correctly rounded value t...
