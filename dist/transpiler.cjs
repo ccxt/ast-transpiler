@@ -4498,7 +4498,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
       }
       return { text: "((" + wanted + ")" + this.csharpCastOperand(argument, text) + ")", tight: true };
     }
-    const helper = wanted === "Int64?" ? "ToInt64Arg" : wanted === "Int64" ? "ToInt64ArgRequired" : wanted === "double" ? "ToDoubleArgRequired" : void 0;
+    const helper = wanted === "Int64?" ? "ToInt64Arg" : wanted === "Int64" ? "ToInt64ArgRequired" : void 0;
     if (helper !== void 0 && (text.startsWith(helper + "(") || text.startsWith("ccxt.BaseExchange." + helper + "("))) {
       return void 0;
     }
@@ -9303,7 +9303,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
       return void 0;
     }
     const declaration = _optionalChain([this, 'access', _1136 => _1136.getChecker, 'call', _1137 => _1137(), 'access', _1138 => _1138.getSymbolAtLocation, 'call', _1139 => _1139(operand), 'optionalAccess', _1140 => _1140.valueDeclaration, 'optionalAccess', _1141 => _1141.resolve, 'call', _1142 => _1142()]);
-    if (declaration && declaration.kind === _ast.SyntaxKind.Parameter && this.csharpPrintedParamType(operand) === "Int64?") {
+    if (declaration && declaration.kind === _ast.SyntaxKind.Parameter && ["Int64?", "Int64", "double"].includes(_nullishCoalesce(this.csharpPrintedParamType(operand), () => ( "")))) {
       return `(-${leftSide})`;
     }
     if (!declaration || !_is.isVariableDeclaration.call(void 0, declaration) || _optionalChain([declaration, 'access', _1143 => _1143.parent, 'optionalAccess', _1144 => _1144.declarations, 'optionalAccess', _1145 => _1145.length]) !== 1) {
@@ -9849,7 +9849,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
     }
     const init = param.initializer;
     const literalDefault = init !== void 0 && (_is.isArrayLiteralExpression.call(void 0, init) || _is.isObjectLiteralExpression.call(void 0, init) || _is.isNumericLiteral.call(void 0, init) || _is.isStringLiteral.call(void 0, init) || _is.isBooleanLiteral.call(void 0, init));
-    const writes = this.csharpParamWrites(node, param);
+    const writes = this.csharpParamWrites(node, param, wanted);
     if (!literalDefault && writes.length === 0) {
       return false;
     }
@@ -9859,7 +9859,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
     return !(/^I?Dictionary<string, object>$/.test(wanted) && _is.isObjectLiteralExpression.call(void 0, init) && init.properties.length === 0 && writes.length === 0);
   }
   // the right-hand sides (undefined for ++/--/compound writes) of every write to the parameter in the body
-  csharpParamWrites(method, param) {
+  csharpParamWrites(method, param, wanted = "") {
     const writes = [];
     const checker = this.checkerOrUndefined();
     const isParam = (n) => _is.isIdentifier.call(void 0, n) && n.text === param.name.text && (checker === void 0 || _optionalChain([checker, 'access', _1208 => _1208.getSymbolAtLocation, 'call', _1209 => _1209(n), 'optionalAccess', _1210 => _1210.valueDeclaration, 'optionalAccess', _1211 => _1211.resolve, 'call', _1212 => _1212()]) === param);
@@ -9877,7 +9877,10 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
           }
         }
       } else if ((_is.isPrefixUnaryExpression.call(void 0, n) || _is.isPostfixUnaryExpression.call(void 0, n)) && isParam(n.operand) && [_ast.SyntaxKind.PlusPlusToken, _ast.SyntaxKind.MinusMinusToken, _ast.SyntaxKind.MinusToken, _ast.SyntaxKind.PlusToken].includes(n.operator)) {
-        writes.push(void 0);
+        if (n.operator === _ast.SyntaxKind.MinusToken && (wanted === "double" || wanted === "Int64")) {
+        } else {
+          writes.push(void 0);
+        }
       }
       n.forEachChild(visit);
     };

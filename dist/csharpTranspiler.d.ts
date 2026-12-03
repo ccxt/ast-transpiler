@@ -554,7 +554,7 @@ export declare class CSharpTranspiler extends BaseTranspiler {
     csharpCoreArgParams(node: any, printed: string[]): string[];
     csharpCoreArgShadows(node: any): any[];
     csharpCoreArgNeedsShadow(node: any, param: any, wanted: string): boolean;
-    csharpParamWrites(method: any, param: any): any[];
+    csharpParamWrites(method: any, param: any, wanted?: string): any[];
     csharpShadowNameOf(node: any): string | undefined;
     csharpCallReturnsString(node: any): boolean;
     printJsonParseCall(node: any, identation: any, parsedArg?: any): string;
