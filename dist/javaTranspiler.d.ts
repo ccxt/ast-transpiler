@@ -807,5 +807,27 @@ export declare class JavaTranspiler extends BaseTranspiler {
     h140J05PrintBoolOverloadDefinition(node: any, identation: any, arity: number): string;
     printFunctionDeclaration(node: any, identation: any): string;
     h140J05TestBooleanCondition(node: any): string | undefined;
+    h141J03IsUnshadowedTestCall(node: any, name: string, argCount: number): boolean;
+    h141J03IsNativeEqualsCall(node: any): boolean;
+    h141J03IsJsonStringifyCall(node: any): boolean;
+    h141J03TestHelperCall(node: any, identation: any): string | undefined;
+    h141J04IsTestTier(node: any): boolean;
+    h141J04IsUnshadowedBareCall(node: any, names: Set<string>): boolean;
+    h141J04IsIntCounterDecl(decl: any): boolean;
+    h141J04BaseNumberReturn(node: any): boolean;
+    h141J04TestLongReturn(node: any): boolean;
+    h141J04TestTypedLocalType(declaration: any): string | undefined;
+    h141J04IsNumericLiteral(node: any): boolean;
+    h141J04IntLiteralAsLong(node: any, text: string): string | undefined;
+    h141J04NumericLiteralAsDouble(node: any, text: string): string | undefined;
+    h141J04TestLongCall(node: any): boolean;
+    h141J04TestDoubleCall(node: any): boolean;
+    h141J04TestCanonicalNumeric(node: any): boolean;
+    h141J04IsTrackerPair(source: any, tracker: any): boolean;
+    h141J04IsDedupMapFieldPair(mapRead: any, fieldRead: any): boolean;
+    h141J04IsSanitizedLocal(node: any): boolean;
+    h141J04IsParsedSanitizedLocal(node: any): boolean;
+    h141J04IsJsonEmptyZeroCheck(eqNode: any, ident: any, lit: any): boolean;
+    h141J04PrintTestEquality(node: any, leftText: string, rightText: string, negated: boolean): string | undefined;
 }
 export {};

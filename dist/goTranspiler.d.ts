@@ -157,6 +157,7 @@ export declare const CCXT_GO_HELPER_RETURN_TYPES: {
     'this.CurrencyIds': string;
     'this.ConvertTradingViewToOHLCV': string;
     'exchange.Parse8601': string;
+    'exchange.Json': string;
     'strings.Contains': string;
     'math.Abs': string;
 };
@@ -320,6 +321,7 @@ export declare const CCXT_GO_GETARG_SAFE_CONSUMERS: {
     mathMin: string;
     mathMax: string;
     GetLimit: string;
+    ParseBorrowRateHistories: string;
     CreateOrderRequest: string;
     EditOrderRequest: string;
     HandleMarginModeAndParams: string;
@@ -694,7 +696,7 @@ export declare function installCcxtGoLimitLocals(goTranspiler: any): void;
 declare function ccxtGoTupleResultCall(node: any): boolean;
 declare function ccxtGoTupleResultFirst(call: any): any;
 declare function ccxtGoTupleResultUnwrap(text: any): any;
-declare function ccxtGoTupleResultJoin(printed: any, count: any, declare: any, untypedOk?: boolean, first?: string, named?: any): string;
+declare function ccxtGoTupleResultJoin(printed: any, count: any, declare: any, untypedOk?: boolean, first?: string, named?: any, isTest?: boolean): string;
 export { ccxtGoTupleResultCall, ccxtGoTupleResultFirst, ccxtGoTupleResultUnwrap };
 export declare function installCcxtGoTupleSlotReads(goTranspiler: any): void;
 export declare function installCcxtGoParamTypes(goTranspiler: any): any;

@@ -3226,7 +3226,7 @@ export declare class RustTranspiler extends BaseTranspiler {
     /** A read that boxes the handle once: a call argument, a return, an element / length read, a dict-write value. */
     rustWsCacheBoxUse(n: any): boolean;
     /** `x = new ArrayCache*(..)` / `x = undefined` (an optional local) as a statement. */
-    rustWsCacheLocalWrite(n: any, optional: boolean): boolean;
+    rustWsCacheLocalWrite(n: any, optional: boolean, allowValue?: boolean): boolean;
     /** `this.F = x` for a typed cache field. */
     rustWsCacheFieldWriteBack(n: any): boolean;
     /** 'opt' for a local bound to a typed field, 'cache' for one bound to a constructor; undefined when it stays `Value`. */
@@ -4731,5 +4731,48 @@ export declare class RustTranspiler extends BaseTranspiler {
     printH140R07ObjectKeysVec(node: any, parsedArg?: string): string | undefined;
     printH140R07TestObjectKeys(node: any, parsedArg: string | undefined): string | undefined;
     printH140R07TestDictInsert(node: any, baseExpr: any, keys: any[], keyStrs: string[], right: any, rhs: string): string | undefined;
+    rustH141R01ClientHandleCallReceiver(recvNode: any): string | undefined;
+    printH141R01ClientResetCall(node: any, identation: number): string | undefined;
+    rustH141R01RoutedTextHandler(method: any): boolean;
+    rustH141R01SafeValueRejectLocal(declaration: any): boolean;
+    rustH141R01TestBookCtor(node: any): boolean;
+    private rustH141R02CacheParams;
+    rustH141R02TestCacheFile(node: any): boolean;
+    rustH141R02PlainOrderBookDict(node: any): boolean;
+    rustH141R02PlainOrderBookInsertReceiver(baseExpr: any): {
+        text: string;
+        isField: boolean;
+        plain: boolean;
+        nameNode: any;
+    } | undefined;
+    private rustH141R02SideUsesOnly;
+    rustH141R02SideAliasUse(n: any): boolean;
+    rustH141R02SideLocalExtra(declaration: any, init: any, scope: any): boolean | undefined;
+    rustH141R02CacheParam(param: any): boolean;
+    rustH141R02CacheParamArgSlot(n: any): boolean;
+    printH141R02CacheParamArg(arg: any, identation: number): string;
+    private rustH141R02ProSource;
+    private rustH141R02HasCacheOp;
+    private rustH141R02IsAwaitedSelfCall;
+    rustH141R02TupleCacheSlot(element: any): boolean;
+    rustH141R02CacheLocalInit(declaration: any): boolean;
+    rustDescribeExchangeParam(param: any): boolean;
+    private rustH141R04IsNullValueCall;
+    private rustH141R04IsNullValueExpr;
+    printH141R04IsNullValueCondition(node: any): string | undefined;
+    printH141R04IsNullValueCall(node: any): string | undefined;
+    printH141R04ConsoleLog(node: any): string | undefined;
+    private rustH141R05Enabled;
+    printH141R05TestStartsWith(node: any, receiverText: string | undefined, parsedArg: string | undefined): string | undefined;
+    printH141R05TestInOp(key: any, obj: any): string | undefined;
+    printH141R06TestEquality(left: any, right: any, op: any): string | undefined;
+    private static readonly H141R07_MUTATING_METHODS;
+    private rustH141R07IsWriteTarget;
+    private rustH141R07IsOrderBookReceiver;
+    private rustH141R07IsOrderBookSide;
+    private rustH141R07WrapRecv;
+    private rustH141R07IsNumericExpr;
+    printH141R07TestCacheRow(link: any, outerNode: any): string | undefined;
+    printH141R07TestElementAccess(acc: string, receiver: any, key: any, link: any, outerNode: any): string | undefined;
 }
 export {};

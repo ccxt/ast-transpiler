@@ -839,4 +839,10 @@ export declare class CSharpTranspiler extends BaseTranspiler {
     csharpStringGuardJsonParseBinding(call: any): string | undefined;
     csharpStringGuardFixIdentName(node: any): string | undefined;
     csharpNativeParseJsonCall(node: any): string | undefined;
+    csharpH141C02NewClassName(ident: any): string | undefined;
+    csharpH141C02CacheOrSideLength(expression: any): string | undefined;
+    csharpH141C02ConjGuardIf(call: any): any;
+    csharpH141C02ConjArrayGuardName(call: any): string | undefined;
+    csharpH141C02ConjArrayGuardLength(expression: any): string | undefined;
+    csharpH141C02FindConjArrayCall(expr: any, targetIdent: any): any;
 }
