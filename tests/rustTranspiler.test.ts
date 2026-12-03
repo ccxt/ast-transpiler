@@ -6815,7 +6815,7 @@ describe('empty-declared endpoint responses and flag slots', () => {
         // (only a defaulted reader: a reader with no default is retyped after printing by ccxt's `_opt` reader pass)
         const ref = out.slice(out.indexOf('fn parseRef'));
         expect(ref).toContain('let mut referenceId: Option<String> = None');
-        expect(ref).toContain('referenceId = context.into_opt_string();');
+        expect(ref).toContain('referenceId = Some(context);');
         expect(ref).not.toContain('context.clone()');
     });
 
@@ -7471,7 +7471,7 @@ describe('rust typed unified-method signatures', () => {
     });
 
     test('a Promise.all element call to a typed method boxes the result', () => {
-        expect(output).toContain('promise_all(&Value::from(vec![crate::types::IntoRaw::into_raw(self.fetch_positions(None, Value::Null).await)]))');
+        expect(output).toContain('let mut all: Value = Value::from(vec![crate::types::IntoRaw::into_raw(self.fetch_positions(None, Value::Null).await)]);');
         expect(output).toContain('let mut again: Vec<crate::types::Position> = (match self.fetch_positions(None, Value::Null).await {');
         expect(output).not.toContain('None.clone()');
     });
@@ -12651,7 +12651,7 @@ describe('rust built lists handed to ws settle / Promise.all', () => {
     test('a Promise.all operand list moves into the box', () => {
         const out = src('        const ps = [ this.g (a), this.g (b) ];\n        const r = await Promise.all (ps);\n        return r;');
         expect(out).toMatch(/let mut ps: crate::value::List = /);
-        expect(out).toMatch(/promise_all\(&Value::Arr\(ps\)\)/);
+        expect(out).toMatch(/let mut r: Value = Value::Arr\(ps\)/);
     });
     test('a list only boxed to an unproven slot keeps its box', () => {
         const out = src('        const ps = [ a, b ];\n        a.consume (ps);');
@@ -14376,8 +14376,7 @@ describe('ral-wh: Promise.all results over a built list hold the List', () => {
     test('Promise.all over a pushed list of promises read by safeDict at an index is a List', () => {
         const out = write ('wh-pall', "    async m (params: Dict = {}) {\n        const promises: Promise<any>[] = [\n            this.fetchA (params),\n            this.fetchA (params),\n        ];\n        promises.push (this.fetchA ());\n        const results = await Promise.all (promises);\n        const a = this.safeDict (results, 0, {});\n        const b = this.safeDict (results, 1, {});\n        return [ this.hold (a), this.hold (b) ];\n    }\n");
         // read only as rows: the list is converted once to maps
-        expect(out).toContain('let results: Vec<crate::value::Dict> = crate::value::dict_rows(promise_all(');
-        expect(out).toContain('.await.into_list()');
+        expect(out).toContain('let results: Vec<crate::value::Dict> = crate::value::dict_rows(std::sync::Arc::new(promises));');
         expect(out).toContain('results.get(1).cloned().unwrap_or_default()');
     });
     test('negative: Promise.all over a parameter of unknown kind stays a Value', () => {
@@ -23824,7 +23823,7 @@ describe('ral-70f: narrowStrNullLocals locals typed by the printer (no-default s
     });
     test('a call-argument box (`JSON.parse (x)`) of a no-default reader local is Option<String>, boxed at that use', () => {
         expect(out).toContain('let mut messageNew: Option<String> = ');
-        expect(out).toContain('json_parse(&messageNew.map(Value::from).unwrap_or(Value::Null))');
+        expect(out).toContain('crate::serde_json::from_str::<crate::serde_json::Value>(messageNew.as_deref().unwrap_or("")).map(Value::from).unwrap_or(Value::Null)');
     });
     test('the value of a nested element write keeps its box and the local is Option<String>', () => {
         expect(out).toContain('let mut cursor: Option<String> = ');
