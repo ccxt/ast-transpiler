@@ -332,7 +332,7 @@ function csharpStripOuterParens(text: string): string {
     return stripped;
 }
 // C# collection types this printer can name whose members replace the helpers
-const CSHARP_NATIVE_COLLECTION_TYPES = [ 'List<object>', 'IList<object>', 'Dictionary<string, object>', 'IDictionary<string, object>' ];
+const CSHARP_NATIVE_COLLECTION_TYPES = [ 'List<object>', 'IList<object>', 'IReadOnlyList<object>', 'List<Dictionary<string, object>>', 'Dictionary<string, object>', 'IDictionary<string, object>' ];
 // C# types isEqual's own branches can compare an element with: the box an element read yields is unboxed with `as`, which answers null for every other box
 const CSHARP_SCALAR_ELEMENT_BOOL = 1;
 const CSHARP_SCALAR_ELEMENT_STRING = 2;
@@ -344,7 +344,7 @@ const CSHARP_BOOL_CALLEES_NATIVE: { [name: string]: boolean } = {
     'Precise.stringEq': true, 'Precise.stringEquals': true,
 };
 // Declared C# types whose `Count` counts exactly what getArrayLength's IList / ICollection branches count. A prefix test: these are named with element types (`List<Order>`, `Dicti...
-const CSHARP_COUNT_TYPES = [ 'List<', 'IList<', 'Dictionary<', 'IDictionary<', 'ConcurrentDictionary<' ];
+const CSHARP_COUNT_TYPES = [ 'List<', 'IList<', 'IReadOnlyList<', 'Dictionary<', 'IDictionary<', 'ConcurrentDictionary<' ];
 // These helpers' answers depend on the runtime type of their boxes. Each emission below replaces the call only where the printer can name the exact value the helper returns; else ...
 // the numeric literal spellings this printer re-reads: decimal digits with an optional fraction (a hex or separator literal prints characters the C# compiler would read differently)
 const CSHARP_DECIMAL_LITERAL = /^[0-9]+(\.[0-9]+)?$/;
@@ -566,6 +566,7 @@ export class CSharpTranspiler extends BaseTranspiler {
     // variable statements whose `await Promise.all ([...])` prints as typed task locals + `Task.WhenAll`, and the promise-holding declarations that plan prints as `var`
     csharpPromiseAllSites = new WeakMap<Node, any>();
     csharpPromiseAllTaskDeclarations = new WeakSet<Node>();
+    csharpPromiseAllSkippedStatements = new WeakSet<Node>();
     // `await Promise.all (list)` over implicit-API tasks of ONE plain T -> List<Task<T>> + Task.WhenAll. Keyed by position (csharpPromiseAllKey): a declaration reached through the che...
     csharpPromiseAllTypedAwaits = new Map<string, string>();
     csharpPromiseAllTypedLists = new Map<string, string>();
@@ -1057,7 +1058,8 @@ export class CSharpTranspiler extends BaseTranspiler {
             parsed.push(resolved);
             if (resolved.declaration !== undefined) { taskDeclarations.push(resolved.declaration); }
         }
-        return { statement, declaration: declarations[0], elements: parsed, declarations: taskDeclarations };
+        const directSafeListTargets = this.h131c02PromiseAllSafeListTargets(statements, index, declarations[0], elements);
+        return { statement, declaration: declarations[0], elements: parsed, declarations: taskDeclarations, directSafeListTargets };
     }
     // the element list of `await Promise.all ([...])`, or undefined for every other shape
     csharpPromiseAllList(initializer) {
@@ -1194,6 +1196,12 @@ export class CSharpTranspiler extends BaseTranspiler {
             tasks.push(task);
         }
         lines.push('await Task.WhenAll(' + tasks.join(', ') + ')' + this.LINE_TERMINATOR);
+        if (plan.directSafeListTargets !== undefined) {
+            for (let i = 0; i < plan.directSafeListTargets.length; i++) {
+                lines.push(plan.directSafeListTargets[i] + ' = ' + tasks[i] + '.Result ?? new List<Dictionary<string, object>>() {}' + this.LINE_TERMINATOR);
+            }
+            return lines.map((line) => indent + line).join('\n');
+        }
         const values = tasks.map((task) => task + '.Result');
         const collected = 'new List<object> { ' + values.join(', ') + ' }';
         const binding = plan.declaration.name;
@@ -1727,6 +1735,9 @@ export class CSharpTranspiler extends BaseTranspiler {
         }
         if (wanted === 'IList<object>') {
             return test ? undefined : this.csharpTypedCollectionToListArg(argument, text);
+        }
+        if (wanted === 'IReadOnlyList<object>') {
+            return test ? undefined : this.h131c02TypedDictToReadOnlyListArg(argument, text);
         }
         if (wanted === 'IList<Int64>') {
             const listNode = this.csharpCallSiteOperand(argument);
@@ -2833,6 +2844,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         return (refresh === undefined) ? undefined : this.getIden(identation) + `this.${refresh}();`;
     }
     printExpressionStatement(node, identation) {
+        if (this.csharpPromiseAllSkippedStatements.has(node)) { return ''; }
         const printed = super.printExpressionStatement(node, identation);
         if (printed === '') { return printed; }
         const refresh = this.csharpMemberRefreshStatement(node, identation);
@@ -3422,7 +3434,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         if (types?.index !== 'int') {
             return undefined; // only an int index binds the List<object> indexer
         }
-        if (((types.receiver !== 'List<object>') && (types.receiver !== 'IList<object>') && (types.receiver !== 'IList<Int64>')) || !this.csharpIndexIsLoopBounded(node, expression, argumentExpression, types.receiver === 'IList<Int64>')) return undefined;
+        if (((types.receiver !== 'List<object>') && (types.receiver !== 'IList<object>') && (types.receiver !== 'IReadOnlyList<object>') && (types.receiver !== 'List<Dictionary<string, object>>') && (types.receiver !== 'IList<Int64>')) || !this.csharpIndexIsLoopBounded(node, expression, argumentExpression, types.receiver === 'IList<Int64>')) return undefined;
         return this.printNode(expression, 0) + '[' + this.printNode(argumentExpression, 0) + ']';
     }
     // the read sits in the body of a `for` that re-tests `index < receiver.length`, both resolved to the very symbols the read uses, and nothing in the body can move either
@@ -5569,7 +5581,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         const out = printed.map((text, index) => {
             const wanted = rows[0]?.[index] ?? rows[1]?.[index];
             if (wanted === undefined) { return text; }
-            if ((wanted === 'IList<Int64>') && text.startsWith('IList<object> ')) {
+            if (((wanted === 'IList<Int64>') || (wanted === 'IReadOnlyList<object>')) && text.startsWith('IList<object> ')) {
                 const param = node.parameters[index];
                 if (param !== undefined) {
                     this.csharpParamTypes.set(param, wanted);
@@ -6437,7 +6449,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         const csharpType = this.csharpDeclaredCollectionType(expression);
         if (csharpType === undefined || this.csharpEnclosingFunction(node) === undefined || !isIdentifier(expression)) return undefined;
         const receiver = this.printNode(expression, 0);
-        if (csharpType.indexOf('Dictionary<') >= 0) {
+        if (csharpType.indexOf('Dictionary<') >= 0 && !csharpType.startsWith('List<')) {
             if (!isStringKey) {
                 return undefined; // the helper reads a dictionary key as a string, a literal index has no native twin
             }
@@ -6868,15 +6880,15 @@ export class CSharpTranspiler extends BaseTranspiler {
         const nullable = this.csharpNullableDictionaryType(type);
         const receiver = this.csharpNativeReceiver(obj);
         if (receiver !== undefined) {
-            // only a dictionary C# type carries ContainsKey (IList<object> keeps the helper)
-            if (receiver.type.indexOf('Dictionary<') < 0) { return undefined; }
+            // only a dictionary C# type carries ContainsKey (IList<object> / List<Dictionary<...>> keep the helper)
+            if (receiver.type.indexOf('Dictionary<') < 0 || receiver.type.startsWith('List<')) { return undefined; }
             const member = this.csharpMemberReceiver(obj);
             if (member !== undefined && member.nullTest !== undefined) { return { text: receiver.text, nullTest: member.nullTest }; }
             return nullable ? { text: receiver.text, nullTest: receiver.text } : { text: receiver.text };
         }
         // the embedding build layer's declared-type table names the type the local's own declaration carries, so it needs neither the checker proof nor a cast
         const declared = this.csharpExpressionTypeOf(obj);
-        if (declared !== undefined) { return (declared.indexOf('Dictionary<') >= 0) ? { text: this.printNode(obj, 0) } : undefined; }
+        if (declared !== undefined) { return (declared.indexOf('Dictionary<') >= 0 && !declared.startsWith('List<')) ? { text: this.printNode(obj, 0) } : undefined; }
         // an `object` box: only a parameter of this function (a local may box the hand-written base's own instantiation — `client.futures` is IDictionary<string, Future> — and the printer...
         if (!isIdentifier(obj) || (this.csharpTypedLocalType(obj) !== undefined)) { return undefined; }
         const name = obj.text as string;
@@ -7088,7 +7100,7 @@ export class CSharpTranspiler extends BaseTranspiler {
     csharpDeclaredDictInExpression(key, obj): string | undefined {
         if (obj?.kind !== SyntaxKind.Identifier) { return undefined; }
         const declared = this.csharpDeclaredDictReceiverType(obj);
-        if ((declared === undefined) || (declared.indexOf('Dictionary<') < 0)) { return undefined; }
+        if ((declared === undefined) || (declared.indexOf('Dictionary<') < 0) || declared.startsWith('List<')) { return undefined; }
         const printedKey = this.csharpNativeStringKey(key) ?? this.csharpDeclaredStringKey(key);
         if (printedKey === undefined) { return undefined; }
         const receiver = this.printNode(obj, 0);
@@ -7108,7 +7120,7 @@ export class CSharpTranspiler extends BaseTranspiler {
     csharpDictionaryReceiverType(node): string | undefined {
         const native = this.csharpNativeReceiver(node);
         const declared = (native !== undefined) ? native.type : this.csharpExpressionTypeOf(node);
-        if ((declared === undefined) || (declared.indexOf('Dictionary<') < 0)) { return undefined; }
+        if ((declared === undefined) || (declared.indexOf('Dictionary<') < 0) || declared.startsWith('List<')) { return undefined; }
         return declared;
     }
     // the scalar branches isEqual can compare an element with: every member of the element's TypeScript type must be a boolean, a string or undefined, or the helper stays
@@ -7663,7 +7675,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         receiver = this.printNode(expression, 0);
         const printedKey = this.printNode(argumentExpression, 0);
         const keyType = this.csharpDeclaredKeyType(argumentExpression);
-        if (csharpType.indexOf('Dictionary<') >= 0) {
+        if (csharpType.indexOf('Dictionary<') >= 0 && !csharpType.startsWith('List<')) {
             if (keyType === 'object' && this.csharpObjectKeyCastable(argumentExpression)) {
                 // an `object` key takes the helper's own `(string)key` cast
                 return this.csharpGuardedRead(`${receiver} != null && ${printedKey} != null && `, receiver, `(string)${printedKey}`);
@@ -8296,7 +8308,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         if (CSHARP_MARKET_RECEIVER_NAMES.indexOf(expression.text as string) >= 0 || this.csharpEnclosingFunction(expression) === undefined) { return undefined; }
         let csharpType = this.csharpDeclaredCollectionType(expression);
         if (csharpType === undefined) { const printed = this.csharpPrintedLocalTypeOf(expression); csharpType = (CSHARP_NATIVE_COLLECTION_TYPES.indexOf(printed) >= 0) ? printed : undefined; }
-        if (csharpType === undefined || csharpType.indexOf('Dictionary<') < 0) { return undefined; }
+        if (csharpType === undefined || csharpType.indexOf('Dictionary<') < 0 || csharpType.startsWith('List<')) { return undefined; }
         const callType = this.csharpCallReturnType(argumentExpression) ?? this.csharpExpressionTypeOf(argumentExpression);
         const checkedString = this.csharpCalleeResolves(argumentExpression) && this.isStringType(this.getChecker().getTypeAtLocation(argumentExpression).flags);
         if (callType !== 'string' && callType !== 'string?' && !checkedString) { return undefined; }
@@ -8509,6 +8521,46 @@ export class CSharpTranspiler extends BaseTranspiler {
         }
         if (!guarded) { return undefined; }
         return `new List<object>(this.indexBy(${this.printNode(listArg, 0).trim()}, ${this.printNode(inner.arguments[1], 0).trim()}).Values)`;
+    }
+    // ---- H131-C02: typed dict-list Promise.all and IReadOnlyList<object> call-site lowering ----
+    // convert a declared dictionary to List<object> at an IReadOnlyList<object> call site; typed reference-element lists pass bare via covariance
+    h131c02TypedDictToReadOnlyListArg(argument, text: string): { text: string, tight: boolean } | undefined {
+        const operand = this.csharpUnwrapAssertion(argument);
+        if (!isIdentifier(operand) || !/^\w+$/.test(text)) { return undefined; }
+        const declared = this.csharpExpressionTypeOf(operand) ?? this.csharpDeclaredLocalDictType(operand);
+        if ((declared === 'Dictionary<string, object>') || (declared === 'IDictionary<string, object>')) {
+            return { text: `(${text} == null ? null : new List<object>(${text}.Values))`, tight: false };
+        }
+        return undefined;
+    }
+    // `const r = await Promise.all([this.dictCoreA(), this.dictCoreB()])` immediately unpacked by `a = this.safeList(r, 0, [])` / `b = this.safeList(r, 1, [])` with no other uses of r
+    h131c02PromiseAllSafeListTargets(statements, index: number, declaration, elements): string[] | undefined {
+        if ((declaration?.name?.kind !== SyntaxKind.Identifier) || (index + elements.length >= statements.length)) { return undefined; }
+        for (const element of elements) {
+            const callee = (element?.kind === SyntaxKind.CallExpression) ? element.expression : undefined;
+            if ((callee?.kind !== SyntaxKind.PropertyAccessExpression) || (callee.expression?.kind !== SyntaxKind.ThisKeyword) || !isIdentifier(callee.name)) { return undefined; }
+            if (this.csharpTypedCoreType(element, callee.name.text) !== 'List<Dictionary<string, object>>') { return undefined; }
+        }
+        const holderName = declaration.name.text;
+        const targets: string[] = [];
+        const consumed: any[] = [];
+        for (let k = 0; k < elements.length; k++) {
+            const stmt = statements[index + 1 + k];
+            if (stmt?.kind !== SyntaxKind.ExpressionStatement) { return undefined; }
+            const expr = stmt.expression;
+            if ((expr?.kind !== SyntaxKind.BinaryExpression) || (expr.operatorToken?.kind !== SyntaxKind.EqualsToken) || !isIdentifier(expr.left)) { return undefined; }
+            const rhs = expr.right;
+            const rhsCallee = (rhs?.kind === SyntaxKind.CallExpression) ? rhs.expression : undefined;
+            if ((rhsCallee?.kind !== SyntaxKind.PropertyAccessExpression) || (rhsCallee.expression?.kind !== SyntaxKind.ThisKeyword) || (rhsCallee.name?.text !== 'safeList') || (rhs.arguments?.length !== 3)) { return undefined; }
+            const [ recv, idxArg, defArg ] = rhs.arguments;
+            if (!isIdentifier(recv) || (recv.text !== holderName) || !isNumericLiteral(idxArg) || (Number(idxArg.text) !== k) || !isArrayLiteralExpression(defArg) || (defArg.elements.length !== 0)) { return undefined; }
+            targets.push(this.printNode(expr.left, 0).trim());
+            consumed.push(stmt);
+        }
+        const fn = this.csharpEnclosingFunction(statements[index]);
+        if ((fn === undefined) || (this.csharpPromiseAllMentions(fn, declaration) !== elements.length)) { return undefined; }
+        for (const stmt of consumed) { this.csharpPromiseAllSkippedStatements.add(stmt); }
+        return targets;
     }
 }
 // the hand-written declaration of a per-key ws cache member (Exchange.Options.cs), and the classes that derive from ArrayCache
