@@ -19777,7 +19777,16 @@ function ccxtGoAwaitSpecialReceive(goTranspiler, awaitNode, text) {
     return { goType: "[]any", wrap: (recv) => "ListTyped(PanicOnError(" + recv.trim() + "))" };
   }
   if (goSourceIsWsTree(awaitNode) && /^\(\s*<-\s*this\.\w+\s*\(/.test(text) && callee.expression?.kind === SyntaxKind5.ThisKeyword && typeNameIsUsable(goTranspiler, awaitNode, "OrderBookInterface")) {
-    const onlyLimit = (n) => n.parent?.kind === SyntaxKind5.PropertyAccessExpression && n.parent.expression === n && n.parent.name?.text === "limit" && n.parent.parent?.kind === SyntaxKind5.CallExpression && n.parent.parent.expression === n.parent && n.parent.parent.arguments.length === 0;
+    const retIsBook = (node) => {
+      const fn = goTranspiler.goEnclosingFunction(node);
+      const retType = fn?.type;
+      if (retType?.kind !== SyntaxKind5.TypeReference || retType.typeName?.text !== "Promise") {
+        return false;
+      }
+      const arg = retType.typeArguments?.[0];
+      return arg?.kind === SyntaxKind5.TypeReference && /^(?:Ws)?OrderBook$/.test(String(arg.typeName?.text ?? ""));
+    };
+    const onlyLimit = (n) => n.parent?.kind === SyntaxKind5.PropertyAccessExpression && n.parent.expression === n && n.parent.name?.text === "limit" && n.parent.parent?.kind === SyntaxKind5.CallExpression && n.parent.parent.expression === n.parent && n.parent.parent.arguments.length === 0 || n.parent?.kind === SyntaxKind5.ReturnStatement && n.parent.expression === n && retIsBook(declaration);
     if (!/^orderbooks?$/.test(String(declaration.name.text)) || goTranspiler.goDeclaredLocalTypeIfSafe(declaration, "OrderBookInterface", onlyLimit) === void 0) {
       return void 0;
     }
@@ -36280,6 +36289,9 @@ ${iden}}`;
       }
     }
     if (needsRepair) {
+      if (!cfg.unbox && this.goWsOrderbooksReadParts(init) === void 0) {
+        return void 0;
+      }
       const guard = this.goOrderBookRepairGuard(declaration, name);
       if (guard === void 0) {
         return void 0;
@@ -36310,7 +36322,7 @@ ${iden}}`;
     if (this.goOrderBookEntryProven.get(declaration) === true) {
       return `${parsedValue.trimStart()}.(${cfg.type})`;
     }
-    return `${cfg.unbox}(${parsedValue.trimStart()})`;
+    return cfg.unbox ? `${cfg.unbox}(${parsedValue.trimStart()})` : void 0;
   }
   // `const asks = x['asks']`: the local holds the side the accessor answers (`ccxt.IOrderBookSide`), never rebound
   goOrderBookSideLocalType(declaration) {
