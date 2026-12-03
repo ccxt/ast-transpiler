@@ -13482,6 +13482,7 @@ export class GoTranspiler extends BaseTranspiler {
     binaryExpressionsWrappers;
     wrapThisCalls: boolean;
     wrapCallMethods: string[] = [];
+    syncWrapCallMethods: string[] = [];
     // inherited method name -> indexes of required params that print `string` on the base and every
     // override (the caller audits all declarations); other callers convert through StringArg
     unifiedStringParams: { [method: string]: number[] } = {};
@@ -13570,6 +13571,7 @@ export class GoTranspiler extends BaseTranspiler {
         this.applyUserOverrides(config);
         this.wrapThisCalls = config['wrapThisCalls'] ?? false;
         this.wrapCallMethods = config['wrapCallMethods'] ?? [];
+        this.syncWrapCallMethods = config['syncWrapCallMethods'] ?? [];
         this.asyncMethodSuffix = config['asyncMethodSuffix'] ?? '';
         this.asyncSuffixExemptPaths = (config['asyncSuffixExemptPaths'] ?? []).map((p) => new RegExp(p));
         this.unifiedStringParams = config['unifiedStringParams'] ?? {};
@@ -17350,7 +17352,7 @@ ${this.getIden(identation)}PanicOnError(${parsedName})`;
             const h29g06 = this.h29g06SubscriptionDictRead(declaration, declaredType, varName, identation, declaredValue); if (h29g06 !== undefined) { return h29g06; }
             // an initializer printed at the declaration's own level (parenthesized expression, helper call) carries that indentation; gofmt puts one space after `=`
             const stm = this.getIden(identation) + "var " + varName + " " + declaredType + " = " + declaredValue;
-            if (parsedValue.startsWith("<-this.callInternal(")) {
+            if (parsedValue.startsWith("<-this.callInternal(") && !h142g02IsSyncCallInternal(this, parsedValue)) {
                 return `
 ${stm}
 ${this.getIden(identation)}PanicOnError(${varName})`;
@@ -26224,7 +26226,7 @@ ${this.getIden(identation)}${returnStatement}`;
             const boxedRow = (left?.kind === SyntaxKind.Identifier) ? this.goStructBoxWrite(node, this.printNode(right, identation).trim()) : undefined;
             if (boxedRow !== undefined) { return `${this.printNode(left, 0)} = ${boxedRow}`; }
             const rightSide = this.goWithExprDepth(this.goExprDepth + 1, () => this.printNode(right, 0));
-            if (right?.kind === SyntaxKind.AwaitExpression || rightSide.startsWith('<-this.callInternal')) {
+            if (right?.kind === SyntaxKind.AwaitExpression || (rightSide.startsWith('<-this.callInternal') && !h142g02IsSyncCallInternal(this, rightSide))) {
                 const leftParsed = this.printNode(left, 0);
                 // the awaited call can carry a multi-line object literal argument: printing it at the statement's own level keeps that literal one level deeper
                 const awaited = (right?.kind === SyntaxKind.AwaitExpression) ? this.printNode(right, identation) : rightSide;
@@ -60092,3 +60094,9 @@ goChainAround('printVariableStatement', function (prev, node, identation) {
     }
     return prev.call(this, node, identation);
 });
+
+// ---- H142-G02: skip PanicOnError on synchronous virtual callInternal dispatches
+function h142g02IsSyncCallInternal (go: any, text: string): boolean {
+    const m = /^<-this\.callInternal\("(\w+)"/.exec(text);
+    return (m !== null) && Array.isArray(go.syncWrapCallMethods) && go.syncWrapCallMethods.includes(m[1]);
+}
