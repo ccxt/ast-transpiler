@@ -14489,9 +14489,10 @@ export class RustTranspiler extends BaseTranspiler {
         }
         if (expr.expression.kind === SyntaxKind.ThisKeyword && !this.methodSignatures[expr.name.text]) return this.printRuntimeVariadicCall(node, 'self', expr.name.text, identation) ?? this.printTranspiledVariadicCall(node, 'self', expr.name.text, identation);
         if (isIdentifier(expr.expression) && this.rustCallsTestExchange(node)) { return this.printRuntimeVariadicCall(node, this.printNode(expr.expression, 0), expr.name.text, identation, true, true); }
-        if (isIdentifier(expr.expression) && this.rustWsSettleCall(node)) return this.printWsSettleCall(node, this.printNode(expr.expression, 0), identation);
+        if (isIdentifier(expr.expression) && this.rustWsSettleCall(node)) return this.printWsSettleCall(node, (String(expr.name.text) === 'reject' ? this.rustH141R01ClientHandleCallReceiver(expr.expression) : undefined) ?? this.printNode(expr.expression, 0), identation);
         if (isIdentifier(expr.expression) && this.rustWsFlightCall(node)) return this.printWsFlightCall(node, this.printNode(expr.expression, 0), identation);
-        if (isIdentifier(expr.expression) && this.rustCallsRuntimeHandle(node)) { return this.printRuntimeVariadicCall(node, this.printNode(expr.expression, 0), expr.name.text, identation, false, true); }
+        const clientReset = this.printH141R01ClientResetCall(node, identation); if (clientReset !== undefined) return clientReset;
+        if (isIdentifier(expr.expression) && this.rustCallsRuntimeHandle(node)) { return this.printRuntimeVariadicCall(node, (String(expr.name.text) === 'send' ? this.rustH141R01ClientHandleCallReceiver(expr.expression) : undefined) ?? this.printNode(expr.expression, 0), expr.name.text, identation, false, true); }
         // a ws class reaches its REST parent's methods through `self.parent`; REST `super_*` shims are fixed-arity except the network ones
         if (expr.expression.kind === SyntaxKind.SuperKeyword && (/ts[/]src[/]pro[/]/.test(String(node.getSourceFile().fileName))
             || /^network(?:CodeToId|IdToCode)$/.test(expr.name.text))) {
@@ -17250,7 +17251,7 @@ export class RustTranspiler extends BaseTranspiler {
         for (const link of chain) {
             const { expression: receiver, argumentExpression: key } = link;
             // ral-wh: an index / variable-key read on a held Dict / List local: the arm `get_value` takes, by reference ral-46h: the inner read of `r[s][tf]` on a typed `OHLCVsBySymbol` resul...
-            if (link === chain[0] && chain.length > 1) { const typedElem = this.printTypedResultElemRead(link); if (typedElem !== undefined) { acc = typedElem; continue; } }
+            if (link === chain[0] && chain.length > 1) { const bookField = this.printWsBookFieldRead(link); if (bookField !== undefined) { acc = bookField; continue; } const typedElem = this.printTypedResultElemRead(link); if (typedElem !== undefined) { acc = typedElem; continue; } }
             if (link === chain[0] && chain.length > 1 && isIdentifier(receiver) && this.rustCacheRowNestedReads.has(receiver)) { const rowRead = this.printDictKeyRead(link); if (rowRead !== undefined) { acc = rowRead; continue; } }
             if (link === chain[0] && this.rustBorrowedIndexReads.has(link) && isIdentifier(receiver)) {
                 const borrowedKey = isIdentifier(key) && this.rustBorrowedStrElems.has(this.rustDeclarationOfIdentifier(key));
@@ -24956,7 +24957,9 @@ export class RustTranspiler extends BaseTranspiler {
         if (known === undefined) {
             known = false;
             const list: any = declaration.parent;
-            if (list?.kind === SyntaxKind.VariableDeclarationList && list.declarations.length === 1 && this.rustWsFlightSource(declaration.initializer)) {
+            if (this.rustH141R01SafeValueRejectLocal(declaration)) {
+                known = true;
+            } else if (list?.kind === SyntaxKind.VariableDeclarationList && list.declarations.length === 1 && this.rustWsFlightSource(declaration.initializer)) {
                 let uses = 0;
                 known = this.rustLocalUsesAll(declaration, String(declaration.name.text), true, (n) => {
                     const p: any = n.parent;
@@ -25016,6 +25019,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (!this.rustWsFlightLocal(declaration)) return undefined;
         const read = this.rustWsFlightSafeRead(this.unwrapParens(declaration.initializer));
         if (read !== undefined) return `${indent}let mut ${varName}: ${RustTranspiler.RUST_FLIGHT_TYPE} = ${this.rustClientHandleReceiver(read.access.plan, false)}.get_future(${this.rustWsKeyText(read.key)})`;
+        if (this.rustH141R01SafeValueRejectLocal(declaration)) return `${indent}let mut ${varName}: ${RustTranspiler.RUST_FLIGHT_TYPE} = ${RustTranspiler.RUST_FLIGHT_TYPE}::from_value(&${this.printNode(declaration.initializer, 0).trim()})`;
         return `${indent}let mut ${varName}: ${RustTranspiler.RUST_FLIGHT_TYPE} = ${this.printNode(declaration.initializer, 0).trim()}`;
     }
     /** A flight handle stays typed where it is awaited, a statement, or a `Flight` local's initializer; elsewhere it is boxed. */
@@ -27083,8 +27087,8 @@ export class RustTranspiler extends BaseTranspiler {
             this.rustWsBookLocals.set(declaration, null); // re-entrancy guard
             const list: any = declaration.parent;
             const init: any = this.rustStripWrappers(declaration.initializer);
-            const kind = init === undefined || this.isTestSource(declaration) ? undefined
-                : (this.rustWsBookOptSource(init, false) || this.rustWsCacheUndefined(init) || this.rustWsWatchResultKind(init) === 'book' ? 'opt' : (this.rustWsBookCtorLike(init) ? 'book' : undefined));
+            const kind = init === undefined || (this.isTestSource(declaration) && !this.rustH141R01TestBookCtor(init)) ? undefined
+                : (this.rustWsBookOptSource(init, false) || this.rustWsCacheUndefined(init) || this.rustWsWatchResultKind(init) === 'book' ? 'opt' : (this.rustWsBookCtorLike(init) || this.rustH141R01TestBookCtor(init) ? 'book' : undefined));
             if (kind !== undefined && list?.kind === SyntaxKind.VariableDeclarationList && list.declarations.length === 1) {
                 const forms = new Map<Node, 'bare' | 'box' | 'test' | 'field' | 'meta' | 'cpush' | 'lend'>();
                 let reads = 0;
@@ -27123,7 +27127,7 @@ export class RustTranspiler extends BaseTranspiler {
                         if (key !== undefined && isPropertyAccessExpression(p)) return false;
                         if (isBinaryExpression(p) && p.left === n && p.operatorToken.kind === SyntaxKind.EqualsToken) {
                             if (p.parent?.kind !== SyntaxKind.ExpressionStatement) return false;
-                            const ok = kind === 'opt' ? this.rustWsBookOptSource(p.right, true) : this.rustWsBookCtorLike(p.right);
+                            const ok = kind === 'opt' ? this.rustWsBookOptSource(p.right, true) : (this.rustWsBookCtorLike(p.right) || this.rustH141R01TestBookCtor(p.right));
                             if (ok) forms.set(n, 'bare');
                             if (ok && !this.rustWsCacheUndefined(p.right)) sourced = true;
                             return ok;
@@ -27187,6 +27191,7 @@ export class RustTranspiler extends BaseTranspiler {
         const init: any = this.rustStripWrappers(declaration.initializer);
         const path = this.rustWsBookPath(declaration, RustTranspiler.RUST_BOOK_TYPE);
         if (kind === 'opt') return `${indent}let mut ${varName}: Option<${path}> = ${this.rustWsBookOptText(init)}`;
+        if (this.rustH141R01TestBookCtor(init)) return `${indent}let mut ${varName}: ${path} = ${path}::from_value(${this.printNode(init, 0).trim()})`;
         return `${indent}let mut ${varName}: ${path} = ${this.printNode(init, 0).trim()}`;
     }
     /** A use of a typed book local: the handle itself, or boxed once at a `Value` hand-off. */
@@ -27228,7 +27233,9 @@ export class RustTranspiler extends BaseTranspiler {
         const kind = this.rustWsBookLocalOf(left);
         if (kind === undefined) return undefined;
         const name = super.printIdentifier(left);
-        return kind === 'opt' ? `${name} = ${this.rustWsBookOptText(right)}` : `${name} = ${this.printNode(this.unwrapParens(right), 0).trim()}`;
+        const rhs = this.unwrapParens(right);
+        if (kind !== 'opt' && this.rustH141R01TestBookCtor(rhs)) return `${name} = ${this.rustWsBookPath(left, RustTranspiler.RUST_BOOK_TYPE)}::from_value(${this.printNode(rhs, 0).trim()})`;
+        return kind === 'opt' ? `${name} = ${this.rustWsBookOptText(right)}` : `${name} = ${this.printNode(rhs, 0).trim()}`;
     }
     /** A constructor stays a `Book` where a book slot takes it (a book local, a map write, a discarded statement); elsewhere it is boxed. */
     printWsBookCtorCall(node: any, identation: number): string | undefined {
@@ -35479,7 +35486,7 @@ export class RustTranspiler extends BaseTranspiler {
         const links: any[] = [];
         if (!this.rustWsHandleParamUncached(param, links)) return undefined;
         const at = Array.from(method.parameters).indexOf(param);
-        if (this.rustWsRoutedHandler(method) || this.rustWsRoutedPing(method)) return links;
+        if (this.rustWsRoutedHandler(method) || this.rustWsRoutedPing(method) || this.rustH141R01RoutedTextHandler(method)) return links;
         for (const call of this.rustCallSitesForName(String(method.name.text))) {
             if (!isPropertyAccessExpression(call.expression) || call.expression.expression.kind !== SyntaxKind.ThisKeyword) return undefined;
             let declaration: any;
@@ -38314,7 +38321,7 @@ export class RustTranspiler extends BaseTranspiler {
         const isClient = this.rustClientHandleClassType(this.getCheckedTypeOf(recvNode))
             || (recvNode.text === 'client' && this.rustClientHandlePlan(recvNode) !== undefined);
         if (!isClient) return undefined;
-        const recv = super.transformIdentifier(recvNode, this.ReservedKeywordsReplacements[recvNode.text] ?? recvNode.text);
+        const recv = this.rustH141R01ClientHandleCallReceiver(recvNode) ?? super.transformIdentifier(recvNode, this.ReservedKeywordsReplacements[recvNode.text] ?? recvNode.text);
         const unwrapped: any = this.rustSkipWrappers(right);
         if (isCallExpression(unwrapped) && isPropertyAccessExpression(unwrapped.expression)
             && unwrapped.expression.expression.kind === SyntaxKind.ThisKeyword
@@ -38904,6 +38911,50 @@ export class RustTranspiler extends BaseTranspiler {
             return readsRoot ? `{ let __be_tmp = ${rawVal}; ${write('__be_tmp')} }` : write(valExpr);
         }
         return undefined;
+    }
+    // ---- H141-R01: route WS client methods to concrete ClientHandle / Flight / Book ----
+    rustH141R01ClientHandleCallReceiver(recvNode: any): string | undefined {
+        if (!isIdentifier(recvNode) || recvNode.text !== 'client') return undefined;
+        const plan = this.rustClientHandlePlan(recvNode);
+        if (plan === undefined || recvNode.pos < plan.bindPos || (!plan.typed && !plan.declOk)) return undefined;
+        return this.rustClientHandleReceiver(plan, false);
+    }
+    printH141R01ClientResetCall(node: any, identation: number): string | undefined {
+        const expr: any = node.expression;
+        if (!isPropertyAccessExpression(expr) || !isIdentifier(expr.expression) || String(expr.name.text) !== 'reset') return undefined;
+        if (node.arguments.length > 1 || !this.rustCallsRuntimeHandle(node)) return undefined;
+        const recv = this.rustH141R01ClientHandleCallReceiver(expr.expression);
+        if (recv === undefined) return undefined;
+        const arg = node.arguments.length === 0 ? 'Value::Null' : this.printArgsForCallExpression(node, identation);
+        return `${recv}.reset(${arg})`;
+    }
+    rustH141R01RoutedTextHandler(method: any): boolean {
+        const name = String(method.name.text);
+        if (name !== 'handleTextMessage' || !(method.modifiers ?? []).some((m: any) => m.kind === SyntaxKind.OverrideKeyword)) return false;
+        return this.rustCallSitesForName(name).every((c: any) => {
+            const file = String(c.getSourceFile().fileName).replace(/\\/g, '/');
+            return /(?:^|\/)ts\/src\/(?:pro\/)?(?:base|test)\//.test(file);
+        });
+    }
+    rustH141R01SafeValueRejectLocal(declaration: any): boolean {
+        if (declaration === undefined || !isVariableDeclaration(declaration) || !isIdentifier(declaration.name) || this.isTestSource(declaration)) return false;
+        const list: any = declaration.parent;
+        if (list?.kind !== SyntaxKind.VariableDeclarationList || list.declarations.length !== 1) return false;
+        const init: any = this.unwrapParens(declaration.initializer);
+        if (init === undefined || !isCallExpression(init) || init.arguments.length !== 2 || !isPropertyAccessExpression(init.expression)) return false;
+        if (init.expression.expression.kind !== SyntaxKind.ThisKeyword || String(init.expression.name.text) !== 'safeValue' || !this.rustCalleeIsRuntimeBase(init)) return false;
+        let uses = 0;
+        return this.rustLocalUsesAll(declaration, String(declaration.name.text), true, (n) => {
+            const p: any = n.parent;
+            uses++;
+            return isPropertyAccessExpression(p) && p.expression === n && isCallExpression(p.parent) && p.parent.expression === p && String(p.name.text) === 'reject' && this.rustWsSettleCall(p.parent);
+        }) && uses > 0;
+    }
+    rustH141R01TestBookCtor(node: any): boolean {
+        const n: any = this.rustStripWrappers(node);
+        if (n === undefined || n.kind !== SyntaxKind.NewExpression || !isIdentifier(n.expression)) return false;
+        const file = String(n.getSourceFile?.()?.fileName ?? '').replace(/\\/g, '/');
+        return /ts\/src\/pro\/test\/base\//.test(file) && /^(?:OrderBook|IndexedOrderBook|CountedOrderBook)$/.test(String(n.expression.text));
     }
 }
 (RustTranspiler as any).RUST_BY_REF_GENERATED_READERS = new RegExp((RustTranspiler as any).RUST_BY_REF_GENERATED_READERS.source + '|^safeStringList$');
