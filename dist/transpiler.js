@@ -30390,13 +30390,17 @@ ${indent}${prefix}, &${name}${tail}`;
       return printed ? `${printed}, nil` : "nil";
     }
     const arg = args[slot];
-    if (arg?.kind === SyntaxKind5.Identifier && this.goPrintedArgType(arg) === "bool") {
-      const text = this.printNode(arg, 0).trim();
-      if (printed.endsWith(`, ${text}`)) {
-        return printed.slice(0, -text.length) + `&${text}`;
-      }
-      if (printed === text) {
-        return `&${text}`;
+    if (arg?.kind === SyntaxKind5.Identifier) {
+      const decl = this.goSymbolValueDecl(arg);
+      const isBool = this.goPrintedArgType(arg) === "bool" || decl?.kind === SyntaxKind5.Parameter && this.goGetArgParameterType(decl) === "bool";
+      if (isBool) {
+        const text = this.printNode(arg, 0).trim();
+        if (printed.endsWith(`, ${text}`)) {
+          return printed.slice(0, -text.length) + `&${text}`;
+        }
+        if (printed === text) {
+          return `&${text}`;
+        }
       }
     }
     return printed;
@@ -42187,6 +42191,9 @@ ${pad}}`;
   goGetArgLocalIsSafe(body, param, goType, nilable = false) {
     const name = param.name.text;
     if (this.goGetArgTwinName(goType) === void 0) {
+      return false;
+    }
+    if (nilable && this.goGetArgIsValueType(goType)) {
       return false;
     }
     if (!this.goLocalIsSafeToType(body, param, name, goType)) {
