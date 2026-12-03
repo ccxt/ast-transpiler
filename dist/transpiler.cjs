@@ -4243,6 +4243,10 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
           if (index >= args.length) {
             continue;
           }
+          const argNode = args[index];
+          if (argNode !== void 0 && (argNode.kind === _ast.SyntaxKind.NullKeyword || argNode.kind === _ast.SyntaxKind.UndefinedKeyword || _is.isIdentifier.call(void 0, argNode) && argNode.text === "undefined")) {
+            continue;
+          }
           if (this.csharpListParamArgumentPrintsList(args[index], decide)) {
             stringCellsUnproved = false;
             continue;
