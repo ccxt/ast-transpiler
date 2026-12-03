@@ -7752,7 +7752,7 @@ export class RustTranspiler extends BaseTranspiler {
     private static readonly RUST_CLIENT_HANDLE_TYPE = 'crate::pro::ws_client::ClientHandle';
     private static readonly RUST_CLIENT_HANDLE_KEYS = new Set([ 'subscriptions', 'futures', 'rejections', 'url' ]);
     private static readonly RUST_CLIENT_HANDLE_NAMES: { [k: string]: string } = { subscriptions: 'subscription', futures: 'future', rejections: 'rejection' };
-    private static readonly RUST_CLIENT_HANDLE_METHODS = new Set([ 'resolve', 'reject', 'send', 'future', 'reusableFuture', 'onPong' ]);
+    private static readonly RUST_CLIENT_HANDLE_METHODS = new Set([ 'resolve', 'reject', 'send', 'future', 'reusableFuture', 'onPong', 'reset' ]);
     private static readonly RUST_CLIENT_HANDLE_MARK = '\u0006client-handle\u0006';
     private rustClientHandlePlans = new WeakMap<Node, any>();
     private rustClientHandleDeclPrinting = false;
@@ -16956,8 +16956,8 @@ export class RustTranspiler extends BaseTranspiler {
             const declaration = this.rustTypedMarketLocalOf(receiverNode);
             if (declaration !== undefined && this.rustMarketLocalKind(declaration) === 'struct') return `crate::value::KeyRead::key_read(&&${receiverText}, "precision")`;
         }
-        // `client.url` on a ws `Client`: the handle's own accessor, no map closure.
-        if (keyText === 'url' && this.rustIsWsClientType(this.getCheckedTypeOf(receiverNode))) return `${receiverText}.url()`;
+        // Boxed ws `Client.url` fallback reads via `KeyRead`, no map closure.
+        if (keyText === 'url' && this.rustIsWsClientType(this.getCheckedTypeOf(receiverNode))) return `crate::value::KeyRead::key_read(&&${receiverText}, "url")`;
         // A native-map parameter is an `&mut IndexMap` too.
         if (this.rustMapParamDeclaration(receiverNode) !== undefined && RustTranspiler.rustBearerKeyTextOk(keyText)) { return `${receiverText}.get("${this.escapeRustStringLiteral(keyText)}").cloned().unwrap_or(Value::Null)`; }
         // A typed dict bearer is a bare IndexMap, so the read is the map lookup itself — no `as_map()` box and no `|__m|` closure.
@@ -18020,7 +18020,7 @@ export class RustTranspiler extends BaseTranspiler {
         const type: any = source !== undefined && isIdentifier(source) ? this.typeOfNodeIfAny(source) : undefined;
         if (checker === undefined || type === undefined || !checker.isArrayType(type) || this.primitiveKindOfType(checker.getTypeArguments?.(type)?.[0]) !== 'string') return undefined;
         const name = this.printNode(access.expression, 0).trim();
-        return `Value::str(${name}.as_array().cloned().unwrap_or_default().iter().filter_map(Value::as_str).collect::<Vec<_>>().join("${literal}"))`;
+        return `Value::from(${name}.as_array().cloned().unwrap_or_default().iter().filter_map(Value::as_str).collect::<Vec<_>>().join("${literal}"))`;
     }
     printSplitCall(node, identation, name = undefined, parsedArg = undefined) { return this.rustStrLocalSplitText(node) ?? this.printNativeStringSplit(node, name) ?? this.printRustSplit(node, name) ?? `split(&${name}, &${parsedArg})`; }
     printConcatCall(node, identation, name = undefined, parsedArg = undefined) { return `concat(${name}.clone(), ${parsedArg}.clone())`; }
@@ -25032,7 +25032,7 @@ export class RustTranspiler extends BaseTranspiler {
         const n: any = this.unwrapParens(node);
         if (n === undefined || !isPropertyAccessExpression(n) || n.expression.kind !== SyntaxKind.ThisKeyword || !isIdentifier(n.name)) return false;
         const name = String(n.name.text);
-        if (name !== 'orders' && name !== 'myTrades' && name !== 'liquidations' && name !== 'myLiquidations' && name !== 'positions') return false;
+        if (name !== 'orders' && name !== 'myTrades' && name !== 'liquidations' && name !== 'myLiquidations' && name !== 'positions' && name !== 'triggerOrders') return false;
         let declaration: any;
         try { declaration = symbolValueDeclaration(this.getChecker().getSymbolAtLocation(n.name)); } catch (e) { return false; }
         if (declaration === undefined) return false;
@@ -25510,7 +25510,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (isConditionalExpression(n)) {
             const a = this.rustWsCacheOptSource(n.whenTrue, true);
             const b = this.rustWsCacheOptSource(n.whenFalse, true);
-            return a && b && (this.rustWsCacheOptSource(n.whenTrue, false) || this.rustWsCacheOptSource(n.whenFalse, false));
+            return a && b && (this.rustWsCacheOptSource(n.whenTrue, false) || this.rustWsCacheOptSource(n.whenFalse, false) || (this.rustWsCacheField(n.whenTrue) && this.rustWsCacheField(n.whenFalse)));
         }
         return false;
     }
@@ -31267,7 +31267,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (receiver === undefined) return undefined;
         const digits = this.rustSliceLiteralBound(node.arguments[0]);
         if (digits === undefined || digits < 0 || digits > 100) return undefined;
-        return `Value::str(format!("{:.*}", ${digits}, ${receiver}.as_f64().unwrap_or(0.0)))`;
+        return `Value::from(format!("{:.*}", ${digits}, ${receiver}.as_f64().unwrap_or(0.0)))`;
     }
     // ral-43b: `call` sits in the right side of a `+=` (the typed `String` target's push_str join keys on the old operand text, bitget / bybit `channel += limit.toString ()` went back...
     rust43bInPlusEquals(call: any): boolean {
@@ -35431,6 +35431,7 @@ export class RustTranspiler extends BaseTranspiler {
         for (const p of seen) this.rustWsHandleParamCache.set(p, ok);
         // a group with a subscriptions writer takes the mutable handle in every member (a hand-off lends it on)
         if (ok && [ ...seen ].some((p) => this.rustWsHandleParamWriters.has(p))) for (const p of seen) this.rustWsHandleParamMut.add(p);
+        if (ok && this.rustWsRoutedHandler(param.parent) && this.rustWsRoutedCallsMutHandle(param)) this.rustWsHandleParamMut.add(param);
         return ok;
     }
     // The `client` params linked to `param` by a direct `this.h (.., client, ..)` hand-off (either way), or undefined when it cannot take the handle.
@@ -35440,7 +35441,7 @@ export class RustTranspiler extends BaseTranspiler {
         const links: any[] = [];
         if (!this.rustWsHandleParamUncached(param, links)) return undefined;
         const at = Array.from(method.parameters).indexOf(param);
-        if (this.rustWsRoutedHandler(method)) return links;
+        if (this.rustWsRoutedHandler(method) || this.rustWsRoutedPing(method)) return links;
         for (const call of this.rustCallSitesForName(String(method.name.text))) {
             if (!isPropertyAccessExpression(call.expression) || call.expression.expression.kind !== SyntaxKind.ThisKeyword) return undefined;
             let declaration: any;
@@ -35451,8 +35452,8 @@ export class RustTranspiler extends BaseTranspiler {
             if (declaration !== method) continue;
             const from = this.rustWsHandleArgParam(call, at);
             if (from === undefined) return undefined;
-            // a routed handleMessage passes an immutable handle (lending or wrapping from_value)
-            if (this.rustWsRoutedHandler(from.parent)) { if (routed !== undefined) routed.hit = true; continue; }
+            // a typed handleMessage upgrades to `&mut ClientHandle` when needed; a boxed one wraps from_value immutably
+            if (this.rustWsRoutedHandler(from.parent)) { if (routed !== undefined && !this.rustWsRoutedIsTyped(from)) routed.hit = true; continue; }
             links.push(from);
         }
         return links;
@@ -35496,8 +35497,8 @@ export class RustTranspiler extends BaseTranspiler {
             const p: any = n.parent;
             if (p === undefined) return false;
             if (!routed && isCallExpression(p) && p.expression !== n && this.rustDeclarationOfIdentifier(n) === param) {
-                // a `this.spawn (this.m, .., client, ..)` hand-off takes the boxed handle (`client.as_value()`)
-                if (this.rustWsSpawnHandoff(p, n)) return true;
+                // a `this.spawn (this.m, .., client, ..)` or base `findMessageHashes (client, ..)` hand-off takes `client.as_value()`
+                if (this.rustWsSpawnHandoff(p, n) || this.rustWsBaseClientHandoff(p, n)) return true;
                 const slot = this.rustWsHandleSlotOf(n);
                 if (slot !== undefined) links.push(slot);
                 return slot !== undefined;
@@ -35510,12 +35511,14 @@ export class RustTranspiler extends BaseTranspiler {
             if (isPropertyAccessExpression(p) && p.name === n || p.kind === SyntaxKind.PropertyAssignment && p.name === n) return true;
             if (!isPropertyAccessExpression(p) || p.expression !== n) return false;
             const name = String(p.name.text);
+            if (RustTranspiler.RUST_H131R06_CLIENT_SCALAR_FIELDS[name] !== undefined && isBinaryExpression(p.parent) && p.parent.left === p && p.parent.operatorToken.kind === SyntaxKind.EqualsToken) return true;
             if (RustTranspiler.RUST_CLIENT_HANDLE_METHODS.has(name)) return isCallExpression(p.parent) && p.parent.expression === p;
             if (!RustTranspiler.RUST_CLIENT_HANDLE_KEYS.has(name) || this.isNativeWriteTargetBase(p)) return false;
             // a field used as a method receiver keeps the in-place read on the boxed client, except `client.url.<string method> (..)`
             if (isPropertyAccessExpression(p.parent) && p.parent.expression === p && !(name === 'url' && isCallExpression(p.parent.parent) && p.parent.parent.expression === p.parent)) return false;
+            let child: any = p;
             let up: any = p.parent;
-            while (up !== undefined && (isElementAccessExpression(up) || isParenthesizedExpression(up))) { if (this.isNativeWriteTargetBase(up) || isDeleteExpression(up.parent)) return false; up = up.parent; }
+            while (up !== undefined && ((isElementAccessExpression(up) && up.expression === child) || isParenthesizedExpression(up))) { if (this.isNativeWriteTargetBase(up) || isDeleteExpression(up.parent)) return false; child = up; up = up.parent; }
             return true;
         });
     }
@@ -38300,6 +38303,37 @@ export class RustTranspiler extends BaseTranspiler {
     // ---- H140-R02: allow OrderBookSide locals in pro base WS tests ----
     rustH140R02IsBookSideTestFile(file: string): boolean {
         return /ts[/]src[/]pro[/]test[/]base[/]/.test(file);
+    }
+    // Typed ws ping override, base client hand-off, and routed mutable handle propagation.
+    rustWsRoutedPing(method: any): boolean {
+        const name = String(method.name.text);
+        if (name !== 'ping' || !(method.modifiers ?? []).some((m: any) => m.kind === SyntaxKind.OverrideKeyword)) return false;
+        return this.rustCallSitesForName(name).every((c: any) => {
+            const file = String(c.getSourceFile().fileName).replace(/\\/g, '/');
+            return /(?:^|\/)ts\/src\/(?:pro\/)?(?:base|test)\//.test(file);
+        });
+    }
+    rustWsBaseClientHandoff(call: any, n: any): boolean {
+        const callee: any = call.expression;
+        if (!isPropertyAccessExpression(callee) || callee.expression.kind !== SyntaxKind.ThisKeyword) return false;
+        const name = String(callee.name.text);
+        if (name !== 'findMessageHashes' && name !== 'cleanUnsubscription') return false;
+        return call.arguments[0] === n && !call.arguments.some((a: any) => a.kind === SyntaxKind.SpreadElement);
+    }
+    rustWsRoutedIsTyped(param: any): boolean {
+        const cached = this.rustWsHandleParamCache.get(param);
+        if (cached !== undefined) return cached;
+        return this.rustWsHandleParamUncached(param, []);
+    }
+    rustWsRoutedCallsMutHandle(param: any): boolean {
+        const method: any = param.parent;
+        if (method?.body === undefined) return false;
+        for (const n of this.rustScopeNameNodes(method, 'client')) {
+            if (n.kind !== SyntaxKind.Identifier || n === param.name || this.rustDeclarationOfIdentifier(n) !== param) continue;
+            const slot = this.rustWsHandleSlotOf(n);
+            if (slot !== undefined && slot !== param && this.rustWsHandleParam(slot) && this.rustWsHandleParamMut.has(slot)) return true;
+        }
+        return false;
     }
 }
 (RustTranspiler as any).RUST_BY_REF_GENERATED_READERS = new RegExp((RustTranspiler as any).RUST_BY_REF_GENERATED_READERS.source + '|^safeStringList$');

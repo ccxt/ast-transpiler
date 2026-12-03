@@ -4232,7 +4232,7 @@ describe('rust native container reads on typed receivers', () => {
         // The fixture lives under a `ws/Client.ts` path, the shape the predicate
         // keys on (the class is the ws client; the port holds it as a Dict).
         const output = transpiler.transpileRustByPath('./tests/files/input/ws/Client.ts').content;
-        expect(output).toContain('client.url()');
+        expect(output).toContain('crate::value::KeyRead::key_read(&&client, "url")');
         expect(output).not.toContain('__m.get("url")');
         expect(output).not.toContain('get_value(&client, &Value::Str("url"');
         expect(output).toContain('let mut s: Value = client.subscriptions;');
@@ -5254,7 +5254,7 @@ describe('padEnd / toFixed native arms on proven operands', () => {
         expect(out("        return a.padEnd(8, '0');", 'a: any')).toContain('pad_end(&a,');
     });
     test('toFixed on a proven number with a literal digit count', () => {
-        expect(out('        return a.toFixed(10);', 'a: number')).toContain('return Value::str(format!("{:.*}", 10, a.as_f64().unwrap_or(0.0)));');
+        expect(out('        return a.toFixed(10);', 'a: number')).toContain('return Value::from(format!("{:.*}", 10, a.as_f64().unwrap_or(0.0)));');
     });
     test('toFixed keeps the helper for a string payload, a dynamic count or an any receiver', () => {
         expect(out('        return a.toFixed(2);', 'a: string')).toContain('to_fixed(&a,');
