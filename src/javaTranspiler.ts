@@ -1204,7 +1204,7 @@ export class JavaTranspiler extends BaseTranspiler {
         return super.printExpressionStatement(node, identation);
     }
     printCallExpression(node, identation) {
-        return javaFeeTierLiteral(node) ?? this.printJavaWsReceiverCall(node, identation) ?? this.javaSpawnAsyncDirectCall(node, identation) ?? super.printCallExpression(node, identation);
+        return javaFeeTierLiteral(node) ?? this.printJavaWsReceiverCall(node, identation) ?? this.javaSpawnAsyncDirectCall(node, identation) ?? this.h141J03TestHelperCall(node, identation) ?? super.printCallExpression(node, identation);
     }
     printDynamicCall(node, identation) {
         const testConst = this.h140J02PrintTestConstDynamicCall(node, identation);
@@ -7990,7 +7990,8 @@ export class JavaTranspiler extends BaseTranspiler {
             if (init === undefined) { return undefined; }
             if (isConst && !this.javaLocalHasWriteAtAll(declaration.name)) {
                 if (this.javaBaseIntCall(init)) { return 'int'; }
-                if (this.h140J05IsBaseTestBoolCall(init)) { return 'boolean'; }
+                if (this.h140J05IsBaseTestBoolCall(init) || this.h141J03IsNativeEqualsCall(init)) { return 'boolean'; }
+                if (this.h141J03IsJsonStringifyCall(init)) { return 'String'; }
                 if (this.h140J05IsExchangeSafeBoolCall(init)) { return 'Boolean'; }
                 if (this.h140J05IsAwaitedTestAsyncBoolCall(init)) { return 'Boolean'; }
                 const exCall = this.javaTestExchangeCallName(init);
@@ -9166,7 +9167,7 @@ export class JavaTranspiler extends BaseTranspiler {
             return undefined;
         }
         if (!isCallExpression(inner)) { return undefined; }
-        if (this.h140J05IsBaseTestBoolCall(inner)) { return this.printNode(node, 0); }
+        if (this.h140J05IsBaseTestBoolCall(inner) || this.h141J03IsNativeEqualsCall(inner)) { return this.printNode(node, 0); }
         if (!isPropertyAccessExpression(inner.expression)) { return undefined; }
         const recv = inner.expression.expression;
         const name = inner.expression.name.text;
@@ -9189,6 +9190,49 @@ export class JavaTranspiler extends BaseTranspiler {
                 const printed = this.printNode(node, 0);
                 if (printed.includes('.contains(')) { return printed; }
             }
+        }
+        return undefined;
+    }
+    // ---- H141-J03: native Java test-tier isNullValue / jsonStringify / equals ----
+    h141J03IsUnshadowedTestCall(node, name: string, argCount: number): boolean {
+        const inner = this.unwrapParenthesized(node);
+        if (inner === undefined || !isCallExpression(inner) || !this.h140J05IsTestTier(inner)
+            || !isIdentifier(inner.expression) || inner.expression.text !== name) {
+            return false;
+        }
+        const args = inner.arguments ?? [];
+        if (args.length !== argCount || args.some((a) => a.kind === SyntaxKind.SpreadElement)) {
+            return false;
+        }
+        const shadowed = this.javaTry(() => {
+            const d = this.getChecker().getSymbolAtLocation(inner.expression)?.valueDeclaration?.resolve();
+            return d !== undefined && (isVariableDeclaration(d) || isParameterDeclaration(d));
+        }, false);
+        return !shadowed;
+    }
+    h141J03IsNativeEqualsCall(node): boolean {
+        if (!this.h141J03IsUnshadowedTestCall(node, 'equals', 2)) { return false; }
+        const inner = this.unwrapParenthesized(node);
+        const declFile = this.javaTry(() => {
+            const d = this.getChecker().getSymbolAtLocation(inner.expression)?.valueDeclaration?.resolve();
+            return d?.getSourceFile?.()?.fileName?.replace(/\\/g, '/');
+        }, undefined);
+        return declFile === undefined || /(?:^|\/)ts\/src\/test\/base\/.*\.ts$/.test(declFile);
+    }
+    h141J03IsJsonStringifyCall(node): boolean {
+        return this.h141J03IsUnshadowedTestCall(node, 'jsonStringify', 1);
+    }
+    h141J03TestHelperCall(node, identation): string | undefined {
+        if (this.h141J03IsUnshadowedTestCall(node, 'isNullValue', 1)) {
+            return `java.util.Objects.equals(${this.printNode(node.arguments[0], identation).trim()}, null)`;
+        }
+        if (this.h141J03IsJsonStringifyCall(node)) {
+            return `io.github.ccxt.base.Functions.json(${this.printNode(node.arguments[0], identation).trim()})`;
+        }
+        if (this.h141J03IsNativeEqualsCall(node)) {
+            const left = this.printNode(node.arguments[0], identation).trim();
+            const right = this.printNode(node.arguments[1], identation).trim();
+            return `java.util.Objects.equals(${left}, ${right})`;
         }
         return undefined;
     }
