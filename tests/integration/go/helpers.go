@@ -1384,18 +1384,6 @@ func GetArgMap(args []any, index int, def map[string]any) map[string]any {
 	return def
 }
 
-func GetArgAnySlice(args []any, index int, def []any) []any {
-	val, ok := goArgValue(args, index)
-	if !ok {
-		return def
-	}
-	if res, isList := val.([]any); isList {
-		return res
-	}
-	goArgPanic("GetArgAnySlice", index, val)
-	return def
-}
-
 func GetArgStringSlice(args []any, index int, def []string) []string {
 	val, ok := goArgValue(args, index)
 	if !ok {

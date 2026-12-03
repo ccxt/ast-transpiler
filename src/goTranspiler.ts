@@ -23516,7 +23516,6 @@ ${this.getIden(identation)}PanicOnError(${varName})`;
         case 'map[string]any': return 'GetArgMap';
         case '[]map[string]any': return 'GetArgMapSlice';
         case '[]string': return 'GetArgStringSlice';
-        case '[]any': return 'GetArgAnySlice';
         case 'string': return 'GetArgString';
         case 'bool': return 'GetArgBool';
         case 'int64': return 'GetArgInt64';
@@ -51756,8 +51755,8 @@ function goProLockstepPeerIndices (go: any, fn: any, paramIndex: number): number
     const param: any = fn.parameters?.[paramIndex];
     if ((param === undefined) || (param.dotDotDotToken !== undefined) || (param.name?.kind !== SyntaxKind.Identifier)) { return []; }
     const declared = String (param.type?.getText?. () ?? '').replace (/\s+/g, '');
-    const isOptional = (param.initializer !== undefined);
-    const validType = isOptional ? ((declared === 'Dict[]|undefined') || (declared === 'Dict[]')) : [ 'string[]', 'Market[]', 'Dict[]' ].includes (declared);
+    const isNullable = (declared === 'Dict[]|undefined');
+    const validType = (param.initializer === undefined) && (isNullable || [ 'string[]', 'Market[]', 'Dict[]' ].includes (declared));
     if (!validType) { return []; }
     let fnMemo = goProLockstepParamMemo.get (fn);
     if (fnMemo?.has (paramIndex)) { return fnMemo.get (paramIndex) ?? []; }
@@ -51798,8 +51797,8 @@ function goProLockstepPeerIndices (go: any, fn: any, paramIndex: number): number
                 const argA: any = site.arguments?.[paramIndex];
                 const argB: any = site.arguments?.[peerIdx];
                 if (argB === undefined) { return false; }
-                if (argA === undefined) { return isOptional; }
-                if (isOptional && go.goIsNilLiteral (argA)) { return true; }
+                if (argA === undefined) { return false; }
+                if (isNullable && go.goIsNilLiteral (argA)) { return true; }
                 if (!siteArgIsAnySlice (argA)) { return false; }
                 presentSites++;
                 if ((argA.kind === SyntaxKind.ArrayLiteralExpression) && (argB.kind === SyntaxKind.ArrayLiteralExpression)) {
@@ -51885,11 +51884,12 @@ function goProLockstepIndexReadOk (go: any, node: any, baseExpr: any, keyNode: a
     const fn: any = go.goEnclosingFunction (node);
     if ((baseDecl?.kind !== SyntaxKind.Parameter) || (baseDecl.parent !== fn) || (go.goSourceTreeKind (fn) !== 'ws')) { return false; }
     const baseIdx = fn.parameters.indexOf (baseDecl);
-    const isOptional = (baseDecl.initializer !== undefined);
-    const baseGoType = isOptional ? go.goGetArgParameterType (baseDecl) : go.goNativeParameterType (baseDecl);
+    const baseDeclared = String (baseDecl.type?.getText?. () ?? '').replace (/\s+/g, '');
+    const isNullable = (baseDeclared === 'Dict[]|undefined');
+    const baseGoType = go.goNativeParameterType (baseDecl);
     if ((typeof baseGoType !== 'string') || !baseGoType.startsWith ('[]')) { return false; }
-    // Optional GetArgAnySlice must sit in the non-nil arm of `(xs === undefined) ? ... : xs[i]`.
-    if (isOptional) {
+    // Nullable `Dict[] | undefined` slice must sit in the non-nil arm of `(xs === undefined) ? ... : xs[i]`.
+    if (isNullable) {
         let up: any = node.parent;
         let guarded = false;
         while ((up !== undefined) && (up !== fn.body)) {
@@ -51953,7 +51953,7 @@ goChainAround ('goSliceParameterType', function (prev, fn: any, param: any, inde
     if (shipped !== undefined) { return shipped; }
     if (param?.initializer !== undefined) { return undefined; }
     if (goProLockstepPeerIndices (this, fn, index).length > 0) {
-        return this.goParameterBodyTakes (fn, param, GO_SAFE_LIST_LOCAL_TYPE) ? GO_SAFE_LIST_LOCAL_TYPE : undefined;
+        return this.goLocalIsSafeToType (fn.body, param, param.name.text, GO_SAFE_LIST_LOCAL_TYPE) ? GO_SAFE_LIST_LOCAL_TYPE : undefined;
     }
     // Parameter indexed by a caller-bounded `int` parameter where every caller passes a `[]any` lockstep slice.
     if (fn?.parameters?.some ((p: any) => goProLoopIndexParamPeer (this, fn, p) === index)) {
@@ -51972,15 +51972,6 @@ goChainAround ('goSliceParameterType', function (prev, fn: any, param: any, inde
         if (allAnySlice && this.goParameterBodyTakes (fn, param, GO_SAFE_LIST_LOCAL_TYPE)) { return GO_SAFE_LIST_LOCAL_TYPE; }
     }
     return undefined;
-});
-
-goChainAround ('goGetArgParameterType', function (prev, param: any): string | undefined {
-    const shipped = prev.call (this, param);
-    if (shipped !== undefined) { return shipped; }
-    const fn: any = param?.parent;
-    const idx = fn?.parameters?.indexOf (param) ?? -1;
-    if ((idx < 0) || (param?.initializer === undefined) || (goProLockstepPeerIndices (this, fn, idx).length === 0)) { return undefined; }
-    return this.goLocalIsSafeToType (fn.body, param, param.name.text, GO_SAFE_LIST_LOCAL_TYPE) ? GO_SAFE_LIST_LOCAL_TYPE : undefined;
 });
 
 goChainAround ('goNativeParameterTypeOf', function (prev, param: any): string | undefined {

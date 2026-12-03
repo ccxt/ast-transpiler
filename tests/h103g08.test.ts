@@ -220,7 +220,7 @@ describe ('go: pro/ws typed locals, parameters, ticker row reads, and lockstep i
         expect (gateNeg).toContain ('func (this *gate) GetUrlByMarket(market any) string');
     });
 
-    test ('pro int-index slice methods, lockstep slice params, GetArgAnySlice, and caller-bounded int params', () => {
+    test ('pro int-index slice methods, lockstep slice params, nullable slice params, and caller-bounded int params', () => {
         const nadoOut = printWs ('nado', `
     async watchMany (symbols: string[], params: Dict = {}) {
         const markets: Market[] = [];
@@ -233,7 +233,7 @@ describe ('go: pro/ws typed locals, parameters, ticker row reads, and lockstep i
         }
         return await this.watchPublicMultiple ('trade', markets, messageHashes, params, subscriptionParams);
     }
-    async watchPublicMultiple (streamType: string, markets: Market[], messageHashes: string[], params: Dict = {}, subscriptionParams: Dict[] | undefined = undefined) {
+    async watchPublicMultiple (streamType: string, markets: Market[], messageHashes: string[], params: Dict, subscriptionParams: Dict[] | undefined) {
         for (let i = 0; i < messageHashes.length; i++) {
             const m = markets[i];
             const rp = (subscriptionParams === undefined) ? params : subscriptionParams[i];
@@ -242,8 +242,8 @@ describe ('go: pro/ws typed locals, parameters, ticker row reads, and lockstep i
         }
     }
 `);
-        expect (nadoOut).toContain ('markets []any, messageHashes []string');
-        expect (nadoOut).toContain ('var subscriptionParams []any = GetArgAnySlice(optionalArgs, 1, nil)');
+        expect (nadoOut).toContain ('markets []any, messageHashes []string, params map[string]any, subscriptionParams []any');
+        expect (nadoOut).not.toContain ('GetArgAnySlice');
         expect (nadoOut).toContain ('markets[i]');
         expect (nadoOut).toContain ('rp = subscriptionParams[i]');
         expect (nadoOut).not.toContain ('GetValue(markets');
