@@ -59034,3 +59034,661 @@ goChainAround('printArgsForCallExpression', function (prev, node: any, identatio
     }
     return printed;
 });
+
+// ---- H141-G06: Go test map/string typing for AddElementToObject, ObjectKeys, StartsWith ----
+
+const GO_TEST_EXCHANGE_MAP_FIELDS = new Set([ 'options', 'markets', 'has', 'features', 'timeframes', 'currencies' ]);
+const GO_TEST_MAIN_MAP_FIELDS = new Set([ 'checkedPublicTests', 'testFiles', 'publicTests' ]);
+const h141g06MapProbeInProgress = new Set<any>();
+
+function h141g06IsExchangeMapField (go: any, node: any): boolean {
+    const expr: any = goUnwrapTypeExpr(node);
+    return (expr?.kind === SyntaxKind.PropertyAccessExpression)
+        && (expr.expression?.kind === SyntaxKind.Identifier) && (expr.expression.text === 'exchange')
+        && GO_TEST_EXCHANGE_MAP_FIELDS.has(expr.name?.text)
+        && h131g07IsTestSource(go, expr);
+}
+
+function h141g06IsTestMainMapField (go: any, node: any): boolean {
+    const expr: any = goUnwrapTypeExpr(node);
+    return (expr?.kind === SyntaxKind.PropertyAccessExpression)
+        && (expr.expression?.kind === SyntaxKind.ThisKeyword)
+        && GO_TEST_MAIN_MAP_FIELDS.has(expr.name?.text)
+        && (h131g07EnclosingTestMainClass(expr) !== undefined);
+}
+
+function h141g06IsExchangeSafeMarketCall (go: any, node: any): boolean {
+    const call: any = goUnwrapTypeExpr(node);
+    return (call?.kind === SyntaxKind.CallExpression) && (call.expression?.kind === SyntaxKind.PropertyAccessExpression)
+        && (call.expression.expression?.kind === SyntaxKind.Identifier) && (call.expression.expression.text === 'exchange')
+        && (call.expression.name?.text === 'safeMarket') && h131g07IsTestSource(go, call);
+}
+
+function h141g06IsExchangeOmitOfIdent (node: any, name: string): boolean {
+    const call: any = goUnwrapTypeExpr(node);
+    if ((call?.kind !== SyntaxKind.CallExpression) || (call.arguments?.length < 2)
+        || (call.expression?.kind !== SyntaxKind.PropertyAccessExpression)
+        || (call.expression.expression?.kind !== SyntaxKind.Identifier) || (call.expression.expression.text !== 'exchange')
+        || (call.expression.name?.text !== 'omit')) { return false; }
+    const arg0: any = goUnwrapTypeExpr(call.arguments[0]);
+    return (arg0?.kind === SyntaxKind.Identifier) && (arg0.text === name);
+}
+
+function h141g06IsOmitReboundMapLocal (go: any, decl: any): boolean {
+    if ((decl?.kind !== SyntaxKind.VariableDeclaration) || (decl.name?.kind !== SyntaxKind.Identifier)
+        || !h131g07IsTestSource(go, decl)) { return false; }
+    const init: any = goUnwrapTypeExpr(decl.initializer);
+    if (init?.kind !== SyntaxKind.ObjectLiteralExpression) { return false; }
+    const scope = go.goEnclosingFunction(decl);
+    if (scope === undefined) { return false; }
+    const name = decl.name.text;
+    let sawOmit = false;
+    for (const n of go.goScopeIdents(scope, name)) {
+        if (n === decl.name) { continue; }
+        const p: any = n.parent;
+        if ((p?.kind === SyntaxKind.VariableDeclaration) && (p.name === n)) { return false; }
+        if ((p?.kind === SyntaxKind.BinaryExpression) && (p.left === n) && goIsAssignmentOperatorKind(p.operatorToken?.kind)) {
+            if ((p.operatorToken?.kind !== SyntaxKind.EqualsToken) || !h141g06IsExchangeOmitOfIdent(p.right, name)) { return false; }
+            sawOmit = true;
+        }
+    }
+    return sawOmit;
+}
+
+function h141g06IsLoadStaticDataCall (go: any, node: any): boolean {
+    const call: any = goUnwrapTypeExpr(node);
+    return (call?.kind === SyntaxKind.CallExpression) && (go.goThisCallName(call) === 'loadStaticData')
+        && (h131g07EnclosingTestMainClass(call) !== undefined);
+}
+
+function h141g06IsFetchCurrenciesAwait (go: any, node: any): boolean {
+    const awaited: any = goUnwrapTypeExpr(node);
+    if (awaited?.kind !== SyntaxKind.AwaitExpression) { return false; }
+    const call: any = goUnwrapTypeExpr(awaited.expression);
+    return (call?.kind === SyntaxKind.CallExpression) && (call.expression?.kind === SyntaxKind.PropertyAccessExpression)
+        && (call.expression.expression?.kind === SyntaxKind.Identifier) && (call.expression.expression.text === 'exchange')
+        && (call.expression.name?.text === 'fetchCurrencies') && h131g07IsTestSource(go, call);
+}
+
+function h141g06IsCacheHashmapAccess (go: any, node: any): boolean {
+    const expr: any = goUnwrapTypeExpr(node);
+    if ((expr?.kind !== SyntaxKind.PropertyAccessExpression) || (expr.name?.text !== 'hashmap')
+        || (expr.expression?.kind !== SyntaxKind.Identifier)) { return false; }
+    const fileName = String(expr.getSourceFile?.()?.fileName ?? go.getSrc?.()?.fileName ?? '');
+    return /(^|[\\/])test\.cache\.ts$/.test(fileName);
+}
+
+function h141g06IsProvenTestMapExpr (go: any, node: any): boolean {
+    const expr: any = goUnwrapTypeExpr(node);
+    if (expr === undefined) { return false; }
+    if (h141g06IsExchangeMapField(go, expr) || h141g06IsTestMainMapField(go, expr)) { return true; }
+    if (expr.kind !== SyntaxKind.Identifier) { return false; }
+    if (h141g06MapProbeInProgress.has(expr)) { return false; }
+    h141g06MapProbeInProgress.add(expr);
+    try {
+        return go.goIsRebindFreeMapReceiver(expr);
+    } finally {
+        h141g06MapProbeInProgress.delete(expr);
+    }
+}
+
+function h141g06HasExchangeInScope (go: any, scope: any): boolean {
+    if (scope === undefined) { return false; }
+    if (scope.parameters?.some((p: any) => (p?.name?.kind === SyntaxKind.Identifier) && (p.name.text === 'exchange'))) { return true; }
+    return go.goScopeIdents(scope, 'exchange').some((n: any) => (n.parent?.kind === SyntaxKind.VariableDeclaration) && (n.parent.name === n));
+}
+
+function h141g06IsExchangeCloneMapCall (go: any, node: any): boolean {
+    const call: any = goUnwrapTypeExpr(node);
+    if ((call?.kind !== SyntaxKind.CallExpression) || (call.arguments?.length !== 1)
+        || (call.expression?.kind !== SyntaxKind.PropertyAccessExpression)
+        || (call.expression.expression?.kind !== SyntaxKind.Identifier) || (call.expression.expression.text !== 'exchange')
+        || (call.expression.name?.text !== 'clone') || !h131g07IsTestSource(go, call)) { return false; }
+    const arg: any = goUnwrapTypeExpr(call.arguments[0]);
+    return (arg?.kind === SyntaxKind.ObjectLiteralExpression) || h141g06IsProvenTestMapExpr(go, arg);
+}
+
+function h141g06IsStartsWithCall (node: any): boolean {
+    const call: any = goUnwrapTypeExpr(node);
+    return (call?.kind === SyntaxKind.CallExpression) && (call.arguments?.length === 1)
+        && (call.expression?.kind === SyntaxKind.PropertyAccessExpression)
+        && (call.expression.name?.text === 'startsWith');
+}
+
+function h141g06MatchStringKeyElementAccess (node: any): { obj: any, key: any } | undefined {
+    const expr: any = goUnwrapTypeExpr(node);
+    if ((expr?.kind !== SyntaxKind.ElementAccessExpression) || (expr.expression?.kind !== SyntaxKind.Identifier)) { return undefined; }
+    const key: any = goUnwrapTypeExpr(expr.argumentExpression);
+    return (key?.kind === SyntaxKind.StringLiteral) ? { obj: expr.expression, key } : undefined;
+}
+
+function h141g06UsedInObjectKeys (go: any, scope: any, name: string): boolean {
+    for (const n of go.goScopeIdents(scope, name)) {
+        const p: any = n.parent;
+        if ((p?.kind === SyntaxKind.CallExpression) && (p.arguments?.length === 1) && (p.arguments[0] === n)
+            && (p.expression?.kind === SyntaxKind.PropertyAccessExpression)
+            && (p.expression.expression?.kind === SyntaxKind.Identifier) && (p.expression.expression.text === 'Object')
+            && (p.expression.name?.text === 'keys')) { return true; }
+    }
+    return false;
+}
+
+function h141g06SafeDictOnTypedMap (go: any, decl: any): { recv: any, key: any, hasEmptyDefault: boolean, recvIsMap: boolean } | undefined {
+    if ((decl?.kind !== SyntaxKind.VariableDeclaration) || (decl.name?.kind !== SyntaxKind.Identifier)
+        || !h131g07IsTestSource(go, decl)) { return undefined; }
+    const call: any = goUnwrapTypeExpr(decl.initializer);
+    if ((call?.kind !== SyntaxKind.CallExpression) || (call.arguments?.length < 2) || (call.arguments?.length > 3)
+        || (call.expression?.kind !== SyntaxKind.PropertyAccessExpression)
+        || (call.expression.expression?.kind !== SyntaxKind.Identifier) || (call.expression.expression.text !== 'exchange')
+        || (call.expression.name?.text !== 'safeDict')) { return undefined; }
+    const hasEmptyDefault = (call.arguments.length === 3);
+    if (hasEmptyDefault) {
+        const def: any = goUnwrapTypeExpr(call.arguments[2]);
+        if ((def?.kind !== SyntaxKind.ObjectLiteralExpression) || (def.properties?.length !== 0)) { return undefined; }
+    }
+    const scope = go.goEnclosingFunction(decl);
+    if ((scope === undefined) || go.goTypeNameIsShadowed(scope, GO_SAFE_DICT_LOCAL_TYPE)
+        || go.goLocalIsRebound(scope, decl.name)) { return undefined; }
+    const recv: any = goUnwrapTypeExpr(call.arguments[0]);
+    const key: any = goUnwrapTypeExpr(call.arguments[1]);
+    const keyIsString = (key?.kind === SyntaxKind.StringLiteral)
+        || ((key?.kind === SyntaxKind.Identifier) && (go.goDeclaredTypeOfIdentifier(key) === 'string'));
+    if (!keyIsString) { return undefined; }
+    const recvIsMap = h141g06IsProvenTestMapExpr(go, recv);
+    if (!recvIsMap && !h141g06UsedInObjectKeys(go, scope, decl.name.text)) { return undefined; }
+    return { recv, key, hasEmptyDefault, recvIsMap };
+}
+
+function h141g06TestMapKeyStringLocal (go: any, decl: any): { obj: any, key: any } | undefined {
+    if ((decl?.kind !== SyntaxKind.VariableDeclaration) || (decl.name?.kind !== SyntaxKind.Identifier)
+        || !h131g07IsTestSource(go, decl)) { return undefined; }
+    const ea = h141g06MatchStringKeyElementAccess(decl.initializer);
+    if (ea === undefined) { return undefined; }
+    const scope = go.goEnclosingFunction(decl);
+    if ((scope === undefined) || !h141g06HasExchangeInScope(go, scope)
+        || go.goTypeNameIsShadowed(scope, 'string') || go.goLocalIsRebound(scope, decl.name)) { return undefined; }
+    const name = decl.name.text;
+    let sawMapWriteKey = false;
+    for (const n of go.goScopeIdents(scope, name)) {
+        if (n === decl.name) { continue; }
+        const p: any = n.parent;
+        if ((p?.kind === SyntaxKind.VariableDeclaration) && (p.name === n)) { return undefined; }
+        if ((p?.kind === SyntaxKind.PropertyAccessExpression) && (p.name === n)) { continue; }
+        if ((p?.kind === SyntaxKind.PropertyAssignment) && (p.name === n)) { continue; }
+        let up: any = p;
+        while ((up?.kind === SyntaxKind.ParenthesizedExpression) || (up?.kind === SyntaxKind.AsExpression)) { up = up.parent; }
+        if ((up?.kind === SyntaxKind.ElementAccessExpression) && (up.argumentExpression === n)
+            && h141g06IsProvenTestMapExpr(go, up.expression)) {
+            const gp: any = up.parent;
+            if ((gp?.kind === SyntaxKind.BinaryExpression) && (gp.left === up) && (gp.operatorToken?.kind === SyntaxKind.EqualsToken)) {
+                sawMapWriteKey = true;
+            }
+            continue;
+        }
+        if ((up?.kind === SyntaxKind.BinaryExpression) && (up.operatorToken?.kind === SyntaxKind.InKeyword)
+            && (up.left === n) && h141g06IsProvenTestMapExpr(go, up.right)) { continue; }
+        if ((up?.kind === SyntaxKind.BinaryExpression) && (up.operatorToken?.kind === SyntaxKind.PlusToken)) { continue; }
+        return undefined;
+    }
+    return sawMapWriteKey ? ea : undefined;
+}
+
+function h141g06TestElementReadStartsWithLocal (go: any, decl: any): boolean {
+    if ((decl?.kind !== SyntaxKind.VariableDeclaration) || (decl.name?.kind !== SyntaxKind.Identifier)
+        || !h131g07IsTestSource(go, decl)) { return false; }
+    const initIsElem = (h141g06MatchStringKeyElementAccess(decl.initializer) !== undefined);
+    const initIsUndef = (decl.initializer === undefined) || isUndefinedLiteral(decl.initializer);
+    if (!initIsElem && !initIsUndef) { return false; }
+    const scope = go.goEnclosingFunction(decl);
+    if ((scope === undefined) || !h141g06HasExchangeInScope(go, scope) || go.goTypeNameIsShadowed(scope, '*string')) { return false; }
+    const name = decl.name.text;
+    let sawStartsWith = false;
+    let sawElemRead = initIsElem;
+    for (const n of go.goScopeIdents(scope, name)) {
+        if (n === decl.name) { continue; }
+        const p: any = n.parent;
+        if ((p?.kind === SyntaxKind.VariableDeclaration) && (p.name === n)) { return false; }
+        if ((p?.kind === SyntaxKind.PropertyAccessExpression) && (p.name === n)) { continue; }
+        if ((p?.kind === SyntaxKind.PropertyAssignment) && (p.name === n)) { continue; }
+        if ((p?.kind === SyntaxKind.BinaryExpression) && (p.left === n) && goIsAssignmentOperatorKind(p.operatorToken?.kind)) {
+            if ((p.operatorToken?.kind !== SyntaxKind.EqualsToken) || (h141g06MatchStringKeyElementAccess(p.right) === undefined)) { return false; }
+            sawElemRead = true;
+            continue;
+        }
+        let up: any = p;
+        while ((up?.kind === SyntaxKind.ParenthesizedExpression) || (up?.kind === SyntaxKind.AsExpression)) { up = up.parent; }
+        if ((up?.kind === SyntaxKind.PropertyAccessExpression) && (up.expression === n)
+            && (up.name?.text === 'startsWith') && (up.parent?.kind === SyntaxKind.CallExpression)) {
+            sawStartsWith = true;
+            continue;
+        }
+        if ((up?.kind === SyntaxKind.BinaryExpression) && (up.operatorToken?.kind === SyntaxKind.PlusToken)) { continue; }
+        if (go.goIsNilComparisonOperand(n, up)) { continue; }
+        return false;
+    }
+    return sawStartsWith && sawElemRead;
+}
+
+function h141g06TestSafeStringStartsWithLocal (go: any, decl: any): boolean {
+    if ((decl?.kind !== SyntaxKind.VariableDeclaration) || (decl.name?.kind !== SyntaxKind.Identifier)
+        || !h131g07IsTestSource(go, decl) || !goTestIsExchangeSafeStringCall(decl.initializer)) { return false; }
+    const scope = go.goEnclosingFunction(decl);
+    if ((scope === undefined) || go.goTypeNameIsShadowed(scope, '*string')) { return false; }
+    const name = decl.name.text;
+    let sawStartsWith = false;
+    for (const n of go.goScopeIdents(scope, name)) {
+        if (n === decl.name) { continue; }
+        const p: any = n.parent;
+        if ((p?.kind === SyntaxKind.VariableDeclaration) && (p.name === n)) { return false; }
+        if ((p?.kind === SyntaxKind.PropertyAccessExpression) && (p.name === n)) { continue; }
+        if ((p?.kind === SyntaxKind.PropertyAssignment) && (p.name === n)) { continue; }
+        let up: any = p;
+        while ((up?.kind === SyntaxKind.ParenthesizedExpression) || (up?.kind === SyntaxKind.AsExpression)) { up = up.parent; }
+        if ((up?.kind === SyntaxKind.PropertyAccessExpression) && (up.expression === n)
+            && (up.name?.text === 'startsWith') && (up.parent?.kind === SyntaxKind.CallExpression)) {
+            sawStartsWith = true;
+            continue;
+        }
+        if ((up?.kind === SyntaxKind.BinaryExpression) && (up.operatorToken?.kind === SyntaxKind.PlusToken)) { continue; }
+        if (go.goIsNilComparisonOperand(n, up)) { continue; }
+        return false;
+    }
+    return sawStartsWith;
+}
+
+function h141g06IsProvenStringExpr (go: any, node: any): boolean {
+    const expr: any = goUnwrapTypeExpr(node);
+    if (expr === undefined) { return false; }
+    if (expr.kind === SyntaxKind.StringLiteral) { return true; }
+    if ((expr.kind === SyntaxKind.Identifier) && (go.goDeclaredTypeOfIdentifier(expr) === 'string')) { return true; }
+    if ((expr.kind === SyntaxKind.CallExpression) && (expr.arguments?.length === 0)
+        && (expr.expression?.kind === SyntaxKind.PropertyAccessExpression)
+        && (expr.expression.name?.text === 'toString')) {
+        return h141g06IsProvenStringExpr(go, expr.expression.expression);
+    }
+    if ((expr.kind === SyntaxKind.BinaryExpression) && (expr.operatorToken?.kind === SyntaxKind.PlusToken)) {
+        return h141g06IsProvenStringExpr(go, expr.left) && h141g06IsProvenStringExpr(go, expr.right);
+    }
+    return false;
+}
+
+function h141g06ValueBeforeJsonParseInit (go: any, ident: any): string | undefined {
+    if ((ident?.kind !== SyntaxKind.Identifier) || !h131g07IsTestSource(go, ident)) { return undefined; }
+    const scope = go.goEnclosingFunction(ident);
+    if (scope === undefined) { return undefined; }
+    let ifNode: any = undefined;
+    for (let child: any = ident, cur: any = ident.parent; (cur !== undefined) && !isFunctionLike(cur); child = cur, cur = cur.parent) {
+        if ((cur.kind === SyntaxKind.IfStatement) && (cur.expression === child)) { ifNode = cur; break; }
+    }
+    if (ifNode === undefined) { return undefined; }
+    const decl: any = go.goValueDecl(ident);
+    if ((decl?.kind !== SyntaxKind.VariableDeclaration) || (decl.initializer === undefined)) { return undefined; }
+    const init: any = goUnwrapParens(decl.initializer);
+    if ((init?.kind !== SyntaxKind.ElementAccessExpression) || (init.expression?.kind !== SyntaxKind.Identifier)
+        || (go.goDeclaredTypeOfIdentifier(init.expression) !== GO_STRING_LIST_LOCAL_TYPE)) { return undefined; }
+    const name = ident.text;
+    let sawJsonParseWrite = false;
+    for (const id of go.goScopeIdents(scope, name)) {
+        if ((id === decl.name) || (go.goValueDecl(id) !== decl)) { continue; }
+        if (!go.goWritesOrRebindsName(id, name, [])) { continue; }
+        const p: any = id.parent;
+        const inThen = go.hasNodeWhere(ifNode.thenStatement, (x: any) => x === id);
+        if (!inThen || (p?.kind !== SyntaxKind.BinaryExpression) || (p.operatorToken?.kind !== SyntaxKind.EqualsToken)
+            || (p.left !== id) || !h131g05IsBareCall(p.right, 'jsonParse', 1)) { return undefined; }
+        sawJsonParseWrite = true;
+    }
+    if (!sawJsonParseWrite) { return undefined; }
+    const raw = go.printNode(init, 0).trim();
+    return (raw.startsWith('GetValue(') || raw.startsWith('ccxt.GetValue(') || raw.includes('\n')) ? undefined : raw;
+}
+
+function h141g06MatchDualTypeofStartsWith (go: any, expr: any): { a: any, b: any, p1: any, p2: any } | undefined {
+    // Matches `(typeof a === 'string') && (typeof b === 'string') && a.startsWith(p1) && b.startsWith(p2)`
+    const terms: any[] = [];
+    const collect = (n: any) => {
+        const inner: any = goUnwrapTypeExpr(n);
+        if ((inner?.kind === SyntaxKind.BinaryExpression) && (inner.operatorToken?.kind === SyntaxKind.AmpersandAmpersandToken)) {
+            collect(inner.left);
+            collect(inner.right);
+        } else {
+            terms.push(inner);
+        }
+    };
+    collect(expr);
+    if (terms.length !== 4) { return undefined; }
+    const c0 = go.goTypeofStringComparison(terms[0]);
+    const c1 = go.goTypeofStringComparison(terms[1]);
+    if ((c0 === undefined) || (c1 === undefined) || c0.negated || c1.negated) { return undefined; }
+    const a: any = goUnwrapTypeExpr(c0.operand);
+    const b: any = goUnwrapTypeExpr(c1.operand);
+    if ((a?.kind !== SyntaxKind.Identifier) || (b?.kind !== SyntaxKind.Identifier) || (a.text === b.text)) { return undefined; }
+    const matchSW = (t: any, identName: string): any => {
+        if ((t?.kind !== SyntaxKind.CallExpression) || (t.arguments?.length !== 1)
+            || (t.expression?.kind !== SyntaxKind.PropertyAccessExpression) || (t.expression.name?.text !== 'startsWith')) { return undefined; }
+        const recv: any = goUnwrapTypeExpr(t.expression.expression);
+        const arg: any = goUnwrapTypeExpr(t.arguments[0]);
+        return ((recv?.kind === SyntaxKind.Identifier) && (recv.text === identName) && (arg?.kind === SyntaxKind.StringLiteral)) ? arg : undefined;
+    };
+    const p1 = matchSW(terms[2], a.text);
+    const p2 = matchSW(terms[3], b.text);
+    return ((p1 !== undefined) && (p2 !== undefined)) ? { a, b, p1, p2 } : undefined;
+}
+
+goChainRewrite('getStructFieldCells', function (cells: string[], node: any) {
+    if (GO_TEST_MAIN_MAP_FIELDS.has(node?.name?.text) && (h131g07EnclosingTestMainClass(node) !== undefined)) {
+        cells[1] = 'map[string]any';
+    }
+    return cells;
+});
+
+goChainPre('goStrPtrFamilyReturnType', function (node: any) {
+    if ((node?.kind === SyntaxKind.MethodDeclaration) && (h131g07EnclosingTestMainClass(node) !== undefined)
+        && (node.name?.text === 'loadStaticData')) { return 'map[string]any'; }
+    return undefined;
+});
+
+goChainFirst('goNativeParameterType', function (param: any) {
+    if ((param?.kind !== SyntaxKind.Parameter) || (param.initializer !== undefined) || (param.dotDotDotToken !== undefined) || (param.questionToken !== undefined)
+        || (param.name?.kind !== SyntaxKind.Identifier) || !h131g07IsTestSource(this, param)) { return undefined; }
+    const fn: any = param.parent;
+    if (fn?.body === undefined) { return undefined; }
+    const paramIndex = fn.parameters.indexOf(param);
+    if ((fn.kind === SyntaxKind.FunctionDeclaration) && (fn.parent?.kind === SyntaxKind.SourceFile)) {
+        const fnName = fn.name?.text;
+        if ((fnName === 'testFeaturesInner') && (paramIndex === 2)) { return 'map[string]any'; }
+        if ((fnName === 'detectCurrencyConflicts') && (paramIndex === 1)) { return 'map[string]any'; }
+    }
+    const cls = h131g07EnclosingTestMainClass(fn);
+    if ((cls !== undefined) && (fn.kind === SyntaxKind.MethodDeclaration) && (fn.name?.kind === SyntaxKind.Identifier)) {
+        const methodName = fn.name.text;
+        if (((methodName === 'countSignificantKeys') || (methodName === 'runTests')) && (paramIndex === 1)) { return 'map[string]any'; }
+    }
+    return undefined;
+});
+
+goChainPre('goContainerLocalType', function (declaration: any) {
+    if ((declaration?.kind !== SyntaxKind.VariableDeclaration) || (declaration.name?.kind !== SyntaxKind.Identifier)
+        || !h131g07IsTestSource(this, declaration)) { return undefined; }
+    const scope = this.goEnclosingFunction(declaration);
+    if (scope === undefined) { return undefined; }
+    if (h141g06IsOmitReboundMapLocal(this, declaration)) { return GO_SAFE_DICT_LOCAL_TYPE; }
+    if (!this.goLocalIsRebound(scope, declaration.name)) {
+        if (h141g06IsExchangeSafeMarketCall(this, declaration.initializer)
+            || h141g06IsExchangeCloneMapCall(this, declaration.initializer)
+            || h141g06IsExchangeMapField(this, declaration.initializer)
+            || h141g06IsLoadStaticDataCall(this, declaration.initializer)
+            || h141g06IsFetchCurrenciesAwait(this, declaration.initializer)) {
+            return GO_SAFE_DICT_LOCAL_TYPE;
+        }
+    }
+    if (h141g06SafeDictOnTypedMap(this, declaration) !== undefined) { return GO_SAFE_DICT_LOCAL_TYPE; }
+    return undefined;
+});
+
+goChainRewrite('goTypeOfInitializer', function (known: any, initializer: any) {
+    if (known !== undefined) { return known; }
+    if (!h131g07IsTestSource(this, initializer)) { return undefined; }
+    if (h141g06IsStartsWithCall(initializer)) { return 'bool'; }
+    if (h141g06IsExchangeSafeMarketCall(this, initializer) || h141g06IsExchangeCloneMapCall(this, initializer)
+        || h141g06IsExchangeMapField(this, initializer) || h141g06IsLoadStaticDataCall(this, initializer)) { return GO_SAFE_DICT_LOCAL_TYPE; }
+    const decl: any = initializer?.parent;
+    if ((decl?.kind === SyntaxKind.VariableDeclaration) && (decl.initializer === initializer)) {
+        if (h141g06TestMapKeyStringLocal(this, decl) !== undefined) { return 'string'; }
+        if (h141g06TestSafeStringStartsWithLocal(this, decl) || h141g06TestElementReadStartsWithLocal(this, decl)) {
+            return '*string';
+        }
+    }
+    return undefined;
+});
+
+goChainRewrite('getGoLocalType', function (known: string, declaration: any) {
+    if (known !== 'any') { return known; }
+    if (h141g06TestMapKeyStringLocal(this, declaration) !== undefined) { return 'string'; }
+    if (h141g06TestSafeStringStartsWithLocal(this, declaration) || h141g06TestElementReadStartsWithLocal(this, declaration)) { return '*string'; }
+    return known;
+});
+
+goChainFirst('goElementAssignmentContainerType', function (node: any) {
+    if (!h131g07IsTestSource(this, node)) { return undefined; }
+    if (h141g06IsExchangeMapField(this, node) || h141g06IsTestMainMapField(this, node)) { return GO_SAFE_DICT_LOCAL_TYPE; }
+    const inner: any = goUnwrapTypeExpr(node);
+    if ((inner?.kind === SyntaxKind.Identifier) && h141g06IsOmitReboundMapLocal(this, this.goValueDecl(inner))) { return GO_SAFE_DICT_LOCAL_TYPE; }
+    return undefined;
+});
+
+goChainOr('goIsMapRangeFieldReceiver', function (receiver: any, method: string) {
+    return (method === 'keys') && (h141g06IsExchangeMapField(this, receiver) || h141g06IsTestMainMapField(this, receiver) || h141g06IsCacheHashmapAccess(this, receiver));
+});
+
+goChainPre('printInlineArrayLength', function (expression: any) {
+    if (!h131g07IsTestSource(this, expression) || (expression?.kind !== SyntaxKind.CallExpression) || (expression.arguments?.length !== 1)) { return undefined; }
+    const callee: any = expression.expression;
+    if ((callee?.kind !== SyntaxKind.PropertyAccessExpression) || (callee.expression?.kind !== SyntaxKind.Identifier)
+        || (callee.expression.text !== 'Object') || (callee.name?.text !== 'keys')) { return undefined; }
+    const arg: any = expression.arguments[0];
+    if (!h141g06IsProvenTestMapExpr(this, arg)) { return undefined; }
+    const argText = this.printNode(arg, 0).trim();
+    return argText.includes('\n') ? undefined : `len(${argText})`;
+});
+
+goChainPre('printObjectKeysCall', function (node: any, identation: any, parsedArg: any) {
+    if (!h131g07IsTestSource(this, node) || (typeof parsedArg !== 'string') || parsedArg.includes('\n')
+        || !this.goStdlibImportIsPlaceable() || (node?.arguments?.length !== 1)
+        || (this.goLocalTypeResolution.size > 0) || (this.goDeclaredTypeInProgress.size > 0)) { return undefined; }
+    // Object.keys(m).length -> len(m) and var ks = Object.keys(m) -> range loop; avoid adding unused maps/slices imports
+    if ((node.parent?.kind === SyntaxKind.PropertyAccessExpression) && (node.parent.expression === node) && (node.parent.name?.text === 'length')) { return undefined; }
+    if ((node.parent?.kind === SyntaxKind.VariableDeclaration) && (node.parent.initializer === node)) { return undefined; }
+    const scope = this.goEnclosingFunction(node);
+    if ((scope === undefined) || (this.goScopeIdents(scope, 'maps').length > 0) || (this.goScopeIdents(scope, 'slices').length > 0)) { return undefined; }
+    if (!h141g06IsProvenTestMapExpr(this, node.arguments[0])) { return undefined; }
+    this.goFileStdlibImports.add('maps');
+    this.goFileStdlibImports.add('slices');
+    return `slices.Collect(maps.Keys(${parsedArg}))`;
+});
+
+function h141g06MatchOrStartsWith (expr: any): { ident: any, p1: any, p2: any } | undefined {
+    const inner: any = goUnwrapTypeExpr(expr);
+    if ((inner?.kind !== SyntaxKind.BinaryExpression) || (inner.operatorToken?.kind !== SyntaxKind.BarBarToken)) { return undefined; }
+    const unwrapArm = (arm: any): { ident: any, prefix: any } | undefined => {
+        let t: any = goUnwrapTypeExpr(arm);
+        if ((t?.kind === SyntaxKind.BinaryExpression)
+            && ((t.operatorToken?.kind === SyntaxKind.EqualsEqualsEqualsToken) || (t.operatorToken?.kind === SyntaxKind.EqualsEqualsToken))
+            && (goUnwrapTypeExpr(t.right)?.kind === SyntaxKind.TrueKeyword)) {
+            t = goUnwrapTypeExpr(t.left);
+        }
+        if ((t?.kind !== SyntaxKind.CallExpression) || (t.arguments?.length !== 1)
+            || (t.expression?.kind !== SyntaxKind.PropertyAccessExpression) || (t.expression.name?.text !== 'startsWith')) { return undefined; }
+        const ident: any = goUnwrapTypeExpr(t.expression.expression);
+        const prefix: any = goUnwrapTypeExpr(t.arguments[0]);
+        return ((ident?.kind === SyntaxKind.Identifier) && (prefix?.kind === SyntaxKind.StringLiteral)) ? { ident, prefix } : undefined;
+    };
+    const left = unwrapArm(inner.left);
+    const right = unwrapArm(inner.right);
+    if ((left === undefined) || (right === undefined) || (left.ident.text !== right.ident.text)) { return undefined; }
+    return { ident: left.ident, p1: left.prefix, p2: right.prefix };
+}
+
+goChainPre('printVariableDeclarationList', function (node: any, identation: number) {
+    if ((node?.parent?.kind !== SyntaxKind.FirstStatement) || (node.declarations?.length !== 1)) { return undefined; }
+    const decl: any = node.declarations[0];
+    const iden = this.getIden(identation);
+    const sd = h141g06SafeDictOnTypedMap(this, decl);
+    if (sd !== undefined) {
+        const recvText = this.printNode(sd.recv, 0).trim();
+        const keyText = this.printNode(sd.key, 0).trim();
+        if (recvText.includes('\n') || keyText.includes('\n')) { return undefined; }
+        const name = this.printNode(decl.name, 0).trim();
+        if (sd.recvIsMap) {
+            const bind = `${iden}${name}, _ := ${recvText}[${keyText}].(map[string]any)`;
+            return sd.hasEmptyDefault ? `${bind}\n${iden}if ${name} == nil {\n${iden}\t${name} = map[string]any{}\n${iden}}` : bind;
+        }
+        return sd.hasEmptyDefault
+            ? `${iden}${name}, _ := exchange.SafeDict(${recvText}, ${keyText}, map[string]any{}).(map[string]any)`
+            : `${iden}${name}, _ := exchange.SafeDict(${recvText}, ${keyText}).(map[string]any)`;
+    }
+    const mk = h141g06TestMapKeyStringLocal(this, decl);
+    if (mk !== undefined) {
+        const objText = this.printNode(mk.obj, 0).trim();
+        const keyText = this.printNode(mk.key, 0).trim();
+        if (objText.includes('\n') || keyText.includes('\n')) { return undefined; }
+        const name = this.printNode(decl.name, 0).trim();
+        return `${iden}var ${name} string = *exchange.SafeString(${objText}, ${keyText}, "")`;
+    }
+    if (h141g06TestElementReadStartsWithLocal(this, decl)) {
+        const name = this.printNode(decl.name, 0).trim();
+        const ea = h141g06MatchStringKeyElementAccess(decl.initializer);
+        if (ea !== undefined) {
+            const objText = this.printNode(ea.obj, 0).trim();
+            const keyText = this.printNode(ea.key, 0).trim();
+            if (objText.includes('\n') || keyText.includes('\n')) { return undefined; }
+            return `${iden}var ${name} *string = exchange.SafeString(${objText}, ${keyText})`;
+        }
+        return `${iden}var ${name} *string = nil`;
+    }
+    // `const ks = Object.keys(obj['key'])` in test sources with `exchange` in scope
+    const initCall: any = goUnwrapTypeExpr(decl.initializer);
+    if ((decl.name?.kind === SyntaxKind.Identifier) && h131g07IsTestSource(this, decl)
+        && (initCall?.kind === SyntaxKind.CallExpression) && (initCall.arguments?.length === 1)
+        && (initCall.expression?.kind === SyntaxKind.PropertyAccessExpression)
+        && (initCall.expression.expression?.kind === SyntaxKind.Identifier) && (initCall.expression.expression.text === 'Object')
+        && (initCall.expression.name?.text === 'keys')) {
+        const ea = h141g06MatchStringKeyElementAccess(initCall.arguments[0]);
+        const scope = this.goEnclosingFunction(decl);
+        if ((ea !== undefined) && h141g06HasExchangeInScope(this, scope)
+            && !this.goTypeNameIsShadowed(scope, GO_STRING_LIST_LOCAL_TYPE)
+            && (this.goScopeIdents(scope, 'objectEntry').length === 0) && (this.goScopeIdents(scope, 'objectKey').length === 0)) {
+            const objText = this.printNode(ea.obj, 0).trim();
+            const keyText = this.printNode(ea.key, 0).trim();
+            if (!objText.includes('\n') && !keyText.includes('\n')) {
+                const name = this.printNode(decl.name, 0).trim();
+                const inner = this.getIden(identation + 1);
+                const body = this.getIden(identation + 2);
+                return [
+                    `${iden}var ${name} []string = nil`,
+                    `${iden}if objectEntry, ok := exchange.SafeDict(${objText}, ${keyText}).(map[string]any); ok {`,
+                    `${inner}${name} = make([]string, 0, len(objectEntry))`,
+                    `${inner}for objectKey := range objectEntry {`,
+                    `${body}${name} = append(${name}, objectKey)`,
+                    `${inner}}`,
+                    `${iden}}`,
+                ].join('\n');
+            }
+        }
+    }
+    return undefined;
+});
+
+goChainPre('printCustomBinaryExpressionIfAny', function (node: any, identation: number) {
+    if (!h131g07IsTestSource(this, node) || (node?.operatorToken?.kind !== SyntaxKind.EqualsToken)) { return undefined; }
+    if ((node.left?.kind === SyntaxKind.Identifier) && h141g06TestElementReadStartsWithLocal(this, this.goValueDecl(node.left))) {
+        const ea = h141g06MatchStringKeyElementAccess(node.right);
+        if (ea !== undefined) {
+            const leftName = this.printNode(node.left, 0).trim();
+            const objText = this.printNode(ea.obj, 0).trim();
+            const keyText = this.printNode(ea.key, 0).trim();
+            if (!objText.includes('\n') && !keyText.includes('\n')) {
+                return `${leftName} = exchange.SafeString(${objText}, ${keyText})`;
+            }
+        }
+    }
+    if ((node.parent?.kind === SyntaxKind.ExpressionStatement) && (node.left?.kind === SyntaxKind.ElementAccessExpression)) {
+        const container: any = node.left.expression;
+        const ea = h141g06MatchStringKeyElementAccess(node.left.argumentExpression);
+        const scope = this.goEnclosingFunction(node);
+        if ((ea !== undefined) && h141g06HasExchangeInScope(this, scope)
+            && h141g06IsProvenTestMapExpr(this, container) && h141g06IsProvenTestMapExpr(this, ea.obj)) {
+            const containerText = this.printNode(container, 0).trim();
+            const objText = this.printNode(ea.obj, 0).trim();
+            const keyText = this.printNode(ea.key, 0).trim();
+            const rhsText = this.printNode(node.right, identation).trimStart();
+            if (!containerText.includes('\n') && !objText.includes('\n') && !keyText.includes('\n')) {
+                return `${containerText}[*exchange.SafeString(${objText}, ${keyText}, "")] = ${rhsText}`;
+            }
+        }
+    }
+    return undefined;
+});
+
+goChainPre('printCallExpression', function (node: any, identation: any) {
+    if (!h131g07IsTestSource(this, node) || (node?.kind !== SyntaxKind.CallExpression)) { return undefined; }
+    if (h141g06IsExchangeCloneMapCall(this, node)) {
+        const printedArg = this.printNode(node.arguments[0], identation).trimStart();
+        return `exchange.CloneMap(${printedArg})`;
+    }
+    if (node.arguments?.length < 2) { return undefined; }
+    const callee: any = node.expression;
+    if ((callee?.kind !== SyntaxKind.PropertyAccessExpression) || (callee.expression?.kind !== SyntaxKind.Identifier)
+        || (callee.expression.text !== 'exchange') || (callee.name?.text !== 'omit')) { return undefined; }
+    const arg0: any = goUnwrapTypeExpr(node.arguments[0]);
+    if ((arg0?.kind !== SyntaxKind.Identifier) || !h141g06IsOmitReboundMapLocal(this, this.goValueDecl(arg0))) { return undefined; }
+    const printedArgs = node.arguments.map((a: any) => this.printNode(a, identation).trimStart()).join(', ');
+    return `exchange.OmitDict(${printedArgs})`;
+});
+
+goChainPre('printStartsWithCall', function (node: any, identation: any, name: any, parsedArg: any) {
+    if (!h131g07IsTestSource(this, node) || (typeof name !== 'string') || (typeof parsedArg !== 'string')
+        || name.includes('\n') || parsedArg.includes('\n') || !this.goStdlibImportIsPlaceable()
+        || (this.goLocalTypeResolution.size > 0) || (this.goDeclaredTypeInProgress.size > 0)) { return undefined; }
+    const scope = this.goEnclosingFunction(node);
+    if ((scope === undefined) || (this.goScopeIdents(scope, 'strings').length > 0)) { return undefined; }
+    const recv: any = goUnwrapTypeExpr(node?.expression?.expression);
+    const prefix: any = node?.arguments?.[0];
+    if ((recv?.kind !== SyntaxKind.Identifier) || !h141g06IsProvenStringExpr(this, prefix)) { return undefined; }
+    if (this.goDeclaredTypeOfIdentifier(recv) === '*string') {
+        this.goFileStdlibImports.add('strings');
+        return `(${name} != nil && strings.HasPrefix(*${name}, ${parsedArg}))`;
+    }
+    const rawInit = h141g06ValueBeforeJsonParseInit(this, recv);
+    if (rawInit !== undefined) {
+        this.goFileStdlibImports.add('strings');
+        return `strings.HasPrefix(${rawInit}, ${parsedArg})`;
+    }
+    return undefined;
+});
+
+goChainPre('printIfStatement', function (node: any, identation: number) {
+    if (!h131g07IsTestSource(this, node) || !this.goStdlibImportIsPlaceable()) { return undefined; }
+    const scope = this.goEnclosingFunction(node);
+    if (scope === undefined) { return undefined; }
+    const idents = this.goScopeIndex(scope).idents;
+    if (idents.has('string') || idents.has('strings')) { return undefined; }
+    const pad = this.getIden(identation);
+    if (node?.elseStatement === undefined) {
+        const match = h141g06MatchDualTypeofStartsWith(this, node.expression);
+        if (match !== undefined) {
+            const aName = this.printNode(match.a, 0).trim();
+            const bName = this.printNode(match.b, 0).trim();
+            const aStr = aName + 'Str';
+            const bStr = bName + 'Str';
+            const ok1 = [ 'isStr', 'isStr1', 'isStrA' ].find((c) => !idents.has(c));
+            const ok2 = [ 'isStr2', 'isStrB', 'isStr3' ].find((c) => !idents.has(c) && (c !== ok1));
+            if ((ok1 !== undefined) && (ok2 !== undefined) && !idents.has(aStr) && !idents.has(bStr)) {
+                const p1 = this.printNode(match.p1, 0).trim();
+                const p2 = this.printNode(match.p2, 0).trim();
+                this.goFileStdlibImports.add('strings');
+                const body = this.printNode(node.thenStatement, identation).trimStart();
+                return `${pad}${aStr}, ${ok1} := ${aName}.(string)\n${pad}${bStr}, ${ok2} := ${bName}.(string)\n${pad}if ${ok1} && ${ok2} && strings.HasPrefix(${aStr}, ${p1}) && strings.HasPrefix(${bStr}, ${p2}) ${body}`;
+            }
+        }
+    }
+    if (node.parent?.kind === SyntaxKind.Block) {
+        const orMatch = h141g06MatchOrStartsWith(node.expression);
+        if (orMatch !== undefined) {
+            const declType = this.goDeclaredTypeOfIdentifier(orMatch.ident);
+            if ((declType !== 'string') && (declType !== '*string')) {
+                const aName = this.printNode(orMatch.ident, 0).trim();
+                const aStr = aName + 'Str';
+                const okVar = [ 'isStr', 'isStr1', 'isStrA' ].find((c) => !idents.has(c));
+                if ((okVar !== undefined) && !idents.has(aStr)) {
+                    const p1 = this.printNode(orMatch.p1, 0).trim();
+                    const p2 = this.printNode(orMatch.p2, 0).trim();
+                    this.goFileStdlibImports.add('strings');
+                    const body = this.printNode(node.thenStatement, identation).trimStart();
+                    const elsePart = (node.elseStatement !== undefined) ? ` else ${this.printNode(node.elseStatement, identation).trimStart()}` : '';
+                    return `${pad}${aStr}, ${okVar} := ${aName}.(string)\n${pad}if ${okVar} && (strings.HasPrefix(${aStr}, ${p1}) || strings.HasPrefix(${aStr}, ${p2})) ${body}${elsePart}`;
+                }
+            }
+        }
+    }
+    return undefined;
+});
