@@ -57656,7 +57656,7 @@ goChainAround("goTuplePointerSlotNilInitType", function(prev, declaration) {
   }
   return ral92g1PairVerdicts.get(declaration) ? "*string" : void 0;
 });
-var GO92G2_STRING_LIST_READERS = { "safeList2": ["SafeList2Strings", 3] };
+var GO92G2_STRING_LIST_READERS = {};
 function go92g2ReaderCall(initializer) {
   let node = initializer;
   node = goUnwrapTypeNonNull(node);
@@ -57670,19 +57670,44 @@ function go92g2ReaderCall(initializer) {
   }
   return { call: node, reader: entry[0] };
 }
+function go92g2IsStringLiteral(node) {
+  return node?.kind === SyntaxKind5.StringLiteral || node?.kind === SyntaxKind5.NoSubstitutionTemplateLiteral;
+}
 function go92g2NativeSafeListNStringArgs(goTranspiler, initializer) {
   const node = goUnwrapTypeNonNull(initializer);
   const callee = node?.expression;
-  if (node?.kind !== SyntaxKind5.CallExpression || callee?.kind !== SyntaxKind5.PropertyAccessExpression || callee.expression?.kind !== SyntaxKind5.ThisKeyword || callee.name?.text !== "safeListN" || node.arguments.length !== 2 || node.arguments.some((a) => a.kind === SyntaxKind5.SpreadElement)) {
+  if (node?.kind !== SyntaxKind5.CallExpression || callee?.kind !== SyntaxKind5.PropertyAccessExpression || callee.expression?.kind !== SyntaxKind5.ThisKeyword || node.arguments.some((a) => a.kind === SyntaxKind5.SpreadElement)) {
     return void 0;
   }
-  const [container, keysArg] = node.arguments;
-  if (container?.kind !== SyntaxKind5.Identifier || !go92g2StringLiteralArray(keysArg)) {
+  const method = callee.name?.text;
+  let container;
+  let keys;
+  let breakOnFirstValue;
+  if (method === "safeListN" && node.arguments.length === 2) {
+    const [cArg, keysArg] = node.arguments;
+    if (!go92g2StringLiteralArray(keysArg)) {
+      return void 0;
+    }
+    container = cArg;
+    keys = keysArg.elements.map((e) => String(e.text));
+    breakOnFirstValue = true;
+  } else if (method === "safeList2" && node.arguments.length === 3) {
+    const [cArg, key1, key2] = node.arguments;
+    if (!go92g2IsStringLiteral(key1) || !go92g2IsStringLiteral(key2)) {
+      return void 0;
+    }
+    container = cArg;
+    keys = [String(key1.text), String(key2.text)];
+    breakOnFirstValue = false;
+  } else {
+    return void 0;
+  }
+  if (container?.kind !== SyntaxKind5.Identifier) {
     return void 0;
   }
   const decl = goTranspiler.goSymbolValueDecl(container);
   const isMap = decl?.kind === SyntaxKind5.Parameter ? goTranspiler.goGetArgParameterType(decl) === GO_SAFE_DICT_LOCAL_TYPE || goTranspiler.goNativeParameterType(decl) === GO_SAFE_DICT_LOCAL_TYPE : goTranspiler.goResolvedLocalGoType(container) === GO_SAFE_DICT_LOCAL_TYPE || goTranspiler.goPrintedArgType(container) === GO_SAFE_DICT_LOCAL_TYPE;
-  return isMap ? { container, keys: keysArg.elements.map((e) => String(e.text)) } : void 0;
+  return isMap ? { container, keys, breakOnFirstValue } : void 0;
 }
 function go92g2StringLiteralArray(node) {
   return node?.kind === SyntaxKind5.ArrayLiteralExpression && node.elements.length > 0 && node.elements.every((e) => e.kind === SyntaxKind5.StringLiteral || e.kind === SyntaxKind5.NoSubstitutionTemplateLiteral);
@@ -57767,12 +57792,18 @@ goChainNext("printVariableDeclarationList", function(node, identation) {
       const i3 = this.getIden(identation + 3);
       const i4 = this.getIden(identation + 4);
       const i5 = this.getIden(identation + 5);
-      return [
+      const valGuard = native.breakOnFirstValue ? `${okVar} && ${valVar} != nil && ${valVar} != ""` : `${okVar} && ${valVar} != nil`;
+      const lines = [
         `${iden}var ${name} ${GO_STRING_LIST_LOCAL_TYPE}`,
         `${iden}for _, ${keyVar} := range []string{${keyList}} {`,
-        `${i1}if ${valVar}, ${okVar} := ${c}[${keyVar}]; ${okVar} && ${valVar} != nil && ${valVar} != "" {`,
+        `${i1}if ${valVar}, ${okVar} := ${c}[${keyVar}]; ${valGuard} {`,
         `${i2}if ${strsVar}, ${okVar} := ${valVar}.([]string); ${okVar} {`,
-        `${i3}${name} = ${strsVar}`,
+        `${i3}${name} = ${strsVar}`
+      ];
+      if (!native.breakOnFirstValue) {
+        lines.push(`${i3}break`);
+      }
+      lines.push(
         `${i2}} else if ${rawVar}, ${okVar} := ${valVar}.([]any); ${okVar} {`,
         `${i3}${name} = make([]string, 0, len(${rawVar}))`,
         `${i3}for _, ${elemVar} := range ${rawVar} {`,
@@ -57781,12 +57812,20 @@ goChainNext("printVariableDeclarationList", function(node, identation) {
         `${i4}} else if ${ptrVar}, ${okVar} := ${elemVar}.(*string); ${okVar} && ${ptrVar} != nil {`,
         `${i5}${name} = append(${name}, *${ptrVar})`,
         `${i4}}`,
-        `${i3}}`,
-        `${i2}}`,
-        `${i2}break`,
+        `${i3}}`
+      );
+      if (!native.breakOnFirstValue) {
+        lines.push(`${i3}break`);
+      }
+      lines.push(`${i2}}`);
+      if (native.breakOnFirstValue) {
+        lines.push(`${i2}break`);
+      }
+      lines.push(
         `${i1}}`,
         `${iden}}`
-      ].join("\n");
+      );
+      return lines.join("\n");
     }
   }
   return GO_NEXT;
