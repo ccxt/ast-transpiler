@@ -5053,10 +5053,18 @@ function ccxtGoAwaitSpecialReceive (goTranspiler, awaitNode, text) {
     }
     if (goSourceIsWsTree (awaitNode) && /^\(\s*<-\s*this\.\w+\s*\(/.test (text) && (callee.expression?.kind === SyntaxKind.ThisKeyword)
         && typeNameIsUsable (goTranspiler, awaitNode, 'OrderBookInterface')) {
-        // every read is `x.limit ()`, which the ws pass already prints as x.(OrderBookInterface).Limit ()
-        const onlyLimit = (n) => (n.parent?.kind === SyntaxKind.PropertyAccessExpression) && (n.parent.expression === n)
+        // every read is `x.limit ()` or a direct return from a Promise<OrderBook> method
+        const retIsBook = (node) => {
+            const fn = goTranspiler.goEnclosingFunction (node);
+            const retType = fn?.type;
+            if ((retType?.kind !== SyntaxKind.TypeReference) || (retType.typeName?.text !== 'Promise')) { return false; }
+            const arg = retType.typeArguments?.[0];
+            return (arg?.kind === SyntaxKind.TypeReference) && /^(?:Ws)?OrderBook$/.test (String (arg.typeName?.text ?? ''));
+        };
+        const onlyLimit = (n) => ((n.parent?.kind === SyntaxKind.PropertyAccessExpression) && (n.parent.expression === n)
             && (n.parent.name?.text === 'limit') && (n.parent.parent?.kind === SyntaxKind.CallExpression)
-            && (n.parent.parent.expression === n.parent) && (n.parent.parent.arguments.length === 0);
+            && (n.parent.parent.expression === n.parent) && (n.parent.parent.arguments.length === 0))
+            || ((n.parent?.kind === SyntaxKind.ReturnStatement) && (n.parent.expression === n) && retIsBook (declaration));
         if ((!/^orderbooks?$/.test (String (declaration.name.text))) || (goTranspiler.goDeclaredLocalTypeIfSafe (declaration, 'OrderBookInterface', onlyLimit) === undefined)) { return undefined; }
         return { goType: 'OrderBookInterface', wrap: (recv) => 'PanicOnError(' + recv.trim () + ').(OrderBookInterface)' };
     }
@@ -18853,6 +18861,7 @@ ${this.getIden(identation)}PanicOnError(${varName})`;
             if (!this.goIsOrderBookProducer(rhs) && !((cached !== undefined) && this.goOrderBookEntryPresent(rhs, cached))) { return undefined; }
         }
         if (needsRepair) {
+            if (!cfg.unbox && (this.goWsOrderbooksReadParts(init) === undefined)) { return undefined; }
             const guard = this.goOrderBookRepairGuard(declaration, name);
             if (guard === undefined) { return undefined; }
             const nilTested = (n: any) => (n.parent?.kind === SyntaxKind.BinaryExpression) && [ SyntaxKind.EqualsEqualsEqualsToken, SyntaxKind.EqualsEqualsToken,
@@ -18873,7 +18882,7 @@ ${this.getIden(identation)}PanicOnError(${varName})`;
         // an entry a dominating guard proved present is Go's own assertion (it cannot see a nil, and it is what proves
         // the book non-nil to the setter calls); an entry a later nil test repairs keeps the nil-tolerant unboxer
         if (this.goOrderBookEntryProven.get(declaration) === true) { return `${parsedValue.trimStart()}.(${cfg.type})`; }
-        return `${cfg.unbox}(${parsedValue.trimStart()})`;
+        return cfg.unbox ? `${cfg.unbox}(${parsedValue.trimStart()})` : undefined;
     }
 
     // `const asks = x['asks']`: the local holds the side the accessor answers (`ccxt.IOrderBookSide`), never rebound
