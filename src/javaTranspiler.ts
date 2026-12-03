@@ -5494,11 +5494,14 @@ export class JavaTranspiler extends BaseTranspiler {
     javaResolvedString(node): boolean { if (node === undefined || this.javaExpressionTypeResolver === undefined) { return false; } return this.javaTry(() => this.javaExpressionTypeResolver(node) === 'String', false); }
     // does this `+` node print as a native concat (both sides plain string, one side a provable String)? Mirrors printInlineHelperArithmetic so callers can reason about the printed te...
     javaNativeConcat(node): boolean {
-        if (node?.operatorToken?.kind !== SyntaxKind.PlusToken || this.javaScalarFamily(node.left) !== 'string' || this.javaScalarFamily(node.right) !== 'string') return false;
+        if (node?.operatorToken?.kind !== SyntaxKind.PlusToken) { return false; }
+        if (this.h140J03TestTierStringConcat(node.left, node.right)) { return true; }
+        if (this.javaScalarFamily(node.left) !== 'string' || this.javaScalarFamily(node.right) !== 'string') return false;
         return this.javaProvableString(node.left) || this.javaProvableString(node.right);
     }
     // B-13: the `+` / `+=` concat drops the helper when one side's printed Java is provably a String and the other side is an operand Helpers.add's String branch converts exactly like...
     javaStringConcatIsProvable(left, right, leftFamily, rightFamily) {
+        if (this.h140J03TestTierStringConcat(left, right)) { return true; }
         const leftProvable = this.javaProvableString(left);
         const rightProvable = this.javaProvableString(right);
         if (leftFamily === 'string' && rightFamily === 'string' && (leftProvable || rightProvable)) { return true; }
@@ -8803,6 +8806,32 @@ export class JavaTranspiler extends BaseTranspiler {
         const full = this.javaFullArityArguments(methodDecl, node.arguments ?? [], identation);
         const args = full !== undefined ? full : (node.arguments?.map((n) => this.printNode(n, identation).trimStart()).join(', ') ?? '');
         return `${target}.${this.transformMethodNameIfNeeded(methodName)}(${args})`;
+    }
+    // ---- H140-J03: typed test-tier string concatenation ----
+    // Left-anchored string concat in Java tests matches TestHelpers.add(String, Object) identically for any safe value right operand.
+    h140J03TestTierLeftIsString(node): boolean {
+        const inner = this.unwrapParenthesized(node);
+        if (inner === undefined) { return false; }
+        if (isStringLiteralLikeNode(inner) || this.javaProvableString(inner)) { return true; }
+        if (isBinaryExpression(inner) && inner.operatorToken.kind === SyntaxKind.PlusToken) {
+            return this.javaStringConcatIsProvable(inner.left, inner.right, this.javaScalarFamily(inner.left), this.javaScalarFamily(inner.right));
+        }
+        if (isPropertyAccessExpression(inner) && inner.name.text === 'id' && this.javaTestExchangeReceiver(inner.expression)) { return true; }
+        if (isCallExpression(inner) && this.javaTestExchangeCallName(inner) === 'json') { return true; }
+        return isIdentifier(inner) && this.javaIdentifierPrintsDeclaredName(inner) && this.javaIdentifierKeepsDeclaredName(inner) && this.javaDeclaredStringType(inner);
+    }
+    h140J03TestTierConcatRightSafe(node): boolean {
+        const inner = this.unwrapParenthesized(node);
+        if (inner === undefined) { return false; }
+        if (this.javaConcatOperandPrintsAsValue(inner) || this.h140J03TestTierLeftIsString(inner)) { return true; }
+        if (isAsExpression(inner) || inner.kind === SyntaxKind.NonNullExpression) {
+            return this.h140J03TestTierConcatRightSafe(inner.expression);
+        }
+        return false;
+    }
+    h140J03TestTierStringConcat(left, right): boolean {
+        if (!this.javaTestTierFile(left)) { return false; }
+        return this.h140J03TestTierLeftIsString(left) && this.h140J03TestTierConcatRightSafe(right);
     }
 }
 // `this.parseNumber ('0.0025')` inside a `tiers` row is a constant: BaseExchange.parseNumber returns the Double of Double.parseDouble(text), which is the correctly rounded value t...
