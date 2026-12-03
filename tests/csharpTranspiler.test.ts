@@ -5154,9 +5154,9 @@ describe('ws cache class parameters', () => {
         fs.writeFileSync(file, 'class Test {\n    fetchThing (symbol, limit = undefined, amount = undefined, params = {}) {\n        return symbol;\n    }\n    caller (s, x, n) {\n        this.fetchThing (s, x, n);\n        this.fetchThing ("BTC/USDT", 5, 1);\n        return this.fetchThing (s, undefined, x as number);\n    }\n}\n');
         const config = { 'verbose': false, 'csharp': { 'callSiteArgTypes': { 'fetchThing': { 0: 'string', 1: 'Int64?', 2: 'double' } }, 'parser': { 'NUM_LINES_END_FILE': 0 } } };
         const output = new Transpiler(config as any).transpileCSharpByPath(file).content;
-        expect(output).toContain('this.fetchThing(((string)s),ccxt.BaseExchange.ToInt64Arg(x),ccxt.BaseExchange.ToDoubleArgRequired(n));');
+        expect(output).toContain('this.fetchThing(((string)s),ccxt.BaseExchange.ToInt64Arg(x), n);');
         expect(output).toContain('this.fetchThing("BTC/USDT", 5L, 1d);');
-        expect(output).toContain('return this.fetchThing(((string)s), null,ccxt.BaseExchange.ToDoubleArgRequired(x));');
+        expect(output).toContain('return this.fetchThing(((string)s), null, x);');
         const plain = new Transpiler({ 'verbose': false, 'csharp': { 'parser': { 'NUM_LINES_END_FILE': 0 } } } as any).transpileCSharpByPath(file).content;
         expect(plain).toContain('this.fetchThing(s, x, n);');
     });

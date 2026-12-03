@@ -1742,7 +1742,7 @@ export class CSharpTranspiler extends BaseTranspiler {
             if (text.startsWith('((' + wanted + ')') || text.startsWith('(' + wanted + ')') || text.startsWith('new Dictionary<string, object>') || (text === 'null')) { return undefined; }
             return { text: '((' + wanted + ')' + this.csharpCastOperand(argument, text) + ')', tight: true };
         }
-        const helper = (wanted === 'Int64?') ? 'ToInt64Arg' : (wanted === 'Int64') ? 'ToInt64ArgRequired' : (wanted === 'double') ? 'ToDoubleArgRequired' : undefined;
+        const helper = (wanted === 'Int64?') ? 'ToInt64Arg' : (wanted === 'Int64') ? 'ToInt64ArgRequired' : undefined;
         if (helper !== undefined && (text.startsWith(helper + '(') || text.startsWith('ccxt.BaseExchange.' + helper + '('))) { return undefined; }
         const identity = test ? '' : this.csharpCallSiteIdentityOperand(argument, wanted, text);
         if (identity === text) { return undefined; }
@@ -5191,7 +5191,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         if (!isIdentifier(operand)) { return undefined; }
         // the prefix the declaration printed (`double? x = ...`): the printer's own decision, or the embedding build layer's wrapped one; a declaration list of several bindings prints `ob...
         const declaration: any = this.getChecker().getSymbolAtLocation(operand)?.valueDeclaration?.resolve();
-        if (declaration && (declaration.kind === SyntaxKind.Parameter) && (this.csharpPrintedParamType(operand) === 'Int64?')) {
+        if (declaration && (declaration.kind === SyntaxKind.Parameter) && [ 'Int64?', 'Int64', 'double' ].includes(this.csharpPrintedParamType(operand) ?? '')) {
             return `(-${leftSide})`;
         }
         if (!declaration || !isVariableDeclaration(declaration) || ((declaration.parent as any)?.declarations?.length !== 1)) { return undefined; }
@@ -5595,14 +5595,14 @@ export class CSharpTranspiler extends BaseTranspiler {
         if (!isIdentifier(param.name)) { return false; }
         const init = param.initializer;
         const literalDefault = (init !== undefined) && (isArrayLiteralExpression(init) || isObjectLiteralExpression(init) || isNumericLiteral(init) || isStringLiteral(init) || isBooleanLiteral(init));
-        const writes = this.csharpParamWrites(node, param);
+        const writes = this.csharpParamWrites(node, param, wanted);
         if (!literalDefault && (writes.length === 0)) { return false; }
         // a list target with an `[]` default, or a dictionary target with a `{}` default, and no body write keeps the parameter
         if ((wanted === 'IList<object>') && isArrayLiteralExpression(init) && (writes.length === 0)) { return false; }
         return !(/^I?Dictionary<string, object>$/.test(wanted) && isObjectLiteralExpression(init) && (init.properties.length === 0) && (writes.length === 0));
     }
     // the right-hand sides (undefined for ++/--/compound writes) of every write to the parameter in the body
-    csharpParamWrites(method, param): any[] {
+    csharpParamWrites(method, param, wanted = ''): any[] {
         const writes = [];
         const checker: any = this.checkerOrUndefined();
         const isParam = (n) => isIdentifier(n) && (n.text === param.name.text) && ((checker === undefined) || (checker.getSymbolAtLocation(n)?.valueDeclaration?.resolve() === param));
@@ -5615,8 +5615,11 @@ export class CSharpTranspiler extends BaseTranspiler {
                 } else if ((n.operatorToken.kind === SyntaxKind.EqualsToken) && (left.kind === SyntaxKind.ArrayLiteralExpression)) { if (left.elements.some((e) => isParam(e))) { writes.push(undefined); } }
             } else if ((isPrefixUnaryExpression(n) || isPostfixUnaryExpression(n)) && isParam(n.operand)
                     && [ SyntaxKind.PlusPlusToken, SyntaxKind.MinusMinusToken, SyntaxKind.MinusToken, SyntaxKind.PlusToken ].includes(n.operator)) {
-                // `-x` / `+x` print `prefixUnaryNeg(ref x)` / `prefixUnaryPlus(ref x)`: a ref sink needs the object slot
-                writes.push(undefined);
+                // non-nullable numeric parameters negate natively (`(-x)`), never through `prefixUnaryNeg(ref x)`
+                if ((n.operator === SyntaxKind.MinusToken) && ((wanted === 'double') || (wanted === 'Int64'))) { /* read-only native negation */ } else {
+                    // `-x` / `+x` print `prefixUnaryNeg(ref x)` / `prefixUnaryPlus(ref x)`: a ref sink needs the object slot
+                    writes.push(undefined);
+                }
             }
             n.forEachChild(visit);
         };
