@@ -58394,8 +58394,38 @@ goChainNext("printReturnStatement", function(node, identation) {
     const call = goUnwrapTypeExpr(node.expression);
     const args = call.arguments.map((a) => this.printNode(a, 0).trim());
     const container = goUnwrapTypeExpr(call.arguments[0]);
-    if (goTypedVenueListLiteralLocal(this, call.arguments[2]) && call.arguments[1]?.kind === SyntaxKind5.StringLiteral && goTypedVenueDescendsFromOptions(this, container, 0)) {
-      return this.printNodeCommentsIfAny(node, identation, this.getIden(identation) + "return this.SafeListNSliceDefault(" + args[0] + ", []any{" + args[1] + "}, " + args[2] + ")");
+    if (goTypedVenueListLiteralLocal(this, call.arguments[2]) && call.arguments[1]?.kind === SyntaxKind5.StringLiteral && goTypedVenueDescendsFromOptions(this, container, 0) && goH115IsMapContainer(this, container)) {
+      const ind = this.getIden(identation);
+      const i1 = this.getIden(identation + 1);
+      const i2 = this.getIden(identation + 2);
+      const i3 = this.getIden(identation + 3);
+      const used = /* @__PURE__ */ new Set([args[0], args[2]]);
+      const pick = (candidates, fallback) => {
+        const chosen = candidates.find((v) => !used.has(v)) ?? fallback;
+        used.add(chosen);
+        return chosen;
+      };
+      const valVar = pick(["v", "optVal", "safeVal"], "safeOptVal");
+      const okVar = pick(["ok", "found", "present"], "safeOptOk");
+      const listVar = pick(["list", "items", "safeList"], "safeOptList");
+      const strsVar = pick(["strs", "strList", "safeStrs"], "safeOptStrs");
+      const outVar = pick(["out", "res", "converted"], "safeOptOut");
+      const idxVar = pick(["i", "idx", "safeIdx"], "safeOptIdx");
+      const elemVar = pick(["s", "elem", "safeElem"], "safeOptElem");
+      return this.printNodeCommentsIfAny(node, identation, [
+        `${ind}if ${valVar}, ${okVar} := ${args[0]}[${args[1]}]; ${okVar} {`,
+        `${i1}if ${listVar}, ${okVar} := ${valVar}.([]any); ${okVar} && ${listVar} != nil {`,
+        `${i2}return ${listVar}`,
+        `${i1}} else if ${strsVar}, ${okVar} := ${valVar}.([]string); ${okVar} && ${strsVar} != nil {`,
+        `${i2}${outVar} := make([]any, len(${strsVar}))`,
+        `${i2}for ${idxVar}, ${elemVar} := range ${strsVar} {`,
+        `${i3}${outVar}[${idxVar}] = ${elemVar}`,
+        `${i2}}`,
+        `${i2}return ${outVar}`,
+        `${i1}}`,
+        `${ind}}`,
+        `${ind}return ${args[2]}`
+      ].join("\n"));
     }
     if (goTypedVenueListLiteralLocal(this, call.arguments[2]) && call.arguments[1]?.kind === SyntaxKind5.StringLiteral && container?.kind === SyntaxKind5.Identifier && this.goDeclaredTypeOfIdentifier(container) === GO_SAFE_DICT_LOCAL_TYPE) {
       const ind = this.getIden(identation);
@@ -59106,6 +59136,41 @@ goTernaryJoinWave(function(ternary, declaration) {
   return { goType: "int64", derefTrue: pointerTrue, derefFalse: pointerFalse, widenTrue: whenTrue === "int", widenFalse: whenFalse === "int" };
 });
 var GO_PAGED_LIST_PRODUCER_CACHE = /* @__PURE__ */ new WeakMap();
+function goH115IsMapContainer(goTranspiler, expr) {
+  const e = goUnwrapTypeExpr(expr);
+  if (e?.kind === SyntaxKind5.PropertyAccessExpression && e.expression?.kind === SyntaxKind5.ThisKeyword && e.name?.text === "options") {
+    return true;
+  }
+  if (e?.kind !== SyntaxKind5.Identifier) {
+    return false;
+  }
+  const decl = goTranspiler.goSymbolValueDecl(e);
+  if (decl?.kind === SyntaxKind5.Parameter) {
+    return goTranspiler.goGetArgParameterType(decl) === GO_SAFE_DICT_LOCAL_TYPE || goTranspiler.goNativeParameterType(decl) === GO_SAFE_DICT_LOCAL_TYPE;
+  }
+  if (decl?.kind === SyntaxKind5.VariableDeclaration) {
+    if (goTranspiler.goSafeDictMapLocal(decl) === GO_SAFE_DICT_LOCAL_TYPE || goTranspiler.goSafeDictLocalUnbox(decl) === GO_SAFE_DICT_LOCAL_TYPE) {
+      return true;
+    }
+  }
+  return goTranspiler.goDeclaredTypeOfIdentifier(e) === GO_SAFE_DICT_LOCAL_TYPE || goTranspiler.goResolvedLocalGoType(e) === GO_SAFE_DICT_LOCAL_TYPE || goTranspiler.goPrintedArgType(e) === GO_SAFE_DICT_LOCAL_TYPE;
+}
+function goH115NativeSafeListNArgs(goTranspiler, initializer) {
+  const e = goUnwrapTypeExpr(initializer);
+  const callee = e?.kind === SyntaxKind5.CallExpression ? e.expression : void 0;
+  if (callee?.kind !== SyntaxKind5.PropertyAccessExpression || callee.expression?.kind !== SyntaxKind5.ThisKeyword || callee.name?.text !== "safeListN" || e.arguments.length !== 3 || e.arguments.some((a) => a.kind === SyntaxKind5.SpreadElement)) {
+    return void 0;
+  }
+  const fallback = goUnwrapTypeExpr(e.arguments[2]);
+  if (fallback?.kind !== SyntaxKind5.ArrayLiteralExpression || fallback.elements.length !== 0) {
+    return void 0;
+  }
+  const [container, keysArg] = e.arguments;
+  if (!goH115IsMapContainer(goTranspiler, container) || !go92g2StringLiteralArray(keysArg)) {
+    return void 0;
+  }
+  return { container, keys: keysArg.elements.map((el) => String(el.text)) };
+}
 function goPagedListReader(initializer) {
   const e = goUnwrapTypeExpr(initializer);
   const callee = e?.kind === SyntaxKind5.CallExpression ? e.expression : void 0;
@@ -59116,7 +59181,7 @@ function goPagedListReader(initializer) {
   if (fallback?.kind !== SyntaxKind5.ArrayLiteralExpression || fallback.elements.length !== 0) {
     return void 0;
   }
-  return { "safeList": "this.SafeListSlice", "safeListN": "this.SafeListNSliceDefault" }[callee.name?.text];
+  return callee.name?.text === "safeList" ? "this.SafeListSlice" : void 0;
 }
 function goPagedListProducerLocal(goTranspiler, node) {
   if (node?.kind !== SyntaxKind5.MethodDeclaration || node.body === void 0) {
@@ -59141,7 +59206,7 @@ function goPagedListProducerLocalUncached(goTranspiler, node) {
   }
   const declarations = new Set(returns.map((r) => goTranspiler.goDeclarationOfIdentifier(goUnwrapTypeExpr(r.expression))));
   const declaration = [...declarations][0];
-  if (declarations.size !== 1 || declaration?.kind !== SyntaxKind5.VariableDeclaration || declaration.name?.kind !== SyntaxKind5.Identifier || (declaration.parent?.flags & NodeFlags4.Const) === 0 || goTranspiler.goEnclosingFunction(declaration) !== node || goPagedListReader(declaration.initializer) === void 0) {
+  if (declarations.size !== 1 || declaration?.kind !== SyntaxKind5.VariableDeclaration || declaration.name?.kind !== SyntaxKind5.Identifier || (declaration.parent?.flags & NodeFlags4.Const) === 0 || goTranspiler.goEnclosingFunction(declaration) !== node || goPagedListReader(declaration.initializer) === void 0 && goH115NativeSafeListNArgs(goTranspiler, declaration.initializer) === void 0) {
     return void 0;
   }
   const local = declaration.name.text;
@@ -59160,8 +59225,11 @@ goChainPre("goSafeListLocalUnbox", function(declaration) {
 goChainNext("goSafeListUnboxValue", function(declaration, identation) {
   if (goPagedListLocalOf(this, declaration)) {
     const call = goUnwrapTypeExpr(declaration.initializer);
-    const args = call.arguments.map((a, i) => this.printNode(a, i === 0 ? identation : 0).trim());
-    return goPagedListReader(call) + "(" + args.join(", ") + ")";
+    const reader = goPagedListReader(call);
+    if (reader !== void 0) {
+      const args = call.arguments.map((a, i) => this.printNode(a, i === 0 ? identation : 0).trim());
+      return reader + "(" + args.join(", ") + ")";
+    }
   }
   return GO_NEXT;
 });
@@ -70546,7 +70614,7 @@ function goListArgLocal(go, declaration) {
   const call = declaration.initializer;
   const fileName = String(declaration.getSourceFile?.()?.fileName ?? "").replace(/\\/g, "/");
   const scope = go.goEnclosingFunction(declaration);
-  if (scope === void 0 || !/(^|\/)ts\/src\/pro\/[^/]+\.ts$/.test(fileName) || goPagedListReader(call) !== "this.SafeListNSliceDefault" || call.arguments[1]?.kind !== SyntaxKind5.ArrayLiteralExpression || go.goTypeNameIsShadowed(scope, GO_SAFE_LIST_LOCAL_TYPE)) {
+  if (scope === void 0 || !/(^|\/)ts\/src\/pro\/[^/]+\.ts$/.test(fileName) || goH115NativeSafeListNArgs(go, call) === void 0 || go.goTypeNameIsShadowed(scope, GO_SAFE_LIST_LOCAL_TYPE)) {
     return false;
   }
   let reader;
@@ -70581,12 +70649,42 @@ function goListArgLocal(go, declaration) {
 goChainPre("goSafeListLocalUnbox", function(declaration) {
   return goListArgLocal(this, declaration) ? GO_SAFE_LIST_LOCAL_TYPE : void 0;
 });
-goChainNext("goSafeListUnboxValue", function(declaration, identation) {
-  if (!goListArgLocal(this, declaration)) {
-    return GO_NEXT;
+goChainNext("printVariableDeclarationList", function(node, identation) {
+  const declaration = node?.declarations?.[0];
+  if (node?.parent?.kind === SyntaxKind5.FirstStatement && node?.declarations?.length === 1 && (goPagedListLocalOf(this, declaration) || goListArgLocal(this, declaration))) {
+    const native = goH115NativeSafeListNArgs(this, declaration.initializer);
+    if (native !== void 0) {
+      const name = this.printNode(declaration.name, 0).trim();
+      const c = this.printNode(native.container, 0).trim();
+      const used = /* @__PURE__ */ new Set([c, name]);
+      const pick = (candidates, fallback) => {
+        const chosen = candidates.find((v) => !used.has(v)) ?? fallback;
+        used.add(chosen);
+        return chosen;
+      };
+      const keyVar = pick(["k", "listKey", "safeKey"], "safeListKey");
+      const valVar = pick(["v", "listVal", "safeVal"], "safeListVal");
+      const okVar = pick(["ok", "found", "present"], "safeListOk");
+      const listVar = pick(["list", "items", "safeList"], "safeListItems");
+      const keyList = native.keys.map((k) => JSON.stringify(k)).join(", ");
+      const iden = this.getIden(identation);
+      const i1 = this.getIden(identation + 1);
+      const i2 = this.getIden(identation + 2);
+      const i3 = this.getIden(identation + 3);
+      return [
+        `${iden}var ${name} ${GO_SAFE_LIST_LOCAL_TYPE} = []any{}`,
+        `${iden}for _, ${keyVar} := range []string{${keyList}} {`,
+        `${i1}if ${valVar}, ${okVar} := ${c}[${keyVar}]; ${okVar} && ${valVar} != nil && ${valVar} != "" {`,
+        `${i2}if ${listVar}, ${okVar} := ${valVar}.([]any); ${okVar} && ${listVar} != nil {`,
+        `${i3}${name} = ${listVar}`,
+        `${i2}}`,
+        `${i2}break`,
+        `${i1}}`,
+        `${iden}}`
+      ].join("\n");
+    }
   }
-  const args = declaration.initializer.arguments.map((a, i) => this.printNode(a, i === 0 ? identation : 0).trim());
-  return "this.SafeListNSliceDefault(" + args.join(", ") + ")";
+  return GO_NEXT;
 });
 var CCXT_GO_KEY_SLOT_READERS = ["safeString", "safeNumber", "safeInteger", "safeBool", "safeValue", "safeDict", "safeList"];
 function ccxtGoNilDeclaredMapKeyRead(node) {
