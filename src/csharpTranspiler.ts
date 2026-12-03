@@ -7628,11 +7628,15 @@ export class CSharpTranspiler extends BaseTranspiler {
                     if (isClassDeclaration){
                         return this.getIden(identation) + `${this.THROW_TOKEN} ${this.NEW_TOKEN} ${idName} ((string)${parsedArg}) ${this.LINE_TERMINATOR}`;
                     } else {
-                        return this.getIden(identation) + `throwDynamicException(${idName}, ${parsedArg});return null;`;
+                        const msgArg = parsedArg ? `, (string)${parsedArg}` : '';
+                        return this.getIden(identation) + `${this.THROW_TOKEN} (Exception)Activator.CreateInstance((Type)${idName}${msgArg})${this.LINE_TERMINATOR}`;
                     }
                 }
                 return this.getIden(identation) + `${this.THROW_TOKEN} ${this.NEW_TOKEN} ${idName === id.text ? newExpression : idName} (${parsedArg}) ${this.LINE_TERMINATOR}`;
-            } else if (expression.expression.kind === SyntaxKind.ElementAccessExpression) { return this.getIden(identation) + `throwDynamicException(${newExpression}, ${parsedArg});`; }
+            } else if (expression.expression.kind === SyntaxKind.ElementAccessExpression) {
+                const msgArg = parsedArg ? `, (string)${parsedArg}` : '';
+                return this.getIden(identation) + `${this.THROW_TOKEN} (Exception)Activator.CreateInstance((Type)${newExpression}${msgArg})${this.LINE_TERMINATOR}`;
+            }
             return super.printThrowStatement(node, identation);
         }
     }
