@@ -36361,7 +36361,7 @@ goChainAround('goTuplePointerSlotNilInitType', function (prev, declaration): str
 });
 
 // `const xs = this.safeList2|safeListN (..)` (no default) read only by nil tests and `.join ('lit')`, and written only
-const GO92G2_STRING_LIST_READERS: { [name: string]: [ string, number ] } = { 'safeList2': [ 'SafeList2Strings', 3 ], 'safeListN': [ 'SafeListNStrings', 2 ] };
+const GO92G2_STRING_LIST_READERS: { [name: string]: [ string, number ] } = { 'safeList2': [ 'SafeList2Strings', 3 ] };
 function go92g2ReaderCall (initializer): { call: CallExpression, reader: string } | undefined {
     let node = initializer;
     node = goUnwrapTypeNonNull(node);
@@ -36370,6 +36370,21 @@ function go92g2ReaderCall (initializer): { call: CallExpression, reader: string 
     const entry = GO92G2_STRING_LIST_READERS[String(callee.name?.text ?? '')];
     if ((entry === undefined) || (node.arguments.length !== entry[1]) || node.arguments.some((a) => a.kind === SyntaxKind.SpreadElement)) { return undefined; }
     return { call: node, reader: entry[0] };
+}
+// no-default `this.safeListN(mapContainer, [ 'k1', ... ])` on a proven map[string]any container
+function go92g2NativeSafeListNStringArgs (goTranspiler: GoTranspiler, initializer): { container: any, keys: string[] } | undefined {
+    const node = goUnwrapTypeNonNull(initializer);
+    const callee = node?.expression;
+    if ((node?.kind !== SyntaxKind.CallExpression) || (callee?.kind !== SyntaxKind.PropertyAccessExpression)
+        || (callee.expression?.kind !== SyntaxKind.ThisKeyword) || (callee.name?.text !== 'safeListN')
+        || (node.arguments.length !== 2) || node.arguments.some((a) => a.kind === SyntaxKind.SpreadElement)) { return undefined; }
+    const [ container, keysArg ] = node.arguments;
+    if ((container?.kind !== SyntaxKind.Identifier) || !go92g2StringLiteralArray(keysArg)) { return undefined; }
+    const decl: any = goTranspiler.goSymbolValueDecl(container);
+    const isMap = (decl?.kind === SyntaxKind.Parameter)
+        ? ((goTranspiler.goGetArgParameterType(decl) === GO_SAFE_DICT_LOCAL_TYPE) || (goTranspiler.goNativeParameterType(decl) === GO_SAFE_DICT_LOCAL_TYPE))
+        : ((goTranspiler.goResolvedLocalGoType(container) === GO_SAFE_DICT_LOCAL_TYPE) || (goTranspiler.goPrintedArgType(container) === GO_SAFE_DICT_LOCAL_TYPE));
+    return isMap ? { container, keys: keysArg.elements.map((e) => String(e.text)) } : undefined;
 }
 function go92g2StringLiteralArray (node): boolean {
     return (node?.kind === SyntaxKind.ArrayLiteralExpression) && (node.elements.length > 0)
@@ -36387,7 +36402,7 @@ function go92g2StringListLocal (goTranspiler: GoTranspiler, declaration): Node[]
 function go92g2StringListScan (goTranspiler: GoTranspiler, declaration): Node[] | undefined {
     if ((declaration?.kind !== SyntaxKind.VariableDeclaration) || (declaration.name?.kind !== SyntaxKind.Identifier)
         || (declaration.parent?.parent?.kind !== SyntaxKind.FirstStatement) || (declaration.parent.declarations.length !== 1)
-        || (go92g2ReaderCall(declaration.initializer) === undefined)) { return undefined; }
+        || ((go92g2ReaderCall(declaration.initializer) === undefined) && (go92g2NativeSafeListNStringArgs(goTranspiler, declaration.initializer) === undefined))) { return undefined; }
     const scope = goTranspiler.goEnclosingFunction(declaration);
     if ((scope === undefined) || goTranspiler.goTypeNameIsShadowed(scope, GO_STRING_LIST_LOCAL_TYPE)) { return undefined; }
     const name = declaration.name.text;
@@ -36423,8 +36438,56 @@ goChainNext('printVariableDeclarationList', function (node, identation) {
     if ((node?.declarations?.length === 1) && (go92g2StringListLocal(this, declaration) !== undefined)
         && (this.getGoLocalType(declaration, '') === GO_STRING_LIST_LOCAL_TYPE)) {
         const found = go92g2ReaderCall(declaration.initializer);
-        const args = found.call.arguments.map((a) => this.printNode(a, 0).trim()).join(', ');
-        return `${this.getIden(identation)}var ${this.printNode(declaration.name, 0)} ${GO_STRING_LIST_LOCAL_TYPE} = this.${found.reader}(${args})`;
+        if (found !== undefined) {
+            const args = found.call.arguments.map((a) => this.printNode(a, 0).trim()).join(', ');
+            return `${this.getIden(identation)}var ${this.printNode(declaration.name, 0)} ${GO_STRING_LIST_LOCAL_TYPE} = this.${found.reader}(${args})`;
+        }
+        const native = go92g2NativeSafeListNStringArgs(this, declaration.initializer);
+        if (native !== undefined) {
+            const name = this.printNode(declaration.name, 0).trim();
+            const c = this.printNode(native.container, 0).trim();
+            const used = new Set([ c, name ]);
+            const pick = (candidates: string[], fallback: string): string => {
+                const chosen = candidates.find((v) => !used.has(v)) ?? fallback;
+                used.add(chosen);
+                return chosen;
+            };
+            const keyVar = pick([ 'k', 'listKey', 'safeKey' ], 'safeListKey');
+            const valVar = pick([ 'v', 'listVal', 'safeVal' ], 'safeListVal');
+            const okVar = pick([ 'ok', 'found', 'present' ], 'safeListOk');
+            const strsVar = pick([ 's', 'strSlice', 'safeStrs' ], 'safeStrSlice');
+            const rawVar = pick([ 'raw', 'rawSlice', 'safeRaw' ], 'safeRawSlice');
+            const elemVar = pick([ 'elem', 'item', 'safeElem' ], 'safeListElem');
+            const strVar = pick([ 'str', 'elemStr', 'safeStr' ], 'safeElemStr');
+            const ptrVar = pick([ 'sp', 'elemPtr', 'safePtr' ], 'safeElemPtr');
+            const keyList = native.keys.map((k) => JSON.stringify(k)).join(', ');
+            const iden = this.getIden(identation);
+            const i1 = this.getIden(identation + 1);
+            const i2 = this.getIden(identation + 2);
+            const i3 = this.getIden(identation + 3);
+            const i4 = this.getIden(identation + 4);
+            const i5 = this.getIden(identation + 5);
+            return [
+                `${iden}var ${name} ${GO_STRING_LIST_LOCAL_TYPE}`,
+                `${iden}for _, ${keyVar} := range []string{${keyList}} {`,
+                `${i1}if ${valVar}, ${okVar} := ${c}[${keyVar}]; ${okVar} && ${valVar} != nil && ${valVar} != "" {`,
+                `${i2}if ${strsVar}, ${okVar} := ${valVar}.([]string); ${okVar} {`,
+                `${i3}${name} = ${strsVar}`,
+                `${i2}} else if ${rawVar}, ${okVar} := ${valVar}.([]any); ${okVar} {`,
+                `${i3}${name} = make([]string, 0, len(${rawVar}))`,
+                `${i3}for _, ${elemVar} := range ${rawVar} {`,
+                `${i4}if ${strVar}, ${okVar} := ${elemVar}.(string); ${okVar} {`,
+                `${i5}${name} = append(${name}, ${strVar})`,
+                `${i4}} else if ${ptrVar}, ${okVar} := ${elemVar}.(*string); ${okVar} && ${ptrVar} != nil {`,
+                `${i5}${name} = append(${name}, *${ptrVar})`,
+                `${i4}}`,
+                `${i3}}`,
+                `${i2}}`,
+                `${i2}break`,
+                `${i1}}`,
+                `${iden}}`,
+            ].join('\n');
+        }
     }
     return GO_NEXT;
 });

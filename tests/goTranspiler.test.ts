@@ -17461,7 +17461,7 @@ describe ('ral-92g2 R1 string-list reader locals', () => {
             fs.rmSync (tmp, { recursive: true, force: true });
         }
     };
-    const body = '    f (params: Dict, trigger: boolean): Dict {\n' +
+    const body = '    f (trigger: boolean, params: Dict = {}): Dict {\n' +
         '        const request: Dict = {};\n' +
         '        let types: Strings = this.safeList2 (params, "types", "order_types");\n' +
         '        if ((types === undefined) && trigger) {\n' +
@@ -17481,7 +17481,10 @@ describe ('ral-92g2 R1 string-list reader locals', () => {
         expect (out).toContain ('var types []string = this.SafeList2Strings(params, "types", "order_types")');
         expect (out).toContain ('types = []string{"a", "b"}');
         expect (out).toContain ('strings.Join(types, ",")');
-        expect (out).toContain ('var ids []string = this.SafeListNStrings(params, []any{"ids", "client_ids"})');
+        expect (out).toContain ('var ids []string\n');
+        expect (out).toContain ('for _, k := range []string{"ids", "client_ids"}');
+        expect (out).toContain ('if v, ok := params[k]; ok && v != nil && v != ""');
+        expect (out).not.toContain ('SafeListNStrings(');
         expect (out).toContain ('strings.Join(ids, ",")');
     });
     test ('a local also handed on whole keeps the box', () => {
