@@ -168,7 +168,7 @@ describe('h131-J04 Java test-tier native emission', () => {
         expect(out).not.toContain('Helpers.multiply');
         expect(out).toContain('(m - loss)');
         expect(out).toContain('rem > 0');
-        expect(out).toContain('size) - 3L)');
+        expect(out).toContain('(size - 3L)');
     });
 
     test('untyped Object operands keep helpers in test tier (negative)', () => {
