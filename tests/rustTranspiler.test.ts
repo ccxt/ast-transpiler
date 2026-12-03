@@ -23447,7 +23447,7 @@ describe('ral-68g: typed row reads (Market rows, safeValue rows, optional-string
     test('safeValue (rows, i) on a typed Vec: any element but Null / empty string, else the default', () => {
         const out = build ('ral68g-sv', "        const markets = await this.fetchMarkets ();\n        let last = undefined;\n        for (let i = 0; i < markets.length; i++) {\n            last = this.safeValue (markets, i);\n        }\n        return this.hold (last);\n", ['fetchMarkets']);
         expect(out).toContain('let mut markets: Vec<crate::types::Market> = ');
-        expect(out).toContain('(match markets.get(i as usize) { Some(__row) if !__row.raw.is_null() && __row.raw.as_str() != Some("") => crate::Value::from(__row), _ => Value::Null })');
+        expect(out).toContain('(match markets.get(i as usize) { Some(__row) if !matches!(__row.raw, Value::Null) && __row.raw.as_str() != Some("") => crate::Value::from(__row), _ => Value::Null })');
     });
     test('a Tickers result keyed by an Option<String> local reads the typed map', () => {
         const out = build ('ral68g-ostr', "        const s = this.safeString (params, 'symbol');\n        if (s === undefined) {\n            return undefined;\n        }\n        const tickers = await this.fetchTickers ([ symbol ], params);\n        return tickers[s];\n", ['fetchTickers']);

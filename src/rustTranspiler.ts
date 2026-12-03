@@ -3456,7 +3456,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (info === undefined || !nil(other) || info.kind === 'dict' || info.kind === 'list') return undefined;
         const field = `(*${info.receiver}).${info.field}`;
         if (info.kind === 'optdict') return `${field}.${equal ? 'is_none' : 'is_some'}()`;
-        return `${equal ? '' : '!'}${field}.is_null()`;
+        return `${equal ? '' : '!'}matches!(${field}, Value::Null)`;
     }
     /** Native type text of a parameter in the emitted signature. */
     rustParamType(param): string {
@@ -13415,7 +13415,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (index === undefined) return undefined;
         const fallback = node.arguments.length > 2 ? this.printNode(node.arguments[2], identation).trim() : 'Value::Null';
         // ral-68g: base `safeValue` answers any element but Null / the empty string, else the default
-        const guard = String(node.expression.name.text) === 'safeValue' ? '!__row.raw.is_null() && __row.raw.as_str() != Some("")' : 'matches!(__row.raw, Value::Dict(_))';
+        const guard = String(node.expression.name.text) === 'safeValue' ? '!matches!(__row.raw, Value::Null) && __row.raw.as_str() != Some("")' : 'matches!(__row.raw, Value::Dict(_))';
         return `(match ${super.printIdentifier(recv)}.get(${index}) { Some(__row) if ${guard} => crate::Value::from(__row), _ => ${fallback} })`;
     }
     printTypedResultIndex(key: any): string {
@@ -14927,6 +14927,7 @@ export class RustTranspiler extends BaseTranspiler {
     printCallExpression(node, identation) {
         this.rustFormatPrints.delete(node);
         const expression = node.expression;
+        const isDictCall = this.printRustH131IsDictionaryCall(node); if (isDictCall !== undefined) return isDictCall;
         const bookCall = this.printWsBookMapRead(node) ?? this.printWsBookCtorCall(node, identation); if (bookCall !== undefined) return bookCall;
         const rowArg = this.printVenueDictRowReadArg(node); if (rowArg !== undefined) return rowArg;
         const handleEntry = this.printClientHandleSafeDictEntry(node); if (handleEntry !== undefined) return handleEntry;
@@ -31701,7 +31702,7 @@ export class RustTranspiler extends BaseTranspiler {
         const inner: any = this.unwrapParens(node);
         if (inner === undefined || (!isIdentifier(inner) && !isCallExpression(inner))
             || !this.printsValueExpression(inner) || !this.isBareBoolEmissionSafe(node)
-            || (isCallExpression(inner) && this.rustCallPrintsBool(inner)) || this.rustBoolMemberLocal(inner) || this.rustNativeBoolLocal(inner) || !this.rustBoolValue(inner)) {
+            || (isCallExpression(inner) && (this.rustCallPrintsBool(inner) || this.isRustH131IsDictionaryCall(inner))) || this.rustBoolMemberLocal(inner) || this.rustNativeBoolLocal(inner) || !this.rustBoolValue(inner)) {
             return undefined;
         }
         // the text ccxt's is_true post-pass prints for the same proof; `!` needs the parens
@@ -31736,6 +31737,12 @@ export class RustTranspiler extends BaseTranspiler {
         if (flagDecl?.kind === SyntaxKind.Parameter && this.rustParamPrintsBool(flagDecl)) {
             const name = this.printNode(inner, 0).trim();
             return ((op === SyntaxKind.EqualsEqualsToken || op === SyntaxKind.EqualsEqualsEqualsToken) === (literal.kind === SyntaxKind.TrueKeyword)) ? name : `!${name}`;
+        }
+        if (inner !== undefined && isCallExpression(inner) && this.isRustH131IsDictionaryCall(inner)) {
+            const expr = this.printRustH131IsDictionaryExpr(inner);
+            if (expr !== undefined) {
+                return ((op === SyntaxKind.EqualsEqualsToken || op === SyntaxKind.EqualsEqualsEqualsToken) === (literal.kind === SyntaxKind.TrueKeyword)) ? expr : `!(${expr})`;
+            }
         }
         if (inner === undefined || (!isIdentifier(inner) && !isCallExpression(inner)) || !this.printsValueExpression(inner)
             || (isCallExpression(inner) && this.rustCallPrintsBool(inner)) || this.rustBoolMemberLocal(inner) || this.rustNativeBoolLocal(inner) || !this.rustBoolValue(inner)) {
@@ -38087,6 +38094,57 @@ export class RustTranspiler extends BaseTranspiler {
             }
         }
         return undefined;
+    }
+    // ---- H131-R01: native isDictionary emission ----
+    isRustH131IsDictionaryCall(node: any): boolean {
+        const expression: any = node?.expression;
+        if (!isPropertyAccessExpression(expression) || String(expression.name.text) !== 'isDictionary' || node.arguments?.length !== 1) return false;
+        const receiver: any = this.unwrapParens(expression.expression);
+        return receiver !== undefined && (receiver.kind === SyntaxKind.ThisKeyword || (isIdentifier(receiver) && String(receiver.text) === 'exchange'));
+    }
+    printRustH131IsDictionaryExpr(node: any): string | undefined {
+        if (!this.isRustH131IsDictionaryCall(node)) return undefined;
+        const arg: any = node.arguments[0];
+        const inner: any = this.unwrapParens(arg);
+        if (inner !== undefined && isIdentifier(inner)) {
+            const bareName = super.transformIdentifier(inner, this.ReservedKeywordsReplacements[inner.text] ?? inner.text);
+            const scalar = this.rustScalarLocalOf(inner);
+            if (scalar !== undefined) {
+                if (scalar.kind === 'dict') return 'true';
+                if (scalar.kind === 'odict') return `${bareName}.is_some()`;
+                return 'false';
+            }
+            const opt = this.rustOptContainerOf(inner);
+            if (opt !== undefined) return opt.kind === 'dict' ? `${bareName}.is_some()` : 'false';
+            if (this.rustDictBearerDeclaration(inner) !== undefined) return 'true';
+            const decl: any = this.rustDeclarationOfIdentifier(inner);
+            if (decl !== undefined) {
+                if (this.rustNilMapLocal(decl)) return this.rustNilListLocals.has(decl) ? 'false' : `${bareName}.is_some()`;
+                const bearer = this.rustReadBearerKindOfDeclaration(decl);
+                if (bearer === 'map') return 'true';
+                if (bearer === 'list') return 'false';
+                if (decl.kind === SyntaxKind.Parameter) {
+                    const pt = this.rustParamType(decl);
+                    if (pt === '&crate::value::Dict' || pt === '&mut indexmap::IndexMap<String, Value>' || pt === '&indexmap::IndexMap<String, Value>') return 'true';
+                    if (pt === 'Option<&crate::types::Market>' || pt === 'Option<&crate::types::Currency>') return `${bareName}.is_some()`;
+                    if (pt === 'impl KeyRead' || pt === 'impl crate::value::ExtendHead') return undefined;
+                    if (pt !== 'Value' && pt !== 'impl Into<crate::Value>') return 'false';
+                }
+            }
+        }
+        const raw = this.printNode(arg, 0).trim();
+        const argText = /^[A-Za-z_]\w*\.clone\(\)$/.test(raw) ? raw.slice(0, -'.clone()'.length) : raw;
+        let refExpr = `&${argText}`;
+        if (argText.startsWith('&')) {
+            refExpr = argText;
+        } else if (isBinaryExpression(inner) || isConditionalExpression(inner)) {
+            refExpr = `&(${argText})`;
+        }
+        return `matches!(${refExpr}, Value::Dict(_))`;
+    }
+    printRustH131IsDictionaryCall(node: any): string | undefined {
+        const expr = this.printRustH131IsDictionaryExpr(node);
+        return expr === undefined ? undefined : `Value::Bool(${expr})`;
     }
 }
 (RustTranspiler as any).RUST_BY_REF_GENERATED_READERS = new RegExp((RustTranspiler as any).RUST_BY_REF_GENERATED_READERS.source + '|^safeStringList$');
