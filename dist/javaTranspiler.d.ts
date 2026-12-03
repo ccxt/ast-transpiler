@@ -829,5 +829,10 @@ export declare class JavaTranspiler extends BaseTranspiler {
     h141J04IsParsedSanitizedLocal(node: any): boolean;
     h141J04IsJsonEmptyZeroCheck(eqNode: any, ident: any, lit: any): boolean;
     h141J04PrintTestEquality(node: any, leftText: string, rightText: string, negated: boolean): string | undefined;
+    h142J05IsUnshadowedTestCallRange(node: any, name: string, minArgs: number, maxArgs: number): boolean;
+    h142J05IsStringOrNullishArg(arg: any): boolean;
+    h142J05TestCryptoAlgoIdentifier(node: any, idValue: string): string | undefined;
+    h142J05TestTypedLocalType(init: any): string | undefined;
+    h142J05TestHelperCall(node: any, identation: any): string | undefined;
 }
 export {};

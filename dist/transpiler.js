@@ -13,7 +13,7 @@ import {
   tsUtils_exports,
   typeParts,
   typeTarget
-} from "./chunk-KPY3GE55.js";
+} from "./chunk-6FGPFSEW.js";
 
 // src/dirname.cjs
 var require_dirname = __commonJS({
@@ -88062,6 +88062,10 @@ var JavaTranspiler = class extends BaseTranspiler {
     if (catchCause !== void 0) {
       return catchCause;
     }
+    const cryptoAlgo = this.h142J05TestCryptoAlgoIdentifier(node, idValue);
+    if (cryptoAlgo !== void 0) {
+      return cryptoAlgo;
+    }
     const parent = node?.parent;
     const isLeftSide = parent?.name === node || parent?.left === node;
     if (!isLeftSide && parent?.kind !== SyntaxKind6.PropertyAccessExpression && parent?.kind !== SyntaxKind6.ElementAccessExpression && parent?.kind !== SyntaxKind6.ThrowStatement && parent?.kind !== SyntaxKind6.NewExpression) {
@@ -88803,7 +88807,7 @@ var JavaTranspiler = class extends BaseTranspiler {
     return super.printExpressionStatement(node, identation);
   }
   printCallExpression(node, identation) {
-    return javaFeeTierLiteral(node) ?? this.printJavaWsReceiverCall(node, identation) ?? this.javaSpawnAsyncDirectCall(node, identation) ?? this.h141J03TestHelperCall(node, identation) ?? super.printCallExpression(node, identation);
+    return javaFeeTierLiteral(node) ?? this.printJavaWsReceiverCall(node, identation) ?? this.javaSpawnAsyncDirectCall(node, identation) ?? this.h141J03TestHelperCall(node, identation) ?? this.h142J05TestHelperCall(node, identation) ?? super.printCallExpression(node, identation);
   }
   printDynamicCall(node, identation) {
     const testConst = this.h140J02PrintTestConstDynamicCall(node, identation);
@@ -98111,6 +98115,10 @@ ${this.getIden(identation)}}}`;
         if (this.h141J03IsJsonStringifyCall(init)) {
           return "String";
         }
+        const h142Type = this.h142J05TestTypedLocalType(init);
+        if (h142Type !== void 0) {
+          return h142Type;
+        }
         if (this.h140J05IsExchangeSafeBoolCall(init)) {
           return "Boolean";
         }
@@ -100194,6 +100202,143 @@ ${this.getIden(identation)}}}`;
     }
     if (this.h141J04IsJsonEmptyZeroCheck(node, left, right) || this.h141J04IsJsonEmptyZeroCheck(node, right, left)) {
       return eq(leftText, rightText);
+    }
+    return void 0;
+  }
+  // ---- H142-J05: native Java test-tier BaseTest wrapper elimination ----
+  h142J05IsUnshadowedTestCallRange(node, name, minArgs, maxArgs) {
+    const inner = this.unwrapParenthesized(node);
+    if (inner === void 0 || !isCallExpression6(inner) || !this.h140J05IsTestTier(inner) || !isIdentifier3(inner.expression) || inner.expression.text !== name) {
+      return false;
+    }
+    const args = inner.arguments ?? [];
+    if (args.length < minArgs || args.length > maxArgs || args.some((a) => a.kind === SyntaxKind6.SpreadElement)) {
+      return false;
+    }
+    const shadowed = this.javaTry(() => {
+      const d = this.getChecker().getSymbolAtLocation(inner.expression)?.valueDeclaration?.resolve();
+      return d !== void 0 && (isVariableDeclaration2(d) || isParameterDeclaration2(d));
+    }, false);
+    return !shadowed;
+  }
+  h142J05IsStringOrNullishArg(arg) {
+    const inner = this.unwrapPrintTransparentExpression(arg);
+    if (inner === void 0) {
+      return false;
+    }
+    return inner.kind === SyntaxKind6.NullKeyword || this.javaIsUndefinedLiteral(inner) || isStringLiteralLikeNode3(inner) || this.javaDeclaredStringType(inner);
+  }
+  h142J05TestCryptoAlgoIdentifier(node, idValue) {
+    if (!this.h140J05IsTestTier(node)) {
+      return void 0;
+    }
+    if (idValue !== "sha1" && idValue !== "sha256" && idValue !== "md5" && idValue !== "secp256k1") {
+      return void 0;
+    }
+    const parent = node?.parent;
+    if (parent === void 0 || !isCallExpression6(parent) || parent.expression === node) {
+      return void 0;
+    }
+    const shadowed = this.javaTry(() => {
+      const d = this.getChecker().getSymbolAtLocation(node)?.valueDeclaration?.resolve();
+      return d !== void 0 && (isVariableDeclaration2(d) || isParameterDeclaration2(d));
+    }, false);
+    if (shadowed) {
+      return void 0;
+    }
+    return `"${idValue}"`;
+  }
+  h142J05TestTypedLocalType(init) {
+    if (this.h142J05IsUnshadowedTestCallRange(init, "getRootException", 1, 1)) {
+      return "Throwable";
+    }
+    if (this.h142J05IsUnshadowedTestCallRange(init, "getEnvVars", 0, 0)) {
+      return "java.util.Map<String, String>";
+    }
+    if (this.h142J05IsUnshadowedTestCallRange(init, "convertAscii", 1, 1)) {
+      return "String";
+    }
+    if (this.h142J05IsUnshadowedTestCallRange(init, "encode", 1, 1)) {
+      return "byte[]";
+    }
+    if (this.h142J05IsUnshadowedTestCallRange(init, "hmac", 2, 4)) {
+      const inner = this.unwrapParenthesized(init);
+      if (inner.arguments.length < 4 || this.h142J05IsStringOrNullishArg(inner.arguments[3])) {
+        return "String";
+      }
+    }
+    if (this.h142J05IsUnshadowedTestCallRange(init, "rsa", 2, 4)) {
+      return "String";
+    }
+    if (this.h142J05IsUnshadowedTestCallRange(init, "ecdsa", 2, 4)) {
+      return "java.util.Map<String, Object>";
+    }
+    if (this.h142J05IsUnshadowedTestCallRange(init, "crc32", 1, 2)) {
+      return "Long";
+    }
+    return void 0;
+  }
+  h142J05TestHelperCall(node, identation) {
+    if (!this.h140J05IsTestTier(node) || !isCallExpression6(node) || !isIdentifier3(node.expression)) {
+      return void 0;
+    }
+    const name = node.expression.text;
+    const args = node.arguments ?? [];
+    const p = (idx) => this.printNode(args[idx], identation).trim();
+    if (this.h142J05IsUnshadowedTestCallRange(node, "isLinux", 0, 0)) {
+      return 'System.getProperty("os.name").toLowerCase().contains("linux")';
+    }
+    if (this.h142J05IsUnshadowedTestCallRange(node, "getEnvVars", 0, 0)) {
+      return "System.getenv()";
+    }
+    if (this.h142J05IsUnshadowedTestCallRange(node, "getRootException", 1, 1)) {
+      return `io.github.ccxt.Helpers.unwrap(${p(0)})`;
+    }
+    if (this.h142J05IsUnshadowedTestCallRange(node, "convertAscii", 1, 1)) {
+      const raw = this.unwrapPrintTransparentExpression(args[0]);
+      if (raw !== void 0 && (isStringLiteralLikeNode3(raw) || isIdentifier3(raw) && this.javaDeclaredStringType(raw))) {
+        return p(0);
+      }
+      return `java.util.Objects.toString(${p(0)}, null)`;
+    }
+    if (this.h142J05IsUnshadowedTestCallRange(node, "encode", 1, 1)) {
+      const raw = this.unwrapPrintTransparentExpression(args[0]);
+      if (raw !== void 0 && (isStringLiteralLikeNode3(raw) || isIdentifier3(raw) && this.javaDeclaredStringType(raw))) {
+        return `${p(0)}.getBytes(java.nio.charset.StandardCharsets.UTF_8)`;
+      }
+      if (raw !== void 0 && this.javaDeclaredStringType(raw)) {
+        return `(${p(0)}).getBytes(java.nio.charset.StandardCharsets.UTF_8)`;
+      }
+      return `String.valueOf(${p(0)}).getBytes(java.nio.charset.StandardCharsets.UTF_8)`;
+    }
+    if (name === "hash" && this.h142J05IsUnshadowedTestCallRange(node, "hash", 1, 3)) {
+      const a1 = args.length >= 2 ? p(1) : "null";
+      const a2 = args.length >= 3 ? p(2) : "null";
+      return `io.github.ccxt.base.Crypto.Hash(${p(0)}, ${a1}, ${a2})`;
+    }
+    if (name === "hmac" && this.h142J05IsUnshadowedTestCallRange(node, "hmac", 2, 4)) {
+      if (args.length === 4 && !this.h142J05IsStringOrNullishArg(args[3])) {
+        return void 0;
+      }
+      const a2 = args.length >= 3 ? p(2) : "null";
+      const a3 = args.length >= 4 ? p(3) : '"hex"';
+      return `io.github.ccxt.base.Crypto.Hmac(${p(0)}, ${p(1)}, ${a2}, ${a3})`;
+    }
+    if (name === "rsa" && this.h142J05IsUnshadowedTestCallRange(node, "rsa", 2, 4)) {
+      if (args.length === 4) {
+        return `io.github.ccxt.base.Crypto.Rsa(${p(0)}, ${p(1)}, ${p(2)}, ${p(3)})`;
+      }
+      const a2 = args.length >= 3 ? p(2) : "null";
+      return `io.github.ccxt.base.Crypto.Rsa(${p(0)}, ${p(1)}, ${a2})`;
+    }
+    if (name === "ecdsa" && this.h142J05IsUnshadowedTestCallRange(node, "ecdsa", 2, 4)) {
+      const a2 = args.length >= 3 ? p(2) : "null";
+      const a3 = args.length >= 4 ? p(3) : "null";
+      return `io.github.ccxt.base.Crypto.Ecdsa(${p(0)}, ${p(1)}, ${a2}, ${a3})`;
+    }
+    if (name === "crc32" && this.h142J05IsUnshadowedTestCallRange(node, "crc32", 1, 2)) {
+      const a1 = args.length >= 2 ? p(1) : "null";
+      return `io.github.ccxt.base.Crypto.Crc32(${p(0)}, ${a1})`;
     }
     return void 0;
   }
