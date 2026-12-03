@@ -13,7 +13,7 @@ import {
   tsUtils_exports,
   typeParts,
   typeTarget
-} from "./chunk-KPY3GE55.js";
+} from "./chunk-6FGPFSEW.js";
 
 // src/dirname.cjs
 var require_dirname = __commonJS({
@@ -134594,7 +134594,7 @@ ${iden}} }`;
     const n = this.rustStripWrappers(node);
     if (this.rustWsCacheUndefined(n))
       return "None";
-    if (this.rustWsWatchResultKind(n) === "book")
+    if (this.rustWsWatchResultKind(n) === "book" || this.rustH142R02WatchedBookInit(n))
       return `${this.printNode(n, 0).trim()}.into()`;
     if (this.rustWsBookMapRead(n))
       return this.rustWsBookMapReadText(n);
@@ -134679,7 +134679,7 @@ ${iden}} }`;
       this.rustWsBookLocals.set(declaration, null);
       const list = declaration.parent;
       const init = this.rustStripWrappers(declaration.initializer);
-      const kind = init === void 0 || this.isTestSource(declaration) && !this.rustH141R01TestBookCtor(init) ? void 0 : this.rustWsBookOptSource(init, false) || this.rustWsCacheUndefined(init) || this.rustWsWatchResultKind(init) === "book" ? "opt" : this.rustWsBookCtorLike(init) || this.rustH141R01TestBookCtor(init) ? "book" : void 0;
+      const kind = init === void 0 || this.isTestSource(declaration) && !this.rustH141R01TestBookCtor(init) ? void 0 : this.rustWsBookOptSource(init, false) || this.rustWsCacheUndefined(init) || this.rustWsWatchResultKind(init) === "book" || this.rustH142R02WatchedBookLocal(declaration) ? "opt" : this.rustWsBookCtorLike(init) || this.rustH141R01TestBookCtor(init) ? "book" : void 0;
       if (kind !== void 0 && list?.kind === SyntaxKind7.VariableDeclarationList && list.declarations.length === 1) {
         const forms = /* @__PURE__ */ new Map();
         let reads = 0;
@@ -150281,6 +150281,55 @@ ${pad}})`;
       return isDictBearer ? `${rawKey}.as_deref().and_then(|__k| ${recvExpr}.get(__k)).cloned().unwrap_or(Value::Null)` : `${recvExpr}.as_map().and_then(|__m| ${rawKey}.as_deref().and_then(|__k| __m.get(__k)).cloned()).unwrap_or(Value::Null)`;
     }
     return isDictBearer ? `${kExpr}.as_str().and_then(|__k| ${recvExpr}.get(__k)).cloned().unwrap_or(Value::Null)` : `${recvExpr}.as_map().and_then(|__m| ${kExpr}.as_str().and_then(|__k| __m.get(__k)).cloned()).unwrap_or(Value::Null)`;
+  }
+  // ---- H142-R02: type awaited WsOrderBook locals as Option<Book> so Value::limit reaches 0 sites ----
+  rustH142R02HasBookLimitCall(declaration) {
+    if (declaration === void 0 || !isIdentifier4(declaration.name))
+      return false;
+    const scope = this.rustEnclosingFunction(declaration);
+    if (scope === void 0)
+      return false;
+    for (const n of this.rustScopeNameNodes(scope, String(declaration.name.text))) {
+      if (n === declaration.name || !isIdentifier4(n) || this.rustDeclarationOfIdentifier(n) !== declaration)
+        continue;
+      const p = n.parent;
+      if (isPropertyAccessExpression4(p) && p.expression === n && String(p.name.text) === "limit" && isCallExpression7(p.parent) && p.parent.expression === p && p.parent.arguments.length === 0)
+        return true;
+    }
+    return false;
+  }
+  rustH142R02WatchedBookLocal(declaration) {
+    if (declaration === void 0 || !isVariableDeclaration3(declaration) || !isIdentifier4(declaration.name))
+      return false;
+    const file = String(declaration.getSourceFile?.()?.fileName ?? "").replace(/\\/g, "/");
+    if (!/(?:^|\/)ts\/src\/(?:pro|prediction)\//.test(file) || /(?:^|\/)test\//.test(file) || this.isTestSource(declaration))
+      return false;
+    const init = this.rustStripWrappers(declaration.initializer);
+    if (init?.kind !== SyntaxKind7.AwaitExpression)
+      return false;
+    const awaited = this.unwrapParens(init.expression);
+    const isSelfCall = awaited !== void 0 && isCallExpression7(awaited) && isPropertyAccessExpression4(awaited.expression) && awaited.expression.expression.kind === SyntaxKind7.ThisKeyword;
+    const isFlightIdent = awaited !== void 0 && isIdentifier4(awaited);
+    if (!isSelfCall && !isFlightIdent)
+      return false;
+    const type = declaration.type;
+    const declaredBook = type?.kind === SyntaxKind7.TypeReference && isIdentifier4(type.typeName) && String(type.typeName.text) === "WsOrderBook";
+    return declaredBook || isSelfCall && this.rustH142R02EnclosingReturnsOrderBook(declaration) && this.rustH142R02HasBookLimitCall(declaration);
+  }
+  rustH142R02EnclosingReturnsOrderBook(declaration) {
+    const fn = this.rustEnclosingFunction(declaration);
+    const ret = fn?.type;
+    if (ret?.kind !== SyntaxKind7.TypeReference || !isIdentifier4(ret.typeName) || String(ret.typeName.text) !== "Promise" || ret.typeArguments?.length !== 1)
+      return false;
+    const inner = ret.typeArguments[0];
+    return inner?.kind === SyntaxKind7.TypeReference && isIdentifier4(inner.typeName) && String(inner.typeName.text) === "OrderBook";
+  }
+  rustH142R02WatchedBookInit(node) {
+    let up = node;
+    while (isParenthesizedExpression3(up?.parent) || isAsExpression3(up?.parent) || isNonNullExpression2(up?.parent))
+      up = up.parent;
+    const decl = up?.parent;
+    return decl !== void 0 && isVariableDeclaration3(decl) && decl.initializer === up && this.rustH142R02WatchedBookLocal(decl);
   }
 };
 // node kinds the printer types that the core per-file prefetch leaves to single round trips

@@ -12,27 +12,27 @@
 
 
 
-var _chunkSLNKTM7Ocjs = require('./chunk-SLNKTM7O.cjs');
+var _chunkX4CKKDYQcjs = require('./chunk-X4CKKDYQ.cjs');
 
 // src/dirname.cjs
-var require_dirname = _chunkSLNKTM7Ocjs.__commonJS.call(void 0, {
+var require_dirname = _chunkX4CKKDYQcjs.__commonJS.call(void 0, {
   "src/dirname.cjs"(exports, module) {
-    _chunkSLNKTM7Ocjs.init_cjs_shims.call(void 0, );
+    _chunkX4CKKDYQcjs.init_cjs_shims.call(void 0, );
     module.exports = __dirname;
   }
 });
 
 // src/transpiler.ts
-_chunkSLNKTM7Ocjs.init_cjs_shims.call(void 0, );
-var import_dirname = _chunkSLNKTM7Ocjs.__toESM.call(void 0, require_dirname(), 1);
+_chunkX4CKKDYQcjs.init_cjs_shims.call(void 0, );
+var import_dirname = _chunkX4CKKDYQcjs.__toESM.call(void 0, require_dirname(), 1);
 var _ast = require('typescript/ast'); var tsAst = _interopRequireWildcard(_ast);
 var _sync = require('typescript/sync'); var csharpTsSync = _interopRequireWildcard(_sync); var tsSync = _interopRequireWildcard(_sync); var tsSync2 = _interopRequireWildcard(_sync);
 
 // src/pythonTranspiler.ts
-_chunkSLNKTM7Ocjs.init_cjs_shims.call(void 0, );
+_chunkX4CKKDYQcjs.init_cjs_shims.call(void 0, );
 
 // src/baseTranspiler.ts
-_chunkSLNKTM7Ocjs.init_cjs_shims.call(void 0, );
+_chunkX4CKKDYQcjs.init_cjs_shims.call(void 0, );
 
 var _is = require('typescript/ast/is'); var tsIs = _interopRequireWildcard(_is);
 
@@ -40,7 +40,7 @@ var _factory = require('typescript/ast/factory');
 
 
 // src/types.ts
-_chunkSLNKTM7Ocjs.init_cjs_shims.call(void 0, );
+_chunkX4CKKDYQcjs.init_cjs_shims.call(void 0, );
 var TranspilationError = class extends Error {
   constructor(id, message, nodeText, start, end) {
     const parsedMessage = `Lang: ${id} Error: ${message} at ${start}:${end} node: "${nodeText}"`;
@@ -50,7 +50,7 @@ var TranspilationError = class extends Error {
 };
 
 // src/utils.ts
-_chunkSLNKTM7Ocjs.init_cjs_shims.call(void 0, );
+_chunkX4CKKDYQcjs.init_cjs_shims.call(void 0, );
 function regexAll(text, array) {
   for (const i in array) {
     let regex = array[i][0];
@@ -65,7 +65,7 @@ function unCamelCase(s) {
 }
 
 // src/logger.ts
-_chunkSLNKTM7Ocjs.init_cjs_shims.call(void 0, );
+_chunkX4CKKDYQcjs.init_cjs_shims.call(void 0, );
 var _colorette = require('colorette');
 var Logger = class {
   // static createInstanceIfNeeded(): void {
@@ -522,7 +522,7 @@ var BaseTranspiler = class {
     return type !== void 0 && this.getTypeFromRawType(type) === this.PROMISE_TYPE_KEYWORD;
   }
   isImplicitAsyncFunction(node) {
-    if (!this.implicitAsyncTranspiling || !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, node) || this.hasAsyncModifier(node)) {
+    if (!this.implicitAsyncTranspiling || !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, node) || this.hasAsyncModifier(node)) {
       return false;
     }
     const signature = this.getChecker().getSignatureFromDeclaration(node);
@@ -537,7 +537,7 @@ var BaseTranspiler = class {
       return void 0;
     }
     let method = void 0;
-    let parentClass = _chunkSLNKTM7Ocjs.getAllSuperTypeNodes.call(void 0, node.parent)[0];
+    let parentClass = _chunkX4CKKDYQcjs.getAllSuperTypeNodes.call(void 0, node.parent)[0];
     while (parentClass !== void 0) {
       const parentClassDecl = _optionalChain([this, 'access', _50 => _50.getChecker, 'call', _51 => _51(), 'access', _52 => _52.getTypeAtLocation, 'call', _53 => _53(parentClass), 'optionalAccess', _54 => _54.getSymbol, 'call', _55 => _55(), 'optionalAccess', _56 => _56.valueDeclaration, 'optionalAccess', _57 => _57.resolve, 'call', _58 => _58()]);
       if (parentClassDecl === void 0) {
@@ -549,7 +549,7 @@ var BaseTranspiler = class {
           method = elem;
         }
       }
-      parentClass = _nullishCoalesce(_chunkSLNKTM7Ocjs.getAllSuperTypeNodes.call(void 0, parentClassDecl)[0], () => ( void 0));
+      parentClass = _nullishCoalesce(_chunkX4CKKDYQcjs.getAllSuperTypeNodes.call(void 0, parentClassDecl)[0], () => ( void 0));
     }
     return method;
   }
@@ -1170,7 +1170,7 @@ var BaseTranspiler = class {
   }
   wrapImplicitReturnAwait(node) {
     let exp = node.expression;
-    if (!exp || _is.isAwaitExpression.call(void 0, exp) || !this.isImplicitAsyncFunction(_chunkSLNKTM7Ocjs.findAncestor.call(void 0, node, _chunkSLNKTM7Ocjs.isFunctionLike)) || !this.isPromiseType(this.getChecker().getTypeAtLocation(exp))) {
+    if (!exp || _is.isAwaitExpression.call(void 0, exp) || !this.isImplicitAsyncFunction(_chunkX4CKKDYQcjs.findAncestor.call(void 0, node, _chunkX4CKKDYQcjs.isFunctionLike)) || !this.isPromiseType(this.getChecker().getTypeAtLocation(exp))) {
       return node;
     }
     if (_is.isConditionalExpression.call(void 0, exp) || _is.isBinaryExpression.call(void 0, exp)) {
@@ -1768,7 +1768,7 @@ var PythonTranspiler = class extends BaseTranspiler {
 };
 
 // src/phpTranspiler.ts
-_chunkSLNKTM7Ocjs.init_cjs_shims.call(void 0, );
+_chunkX4CKKDYQcjs.init_cjs_shims.call(void 0, );
 
 
 
@@ -2163,7 +2163,7 @@ var PhpTranspiler = class extends BaseTranspiler {
 };
 
 // src/csharpTranspiler.ts
-_chunkSLNKTM7Ocjs.init_cjs_shims.call(void 0, );
+_chunkX4CKKDYQcjs.init_cjs_shims.call(void 0, );
 
 
 
@@ -2763,7 +2763,7 @@ function csharpMultiMapAdd(table, key, value) {
 var H30_T01_BOUND_LIST_CALLEES = ["parseTickersList", "parseLastPricesList"];
 var CSHARP_BASE_LIST_PARAM_DICT_OVERRIDES = { parseOHLCVs: [0] };
 function csharpListParamInTradingTier(node) {
-  const owner = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, node, (n) => _is.isClassDeclaration.call(void 0, n));
+  const owner = _chunkX4CKKDYQcjs.findAncestor.call(void 0, node, (n) => _is.isClassDeclaration.call(void 0, n));
   return owner !== void 0 && _optionalChain([owner, 'access', _126 => _126.name, 'optionalAccess', _127 => _127.text]) === "Exchange" && owner.heritageClauses !== void 0;
 }
 function csharpListParamFileIsPrintedAlone(node) {
@@ -3061,7 +3061,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
     while (curClass !== void 0) {
       let parentClassDecl = this.csharpSuperClasses.get(curClass);
       if (parentClassDecl === void 0) {
-        const parentClass = _chunkSLNKTM7Ocjs.getAllSuperTypeNodes.call(void 0, curClass)[0];
+        const parentClass = _chunkX4CKKDYQcjs.getAllSuperTypeNodes.call(void 0, curClass)[0];
         if (parentClass === void 0) {
           this.csharpSuperClasses.set(curClass, null);
           break;
@@ -4486,7 +4486,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
     if (node === void 0 || node.kind !== _ast.SyntaxKind.Parameter || node.name === void 0 || node.dotDotDotToken !== void 0) {
       return void 0;
     }
-    const method = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, node, (n) => _is.isMethodDeclaration.call(void 0, n));
+    const method = _chunkX4CKKDYQcjs.findAncestor.call(void 0, node, (n) => _is.isMethodDeclaration.call(void 0, n));
     if (method === void 0 || method.name === void 0 || method.parameters === void 0) {
       return void 0;
     }
@@ -4653,7 +4653,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
           admitted = false;
           break;
         }
-        if (this.csharpNameIsRebound(parameter, _chunkSLNKTM7Ocjs.findAncestor.call(void 0, parameter, (n) => _is.isMethodDeclaration.call(void 0, n)))) {
+        if (this.csharpNameIsRebound(parameter, _chunkX4CKKDYQcjs.findAncestor.call(void 0, parameter, (n) => _is.isMethodDeclaration.call(void 0, n)))) {
           admitted = false;
           break;
         }
@@ -4699,7 +4699,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
   }
   // '@<file>#<class>' of the topmost venue class above a node (a pro class joins its REST class): C# overrides bind only inside that class chain. '' outside a venue class
   csharpListParamLineage(node) {
-    const firstOwner = _is.isClassDeclaration.call(void 0, node) ? node : _is.isClassDeclaration.call(void 0, _optionalChain([node, 'optionalAccess', _519 => _519.parent])) ? node.parent : _chunkSLNKTM7Ocjs.findAncestor.call(void 0, node, (n) => _is.isClassDeclaration.call(void 0, n));
+    const firstOwner = _is.isClassDeclaration.call(void 0, node) ? node : _is.isClassDeclaration.call(void 0, _optionalChain([node, 'optionalAccess', _519 => _519.parent])) ? node.parent : _chunkX4CKKDYQcjs.findAncestor.call(void 0, node, (n) => _is.isClassDeclaration.call(void 0, n));
     if (firstOwner === void 0) {
       return "";
     }
@@ -4717,7 +4717,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
       lineage = "@" + fileName.replace(/^.*ts\/src\//, "") + "#" + owner.name.text;
       let superClass = this.csharpSuperClasses.get(owner);
       if (superClass === void 0) {
-        const parent = _chunkSLNKTM7Ocjs.getAllSuperTypeNodes.call(void 0, owner)[0];
+        const parent = _chunkX4CKKDYQcjs.getAllSuperTypeNodes.call(void 0, owner)[0];
         superClass = parent === void 0 ? null : _nullishCoalesce(_optionalChain([this, 'access', _523 => _523.getChecker, 'call', _524 => _524(), 'access', _525 => _525.getTypeAtLocation, 'call', _526 => _526(parent), 'optionalAccess', _527 => _527.getSymbol, 'call', _528 => _528(), 'optionalAccess', _529 => _529.valueDeclaration, 'optionalAccess', _530 => _530.resolve, 'call', _531 => _531()]), () => ( null));
         this.csharpSuperClasses.set(owner, superClass);
       }
@@ -4729,7 +4729,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
   // whether every read of a parameter in its method body is a list read (`.length`, a non-string index, an argument): a string-keyed read means the value is a dictionary at run time
   csharpListParamBodyReadsAsList(parameter) {
     const name = parameter.name === void 0 || parameter.name.getText === void 0 ? "" : parameter.name.getText().trim();
-    const method = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, parameter, (n) => _is.isMethodDeclaration.call(void 0, n));
+    const method = _chunkX4CKKDYQcjs.findAncestor.call(void 0, parameter, (n) => _is.isMethodDeclaration.call(void 0, n));
     if (name === "" || method === void 0 || method.body === void 0) {
       return name !== "";
     }
@@ -5115,7 +5115,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
         return false;
       }
       if (declaration.kind === _ast.SyntaxKind.Parameter) {
-        const method = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, declaration, (n) => _is.isMethodDeclaration.call(void 0, n));
+        const method = _chunkX4CKKDYQcjs.findAncestor.call(void 0, declaration, (n) => _is.isMethodDeclaration.call(void 0, n));
         if (decide === void 0 || method === void 0 || method.name === void 0 || method.parameters === void 0) {
           return false;
         }
@@ -5126,7 +5126,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
       if (!_is.isVariableDeclaration.call(void 0, declaration)) {
         return false;
       }
-      if ((_nullishCoalesce(_optionalChain([declaration, 'access', _585 => _585.parent, 'optionalAccess', _586 => _586.declarations, 'optionalAccess', _587 => _587.length]), () => ( 1))) !== 1 || this.csharpNameIsRebound(declaration, _chunkSLNKTM7Ocjs.findAncestor.call(void 0, declaration, (n) => _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n))))
+      if ((_nullishCoalesce(_optionalChain([declaration, 'access', _585 => _585.parent, 'optionalAccess', _586 => _586.declarations, 'optionalAccess', _587 => _587.length]), () => ( 1))) !== 1 || this.csharpNameIsRebound(declaration, _chunkX4CKKDYQcjs.findAncestor.call(void 0, declaration, (n) => _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n))))
         return false;
       const type2 = this.csharpFinalDeclaredLocalType(declaration);
       return type2 === "List<object>" || type2 === "IList<object>";
@@ -5151,7 +5151,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
     if (subscriptionType !== void 0) {
       return subscriptionType;
     }
-    const method = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, node, (n) => _is.isMethodDeclaration.call(void 0, n));
+    const method = _chunkX4CKKDYQcjs.findAncestor.call(void 0, node, (n) => _is.isMethodDeclaration.call(void 0, n));
     const name = method === void 0 || method.name === void 0 ? void 0 : method.name.getText().trim();
     const row = name === void 0 ? void 0 : CSHARP_OVERRIDE_PARAM_TYPES[name];
     const wanted = row === void 0 ? void 0 : row[method.parameters.indexOf(node)];
@@ -5224,7 +5224,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
   csharpBooleanParamType(node) {
     if (_optionalChain([node, 'optionalAccess', _591 => _591.kind]) !== _ast.SyntaxKind.Parameter || this.checkerOrUndefined() === void 0)
       return void 0;
-    const method = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, node, (n) => _is.isMethodDeclaration.call(void 0, n));
+    const method = _chunkX4CKKDYQcjs.findAncestor.call(void 0, node, (n) => _is.isMethodDeclaration.call(void 0, n));
     if (method === void 0) {
       return void 0;
     }
@@ -5689,7 +5689,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
     if (found.length !== 1 || (_optionalChain([declaration, 'access', _645 => _645.parent, 'optionalAccess', _646 => _646.flags]) & _ast.NodeFlags.Const) === 0 || init === void 0 || !_is.isCallExpression.call(void 0, init) || init.arguments.length !== 0 || !_is.isPropertyAccessExpression.call(void 0, init.expression) || init.expression.expression.kind !== _ast.SyntaxKind.ThisKeyword) {
       return void 0;
     }
-    const owner = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, method, (n) => _is.isClassDeclaration.call(void 0, n));
+    const owner = _chunkX4CKKDYQcjs.findAncestor.call(void 0, method, (n) => _is.isClassDeclaration.call(void 0, n));
     const member = owner === void 0 ? void 0 : _optionalChain([this, 'access', _647 => _647.getChecker, 'call', _648 => _648(), 'access', _649 => _649.getTypeAtLocation, 'call', _650 => _650(owner), 'optionalAccess', _651 => _651.getProperty, 'optionalCall', _652 => _652(init.expression.name.text)]);
     const target = _optionalChain([member, 'optionalAccess', _653 => _653.valueDeclaration, 'optionalAccess', _654 => _654.resolve, 'optionalCall', _655 => _655()]);
     if (target !== void 0 && _is.isPropertyDeclaration.call(void 0, target) && CSHARP_THIS_RETURN_TYPES[init.expression.name.text] === "Int64" && String(_nullishCoalesce(_optionalChain([target, 'access', _656 => _656.getSourceFile, 'optionalCall', _657 => _657(), 'optionalAccess', _658 => _658.fileName]), () => ( ""))).replace(/\\/g, "/").endsWith("/base/Exchange.ts")) {
@@ -5710,7 +5710,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
     if (_is.isCallExpression.call(void 0, argument) && _is.isPropertyAccessExpression.call(void 0, argument.expression) && argument.expression.expression.kind === _ast.SyntaxKind.ThisKeyword && _is.isIdentifier.call(void 0, argument.expression.name) && ["extend", "deepExtend"].includes(argument.expression.name.text)) {
       return "";
     }
-    const caller = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, call, (n) => _is.isMethodDeclaration.call(void 0, n));
+    const caller = _chunkX4CKKDYQcjs.findAncestor.call(void 0, call, (n) => _is.isMethodDeclaration.call(void 0, n));
     if (!_is.isIdentifier.call(void 0, argument) || argument.text !== "params" || caller === void 0 || caller.body === void 0) {
       return void 0;
     }
@@ -5726,7 +5726,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
     if (argument === void 0) {
       return _optionalChain([method, 'access', _664 => _664.parameters, 'access', _665 => _665[index], 'optionalAccess', _666 => _666.initializer]) !== void 0 ? "" : void 0;
     }
-    const caller = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, call, (n) => _is.isMethodDeclaration.call(void 0, n));
+    const caller = _chunkX4CKKDYQcjs.findAncestor.call(void 0, call, (n) => _is.isMethodDeclaration.call(void 0, n));
     if (!_is.isIdentifier.call(void 0, argument) || caller === void 0 || !_is.isIdentifier.call(void 0, caller.name) || caller.body === void 0) {
       return void 0;
     }
@@ -5851,7 +5851,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
         const local = this.csharpDeclaredLocalType(value);
         return local === "bool" || local === "bool?";
       }
-      const method = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, declaration, (n) => _is.isMethodDeclaration.call(void 0, n));
+      const method = _chunkX4CKKDYQcjs.findAncestor.call(void 0, declaration, (n) => _is.isMethodDeclaration.call(void 0, n));
       const parameterIndex = method === void 0 ? -1 : method.parameters.indexOf(declaration);
       return parameterIndex >= 0 && _optionalChain([accepted, 'access', _693 => _693.get, 'call', _694 => _694(method), 'optionalAccess', _695 => _695.has, 'call', _696 => _696(parameterIndex)]) === true;
     }
@@ -7086,7 +7086,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
     let node = counter;
     while (node.parent !== void 0) {
       const parent = node.parent;
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, parent)) {
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, parent)) {
         return void 0;
       }
       if (_is.isForStatement.call(void 0, parent) && this.csharpContains(parent.statement, counter) && this.csharpForBoundsCounter(parent, counter, receiver)) {
@@ -7213,7 +7213,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
     let node = read;
     while (_optionalChain([node, 'optionalAccess', _918 => _918.parent]) !== void 0) {
       const parent = node.parent;
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, parent)) {
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, parent)) {
         return false;
       }
       if (_is.isForStatement.call(void 0, parent) && this.csharpForBoundsIndex(parent, read, receiverSymbol, indexSymbol, allowConstLength)) {
@@ -7524,11 +7524,11 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
     if (!_is.isMethodDeclaration.call(void 0, declaration) || this.csharpBooleanReturnType(declaration) !== "bool") {
       return false;
     }
-    const owner = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, declaration, _is.isClassLikeDeclaration);
-    if (owner === void 0 || !this.csharpClassIsOrExtends(_chunkSLNKTM7Ocjs.findAncestor.call(void 0, node, _is.isClassLikeDeclaration), owner)) {
+    const owner = _chunkX4CKKDYQcjs.findAncestor.call(void 0, declaration, _is.isClassLikeDeclaration);
+    if (owner === void 0 || !this.csharpClassIsOrExtends(_chunkX4CKKDYQcjs.findAncestor.call(void 0, node, _is.isClassLikeDeclaration), owner)) {
       return false;
     }
-    if (owner !== _chunkSLNKTM7Ocjs.findAncestor.call(void 0, node, _is.isClassLikeDeclaration) && _chunkSLNKTM7Ocjs.getAllSuperTypeNodes.call(void 0, owner).length === 0) {
+    if (owner !== _chunkX4CKKDYQcjs.findAncestor.call(void 0, node, _is.isClassLikeDeclaration) && _chunkX4CKKDYQcjs.getAllSuperTypeNodes.call(void 0, owner).length === 0) {
       return false;
     }
     return _optionalChain([checker, 'access', _985 => _985.getSymbolAtLocation, 'call', _986 => _986(declaration.name), 'optionalAccess', _987 => _987.declarations, 'optionalAccess', _988 => _988.length]) === 1;
@@ -9879,8 +9879,8 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
     if (declaration === void 0 || !_is.isMethodDeclaration.call(void 0, declaration)) {
       return void 0;
     }
-    const owner = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, declaration, _is.isClassLikeDeclaration);
-    if (owner === void 0 || owner !== _chunkSLNKTM7Ocjs.findAncestor.call(void 0, node, _is.isClassLikeDeclaration)) {
+    const owner = _chunkX4CKKDYQcjs.findAncestor.call(void 0, declaration, _is.isClassLikeDeclaration);
+    if (owner === void 0 || owner !== _chunkX4CKKDYQcjs.findAncestor.call(void 0, node, _is.isClassLikeDeclaration)) {
       return void 0;
     }
     const printed = this.csharpPrintedReturnType(declaration);
@@ -10011,7 +10011,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
       };
       return check(this.csharpUnparenthesized(inner.left), this.csharpUnparenthesized(inner.right)) || check(this.csharpUnparenthesized(inner.right), this.csharpUnparenthesized(inner.left));
     };
-    for (let child = ident, parent = _optionalChain([ident, 'optionalAccess', _1300 => _1300.parent]); parent !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, parent); child = parent, parent = parent.parent) {
+    for (let child = ident, parent = _optionalChain([ident, 'optionalAccess', _1300 => _1300.parent]); parent !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, parent); child = parent, parent = parent.parent) {
       if (parent.kind === _ast.SyntaxKind.IfStatement && parent.thenStatement !== void 0 && parent.thenStatement.pos === child.pos && parent.thenStatement.end === child.end && isTypeofString(parent.expression)) {
         guarded = true;
         break;
@@ -10156,7 +10156,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
   }
   // `return x;` inside a bool/bool?/string/string? method: the printed expression is still the `object` box the rest of the printer produces, so unbox it through `object`. The nulla...
   printReturnStatement(node, identation) {
-    const owner = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, node.parent, _chunkSLNKTM7Ocjs.isFunctionLike);
+    const owner = _chunkX4CKKDYQcjs.findAncestor.call(void 0, node.parent, _chunkX4CKKDYQcjs.isFunctionLike);
     const booleanType = this.csharpBooleanReturnType(owner);
     if (booleanType === void 0) {
       const stringType = _nullishCoalesce(this.csharpStringReturnType(owner), () => ( this.csharpAsyncStringReturnType(owner)));
@@ -10575,7 +10575,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
     let returns = 0;
     let proved = box !== void 0;
     const visit = (n) => {
-      if (!proved || _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n)) {
+      if (!proved || _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n)) {
         return;
       }
       if (n.kind === _ast.SyntaxKind.ReturnStatement) {
@@ -10593,7 +10593,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
     const dict = "Dictionary<string, object>";
     let concrete = box === "IDictionary<string, object>";
     const visitConcrete = (n) => {
-      if (!concrete || _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n)) {
+      if (!concrete || _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n)) {
         return;
       }
       if (n.kind === _ast.SyntaxKind.ReturnStatement) {
@@ -11561,7 +11561,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
     }
     const index = /* @__PURE__ */ new Map();
     const collect = (n) => {
-      if (n !== func && _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n)) {
+      if (n !== func && _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n)) {
         return;
       }
       if (_is.isBinaryExpression.call(void 0, n) && n.operatorToken.kind === _ast.SyntaxKind.InKeyword) {
@@ -11830,7 +11830,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
   // the class the node is printed in and its ancestors, by class name (bequant -> hitbtc -> ...)
   csharpTypedCoreVenues(node) {
     const venues = [];
-    let owner = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, node, (n) => _is.isClassDeclaration.call(void 0, n));
+    let owner = _chunkX4CKKDYQcjs.findAncestor.call(void 0, node, (n) => _is.isClassDeclaration.call(void 0, n));
     const checker = this.checkerOrUndefined();
     const seen = /* @__PURE__ */ new Set();
     while (owner !== void 0 && !seen.has(owner)) {
@@ -11842,7 +11842,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
       if (!venues.includes(name)) {
         venues.push(name);
       }
-      const parent = _chunkSLNKTM7Ocjs.getAllSuperTypeNodes.call(void 0, owner)[0];
+      const parent = _chunkX4CKKDYQcjs.getAllSuperTypeNodes.call(void 0, owner)[0];
       if (parent === void 0 || checker === void 0) {
         break;
       }
@@ -12214,7 +12214,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
       }
       return isGuard(c) || _is.isBinaryExpression.call(void 0, c) && c.operatorToken.kind === _ast.SyntaxKind.AmpersandAmpersandToken && (guarded(c.left) || guarded(c.right));
     };
-    for (let n = obj; n !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n); n = n.parent) {
+    for (let n = obj; n !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n); n = n.parent) {
       const branch = n.parent;
       if (branch !== void 0 && _is.isIfStatement.call(void 0, branch) && branch.thenStatement === n && guarded(branch.expression)) {
         const holder = { body: n };
@@ -12281,7 +12281,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
       return false;
     }
     const name = init.expression.name.text;
-    const owner = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, node, (n) => _is.isClassDeclaration.call(void 0, n));
+    const owner = _chunkX4CKKDYQcjs.findAncestor.call(void 0, node, (n) => _is.isClassDeclaration.call(void 0, n));
     if (owner !== void 0 && owner.members.some((m) => _is.isMethodDeclaration.call(void 0, m) && _optionalChain([m, 'access', _1729 => _1729.name, 'optionalAccess', _1730 => _1730.text]) === name)) {
       return false;
     }
@@ -12552,7 +12552,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
       if (this.csharpNodePositionKey(current) === wanted) {
         return true;
       }
-      const parent = _chunkSLNKTM7Ocjs.getAllSuperTypeNodes.call(void 0, current)[0];
+      const parent = _chunkX4CKKDYQcjs.getAllSuperTypeNodes.call(void 0, current)[0];
       current = parent === void 0 ? void 0 : _optionalChain([this, 'access', _1766 => _1766.getChecker, 'call', _1767 => _1767(), 'access', _1768 => _1768.getTypeAtLocation, 'call', _1769 => _1769(parent), 'optionalAccess', _1770 => _1770.getSymbol, 'call', _1771 => _1771(), 'optionalAccess', _1772 => _1772.valueDeclaration, 'optionalAccess', _1773 => _1773.resolve, 'call', _1774 => _1774()]);
     }
     return false;
@@ -12625,8 +12625,8 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
     } catch (e) {
       return void 0;
     }
-    const owner = _is.isMethodDeclaration.call(void 0, declaration) ? _chunkSLNKTM7Ocjs.findAncestor.call(void 0, declaration, _is.isClassLikeDeclaration) : void 0;
-    if (owner === void 0 || _optionalChain([declaration, 'access', _1797 => _1797.name, 'optionalAccess', _1798 => _1798.text]) !== name || !this.csharpClassIsOrExtends(_chunkSLNKTM7Ocjs.findAncestor.call(void 0, call, _is.isClassLikeDeclaration), owner)) {
+    const owner = _is.isMethodDeclaration.call(void 0, declaration) ? _chunkX4CKKDYQcjs.findAncestor.call(void 0, declaration, _is.isClassLikeDeclaration) : void 0;
+    if (owner === void 0 || _optionalChain([declaration, 'access', _1797 => _1797.name, 'optionalAccess', _1798 => _1798.text]) !== name || !this.csharpClassIsOrExtends(_chunkX4CKKDYQcjs.findAncestor.call(void 0, call, _is.isClassLikeDeclaration), owner)) {
       return void 0;
     }
     if (this.isAsyncFunction(declaration) !== awaited) {
@@ -12654,7 +12654,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
     let proved = strings.length > 0 && strings.every((m) => this.isStringType(m.flags));
     let returns = 0;
     const visit = (n) => {
-      if (!proved || _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n)) {
+      if (!proved || _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n)) {
         return;
       }
       if (n.kind === _ast.SyntaxKind.ReturnStatement) {
@@ -13126,7 +13126,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
           return parent;
         return void 0;
       }
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, parent)) {
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, parent)) {
         return void 0;
       }
       walk = parent;
@@ -13148,7 +13148,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
       if ((_is.isPrefixUnaryExpression.call(void 0, n) || _is.isPostfixUnaryExpression.call(void 0, n)) && _is.isIdentifier.call(void 0, n.operand) && n.operand.text === name) {
         written = true;
       }
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n)) {
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n)) {
         written = written || n.getText().includes(name);
         return;
       }
@@ -13219,7 +13219,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
     let node = x;
     while (node.parent !== void 0) {
       const parent = node.parent;
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, parent)) {
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, parent)) {
         return void 0;
       }
       if (_is.isIfStatement.call(void 0, parent) && parent.thenStatement === node) {
@@ -13270,7 +13270,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
   // R is decoded JSON: a local whose every write is `await this.<implicit endpoint> (...)`, or the `message` frame parameter of a ws `handle*` method (the client hands it the deseri...
   h30c05JsonOrigin(receiver) {
     const declaration = this.csharpReceiverBinding(receiver);
-    const scope = declaration === void 0 ? void 0 : _chunkSLNKTM7Ocjs.findAncestor.call(void 0, declaration, (n) => _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n));
+    const scope = declaration === void 0 ? void 0 : _chunkX4CKKDYQcjs.findAncestor.call(void 0, declaration, (n) => _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n));
     if (scope === void 0) {
       return false;
     }
@@ -13382,7 +13382,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
       if (this.csharpIsWriteTarget(access) || !this.csharpIsArrayGuardIndex(access.argumentExpression) || this.csharpExpressionTypeOf(access.argumentExpression) !== "int") {
         return;
       }
-      if (_chunkSLNKTM7Ocjs.findAncestor.call(void 0, access, (n) => n === range || _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n)) !== range) {
+      if (_chunkX4CKKDYQcjs.findAncestor.call(void 0, access, (n) => n === range || _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n)) !== range) {
         return;
       }
       reads.push(access);
@@ -13391,7 +13391,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
   }
   // x keeps its value through the branch: no write inside it, and no closure of the method writes it
   csharpIsArrayGuardStable(ifStatement, declaration) {
-    const scope = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, ifStatement, (n) => _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n));
+    const scope = _chunkX4CKKDYQcjs.findAncestor.call(void 0, ifStatement, (n) => _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n));
     if (scope === void 0) {
       return false;
     }
@@ -13401,7 +13401,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
         return;
       }
       const inBranch = this.csharpContains(ifStatement.thenStatement, identifier) && !this.csharpIsArrayGuardFinalWrite(ifStatement, identifier, declaration);
-      const inClosure = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, identifier, (n) => n === scope || _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n)) !== scope;
+      const inClosure = _chunkX4CKKDYQcjs.findAncestor.call(void 0, identifier, (n) => n === scope || _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n)) !== scope;
       if (inBranch || inClosure) {
         stable = false;
       }
@@ -13457,7 +13457,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
     let node = x;
     while (node.parent !== void 0) {
       const parent = node.parent;
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, parent)) {
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, parent)) {
         return void 0;
       }
       if (_is.isIfStatement.call(void 0, parent) && parent.thenStatement === node) {
@@ -13509,7 +13509,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
     let flag = void 0;
     if (!negated && _is.isIdentifier.call(void 0, test)) {
       const flagDeclaration = this.csharpReceiverBinding(test);
-      const scope = flagDeclaration === void 0 ? void 0 : _chunkSLNKTM7Ocjs.findAncestor.call(void 0, flagDeclaration, (n) => _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n));
+      const scope = flagDeclaration === void 0 ? void 0 : _chunkX4CKKDYQcjs.findAncestor.call(void 0, flagDeclaration, (n) => _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n));
       if (scope === void 0 || flagDeclaration.kind !== _ast.SyntaxKind.VariableDeclaration || (_optionalChain([flagDeclaration, 'access', _1954 => _1954.parent, 'optionalAccess', _1955 => _1955.flags]) & _ast.NodeFlags.Const) === 0 || flagDeclaration.initializer === void 0) {
         return void 0;
       }
@@ -13613,7 +13613,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
       return false;
     }
     let node = access;
-    while (node.parent !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, node.parent)) {
+    while (node.parent !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, node.parent)) {
       if (!negated && node.parent === ifStatement) {
         return ifStatement.thenStatement === node;
       }
@@ -13635,7 +13635,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
       return void 0;
     }
     let node = x;
-    while (node.parent !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, node.parent)) {
+    while (node.parent !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, node.parent)) {
       const parent = node.parent;
       const candidates = [];
       if (_is.isIfStatement.call(void 0, parent) && parent.thenStatement === node) {
@@ -13681,7 +13681,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
     if (known !== void 0 && known !== "object") {
       return false;
     }
-    return _chunkSLNKTM7Ocjs.findAncestor.call(void 0, access, (n) => n === ifStatement.thenStatement || _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n)) === ifStatement.thenStatement;
+    return _chunkX4CKKDYQcjs.findAncestor.call(void 0, access, (n) => n === ifStatement.thenStatement || _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n)) === ifStatement.thenStatement;
   }
   // the list binding of the enclosing flag test whose condition already printed it
   csharpFlagGuardElementName(access) {
@@ -13690,7 +13690,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
       return void 0;
     }
     let node = access;
-    while (node.parent !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, node.parent)) {
+    while (node.parent !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, node.parent)) {
       const parent = node.parent;
       if (_is.isIfStatement.call(void 0, parent) && parent.thenStatement === node && this.csharpFlagGuardBound.has(parent)) {
         const shape = this.csharpIsArrayGuardShape(parent);
@@ -13714,7 +13714,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
       return void 0;
     }
     let child = node;
-    while (child.parent !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, child.parent)) {
+    while (child.parent !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, child.parent)) {
       const parent = child.parent;
       if (_is.isIfStatement.call(void 0, parent) && parent.thenStatement === child) {
         const test = this.csharpUnparenthesized(parent.expression);
@@ -13783,7 +13783,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
     }
     let current = store.parent;
     while (current !== void 0 && current !== branch) {
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, current) || [_ast.SyntaxKind.ForStatement, _ast.SyntaxKind.ForInStatement, _ast.SyntaxKind.ForOfStatement, _ast.SyntaxKind.WhileStatement, _ast.SyntaxKind.DoStatement].indexOf(current.kind) >= 0) {
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, current) || [_ast.SyntaxKind.ForStatement, _ast.SyntaxKind.ForInStatement, _ast.SyntaxKind.ForOfStatement, _ast.SyntaxKind.WhileStatement, _ast.SyntaxKind.DoStatement].indexOf(current.kind) >= 0) {
         return false;
       }
       current = current.parent;
@@ -14000,7 +14000,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
     if (_optionalChain([inner, 'optionalAccess', _2038 => _2038.kind]) !== _ast.SyntaxKind.CallExpression || _optionalChain([innerCallee, 'optionalAccess', _2039 => _2039.kind]) !== _ast.SyntaxKind.PropertyAccessExpression || _optionalChain([innerCallee, 'access', _2040 => _2040.expression, 'optionalAccess', _2041 => _2041.kind]) !== _ast.SyntaxKind.ThisKeyword || _optionalChain([innerCallee, 'access', _2042 => _2042.name, 'optionalAccess', _2043 => _2043.text]) !== "filterByArray" || _optionalChain([inner, 'access', _2044 => _2044.arguments, 'optionalAccess', _2045 => _2045.length]) !== 4 || inner.arguments[3].kind !== _ast.SyntaxKind.FalseKeyword) {
       return void 0;
     }
-    const owner = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, slot, _chunkSLNKTM7Ocjs.isFunctionLike);
+    const owner = _chunkX4CKKDYQcjs.findAncestor.call(void 0, slot, _chunkX4CKKDYQcjs.isFunctionLike);
     if (owner === void 0 || owner.kind !== _ast.SyntaxKind.MethodDeclaration) {
       return void 0;
     }
@@ -14053,7 +14053,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
   csharpCacheMapLetLocal(declaration) {
     const init = this.csharpUnwrapAssertion(_optionalChain([declaration, 'optionalAccess', _2062 => _2062.initializer]));
     const field = _optionalChain([init, 'optionalAccess', _2063 => _2063.kind]) === _ast.SyntaxKind.ElementAccessExpression ? init.expression : _optionalChain([init, 'optionalAccess', _2064 => _2064.kind]) === _ast.SyntaxKind.CallExpression ? _optionalChain([init, 'access', _2065 => _2065.arguments, 'optionalAccess', _2066 => _2066[0]]) : void 0;
-    const scope = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, declaration, (n) => _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n));
+    const scope = _chunkX4CKKDYQcjs.findAncestor.call(void 0, declaration, (n) => _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n));
     if (field === void 0 || scope === void 0 || this.csharpCacheMapMember(field) === void 0) {
       return false;
     }
@@ -14243,7 +14243,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
     let guarded = false;
     while (walk !== void 0 && walk.parent !== void 0) {
       const parent = walk.parent;
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, parent)) {
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, parent)) {
         break;
       }
       if (_is.isIfStatement.call(void 0, parent) && parent.thenStatement === walk) {
@@ -14628,7 +14628,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
       return void 0;
     }
     let node = x;
-    while (node.parent !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, node.parent)) {
+    while (node.parent !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, node.parent)) {
       const parent = node.parent;
       if (_is.isIfStatement.call(void 0, parent) && parent.thenStatement === node) {
         const found = this.csharpH141C02FindConjArrayCall(parent.expression, x);
@@ -14670,7 +14670,7 @@ var CSHARP_H141C02_ORDERBOOK_CLASSES = ["OrderBook", "IndexedOrderBook", "Counte
 
 
 // src/goTranspiler.ts
-_chunkSLNKTM7Ocjs.init_cjs_shims.call(void 0, );
+_chunkX4CKKDYQcjs.init_cjs_shims.call(void 0, );
 
 
 
@@ -14686,7 +14686,7 @@ var ts = {
   ...tsAst,
   ...tsIs,
   ...tsSync,
-  ..._chunkSLNKTM7Ocjs.tsUtils_exports,
+  ..._chunkX4CKKDYQcjs.tsUtils_exports,
   // standalone parse (no program) over the generator's API process
   createSourceFile: (fileName, text) => {
     const res = (tsApi ??= new tsSync.API({ cwd: process.cwd() })).createSourceFile(fileName, text);
@@ -25647,7 +25647,7 @@ function goStrCallBindsNilSafeLocal(id, fileName, seen) {
   };
   let ok = true;
   const visit = (n) => {
-    if (!ok || n !== method.body && _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n)) {
+    if (!ok || n !== method.body && _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n)) {
       ok = ok && !(n.kind !== _ast.SyntaxKind.MethodDeclaration && n.getText().includes(local));
       return;
     }
@@ -34695,7 +34695,7 @@ ${iden}}`;
     if (_optionalChain([parent, 'optionalAccess', _6667 => _6667.kind]) !== _ast.SyntaxKind.ElementAccessExpression || parent.argumentExpression !== n || !this.goBalanceIndexable(parent.expression)) {
       return false;
     }
-    for (let child = n, up = parent; up !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up); child = up, up = up.parent) {
+    for (let child = n, up = parent; up !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up); child = up, up = up.parent) {
       if (up.kind === _ast.SyntaxKind.IfStatement && up.thenStatement === child && this.goConditionProvesNonNil(up.expression, n)) {
         return !this.hasNodeWhere(up.thenStatement, (w) => w.kind === _ast.SyntaxKind.Identifier && w.text === n.text && this.goRebindingTargetOf(w) !== void 0);
       }
@@ -37241,7 +37241,7 @@ ${iden}}`;
   goEnclosingBlocksProve(at, listKinds, siblingProves, ancestorProves) {
     let child = at;
     for (let parent = at.parent; parent !== void 0; child = parent, parent = parent.parent) {
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, parent)) {
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, parent)) {
         return false;
       }
       if (ancestorProves(parent, child)) {
@@ -38863,7 +38863,7 @@ ${iden}}`;
     }
     let child = ident;
     let parent = ident.parent;
-    while (parent !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, parent)) {
+    while (parent !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, parent)) {
       if (parent.kind === _ast.SyntaxKind.Block) {
         const statements = _nullishCoalesce(parent.statements, () => ( []));
         const at = statements.indexOf(child);
@@ -39399,7 +39399,7 @@ ${iden}}`;
     const storesOther = (st) => [st, ...this.goDescendantsOf(st)].some((n) => n.kind === _ast.SyntaxKind.BinaryExpression && n.operatorToken.kind >= _ast.SyntaxKind.FirstAssignment && n.operatorToken.kind <= _ast.SyntaxKind.LastAssignment && isField(n.left) && _optionalChain([n, 'access', _7737 => _7737.right, 'optionalAccess', _7738 => _7738.kind]) !== _ast.SyntaxKind.ObjectLiteralExpression);
     let child = access;
     for (let parent = access.parent; parent !== void 0; child = parent, parent = parent.parent) {
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, parent) || parent.kind === _ast.SyntaxKind.SourceFile) {
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, parent) || parent.kind === _ast.SyntaxKind.SourceFile) {
         return false;
       }
       const statements = parent.kind === _ast.SyntaxKind.Block || parent.kind === _ast.SyntaxKind.CaseClause || parent.kind === _ast.SyntaxKind.DefaultClause ? parent.statements : void 0;
@@ -39488,7 +39488,7 @@ ${iden}}`;
       if (up === entry.thenStatement) {
         return { "mapVar": entry.mapVar, "nonNil": entry.nonNil };
       }
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up)) {
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up)) {
         break;
       }
     }
@@ -40538,7 +40538,7 @@ ${iden}}`;
     return this.goScopeIdents(scope, decl.name.text).every((n) => n === decl.name || checker.getSymbolAtLocation(n) !== symbol || !this.goInFunctionBelow(n, scope) && this.goMapLocalUseKeepsNonNil(n, node, scope));
   }
   // a function-like (or `isFn`) node sits between `n` and `scope` (both exclusive)
-  goInFunctionBelow(n, scope, isFn = _chunkSLNKTM7Ocjs.isFunctionLike) {
+  goInFunctionBelow(n, scope, isFn = _chunkX4CKKDYQcjs.isFunctionLike) {
     for (let p = n.parent; p !== void 0 && p !== scope; p = p.parent) {
       if (isFn(p)) {
         return true;
@@ -42712,7 +42712,7 @@ ${pad}}`;
     if (_optionalChain([ident, 'optionalAccess', _8522 => _8522.kind]) !== _ast.SyntaxKind.Identifier) {
       return false;
     }
-    for (let child = ident, parent = ident.parent; parent !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, parent); child = parent, parent = parent.parent) {
+    for (let child = ident, parent = ident.parent; parent !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, parent); child = parent, parent = parent.parent) {
       if (parent.kind === _ast.SyntaxKind.IfStatement && parent.thenStatement === child && this.goConditionProvesNonNil(parent.expression, ident) && !this.goLocalIsRebound(child, ident)) {
         return true;
       }
@@ -42749,7 +42749,7 @@ ${pad}}`;
     if (this.goLocalIsRebound(scope, ident)) {
       return false;
     }
-    for (let child = ident, parent = _optionalChain([ident, 'optionalAccess', _8527 => _8527.parent]); parent !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, parent); child = parent, parent = parent.parent) {
+    for (let child = ident, parent = _optionalChain([ident, 'optionalAccess', _8527 => _8527.parent]); parent !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, parent); child = parent, parent = parent.parent) {
       if (parent.kind !== _ast.SyntaxKind.Block) {
         continue;
       }
@@ -42817,7 +42817,7 @@ ${pad}}`;
       });
       return found;
     };
-    for (let child = prop, parent = prop.parent; parent !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, parent); child = parent, parent = parent.parent) {
+    for (let child = prop, parent = prop.parent; parent !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, parent); child = parent, parent = parent.parent) {
       if (parent.kind === _ast.SyntaxKind.BinaryExpression && _optionalChain([parent, 'access', _8550 => _8550.operatorToken, 'optionalAccess', _8551 => _8551.kind]) === _ast.SyntaxKind.AmpersandAmpersandToken && child === parent.right && condGuards(parent.left)) {
         return true;
       }
@@ -43470,7 +43470,7 @@ ${pad}}`;
     const parent = n.parent;
     const stored = _optionalChain([parent, 'optionalAccess', _8763 => _8763.kind]) === _ast.SyntaxKind.BinaryExpression && parent.right === n && _optionalChain([parent, 'access', _8764 => _8764.operatorToken, 'optionalAccess', _8765 => _8765.kind]) === _ast.SyntaxKind.EqualsToken && _optionalChain([parent, 'access', _8766 => _8766.left, 'optionalAccess', _8767 => _8767.kind]) === _ast.SyntaxKind.ElementAccessExpression || _optionalChain([parent, 'optionalAccess', _8768 => _8768.kind]) === _ast.SyntaxKind.PropertyAssignment && parent.initializer === n;
     let method = _optionalChain([param, 'optionalAccess', _8769 => _8769.parent]);
-    while (method !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, method)) {
+    while (method !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, method)) {
       method = method.parent;
     }
     const methodName = String(_nullishCoalesce(_optionalChain([method, 'optionalAccess', _8770 => _8770.name, 'optionalAccess', _8771 => _8771.text]), () => ( "")));
@@ -43747,7 +43747,7 @@ ${pad}}`;
   goTuplePointerSlotNilProven(ident) {
     let child = ident;
     let parent = ident.parent;
-    while (parent !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, parent)) {
+    while (parent !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, parent)) {
       if (parent.kind === _ast.SyntaxKind.IfStatement && child === parent.thenStatement && this.goConditionProvesNonNil(parent.expression, ident) || parent.kind === _ast.SyntaxKind.IfStatement && child === parent.elseStatement && this.goNilComparisonOf(this.goUnwrapParenthesizedNode(parent.expression), ident, _ast.SyntaxKind.EqualsEqualsToken, _ast.SyntaxKind.EqualsEqualsEqualsToken) || parent.kind === _ast.SyntaxKind.ConditionalExpression && child === parent.whenTrue && this.goConditionProvesNonNil(parent.condition, ident) || parent.kind === _ast.SyntaxKind.BinaryExpression && _optionalChain([parent, 'access', _8886 => _8886.operatorToken, 'optionalAccess', _8887 => _8887.kind]) === _ast.SyntaxKind.AmpersandAmpersandToken && child === parent.right && this.goConditionProvesNonNil(parent.left, ident)) {
         return !this.goScopeIdents(parent, ident.text).some((n) => n !== ident && this.goRebindingTargetOf(n) !== void 0);
       }
@@ -43794,7 +43794,7 @@ ${pad}}`;
   }
   // a write the assertion would not reset: it sits in a loop that does not also hold the declaration
   goTupleWriteRepeats(write, declaration) {
-    for (let n = write.parent; n !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n) && n !== declaration.parent; n = n.parent) {
+    for (let n = write.parent; n !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n) && n !== declaration.parent; n = n.parent) {
       if ([_ast.SyntaxKind.ForStatement, _ast.SyntaxKind.ForInStatement, _ast.SyntaxKind.ForOfStatement, _ast.SyntaxKind.WhileStatement, _ast.SyntaxKind.DoStatement].includes(n.kind)) {
         return true;
       }
@@ -44081,7 +44081,7 @@ ${pad}}`;
       return void 0;
     }
     for (let up = node.parent; up !== void 0; up = up.parent) {
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up)) {
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up)) {
         return void 0;
       }
       if (up.kind === _ast.SyntaxKind.CatchClause) {
@@ -46679,7 +46679,7 @@ ${this.getIden(level)}}()`;
   }
   // true when an iteration statement encloses `loop` without enclosing `declaration`: a write after the loop could then run before the loop is entered again
   goEnclosingLoopExcluding(loop, declaration) {
-    for (let up = loop.parent; up !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up); up = up.parent) {
+    for (let up = loop.parent; up !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up); up = up.parent) {
       if (GO_ITERATION_STATEMENT_KINDS.has(up.kind) && !(declaration.pos >= up.pos && declaration.end <= up.end)) {
         return true;
       }
@@ -46717,7 +46717,7 @@ ${this.getIden(level)}}()`;
         inBody = true;
         break;
       }
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up) || up === loop) {
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up) || up === loop) {
         break;
       }
     }
@@ -47112,7 +47112,7 @@ ${this.getIden(level)}}()`;
   goLoopBoundedIndexRead(node, baseExpr, keyNode, containerStr, keyStr) {
     const mutators = ["push", "pop", "shift", "unshift", "splice", "sort", "reverse", "fill", "copyWithin"];
     let child = node;
-    for (let current = node.parent; current !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, current); child = current, current = current.parent) {
+    for (let current = node.parent; current !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, current); child = current, current = current.parent) {
       if (current.kind !== _ast.SyntaxKind.ForStatement || current.statement !== child) {
         continue;
       }
@@ -47139,7 +47139,7 @@ ${this.getIden(level)}}()`;
     const name = baseExpr.name.text;
     const isField = (n) => _optionalChain([n, 'optionalAccess', _9778 => _9778.kind]) === _ast.SyntaxKind.PropertyAccessExpression && _optionalChain([n, 'access', _9779 => _9779.expression, 'optionalAccess', _9780 => _9780.kind]) === _ast.SyntaxKind.ThisKeyword && _optionalChain([n, 'access', _9781 => _9781.name, 'optionalAccess', _9782 => _9782.text]) === name;
     let child = node;
-    for (let loop = node.parent; loop !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, loop); child = loop, loop = loop.parent) {
+    for (let loop = node.parent; loop !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, loop); child = loop, loop = loop.parent) {
       if (loop.kind !== _ast.SyntaxKind.ForStatement || loop.statement !== child) {
         continue;
       }
@@ -47741,7 +47741,7 @@ ${ind}}
   }
   goTryEnclosingMethod(node) {
     for (let up = node.parent; up !== void 0; up = up.parent) {
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up)) {
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up)) {
         return up.kind === _ast.SyntaxKind.MethodDeclaration ? up : void 0;
       }
     }
@@ -47750,7 +47750,7 @@ ${ind}}
   // a try directly in `method` (no enclosing try or loop), no `break`, try and catch both end in return/throw
   goTryPrintsTypedBool(tryNode, method) {
     for (let up = tryNode.parent; up !== void 0 && up !== method; up = up.parent) {
-      if (up.kind === _ast.SyntaxKind.TryStatement || up.kind === _ast.SyntaxKind.CatchClause || _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up) || [_ast.SyntaxKind.ForStatement, _ast.SyntaxKind.ForInStatement, _ast.SyntaxKind.ForOfStatement, _ast.SyntaxKind.WhileStatement, _ast.SyntaxKind.DoStatement, _ast.SyntaxKind.SwitchStatement].includes(up.kind)) {
+      if (up.kind === _ast.SyntaxKind.TryStatement || up.kind === _ast.SyntaxKind.CatchClause || _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up) || [_ast.SyntaxKind.ForStatement, _ast.SyntaxKind.ForInStatement, _ast.SyntaxKind.ForOfStatement, _ast.SyntaxKind.WhileStatement, _ast.SyntaxKind.DoStatement, _ast.SyntaxKind.SwitchStatement].includes(up.kind)) {
         return false;
       }
     }
@@ -47758,7 +47758,7 @@ ${ind}}
     const visit = (n) => {
       if (n.kind === _ast.SyntaxKind.BreakStatement || n.kind === _ast.SyntaxKind.ContinueStatement) {
         hasBreak = true;
-      } else if (!_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n)) {
+      } else if (!_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n)) {
         n.forEachChild(visit);
       }
     };
@@ -47771,7 +47771,7 @@ ${ind}}
   }
   isInsideVoidFunction(node) {
     for (let cur = node.parent; cur; cur = cur.parent) {
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, cur)) {
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, cur)) {
         return cur.type === void 0 || cur.type.kind === _ast.SyntaxKind.VoidKeyword;
       }
     }
@@ -48120,7 +48120,7 @@ ${ind}}
     }
     let found = false;
     node.forEachChild((c) => {
-      found = found || !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, c) && this.goContainsAwait(c);
+      found = found || !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, c) && this.goContainsAwait(c);
     });
     return found;
   }
@@ -50778,7 +50778,7 @@ ${this.getIden(identation)}${slot} = ${this.printNode(receiver, 0)}`;
     const names = new Set([...lengths].map((n) => "L:" + n));
     let child = node;
     for (let up = node.parent; up !== void 0 && up !== scope; child = up, up = up.parent) {
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up) || GO_ITERATION_STATEMENT_KINDS.has(up.kind)) {
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up) || GO_ITERATION_STATEMENT_KINDS.has(up.kind)) {
         return void 0;
       }
       if (up.kind === _ast.SyntaxKind.IfStatement && child === up.thenStatement && this.h26g24GuardProves(up.expression, list, 0, names, true)) {
@@ -50922,7 +50922,7 @@ ${iden}}`;
         inside = true;
         break;
       }
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n)) {
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n)) {
         break;
       }
     }
@@ -51000,7 +51000,7 @@ ${iden}}`;
     };
     let child = at;
     for (let n = at.parent; n !== void 0; child = n, n = n.parent) {
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n)) {
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n)) {
         return false;
       }
       if (n.kind === _ast.SyntaxKind.IfStatement && n.thenStatement === child && positive(n.expression)) {
@@ -51568,7 +51568,7 @@ ${ind}}`;
         return false;
       }
       let top = u;
-      while (top.parent !== void 0 && top.parent.kind !== _ast.SyntaxKind.ReturnStatement && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, top.parent) && top.parent.kind !== _ast.SyntaxKind.Block) {
+      while (top.parent !== void 0 && top.parent.kind !== _ast.SyntaxKind.ReturnStatement && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, top.parent) && top.parent.kind !== _ast.SyntaxKind.Block) {
         top = top.parent;
       }
       return _optionalChain([top, 'access', _11712 => _11712.parent, 'optionalAccess', _11713 => _11713.kind]) !== _ast.SyntaxKind.ReturnStatement || this.goEnclosingFunction(u) !== scope;
@@ -52318,7 +52318,7 @@ ${iden}}`;
     };
     let child = node;
     for (let up = node.parent; up !== void 0 && up !== scope; child = up, up = up.parent) {
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up)) {
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up)) {
         return false;
       }
       if (up.kind === _ast.SyntaxKind.Block) {
@@ -52351,7 +52351,7 @@ ${iden}}`;
     const declaration = this.goSymbolValueDecl(r);
     let child = split;
     for (let up = split.parent; up !== void 0 && up !== scope; child = up, up = up.parent) {
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up) || GO_ITERATION_STATEMENT_KINDS.has(up.kind)) {
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up) || GO_ITERATION_STATEMENT_KINDS.has(up.kind)) {
         return false;
       }
       const c = up.kind === _ast.SyntaxKind.IfStatement && child === up.thenStatement ? this.goUnwrapParenthesizedNode(up.expression) : void 0;
@@ -53399,7 +53399,7 @@ ${iden}}` : "";
     const mutators = ["push", "pop", "shift", "unshift", "splice", "sort", "reverse", "fill", "copyWithin"];
     const own = (n) => this.goSymbolValueDecl(n);
     return !this.hasNodeWhere(scope, (n) => {
-      if (n.kind !== _ast.SyntaxKind.Identifier || _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n.parent)) {
+      if (n.kind !== _ast.SyntaxKind.Identifier || _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n.parent)) {
         return false;
       }
       if (n !== listDeclaration.name && n.text === baseExpr.text && this.goWritesOrRebindsName(n, baseExpr.text, mutators) && own(n) === listDeclaration) {
@@ -53675,7 +53675,7 @@ ${iden}}`;
       top = top.parent;
     }
     let fn = top.parent;
-    while (fn !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, fn)) {
+    while (fn !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, fn)) {
       fn = fn.parent;
     }
     return _optionalChain([top, 'access', _12666 => _12666.parent, 'optionalAccess', _12667 => _12667.kind]) === _ast.SyntaxKind.ReturnStatement && top.parent.expression === top && _optionalChain([fn, 'optionalAccess', _12668 => _12668.kind]) === _ast.SyntaxKind.MethodDeclaration;
@@ -57281,7 +57281,7 @@ function ccxtGo90g2GuardedNonNil(goTranspiler, use, name) {
         }
       }
     }
-    if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, cur)) {
+    if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, cur)) {
       return false;
     }
   }
@@ -57329,7 +57329,7 @@ function ccxtGo90g2FilledBefore(goTranspiler, use, name) {
         }
       }
     }
-    if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, cur)) {
+    if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, cur)) {
       return false;
     }
   }
@@ -61482,7 +61482,7 @@ function goRowListArgAfterPassThrough(goTranspiler, n) {
   }
   let statement = call;
   while (_optionalChain([statement, 'optionalAccess', _15926 => _15926.parent]) !== void 0 && statement.parent.kind !== _ast.SyntaxKind.Block) {
-    if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, statement.parent)) {
+    if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, statement.parent)) {
       return false;
     }
     statement = statement.parent;
@@ -61497,7 +61497,7 @@ function goRowListArgAfterPassThrough(goTranspiler, n) {
       const method = String(_nullishCoalesce(_optionalChain([e, 'access', _15934 => _15934.right, 'access', _15935 => _15935.expression, 'optionalAccess', _15936 => _15936.name, 'optionalAccess', _15937 => _15937.text]), () => ( "")));
       return method !== "arraySlice" && method !== "arrayConcat" && goRowListPassThroughUse(goTranspiler, e.right.arguments[0]);
     }
-    if (writes(prior) || goTranspiler.hasNodeWhere(prior, (u) => _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, u))) {
+    if (writes(prior) || goTranspiler.hasNodeWhere(prior, (u) => _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, u))) {
       return false;
     }
   }
@@ -62977,7 +62977,7 @@ GoTranspiler.prototype.h26g24GuardedLiteralRead = function(node, writeContainer 
   let proven = false;
   let child = node;
   for (let up = node.parent; up !== void 0 && up !== scope; child = up, up = up.parent) {
-    if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up) || GO_ITERATION_STATEMENT_KINDS.has(up.kind)) {
+    if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up) || GO_ITERATION_STATEMENT_KINDS.has(up.kind)) {
       return false;
     }
     if (up.kind === _ast.SyntaxKind.IfStatement && child === up.thenStatement && this.h26g24GuardProves(up.expression, list, index, names, true)) {
@@ -63380,7 +63380,7 @@ function h26g41NonNilDictReceive(goTranspiler, awaitNode, text) {
   }
   let proven = true;
   const visit = (n) => {
-    if (!proven || n !== method.body && (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n) || n.kind === _ast.SyntaxKind.ClassDeclaration)) {
+    if (!proven || n !== method.body && (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n) || n.kind === _ast.SyntaxKind.ClassDeclaration)) {
       return;
     }
     if (n.kind === _ast.SyntaxKind.ReturnStatement) {
@@ -65873,7 +65873,7 @@ function h56kInElseOfUndefinedOr(goTranspiler, ident) {
     }
     return false;
   };
-  for (let child = ident, parent = _optionalChain([ident, 'optionalAccess', _17736 => _17736.parent]); parent !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, parent); child = parent, parent = parent.parent) {
+  for (let child = ident, parent = _optionalChain([ident, 'optionalAccess', _17736 => _17736.parent]); parent !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, parent); child = parent, parent = parent.parent) {
     if (parent.kind === _ast.SyntaxKind.ConditionalExpression && parent.whenFalse !== void 0 && parent.whenFalse.pos === child.pos && parent.whenFalse.end === child.end && hasUndef(parent.condition)) {
       return true;
     }
@@ -66185,7 +66185,7 @@ function h29g20LoopBodyGuardedRead(goTranspiler, node, writeContainer) {
   }
   let child = node;
   for (let up = node.parent; up !== block; child = up, up = up.parent) {
-    if (up === void 0 || _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up)) {
+    if (up === void 0 || _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up)) {
       return false;
     }
   }
@@ -67370,7 +67370,7 @@ function h30p02GuardedJsonRead(node) {
   }
   let child = call;
   let at = call.parent;
-  while (at !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, at)) {
+  while (at !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, at)) {
     if (at.kind === _ast.SyntaxKind.IfStatement && at.thenStatement === child && h30p02LiteralGuardOf(at, at.expression, node.text)) {
       return true;
     }
@@ -67391,7 +67391,7 @@ function h30p02LiteralGuardOf(ifNode, cond, name) {
     return false;
   }
   let fn = ifNode.parent;
-  while (fn !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, fn)) {
+  while (fn !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, fn)) {
     fn = fn.parent;
   }
   if (fn === void 0) {
@@ -67436,7 +67436,7 @@ function h30p02OmitIntoParserRead(node) {
     return false;
   }
   let fn = decl.parent;
-  while (fn !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, fn)) {
+  while (fn !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, fn)) {
     fn = fn.parent;
   }
   if (fn === void 0) {
@@ -69928,7 +69928,7 @@ function goInRangeStringListRead(go, node) {
   };
   let child = node;
   for (let up = node.parent; up !== void 0; child = up, up = up.parent) {
-    if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up)) {
+    if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up)) {
       return false;
     }
     const outer = up.parent;
@@ -70595,7 +70595,7 @@ function goJsonListMethodCall(go, expression, depth) {
   }
   const returns = [];
   const visit = (n) => {
-    if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n)) {
+    if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n)) {
       return;
     }
     if (n.kind === _ast.SyntaxKind.ReturnStatement) {
@@ -70663,7 +70663,7 @@ goChainRewrite("goNativeListElementRead", function(shipped, node, containerStr, 
 function goEnclosingThenBranchOf(go, node, test) {
   let child = node;
   let up = _optionalChain([node, 'optionalAccess', _19890 => _19890.parent]);
-  while (up !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up)) {
+  while (up !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up)) {
     if (up.kind === _ast.SyntaxKind.IfStatement && up.thenStatement === child && test(go.goUnwrapParenthesizedNode(up.expression))) {
       return true;
     }
@@ -71910,7 +71910,7 @@ function ccxtGoWsKeyedSymbolLocalStore(store, name) {
     return false;
   }
   let child = store.parent;
-  for (let block = _optionalChain([child, 'optionalAccess', _20558 => _20558.parent]); block !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, block); child = block, block = block.parent) {
+  for (let block = _optionalChain([child, 'optionalAccess', _20558 => _20558.parent]); block !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, block); child = block, block = block.parent) {
     if (block.kind !== _ast.SyntaxKind.Block) {
       continue;
     }
@@ -73178,7 +73178,7 @@ function goIsArrayBoundElementRead(go, node) {
   }
   let decl = void 0;
   for (let child = node, parent = node.parent; parent !== void 0; child = parent, parent = parent.parent) {
-    if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, parent)) {
+    if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, parent)) {
       break;
     }
     if (parent.kind !== _ast.SyntaxKind.IfStatement || parent.thenStatement !== child) {
@@ -74228,7 +74228,7 @@ function goOwnLengthLoopRead(go, read, listDecl) {
       inBody = true;
       break;
     }
-    if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up)) {
+    if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up)) {
       return false;
     }
   }
@@ -74299,7 +74299,7 @@ function goInBoxSlotViewRead(go, node) {
         inside = true;
         break;
       }
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up)) {
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up)) {
         break;
       }
     }
@@ -74413,7 +74413,7 @@ function goProvenRowListAwaitedDecoded(go, node, decl, init) {
   let returns = 0;
   let boxes = 0;
   const visit = (n) => {
-    if (!decoded || _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n)) {
+    if (!decoded || _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n)) {
       return;
     }
     if (n.kind === _ast.SyntaxKind.ReturnStatement) {
@@ -75086,7 +75086,7 @@ function goSliceParamReadGuardedContainerLocal(go, node) {
     }
     let child = call;
     for (let up = call.parent; up !== void 0 && up !== scope; child = up, up = up.parent) {
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up)) {
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up)) {
         return false;
       }
       if (up.kind === _ast.SyntaxKind.IfStatement && up.thenStatement === child) {
@@ -75453,7 +75453,7 @@ function goBaseToArrayRowRead(go, node) {
     return void 0;
   }
   for (let up = node.parent; up !== void 0; up = up.parent) {
-    if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up)) {
+    if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up)) {
       return void 0;
     }
     if (up.kind !== _ast.SyntaxKind.ForStatement) {
@@ -82281,7 +82281,7 @@ function h131g07IsNotNilAndNonEmptyCheck(go, node, name) {
   return _optionalChain([expr, 'optionalAccess', _24461 => _24461.kind]) === _ast.SyntaxKind.BinaryExpression && _optionalChain([expr, 'access', _24462 => _24462.operatorToken, 'optionalAccess', _24463 => _24463.kind]) === _ast.SyntaxKind.AmpersandAmpersandToken && h131g07IsNotUndefinedCheck(go, expr.left, name) && h131g07IsNonEmptyStringCheck(expr.right, name);
 }
 function h131g07InsideNotNilAndNonEmptyGuard(go, ident, name) {
-  for (let child = ident, up = ident.parent; up !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up); child = up, up = up.parent) {
+  for (let child = ident, up = ident.parent; up !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up); child = up, up = up.parent) {
     if (up.kind === _ast.SyntaxKind.IfStatement && up.thenStatement === child && h131g07IsNotNilAndNonEmptyCheck(go, up.expression, name)) {
       return true;
     }
@@ -82403,7 +82403,7 @@ function h131g07IsLoopBoundedRead(access, arrName) {
     return false;
   }
   const idxName = idx.text;
-  for (let up = access.parent; up !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up); up = up.parent) {
+  for (let up = access.parent; up !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up); up = up.parent) {
     if (up.kind !== _ast.SyntaxKind.ForStatement) {
       continue;
     }
@@ -82429,7 +82429,7 @@ function h131g07HasEnclosingNotNilGuard(go, ident) {
     return false;
   }
   const name = ident.text;
-  for (let child = ident, up = ident.parent; up !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up); child = up, up = up.parent) {
+  for (let child = ident, up = ident.parent; up !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up); child = up, up = up.parent) {
     if (up.kind === _ast.SyntaxKind.IfStatement && up.thenStatement === child && h131g07ConditionProvesNotNil(go, up.expression, name)) {
       return true;
     }
@@ -82458,7 +82458,7 @@ function h131g07IsNullableInt64ArrayElement(go, node) {
   return h131g07NullableInt64ArrayElements(go, decl) !== void 0;
 }
 function h131g07FindEnclosingBlockStatements(node) {
-  for (let cur = node; cur !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, cur); cur = cur.parent) {
+  for (let cur = node; cur !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, cur); cur = cur.parent) {
     if (_optionalChain([cur, 'access', _24524 => _24524.parent, 'optionalAccess', _24525 => _24525.kind]) === _ast.SyntaxKind.Block && Array.isArray(cur.parent.statements)) {
       const idx = cur.parent.statements.indexOf(cur);
       if (idx >= 0) {
@@ -82493,7 +82493,7 @@ function h131g07DivisorProvenNonZero(go, node) {
     return false;
   }
   const name = ident.text;
-  for (let child = ident, up = ident.parent; up !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up); child = up, up = up.parent) {
+  for (let child = ident, up = ident.parent; up !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up); child = up, up = up.parent) {
     if (up.kind === _ast.SyntaxKind.IfStatement && up.thenStatement === child && h131g07ConditionProvesPositive(up.expression, name)) {
       return true;
     }
@@ -83239,7 +83239,7 @@ function h140g05HasAssertFalseNilGuard(go, ident) {
   if (scope === void 0 || go.goLocalIsRebound(scope, ident)) {
     return false;
   }
-  for (let child = ident, parent = ident.parent; parent !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, parent); child = parent, parent = parent.parent) {
+  for (let child = ident, parent = ident.parent; parent !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, parent); child = parent, parent = parent.parent) {
     if (parent.kind !== _ast.SyntaxKind.Block) {
       continue;
     }
@@ -83489,7 +83489,7 @@ function goTestIsTempFailureCallOnClause(node, clause) {
 }
 function goTestEnclosingCatchForIdent(node, name) {
   for (let up = _optionalChain([node, 'optionalAccess', _24807 => _24807.parent]); up !== void 0; up = up.parent) {
-    if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up)) {
+    if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up)) {
       return void 0;
     }
     if (up.kind === _ast.SyntaxKind.CatchClause && _optionalChain([up, 'access', _24808 => _24808.variableDeclaration, 'optionalAccess', _24809 => _24809.name, 'optionalAccess', _24810 => _24810.text]) === name) {
@@ -83515,7 +83515,7 @@ function goTestIsSafeStringEmptyCheck(node, varName) {
   return _optionalChain([arg, 'optionalAccess', _24820 => _24820.kind]) === _ast.SyntaxKind.Identifier && arg.text === varName;
 }
 function goTestInsideNotEmptyStringGuard(node, varName) {
-  for (let child = node, up = _optionalChain([node, 'optionalAccess', _24821 => _24821.parent]); up !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up); child = up, up = up.parent) {
+  for (let child = node, up = _optionalChain([node, 'optionalAccess', _24821 => _24821.parent]); up !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up); child = up, up = up.parent) {
     if (up.kind === _ast.SyntaxKind.IfStatement && up.thenStatement === child && goTestIsSafeStringEmptyCheck(up.expression, varName)) {
       return true;
     }
@@ -83891,7 +83891,7 @@ goChainPre("goNativeListElementRead", function(node, containerStr, keyNode, keyS
   }
   const idxName = k.left.text;
   let sawPosGuard = false;
-  for (let child = node, cur = node.parent; cur !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, cur); child = cur, cur = cur.parent) {
+  for (let child = node, cur = node.parent; cur !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, cur); child = cur, cur = cur.parent) {
     if (cur.kind === _ast.SyntaxKind.IfStatement && cur.thenStatement === child) {
       const cond = goUnwrapTypeExpr(cur.expression);
       if (_optionalChain([cond, 'optionalAccess', _24984 => _24984.kind]) === _ast.SyntaxKind.BinaryExpression && _optionalChain([cond, 'access', _24985 => _24985.operatorToken, 'optionalAccess', _24986 => _24986.kind]) === _ast.SyntaxKind.GreaterThanToken && _optionalChain([cond, 'access', _24987 => _24987.left, 'optionalAccess', _24988 => _24988.kind]) === _ast.SyntaxKind.Identifier && cond.left.text === idxName && _optionalChain([cond, 'access', _24989 => _24989.right, 'optionalAccess', _24990 => _24990.kind]) === _ast.SyntaxKind.NumericLiteral && cond.right.text === "0") {
@@ -84923,7 +84923,7 @@ function h141g04HasExitingNilGuardNoLaterRebind(go, ident) {
   }
   let child = ident;
   let parent = ident.parent;
-  while (parent !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, parent)) {
+  while (parent !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, parent)) {
     if (parent.kind === _ast.SyntaxKind.ForStatement || parent.kind === _ast.SyntaxKind.WhileStatement) {
       if (h141g04SubtreeAssignsIdent(go, parent, ident)) {
         return false;
@@ -85011,7 +85011,7 @@ function h141g04IsNonNilByAndDefinedGuard(go, ident) {
   if (_optionalChain([ident, 'optionalAccess', _25308 => _25308.kind]) !== _ast.SyntaxKind.Identifier) {
     return false;
   }
-  for (let child = ident, up = ident.parent; up !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up); child = up, up = up.parent) {
+  for (let child = ident, up = ident.parent; up !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up); child = up, up = up.parent) {
     if (up.kind === _ast.SyntaxKind.BinaryExpression && _optionalChain([up, 'access', _25309 => _25309.operatorToken, 'optionalAccess', _25310 => _25310.kind]) === _ast.SyntaxKind.AmpersandAmpersandToken && up.right === child && h141g04AndChainContainsDefinedFlag(go, up.left, ident)) {
       return true;
     }
@@ -85529,7 +85529,7 @@ function h141g05GuardedSliceRead(go, node) {
   if (!isZero && !isLenMinus1) {
     return void 0;
   }
-  for (let child = node, cur = node.parent; cur !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, cur); child = cur, cur = cur.parent) {
+  for (let child = node, cur = node.parent; cur !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, cur); child = cur, cur = cur.parent) {
     if (cur.kind === _ast.SyntaxKind.IfStatement && cur.thenStatement === child && h141g05CondProvesSliceNonEmpty(cur.expression, base.text, scope, go)) {
       const containerStr = go.printNode(base, 0).trim();
       const keyStr = go.printNode(node.argumentExpression, 0).trim();
@@ -86281,7 +86281,7 @@ function h141g06ValueBeforeJsonParseInit(go, ident) {
     return void 0;
   }
   let ifNode = void 0;
-  for (let child = ident, cur = ident.parent; cur !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, cur); child = cur, cur = cur.parent) {
+  for (let child = ident, cur = ident.parent; cur !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, cur); child = cur, cur = cur.parent) {
     if (cur.kind === _ast.SyntaxKind.IfStatement && cur.expression === child) {
       ifNode = cur;
       break;
@@ -87230,7 +87230,7 @@ goChainAround("printVariableStatement", function(prev, node, identation) {
 });
 
 // src/javaTranspiler.ts
-_chunkSLNKTM7Ocjs.init_cjs_shims.call(void 0, );
+_chunkX4CKKDYQcjs.init_cjs_shims.call(void 0, );
 
 
 
@@ -87765,7 +87765,7 @@ var callStatement2 = (java, stmt, name) => _optionalChain([stmt, 'optionalAccess
 var constDecl2 = (stmt) => {
   const list = _optionalChain([stmt, 'optionalAccess', _26090 => _26090.kind]) === _ast.SyntaxKind.VariableStatement ? stmt.declarationList : void 0;
   const d = _optionalChain([list, 'optionalAccess', _26091 => _26091.declarations]);
-  if (_optionalChain([d, 'optionalAccess', _26092 => _26092.length]) !== 1 || _optionalChain([d, 'access', _26093 => _26093[0], 'access', _26094 => _26094.name, 'optionalAccess', _26095 => _26095.kind]) !== _ast.SyntaxKind.Identifier || d[0].initializer === void 0 || (_chunkSLNKTM7Ocjs.getCombinedNodeFlags.call(void 0, d[0]) & _ast.NodeFlags.Const) === 0) {
+  if (_optionalChain([d, 'optionalAccess', _26092 => _26092.length]) !== 1 || _optionalChain([d, 'access', _26093 => _26093[0], 'access', _26094 => _26094.name, 'optionalAccess', _26095 => _26095.kind]) !== _ast.SyntaxKind.Identifier || d[0].initializer === void 0 || (_chunkX4CKKDYQcjs.getCombinedNodeFlags.call(void 0, d[0]) & _ast.NodeFlags.Const) === 0) {
     return void 0;
   }
   return d[0];
@@ -88156,7 +88156,7 @@ var JavaTranspiler = class extends BaseTranspiler {
     let chain = this.overrideChainCache.get(classDeclaration);
     if (chain === void 0) {
       chain = [];
-      let parentClass = _chunkSLNKTM7Ocjs.getAllSuperTypeNodes.call(void 0, classDeclaration)[0];
+      let parentClass = _chunkX4CKKDYQcjs.getAllSuperTypeNodes.call(void 0, classDeclaration)[0];
       while (parentClass !== void 0) {
         const parentClassDecl = _optionalChain([this, 'access', _26167 => _26167.getChecker, 'call', _26168 => _26168(), 'access', _26169 => _26169.getTypeAtLocation, 'call', _26170 => _26170(parentClass), 'optionalAccess', _26171 => _26171.getSymbol, 'call', _26172 => _26172(), 'optionalAccess', _26173 => _26173.valueDeclaration, 'optionalAccess', _26174 => _26174.resolve, 'call', _26175 => _26175()]);
         if (parentClassDecl === void 0) {
@@ -88170,7 +88170,7 @@ var JavaTranspiler = class extends BaseTranspiler {
           }
         }
         chain.push(byName);
-        parentClass = _nullishCoalesce(_chunkSLNKTM7Ocjs.getAllSuperTypeNodes.call(void 0, parentClassDecl)[0], () => ( void 0));
+        parentClass = _nullishCoalesce(_chunkX4CKKDYQcjs.getAllSuperTypeNodes.call(void 0, parentClassDecl)[0], () => ( void 0));
       }
       this.overrideChainCache.set(classDeclaration, chain);
     }
@@ -88536,7 +88536,7 @@ var JavaTranspiler = class extends BaseTranspiler {
       return void 0;
     }
     const declaration = this.javaDeclarationOfIdentifier(node);
-    if (declaration === void 0 || !_is.isVariableDeclaration.call(void 0, declaration) || _optionalChain([declaration, 'access', _26245 => _26245.name, 'optionalAccess', _26246 => _26246.text]) !== node.text || (_chunkSLNKTM7Ocjs.getCombinedNodeFlags.call(void 0, declaration) & _ast.NodeFlags.Const) === 0) {
+    if (declaration === void 0 || !_is.isVariableDeclaration.call(void 0, declaration) || _optionalChain([declaration, 'access', _26245 => _26245.name, 'optionalAccess', _26246 => _26246.text]) !== node.text || (_chunkX4CKKDYQcjs.getCombinedNodeFlags.call(void 0, declaration) & _ast.NodeFlags.Const) === 0) {
       return void 0;
     }
     const initializer = declaration.initializer;
@@ -90774,7 +90774,7 @@ var JavaTranspiler = class extends BaseTranspiler {
   // the innermost function-like or source file strictly above the node
   javaFunctionOrFile(node) {
     let scope = _optionalChain([node, 'optionalAccess', _26565 => _26565.parent]);
-    while (scope && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, scope) && !_is.isSourceFile.call(void 0, scope)) {
+    while (scope && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, scope) && !_is.isSourceFile.call(void 0, scope)) {
       scope = scope.parent;
     }
     return scope;
@@ -90783,7 +90783,7 @@ var JavaTranspiler = class extends BaseTranspiler {
   javaEveryReturn(body, test) {
     let returns = 0;
     const rejected = this.javaTreeSome(body, (current) => {
-      if (current !== body && _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, current)) {
+      if (current !== body && _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, current)) {
         return false;
       }
       if (!_is.isReturnStatement.call(void 0, current)) {
@@ -90797,7 +90797,7 @@ var JavaTranspiler = class extends BaseTranspiler {
   enclosingFunctionLike(node) {
     let current = _optionalChain([node, 'optionalAccess', _26566 => _26566.parent]);
     while (current) {
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, current)) {
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, current)) {
         return current;
       }
       current = current.parent;
@@ -91626,7 +91626,7 @@ var JavaTranspiler = class extends BaseTranspiler {
       return false;
     }
     const declaration = _optionalChain([this, 'access', _26669 => _26669.getChecker, 'call', _26670 => _26670(), 'access', _26671 => _26671.getSymbolAtLocation, 'call', _26672 => _26672(node), 'optionalAccess', _26673 => _26673.valueDeclaration, 'optionalAccess', _26674 => _26674.resolve, 'call', _26675 => _26675()]);
-    return _optionalChain([declaration, 'optionalAccess', _26676 => _26676.kind]) === _ast.SyntaxKind.VariableDeclaration && (_chunkSLNKTM7Ocjs.getCombinedNodeFlags.call(void 0, declaration) & _ast.NodeFlags.Const) === _ast.NodeFlags.Const;
+    return _optionalChain([declaration, 'optionalAccess', _26676 => _26676.kind]) === _ast.SyntaxKind.VariableDeclaration && (_chunkX4CKKDYQcjs.getCombinedNodeFlags.call(void 0, declaration) & _ast.NodeFlags.Const) === _ast.NodeFlags.Const;
   }
   // the bottom container of `x[k1][k2].. = v` when x is a declared Map / List and k1 is not a string literal: the guarded native read of the element-read families (the literal key i...
   javaDeclaredChainContainerRead(left, keyCount) {
@@ -91848,7 +91848,7 @@ var JavaTranspiler = class extends BaseTranspiler {
     let child = site;
     while (_optionalChain([child, 'optionalAccess', _26692 => _26692.parent]) !== void 0) {
       const parent = child.parent;
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, parent)) {
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, parent)) {
         return false;
       }
       if (_is.isBlock.call(void 0, parent) || _is.isSourceFile.call(void 0, parent)) {
@@ -93283,7 +93283,7 @@ var JavaTranspiler = class extends BaseTranspiler {
   // 'long' | 'double' for an operand the printer proves: a primitive-printing expression, or an identifier whose printed declaration is a numeric type (boxed = may be null) a `const...
   javaConstIndexOfLocal(node) {
     const declaration = this.javaDeclarationOfIdentifier(node);
-    if (_optionalChain([declaration, 'optionalAccess', _26831 => _26831.kind]) !== _ast.SyntaxKind.VariableDeclaration || !_is.isIdentifier.call(void 0, declaration.name) || (_chunkSLNKTM7Ocjs.getCombinedNodeFlags.call(void 0, declaration) & _ast.NodeFlags.Const) === 0) {
+    if (_optionalChain([declaration, 'optionalAccess', _26831 => _26831.kind]) !== _ast.SyntaxKind.VariableDeclaration || !_is.isIdentifier.call(void 0, declaration.name) || (_chunkX4CKKDYQcjs.getCombinedNodeFlags.call(void 0, declaration) & _ast.NodeFlags.Const) === 0) {
       return false;
     }
     const init = declaration.initializer;
@@ -94102,7 +94102,7 @@ var JavaTranspiler = class extends BaseTranspiler {
       return void 0;
     }
     const declaration = this.javaDeclarationOfIdentifier(node);
-    const init = declaration !== void 0 && _is.isVariableDeclaration.call(void 0, declaration) && (_chunkSLNKTM7Ocjs.getCombinedNodeFlags.call(void 0, declaration) & _ast.NodeFlags.Const) !== 0 ? declaration.initializer : void 0;
+    const init = declaration !== void 0 && _is.isVariableDeclaration.call(void 0, declaration) && (_chunkX4CKKDYQcjs.getCombinedNodeFlags.call(void 0, declaration) & _ast.NodeFlags.Const) !== 0 ? declaration.initializer : void 0;
     if (init === void 0 || !_is.isBinaryExpression.call(void 0, init) || init.operatorToken.kind !== _ast.SyntaxKind.AsteriskToken) {
       return void 0;
     }
@@ -94235,7 +94235,7 @@ var JavaTranspiler = class extends BaseTranspiler {
       return false;
     }
     const declaration = this.javaDeclarationOfIdentifier(node);
-    if (_optionalChain([declaration, 'optionalAccess', _26954 => _26954.kind]) !== _ast.SyntaxKind.VariableDeclaration || (_chunkSLNKTM7Ocjs.getCombinedNodeFlags.call(void 0, declaration) & _ast.NodeFlags.Const) === 0) {
+    if (_optionalChain([declaration, 'optionalAccess', _26954 => _26954.kind]) !== _ast.SyntaxKind.VariableDeclaration || (_chunkX4CKKDYQcjs.getCombinedNodeFlags.call(void 0, declaration) & _ast.NodeFlags.Const) === 0) {
       return false;
     }
     const type = this.javaTry(() => this.javaDeclaredTypeOfDeclaration(declaration));
@@ -94254,7 +94254,7 @@ var JavaTranspiler = class extends BaseTranspiler {
     if (declaration === void 0) {
       return false;
     }
-    const isConstVar = declaration.kind === _ast.SyntaxKind.VariableDeclaration && (_chunkSLNKTM7Ocjs.getCombinedNodeFlags.call(void 0, declaration) & _ast.NodeFlags.Const) !== 0;
+    const isConstVar = declaration.kind === _ast.SyntaxKind.VariableDeclaration && (_chunkX4CKKDYQcjs.getCombinedNodeFlags.call(void 0, declaration) & _ast.NodeFlags.Const) !== 0;
     const isUnwrittenParam = declaration.kind === _ast.SyntaxKind.Parameter && !this.javaParameterIsWritten(declaration);
     if (!isConstVar && !isUnwrittenParam) {
       return false;
@@ -94531,7 +94531,7 @@ var JavaTranspiler = class extends BaseTranspiler {
     }
     const symbol = this.getChecker().getSymbolAtLocation(operand);
     let child = node;
-    for (let current = node.parent; current !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, current); child = current, current = current.parent) {
+    for (let current = node.parent; current !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, current); child = current, current = current.parent) {
       if (current.kind !== _ast.SyntaxKind.ConditionalExpression) {
         continue;
       }
@@ -95110,7 +95110,7 @@ var JavaTranspiler = class extends BaseTranspiler {
     }
     if (_is.isIdentifier.call(void 0, n)) {
       const d = this.javaDeclarationOfIdentifier(n);
-      return d !== void 0 && _is.isVariableDeclaration.call(void 0, d) && (_chunkSLNKTM7Ocjs.getCombinedNodeFlags.call(void 0, d) & _ast.NodeFlags.Const) !== 0 && d.initializer !== void 0 && _is.isStringLiteral.call(void 0, d.initializer) && this.javaDeclaredStringType(n) === true;
+      return d !== void 0 && _is.isVariableDeclaration.call(void 0, d) && (_chunkX4CKKDYQcjs.getCombinedNodeFlags.call(void 0, d) & _ast.NodeFlags.Const) !== 0 && d.initializer !== void 0 && _is.isStringLiteral.call(void 0, d.initializer) && this.javaDeclaredStringType(n) === true;
     }
     return _is.isBinaryExpression.call(void 0, n) && n.operatorToken.kind === _ast.SyntaxKind.PlusToken && (_is.isStringLiteral.call(void 0, this.unwrapParenthesized(n.left)) || _is.isStringLiteral.call(void 0, this.unwrapParenthesized(n.right))) && typeof printed === "string" && printed.startsWith("(") && !printed.startsWith("((");
   }
@@ -95288,7 +95288,7 @@ var JavaTranspiler = class extends BaseTranspiler {
           return start !== void 0 && start >= 0 && _optionalChain([step, 'optionalAccess', _27099 => _27099.kind]) === _ast.SyntaxKind.PostfixUnaryExpression && step.operator === _ast.SyntaxKind.PlusPlusToken && _is.isIdentifier.call(void 0, step.operand) && step.operand.text === n.text && this.javaCounterHasNoBoxWrite(n, symbol);
         }
         const list = declaration.parent;
-        return list !== void 0 && (_chunkSLNKTM7Ocjs.getCombinedNodeFlags.call(void 0, declaration) & _ast.NodeFlags.Const) !== 0 && declaration.initializer !== void 0 && this.javaSliceNonNegativeBound(declaration.initializer, depth + 1);
+        return list !== void 0 && (_chunkX4CKKDYQcjs.getCombinedNodeFlags.call(void 0, declaration) & _ast.NodeFlags.Const) !== 0 && declaration.initializer !== void 0 && this.javaSliceNonNegativeBound(declaration.initializer, depth + 1);
       }
       default:
         return false;
@@ -95323,7 +95323,7 @@ var JavaTranspiler = class extends BaseTranspiler {
       return false;
     }
     const declaration = this.javaDeclarationOfIdentifier(n);
-    if (declaration === void 0 || declaration.kind !== _ast.SyntaxKind.VariableDeclaration || (_chunkSLNKTM7Ocjs.getCombinedNodeFlags.call(void 0, declaration) & _ast.NodeFlags.Const) === 0) {
+    if (declaration === void 0 || declaration.kind !== _ast.SyntaxKind.VariableDeclaration || (_chunkX4CKKDYQcjs.getCombinedNodeFlags.call(void 0, declaration) & _ast.NodeFlags.Const) === 0) {
       return false;
     }
     const init = this.unwrapParenthesized(declaration.initializer);
@@ -95458,7 +95458,7 @@ var JavaTranspiler = class extends BaseTranspiler {
       const fileName = String(_nullishCoalesce(_optionalChain([node, 'optionalAccess', _27117 => _27117.getSourceFile, 'optionalCall', _27118 => _27118(), 'optionalAccess', _27119 => _27119.fileName]), () => ( ""))).replace(/\\/g, "/");
       if (this.javaTestTierTypedPromises && JAVA_TEST_TIER_FILES.test(fileName)) {
         const decl = _is.isIdentifier.call(void 0, argument) ? this.javaDeclarationOfIdentifier(argument) : void 0;
-        const isConstObjLit = decl !== void 0 && _is.isVariableDeclaration.call(void 0, decl) && (_chunkSLNKTM7Ocjs.getCombinedNodeFlags.call(void 0, decl) & _ast.NodeFlags.Const) === _ast.NodeFlags.Const && decl.initializer !== void 0 && _is.isObjectLiteralExpression.call(void 0, this.unwrapParenthesized(decl.initializer));
+        const isConstObjLit = decl !== void 0 && _is.isVariableDeclaration.call(void 0, decl) && (_chunkX4CKKDYQcjs.getCombinedNodeFlags.call(void 0, decl) & _ast.NodeFlags.Const) === _ast.NodeFlags.Const && decl.initializer !== void 0 && _is.isObjectLiteralExpression.call(void 0, this.unwrapParenthesized(decl.initializer));
         if (!isConstObjLit) {
           return `(${receiver} == null ? new java.util.ArrayList<Object>() : ${this.javaArrayListCopy(receiver, "keySet")})`;
         }
@@ -95563,7 +95563,7 @@ var JavaTranspiler = class extends BaseTranspiler {
     }
     let prev = callNode;
     let cur = callNode.parent;
-    while (cur !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, cur) && !_is.isSourceFile.call(void 0, cur)) {
+    while (cur !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, cur) && !_is.isSourceFile.call(void 0, cur)) {
       if (cur.kind === _ast.SyntaxKind.IfStatement && cur.thenStatement === prev) {
         if (this.javaConditionProvesTypeofString(cur.expression, sym, checker)) {
           let writtenBefore = false;
@@ -95809,7 +95809,7 @@ var JavaTranspiler = class extends BaseTranspiler {
       return false;
     }
     return !this.javaTreeSome(tryStatement.tryBlock, (current) => {
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, current) || current.kind === _ast.SyntaxKind.AwaitExpression || current.kind === _ast.SyntaxKind.TryStatement) {
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, current) || current.kind === _ast.SyntaxKind.AwaitExpression || current.kind === _ast.SyntaxKind.TryStatement) {
         return true;
       }
       if (current.kind !== _ast.SyntaxKind.CallExpression) {
@@ -96848,7 +96848,7 @@ ${this.getIden(identation)}}}`;
       return void 0;
     }
     let fn = statements[0].parent;
-    while (fn !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, fn)) {
+    while (fn !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, fn)) {
       fn = fn.parent;
     }
     if (fn === void 0) {
@@ -96953,7 +96953,7 @@ ${this.getIden(identation)}}}`;
   }
   h27J06FutureListProof(declaration) {
     const list = _optionalChain([declaration, 'optionalAccess', _27381 => _27381.parent]);
-    if (declaration === void 0 || !_is.isVariableDeclaration.call(void 0, declaration) || !_is.isIdentifier.call(void 0, declaration.name) || !_is.isArrayLiteralExpression.call(void 0, declaration.initializer) || declaration.initializer.elements.length !== 0 || !_is.isVariableDeclarationList.call(void 0, list) || list.declarations.length !== 1 || (_chunkSLNKTM7Ocjs.getCombinedNodeFlags.call(void 0, declaration) & _ast.NodeFlags.Const) !== _ast.NodeFlags.Const) {
+    if (declaration === void 0 || !_is.isVariableDeclaration.call(void 0, declaration) || !_is.isIdentifier.call(void 0, declaration.name) || !_is.isArrayLiteralExpression.call(void 0, declaration.initializer) || declaration.initializer.elements.length !== 0 || !_is.isVariableDeclarationList.call(void 0, list) || list.declarations.length !== 1 || (_chunkX4CKKDYQcjs.getCombinedNodeFlags.call(void 0, declaration) & _ast.NodeFlags.Const) !== _ast.NodeFlags.Const) {
       return false;
     }
     const fileName = String(_nullishCoalesce(_optionalChain([declaration, 'access', _27382 => _27382.getSourceFile, 'optionalCall', _27383 => _27383(), 'optionalAccess', _27384 => _27384.fileName]), () => ( ""))).replace(/\\/g, "/");
@@ -97036,7 +97036,7 @@ ${this.getIden(identation)}}}`;
   }
   h28J06SeededListProof(declaration) {
     const list = _optionalChain([declaration, 'optionalAccess', _27404 => _27404.parent]);
-    if (declaration === void 0 || !_is.isVariableDeclaration.call(void 0, declaration) || !_is.isIdentifier.call(void 0, declaration.name) || !_is.isArrayLiteralExpression.call(void 0, declaration.initializer) || declaration.initializer.elements.length === 0 || !_is.isVariableDeclarationList.call(void 0, list) || list.declarations.length !== 1 || (_chunkSLNKTM7Ocjs.getCombinedNodeFlags.call(void 0, declaration) & _ast.NodeFlags.Const) !== _ast.NodeFlags.Const) {
+    if (declaration === void 0 || !_is.isVariableDeclaration.call(void 0, declaration) || !_is.isIdentifier.call(void 0, declaration.name) || !_is.isArrayLiteralExpression.call(void 0, declaration.initializer) || declaration.initializer.elements.length === 0 || !_is.isVariableDeclarationList.call(void 0, list) || list.declarations.length !== 1 || (_chunkX4CKKDYQcjs.getCombinedNodeFlags.call(void 0, declaration) & _ast.NodeFlags.Const) !== _ast.NodeFlags.Const) {
       return false;
     }
     const fileName = String(_nullishCoalesce(_optionalChain([declaration, 'access', _27405 => _27405.getSourceFile, 'optionalCall', _27406 => _27406(), 'optionalAccess', _27407 => _27407.fileName]), () => ( ""))).replace(/\\/g, "/");
@@ -97358,7 +97358,7 @@ ${this.getIden(identation)}}}`;
     const checker = this.getChecker();
     const symbol = checker.getSymbolAtLocation(element);
     const declaration = _optionalChain([symbol, 'optionalAccess', _27465 => _27465.valueDeclaration, 'optionalAccess', _27466 => _27466.resolve, 'call', _27467 => _27467()]);
-    if (declaration === void 0 || !_is.isVariableDeclaration.call(void 0, declaration) || !_is.isIdentifier.call(void 0, declaration.name) || !this.h30J06FutureCall(declaration.initializer) || !_is.isVariableDeclarationList.call(void 0, declaration.parent) || declaration.parent.declarations.length !== 1 || (_chunkSLNKTM7Ocjs.getCombinedNodeFlags.call(void 0, declaration) & _ast.NodeFlags.Const) !== _ast.NodeFlags.Const) {
+    if (declaration === void 0 || !_is.isVariableDeclaration.call(void 0, declaration) || !_is.isIdentifier.call(void 0, declaration.name) || !this.h30J06FutureCall(declaration.initializer) || !_is.isVariableDeclarationList.call(void 0, declaration.parent) || declaration.parent.declarations.length !== 1 || (_chunkX4CKKDYQcjs.getCombinedNodeFlags.call(void 0, declaration) & _ast.NodeFlags.Const) !== _ast.NodeFlags.Const) {
       return false;
     }
     const scope = this.javaFunctionOrFile(declaration);
@@ -97389,7 +97389,7 @@ ${this.getIden(identation)}}}`;
   }
   h30J06ListProof(declaration) {
     const list = _optionalChain([declaration, 'optionalAccess', _27468 => _27468.parent]);
-    if (declaration === void 0 || !_is.isVariableDeclaration.call(void 0, declaration) || !_is.isIdentifier.call(void 0, declaration.name) || !_is.isArrayLiteralExpression.call(void 0, declaration.initializer) || !_is.isVariableDeclarationList.call(void 0, list) || list.declarations.length !== 1 || (_chunkSLNKTM7Ocjs.getCombinedNodeFlags.call(void 0, declaration) & _ast.NodeFlags.Const) !== _ast.NodeFlags.Const) {
+    if (declaration === void 0 || !_is.isVariableDeclaration.call(void 0, declaration) || !_is.isIdentifier.call(void 0, declaration.name) || !_is.isArrayLiteralExpression.call(void 0, declaration.initializer) || !_is.isVariableDeclarationList.call(void 0, list) || list.declarations.length !== 1 || (_chunkX4CKKDYQcjs.getCombinedNodeFlags.call(void 0, declaration) & _ast.NodeFlags.Const) !== _ast.NodeFlags.Const) {
       return false;
     }
     const scope = this.javaFunctionOrFile(declaration);
@@ -97542,7 +97542,7 @@ ${this.getIden(identation)}}}`;
     }
     const loops = [_ast.SyntaxKind.ForStatement, _ast.SyntaxKind.ForInStatement, _ast.SyntaxKind.ForOfStatement, _ast.SyntaxKind.WhileStatement, _ast.SyntaxKind.DoStatement];
     for (let current = node.parent.parent; current !== loop; current = current.parent) {
-      if (current === void 0 || _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, current) || loops.includes(current.kind)) {
+      if (current === void 0 || _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, current) || loops.includes(current.kind)) {
         return false;
       }
     }
@@ -97567,7 +97567,7 @@ ${this.getIden(identation)}}}`;
       if (annotation === void 0 || !_is.isTypeReferenceNode.call(void 0, annotation) || !_is.isIdentifier.call(void 0, annotation.typeName) || annotation.typeName.text !== "List" || annotation.typeArguments !== void 0) {
         return false;
       }
-      if ((_chunkSLNKTM7Ocjs.getCombinedNodeFlags.call(void 0, declaration) & _ast.NodeFlags.Const) !== _ast.NodeFlags.Const) {
+      if ((_chunkX4CKKDYQcjs.getCombinedNodeFlags.call(void 0, declaration) & _ast.NodeFlags.Const) !== _ast.NodeFlags.Const) {
         return false;
       }
       const initializer = this.unwrapParenthesized(declaration.initializer);
@@ -97616,7 +97616,7 @@ ${this.getIden(identation)}}}`;
       return false;
     }
     return this.javaMemo(this.javaAwaitedDictCallKeyLocalCache, declaration, () => this.javaTry(() => {
-      if (declaration.type !== void 0 || (_chunkSLNKTM7Ocjs.getCombinedNodeFlags.call(void 0, declaration) & _ast.NodeFlags.Const) !== _ast.NodeFlags.Const) {
+      if (declaration.type !== void 0 || (_chunkX4CKKDYQcjs.getCombinedNodeFlags.call(void 0, declaration) & _ast.NodeFlags.Const) !== _ast.NodeFlags.Const) {
         return false;
       }
       const call = this.unwrapParenthesized(declaration.initializer.expression);
@@ -97994,7 +97994,7 @@ ${this.getIden(identation)}}}`;
     if (declaration === void 0 || !_is.isVariableDeclaration.call(void 0, declaration) || !_is.isIdentifier.call(void 0, declaration.name) || declaration.initializer === void 0 || !this.javaTestFile(declaration)) {
       return void 0;
     }
-    if ((_chunkSLNKTM7Ocjs.getCombinedNodeFlags.call(void 0, declaration) & _ast.NodeFlags.Const) === 0) {
+    if ((_chunkX4CKKDYQcjs.getCombinedNodeFlags.call(void 0, declaration) & _ast.NodeFlags.Const) === 0) {
       return void 0;
     }
     const init = this.unwrapPrintTransparentExpression(declaration.initializer);
@@ -98095,7 +98095,7 @@ ${this.getIden(identation)}}}`;
       if (listType !== void 0) {
         return listType;
       }
-      const isConst = (_chunkSLNKTM7Ocjs.getCombinedNodeFlags.call(void 0, declaration) & _ast.NodeFlags.Const) !== 0;
+      const isConst = (_chunkX4CKKDYQcjs.getCombinedNodeFlags.call(void 0, declaration) & _ast.NodeFlags.Const) !== 0;
       const init = this.unwrapPrintTransparentExpression(declaration.initializer);
       if (init === void 0) {
         return void 0;
@@ -98678,7 +98678,7 @@ ${this.getIden(identation)}}}`;
           }
         }
       }
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, parent)) {
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, parent)) {
         break;
       }
       current = parent;
@@ -98881,7 +98881,7 @@ ${this.getIden(identation)}}}`;
     if (_optionalChain([this, 'access', _27659 => _27659.javaTestTierNumericOperand, 'call', _27660 => _27660(decl.initializer, depth + 1), 'optionalAccess', _27661 => _27661.nonNull]) !== true) {
       return false;
     }
-    if ((_chunkSLNKTM7Ocjs.getCombinedNodeFlags.call(void 0, decl) & _ast.NodeFlags.Const) === _ast.NodeFlags.Const) {
+    if ((_chunkX4CKKDYQcjs.getCombinedNodeFlags.call(void 0, decl) & _ast.NodeFlags.Const) === _ast.NodeFlags.Const) {
       return true;
     }
     const checker = this.checkerOrUndefined();
@@ -99277,7 +99277,7 @@ ${this.getIden(identation)}}}`;
     if (decl === void 0 || !_is.isVariableDeclaration.call(void 0, decl) || decl.initializer === void 0) {
       return void 0;
     }
-    if ((_chunkSLNKTM7Ocjs.getCombinedNodeFlags.call(void 0, decl) & _ast.NodeFlags.Const) !== _ast.NodeFlags.Const) {
+    if ((_chunkX4CKKDYQcjs.getCombinedNodeFlags.call(void 0, decl) & _ast.NodeFlags.Const) !== _ast.NodeFlags.Const) {
       return void 0;
     }
     const init = this.unwrapPrintTransparentExpression(decl.initializer);
@@ -100216,7 +100216,7 @@ function javaFeeTierLiteral(node) {
 }
 
 // src/rustTranspiler.ts
-_chunkSLNKTM7Ocjs.init_cjs_shims.call(void 0, );
+_chunkX4CKKDYQcjs.init_cjs_shims.call(void 0, );
 
 
 
@@ -101046,7 +101046,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
     const body = _optionalChain([method, 'optionalAccess', _27806 => _27806.body]);
     if (body !== void 0) {
       const visit = (n) => {
-        if (n !== body && _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n))
+        if (n !== body && _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n))
           return;
         if (_is.isReturnStatement.call(void 0, n)) {
           list.push(n);
@@ -101350,7 +101350,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
   rustOwnedSelfWrite(node) {
     let up = node.parent;
     while (up !== void 0 && !_is.isStatement.call(void 0, up) && !(_is.isBinaryExpression.call(void 0, up) && up.operatorToken.kind === _ast.SyntaxKind.EqualsToken)) {
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up) || _is.isConditionalExpression.call(void 0, up) || up.kind === _ast.SyntaxKind.ArrayLiteralExpression && !(_is.isBinaryExpression.call(void 0, up.parent) && up.parent.right === up && up.elements.includes(node)))
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up) || _is.isConditionalExpression.call(void 0, up) || up.kind === _ast.SyntaxKind.ArrayLiteralExpression && !(_is.isBinaryExpression.call(void 0, up.parent) && up.parent.right === up && up.elements.includes(node)))
         return false;
       up = up.parent;
     }
@@ -101375,13 +101375,13 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
     return count === 1;
   }
   rustUnderHoistedCall(node) {
-    const statement = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, node, (a) => _is.isStatement.call(void 0, a));
+    const statement = _chunkX4CKKDYQcjs.findAncestor.call(void 0, node, (a) => _is.isStatement.call(void 0, a));
     return statement === void 0 || _RustTranspiler.RUST_HOISTING_WORDS.test(String(statement.getText()));
   }
   /** A by-value argument of a call (the box is handed over whole). */
   rustOwnedHandOff(node) {
     const call = node.parent;
-    return _is.isCallExpression.call(void 0, call) && call.expression !== node && Array.from(call.arguments).includes(node) && _optionalChain([_chunkSLNKTM7Ocjs.findAncestor.call(void 0, node, (a) => _is.isArrayLiteralExpression.call(void 0, a) || _is.isStatement.call(void 0, a)), 'optionalAccess', _27820 => _27820.kind]) !== _ast.SyntaxKind.ArrayLiteralExpression && !this.rustOwnedInReceiverChain(node);
+    return _is.isCallExpression.call(void 0, call) && call.expression !== node && Array.from(call.arguments).includes(node) && _optionalChain([_chunkX4CKKDYQcjs.findAncestor.call(void 0, node, (a) => _is.isArrayLiteralExpression.call(void 0, a) || _is.isStatement.call(void 0, a)), 'optionalAccess', _27820 => _27820.kind]) !== _ast.SyntaxKind.ArrayLiteralExpression && !this.rustOwnedInReceiverChain(node);
   }
   // The use sits inside the receiver of a member access (`f(x).replace(..)`): native receiver forms print the receiver text twice (`.unwrap_or_else(|| recv.clone())`), so the argume...
   rustOwnedInReceiverChain(node) {
@@ -101398,7 +101398,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
       return false;
     if (/ts[/]src[/](?:pro[/])?test[/]/.test(String(node.getSourceFile().fileName)) && /^(?:exchange\d*|[A-Za-z_]\w*Exchange\d*)$/.test(String(node.text)))
       return false;
-    if (!element && _chunkSLNKTM7Ocjs.findAncestor.call(void 0, node, (a) => _is.isArrayLiteralExpression.call(void 0, a) || _is.isStatement.call(void 0, a)) !== void 0 && _is.isArrayLiteralExpression.call(void 0, _chunkSLNKTM7Ocjs.findAncestor.call(void 0, node, (a) => _is.isArrayLiteralExpression.call(void 0, a) || _is.isStatement.call(void 0, a))))
+    if (!element && _chunkX4CKKDYQcjs.findAncestor.call(void 0, node, (a) => _is.isArrayLiteralExpression.call(void 0, a) || _is.isStatement.call(void 0, a)) !== void 0 && _is.isArrayLiteralExpression.call(void 0, _chunkX4CKKDYQcjs.findAncestor.call(void 0, node, (a) => _is.isArrayLiteralExpression.call(void 0, a) || _is.isStatement.call(void 0, a))))
       return false;
     const scalar = _optionalChain([this, 'access', _27821 => _27821.rustScalarLocalOf, 'call', _27822 => _27822(node), 'optionalAccess', _27823 => _27823.kind]);
     if (scalar !== void 0)
@@ -101438,11 +101438,11 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
       return false;
     let declarations;
     try {
-      declarations = _chunkSLNKTM7Ocjs.symbolDeclarations.call(void 0, this.getChecker().getSymbolAtLocation(node));
+      declarations = _chunkX4CKKDYQcjs.symbolDeclarations.call(void 0, this.getChecker().getSymbolAtLocation(node));
     } catch (e) {
       return false;
     }
-    return declarations.length > 0 && declarations.every((d) => d.kind === _ast.SyntaxKind.ImportSpecifier || _is.isBindingElement.call(void 0, d) && _is.isSourceFile.call(void 0, _optionalChain([_chunkSLNKTM7Ocjs.findAncestor.call(void 0, d, (a) => _is.isStatement.call(void 0, a)), 'optionalAccess', _27829 => _27829.parent])));
+    return declarations.length > 0 && declarations.every((d) => d.kind === _ast.SyntaxKind.ImportSpecifier || _is.isBindingElement.call(void 0, d) && _is.isSourceFile.call(void 0, _optionalChain([_chunkX4CKKDYQcjs.findAncestor.call(void 0, d, (a) => _is.isStatement.call(void 0, a)), 'optionalAccess', _27829 => _27829.parent])));
   }
   printStringLiteral(node) {
     const text = node.text;
@@ -101475,7 +101475,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
       return "boolean";
     if (flags & _sync.TypeFlags.Union) {
       let kind = void 0;
-      for (const member of _nullishCoalesce(_chunkSLNKTM7Ocjs.typeParts.call(void 0, type), () => ( []))) {
+      for (const member of _nullishCoalesce(_chunkX4CKKDYQcjs.typeParts.call(void 0, type), () => ( []))) {
         if (member.flags & (_sync.TypeFlags.Undefined | _sync.TypeFlags.Null)) {
           continue;
         }
@@ -101494,7 +101494,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
     if (type === void 0)
       return false;
     if (type.flags & _sync.TypeFlags.Union) {
-      const members = _nullishCoalesce(_chunkSLNKTM7Ocjs.typeParts.call(void 0, type), () => ( []));
+      const members = _nullishCoalesce(_chunkX4CKKDYQcjs.typeParts.call(void 0, type), () => ( []));
       return members.length > 0 && members.every((member) => this.isBooleanValueType(member));
     }
     return (type.flags & (_sync.TypeFlags.Boolean | _sync.TypeFlags.BooleanLiteral)) !== 0;
@@ -101503,7 +101503,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
   isBooleanOrUndefinedType(type) {
     if (type === void 0)
       return false;
-    const members = type.flags & _sync.TypeFlags.Union ? _nullishCoalesce(_chunkSLNKTM7Ocjs.typeParts.call(void 0, type), () => ( [])) : [type];
+    const members = type.flags & _sync.TypeFlags.Union ? _nullishCoalesce(_chunkX4CKKDYQcjs.typeParts.call(void 0, type), () => ( [])) : [type];
     if (members.length === 0)
       return false;
     const onlyBooleanOrEmpty = members.every((member) => this.isBooleanValueType(member) || (member.flags & (_sync.TypeFlags.Undefined | _sync.TypeFlags.Void | _sync.TypeFlags.Null)) !== 0);
@@ -101527,7 +101527,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
     const inner = this.unwrapParens(node);
     if (inner === void 0 || !_is.isIdentifier.call(void 0, inner) || !this.isDeclaredValueIdentifier(inner))
       return false;
-    const declarations = _chunkSLNKTM7Ocjs.symbolDeclarations.call(void 0, this.getChecker().getSymbolAtLocation(inner));
+    const declarations = _chunkX4CKKDYQcjs.symbolDeclarations.call(void 0, this.getChecker().getSymbolAtLocation(inner));
     return declarations.length > 0 && declarations.every((declaration) => !this.rustDeclarationPrintsNativeBool(declaration));
   }
   // The declaration site emits `let mut x: bool = …` (see `getRustBoolLocalInitializer`): its reads are native bools, not `Value`.
@@ -101641,7 +101641,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
       const call = this.unwrapParens(lit.parent.right);
       return lit.elements[0] === r && _is.isCallExpression.call(void 0, call) && _is.isPropertyAccessExpression.call(void 0, call.expression) && call.expression.expression.kind === _ast.SyntaxKind.ThisKeyword && /^handleOptionBoolAndParams2?$/.test(String(call.expression.name.text));
     };
-    const scope = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, declaration, _chunkSLNKTM7Ocjs.isFunctionLike);
+    const scope = _chunkX4CKKDYQcjs.findAncestor.call(void 0, declaration, _chunkX4CKKDYQcjs.isFunctionLike);
     if (scope === void 0)
       return false;
     let slotWrite = false;
@@ -101763,7 +101763,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
     if (node.kind !== _ast.SyntaxKind.Identifier)
       return false;
     const symbol = this.getChecker().getSymbolAtLocation(node);
-    const declarations = _chunkSLNKTM7Ocjs.symbolDeclarations.call(void 0, symbol);
+    const declarations = _chunkX4CKKDYQcjs.symbolDeclarations.call(void 0, symbol);
     if (declarations.length === 0)
       return false;
     return declarations.every((declaration) => _is.isParameterDeclaration.call(void 0, declaration) || _is.isVariableDeclaration.call(void 0, declaration) && _optionalChain([declaration, 'access', _27844 => _27844.initializer, 'optionalAccess', _27845 => _27845.kind]) !== _ast.SyntaxKind.NewExpression);
@@ -101773,7 +101773,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
     if (type === void 0)
       return false;
     if (type.flags & _sync.TypeFlags.Union) {
-      const members = _nullishCoalesce(_chunkSLNKTM7Ocjs.typeParts.call(void 0, type), () => ( []));
+      const members = _nullishCoalesce(_chunkX4CKKDYQcjs.typeParts.call(void 0, type), () => ( []));
       return members.length > 0 && members.every((member) => this.rustBooleanComparableType(member));
     }
     if (type.flags & (_sync.TypeFlags.Boolean | _sync.TypeFlags.BooleanLiteral) || type.flags & (_sync.TypeFlags.Undefined | _sync.TypeFlags.Null))
@@ -101911,7 +101911,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
     if (type === void 0)
       return false;
     if (type.flags & _sync.TypeFlags.Union) {
-      const parts = _nullishCoalesce(_chunkSLNKTM7Ocjs.typeParts.call(void 0, type), () => ( []));
+      const parts = _nullishCoalesce(_chunkX4CKKDYQcjs.typeParts.call(void 0, type), () => ( []));
       return parts.length > 0 && parts.every((part) => this.isValueLengthType(part));
     }
     return (type.flags & (_sync.TypeFlags.Undefined | _sync.TypeFlags.Null | _sync.TypeFlags.Void)) !== 0 || this.getChecker().isArrayType(type) || this.getChecker().isTupleType(type) || this.isStringType(type.flags);
@@ -102022,7 +102022,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
   }
   // An identifier bound by a local/param declaration: the printer declares every one of them as `Value`. Imports, classes and function names print as Rust items rather than as value...
   isDeclaredValueIdentifier(node) {
-    const declarations = _chunkSLNKTM7Ocjs.symbolDeclarations.call(void 0, this.getChecker().getSymbolAtLocation(node));
+    const declarations = _chunkX4CKKDYQcjs.symbolDeclarations.call(void 0, this.getChecker().getSymbolAtLocation(node));
     return declarations.length > 0 && declarations.every((d) => _is.isVariableDeclaration.call(void 0, d) || _is.isParameterDeclaration.call(void 0, d) || _is.isBindingElement.call(void 0, d));
   }
   // A declared `Value` place: a local/param identifier, or a field/element access rooted at `this` or at such an identifier. Those are the operands whose printed text the helper alr...
@@ -102059,7 +102059,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
     if (type === void 0)
       return false;
     if (type.flags & _sync.TypeFlags.Union) {
-      const parts = _nullishCoalesce(_chunkSLNKTM7Ocjs.typeParts.call(void 0, type), () => ( []));
+      const parts = _nullishCoalesce(_chunkX4CKKDYQcjs.typeParts.call(void 0, type), () => ( []));
       const valueParts = parts.filter((part) => !this.rustTypeIsNullish(part));
       return parts.length > valueParts.length && valueParts.length > 0 && valueParts.every((part) => this.isDictShapedType(part));
     }
@@ -102593,7 +102593,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
     if (checker === void 0) {
       return void 0;
     }
-    const declarations = _chunkSLNKTM7Ocjs.symbolDeclarations.call(void 0, checker.getSymbolAtLocation(ident));
+    const declarations = _chunkX4CKKDYQcjs.symbolDeclarations.call(void 0, checker.getSymbolAtLocation(ident));
     const declaration = declarations.length === 1 ? declarations[0] : void 0;
     return declaration !== void 0 && (_is.isVariableDeclaration.call(void 0, declaration) || _is.isParameterDeclaration.call(void 0, declaration)) ? declaration : void 0;
   }
@@ -102602,14 +102602,14 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
     if (type === void 0)
       return false;
     if (type.flags & _sync.TypeFlags.Union) {
-      const parts = _nullishCoalesce(_chunkSLNKTM7Ocjs.typeParts.call(void 0, type), () => ( []));
+      const parts = _nullishCoalesce(_chunkX4CKKDYQcjs.typeParts.call(void 0, type), () => ( []));
       return parts.length > 0 && parts.every((part) => this.rustWriteDictShape(part));
     }
     if (type.flags & (_sync.TypeFlags.Undefined | _sync.TypeFlags.Void)) {
       return true;
     }
     const checker = this.getChecker();
-    if (!(type.flags & _sync.TypeFlags.Object) || checker.isArrayType(type) || checker.isTupleType(type) || checker.isArrayLikeType(type) || (_nullishCoalesce(_chunkSLNKTM7Ocjs.typeTarget.call(void 0, type), () => ( type))).objectFlags & _sync.ObjectFlags.Class) {
+    if (!(type.flags & _sync.TypeFlags.Object) || checker.isArrayType(type) || checker.isTupleType(type) || checker.isArrayLikeType(type) || (_nullishCoalesce(_chunkX4CKKDYQcjs.typeTarget.call(void 0, type), () => ( type))).objectFlags & _sync.ObjectFlags.Class) {
       return false;
     }
     return type.getCallSignatures().length === 0 && type.getConstructSignatures().length === 0;
@@ -102857,8 +102857,8 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
     if (!type) {
       return false;
     }
-    if (type.flags === _sync.TypeFlags.Union && Array.isArray(_chunkSLNKTM7Ocjs.typeParts.call(void 0, type))) {
-      return _chunkSLNKTM7Ocjs.typeParts.call(void 0, type).length > 0 && _chunkSLNKTM7Ocjs.typeParts.call(void 0, type).every((member) => this.rustTypeFlagsAll(member, flags));
+    if (type.flags === _sync.TypeFlags.Union && Array.isArray(_chunkX4CKKDYQcjs.typeParts.call(void 0, type))) {
+      return _chunkX4CKKDYQcjs.typeParts.call(void 0, type).length > 0 && _chunkX4CKKDYQcjs.typeParts.call(void 0, type).every((member) => this.rustTypeFlagsAll(member, flags));
     }
     return flags.has(type.flags);
   }
@@ -103998,7 +103998,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
     if (_is.isArrayLiteralExpression.call(void 0, parent) && !(_is.isBinaryExpression.call(void 0, parent.parent) && parent.parent.left === parent))
       return "box";
     if (_is.isReturnStatement.call(void 0, parent) && parent.expression === n) {
-      return this.rustNativeStrReturnKind(_chunkSLNKTM7Ocjs.findAncestor.call(void 0, parent.parent, _chunkSLNKTM7Ocjs.isFunctionLike)) === "str" ? void 0 : "box";
+      return this.rustNativeStrReturnKind(_chunkX4CKKDYQcjs.findAncestor.call(void 0, parent.parent, _chunkX4CKKDYQcjs.isFunctionLike)) === "str" ? void 0 : "box";
     }
     return void 0;
   }
@@ -104480,7 +104480,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
   }
   /** nc: a string slot unwrap (`.as_str().map(str::to_owned)`) would take its destructure line from within to over 400 chars. */
   rustNilSlotLineOverBudget(n) {
-    const statement = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, n, (a) => _is.isStatement.call(void 0, a));
+    const statement = _chunkX4CKKDYQcjs.findAncestor.call(void 0, n, (a) => _is.isStatement.call(void 0, a));
     if (statement === void 0 || _is.isBlock.call(void 0, statement))
       return false;
     const column = statement.getStart() - String(statement.getSourceFile().text).lastIndexOf("\n", statement.getStart()) - 1;
@@ -104517,7 +104517,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
     if (!_is.isVariableDeclaration.call(void 0, declaration) || this.rustEnclosingFunction(declaration) !== this.rustEnclosingFunction(n))
       return false;
     for (let a = n.parent; a !== void 0 && a !== declaration.parent; a = a.parent) {
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, a) || a.kind === _ast.SyntaxKind.ForStatement || a.kind === _ast.SyntaxKind.ForOfStatement || a.kind === _ast.SyntaxKind.ForInStatement || a.kind === _ast.SyntaxKind.WhileStatement || a.kind === _ast.SyntaxKind.DoStatement)
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, a) || a.kind === _ast.SyntaxKind.ForStatement || a.kind === _ast.SyntaxKind.ForOfStatement || a.kind === _ast.SyntaxKind.ForInStatement || a.kind === _ast.SyntaxKind.WhileStatement || a.kind === _ast.SyntaxKind.DoStatement)
         return false;
       if (_is.isBlock.call(void 0, a) && a.parent === this.rustEnclosingFunction(declaration))
         break;
@@ -104581,7 +104581,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
   }
   /** ral-56x K1: `return x` of a literal-seeded string local (never a parameter alias) in a `-> Option<String>` method. */
   rust56xStrReturnLocal(n, fn) {
-    if (!_is.isIdentifier.call(void 0, n) || !_is.isReturnStatement.call(void 0, n.parent) || _chunkSLNKTM7Ocjs.findAncestor.call(void 0, n.parent.parent, _chunkSLNKTM7Ocjs.isFunctionLike) !== fn)
+    if (!_is.isIdentifier.call(void 0, n) || !_is.isReturnStatement.call(void 0, n.parent) || _chunkX4CKKDYQcjs.findAncestor.call(void 0, n.parent.parent, _chunkX4CKKDYQcjs.isFunctionLike) !== fn)
       return false;
     const declaration = this.rustDeclaredNode(n);
     if (declaration === void 0 || !_is.isVariableDeclaration.call(void 0, declaration) || declaration.initializer === void 0)
@@ -104612,7 +104612,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
   }
   // ral-61x: `return x` of the method's own nil-declared `let x: Str = undefined` local (an accumulator the body writes): as an `Option<String>` it is the payload itself, as a `Valu...
   rust61xNilStrReturnLocal(n, fn) {
-    if (n === void 0 || !_is.isIdentifier.call(void 0, n) || !_is.isReturnStatement.call(void 0, n.parent) || _chunkSLNKTM7Ocjs.findAncestor.call(void 0, n.parent.parent, _chunkSLNKTM7Ocjs.isFunctionLike) !== fn)
+    if (n === void 0 || !_is.isIdentifier.call(void 0, n) || !_is.isReturnStatement.call(void 0, n.parent) || _chunkX4CKKDYQcjs.findAncestor.call(void 0, n.parent.parent, _chunkX4CKKDYQcjs.isFunctionLike) !== fn)
       return false;
     const declaration = this.rustDeclaredNode(n);
     if (declaration === void 0 || !_is.isVariableDeclaration.call(void 0, declaration) || !_is.isIdentifier.call(void 0, declaration.name) || declaration.type === void 0)
@@ -104624,7 +104624,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
     return this.primitiveKindOfType(this.typeOfNodeIfAny(declaration.name)) === "string";
   }
   rust76aOptStrReturnLocal(n, fn) {
-    if (this.rust76aS1Off || n === void 0 || !_is.isIdentifier.call(void 0, n) || !_is.isReturnStatement.call(void 0, n.parent) || _chunkSLNKTM7Ocjs.findAncestor.call(void 0, n.parent.parent, _chunkSLNKTM7Ocjs.isFunctionLike) !== fn)
+    if (this.rust76aS1Off || n === void 0 || !_is.isIdentifier.call(void 0, n) || !_is.isReturnStatement.call(void 0, n.parent) || _chunkX4CKKDYQcjs.findAncestor.call(void 0, n.parent.parent, _chunkX4CKKDYQcjs.isFunctionLike) !== fn)
       return false;
     const declaration = this.rustDeclaredNode(n);
     if (declaration === void 0 || !_is.isVariableDeclaration.call(void 0, declaration) || this.rustEnclosingFunction(declaration) !== fn)
@@ -104633,7 +104633,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
       return false;
     let ok = true;
     const visit = (m) => {
-      if (!ok || m !== fn.body && _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, m))
+      if (!ok || m !== fn.body && _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, m))
         return;
       if (_is.isReturnStatement.call(void 0, m)) {
         const e = this.unwrapParensNode(m.expression);
@@ -104662,7 +104662,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
       return false;
     let hit = false;
     const visit = (n) => {
-      if (hit || n !== fn.body && _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n))
+      if (hit || n !== fn.body && _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n))
         return;
       if (_is.isReturnStatement.call(void 0, n) && this.rust76aOptStrReturnLocal(this.unwrapParensNode(n.expression), fn)) {
         hit = true;
@@ -104695,7 +104695,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
   /** The `as_deref().unwrap_or("null")` read of a concat operand keeps its statement within the 400-char line budget. */
   rustOptStrConcatFits(n) {
     const parent = n.parent;
-    const statement = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, parent, (a) => _is.isStatement.call(void 0, a));
+    const statement = _chunkX4CKKDYQcjs.findAncestor.call(void 0, parent, (a) => _is.isStatement.call(void 0, a));
     if (statement === void 0 || _is.isBlock.call(void 0, statement))
       return false;
     const column = statement.getStart() - String(statement.getSourceFile().text).lastIndexOf("\n", statement.getStart()) - 1;
@@ -105008,7 +105008,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
       return false;
     const block = (d) => {
       let up = d.parent;
-      while (up !== void 0 && !_is.isBlock.call(void 0, up) && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up))
+      while (up !== void 0 && !_is.isBlock.call(void 0, up) && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up))
         up = up.parent;
       return up;
     };
@@ -105026,7 +105026,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
     const parent = _optionalChain([n, 'optionalAccess', _28040 => _28040.parent]);
     if (parent === void 0 || !_is.isReturnStatement.call(void 0, parent) || parent.expression !== n)
       return false;
-    return this.rustMethodTypedReturnKind(_chunkSLNKTM7Ocjs.findAncestor.call(void 0, parent.parent, _chunkSLNKTM7Ocjs.isFunctionLike)) === "bool";
+    return this.rustMethodTypedReturnKind(_chunkX4CKKDYQcjs.findAncestor.call(void 0, parent.parent, _chunkX4CKKDYQcjs.isFunctionLike)) === "bool";
   }
   rustParamPrintsBool(param) {
     if (_optionalChain([param, 'optionalAccess', _28041 => _28041.kind]) !== _ast.SyntaxKind.Parameter) {
@@ -105118,7 +105118,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
   rustIsBaseExchangeClassType(type) {
     if (type === void 0)
       return false;
-    return _chunkSLNKTM7Ocjs.symbolDeclarations.call(void 0, this.typeSymbolOf(type)).some((d) => {
+    return _chunkX4CKKDYQcjs.symbolDeclarations.call(void 0, this.typeSymbolOf(type)).some((d) => {
       if (!_is.isClassDeclaration.call(void 0, d) || d.name === void 0 || !(d.name.text === "BaseExchange" || d.name.text === "Exchange"))
         return false;
       return _RustTranspiler.rustIsBaseExchangeFile(d.getSourceFile().fileName);
@@ -105394,7 +105394,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
     let declaration = this.rustCallDeclarations.get(call);
     if (declaration === void 0) {
       try {
-        declaration = _nullishCoalesce(_chunkSLNKTM7Ocjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(call)), () => ( null));
+        declaration = _nullishCoalesce(_chunkX4CKKDYQcjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(call)), () => ( null));
       } catch (e) {
         return void 0;
       }
@@ -105472,7 +105472,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
       return void 0;
     return this.rustCheckerNodeMemo(this.rustDeclaredNodeMemo, checker, node, () => {
       const symbol = checker.getSymbolAtLocation(node);
-      return symbol === void 0 ? void 0 : _nullishCoalesce(_chunkSLNKTM7Ocjs.symbolValueDeclaration.call(void 0, symbol), () => ( _chunkSLNKTM7Ocjs.symbolDeclarations.call(void 0, symbol)[0]));
+      return symbol === void 0 ? void 0 : _nullishCoalesce(_chunkX4CKKDYQcjs.symbolValueDeclaration.call(void 0, symbol), () => ( _chunkX4CKKDYQcjs.symbolDeclarations.call(void 0, symbol)[0]));
     });
   }
   /** Condition text for a bare identifier of native-`bool` type, else undefined. */
@@ -105526,7 +105526,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
     for (const call of this.rustCallSitesForName(name)) {
       let declaration;
       try {
-        declaration = _chunkSLNKTM7Ocjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(call));
+        declaration = _chunkX4CKKDYQcjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(call));
       } catch (e) {
         return false;
       }
@@ -105593,7 +105593,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
         return false;
       let declaration;
       try {
-        declaration = _chunkSLNKTM7Ocjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(call));
+        declaration = _chunkX4CKKDYQcjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(call));
       } catch (e) {
         return false;
       }
@@ -105810,7 +105810,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
       }
       let declaration;
       try {
-        declaration = _chunkSLNKTM7Ocjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(call));
+        declaration = _chunkX4CKKDYQcjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(call));
       } catch (e) {
         return false;
       }
@@ -106016,7 +106016,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
       return false;
     }
     const symbol = checker.getSymbolAtLocation(node);
-    const declaration = _nullishCoalesce(_chunkSLNKTM7Ocjs.symbolValueDeclaration.call(void 0, symbol), () => ( _chunkSLNKTM7Ocjs.symbolDeclarations.call(void 0, symbol)[0]));
+    const declaration = _nullishCoalesce(_chunkX4CKKDYQcjs.symbolValueDeclaration.call(void 0, symbol), () => ( _chunkX4CKKDYQcjs.symbolDeclarations.call(void 0, symbol)[0]));
     if (_optionalChain([declaration, 'optionalAccess', _28142 => _28142.kind]) === _ast.SyntaxKind.BindingElement)
       return this.rustTupleSlotKind(declaration) === "str";
     return _optionalChain([declaration, 'optionalAccess', _28143 => _28143.kind]) === _ast.SyntaxKind.VariableDeclaration && this.rustSafeStringLocalIsTyped(declaration);
@@ -106046,7 +106046,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
     const name = String(access.name.text);
     if (_RustTranspiler.RUST_SCALAR_BOOL_HELPERS[name] !== void 0 || _RustTranspiler.RUST_BOOL_READERS[name] !== void 0)
       return false;
-    const declarations = _chunkSLNKTM7Ocjs.symbolDeclarations.call(void 0, _optionalChain([this, 'access', _28146 => _28146.checkerOrUndefined, 'call', _28147 => _28147(), 'optionalAccess', _28148 => _28148.getSymbolAtLocation, 'call', _28149 => _28149(access.name)]));
+    const declarations = _chunkX4CKKDYQcjs.symbolDeclarations.call(void 0, _optionalChain([this, 'access', _28146 => _28146.checkerOrUndefined, 'call', _28147 => _28147(), 'optionalAccess', _28148 => _28148.getSymbolAtLocation, 'call', _28149 => _28149(access.name)]));
     const wanted = _is.isCallExpression.call(void 0, node) ? _ast.SyntaxKind.MethodDeclaration : _ast.SyntaxKind.PropertyDeclaration;
     if (declarations.length === 0 || !declarations.every((d) => d.kind === wanted && _optionalChain([d, 'access', _28150 => _28150.type, 'optionalAccess', _28151 => _28151.kind]) === _ast.SyntaxKind.BooleanKeyword))
       return false;
@@ -106251,7 +106251,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
     if (!_is.isIdentifier.call(void 0, node) || !this.rustTestTierSource(node))
       return false;
     const type = this.typeOfNodeIfAny(node);
-    const declaration = type === void 0 ? void 0 : _chunkSLNKTM7Ocjs.symbolDeclarations.call(void 0, this.typeSymbolOf(type)).find((d) => _is.isClassDeclaration.call(void 0, d));
+    const declaration = type === void 0 ? void 0 : _chunkX4CKKDYQcjs.symbolDeclarations.call(void 0, this.typeSymbolOf(type)).find((d) => _is.isClassDeclaration.call(void 0, d));
     return declaration !== void 0 && /ts[\\/]src[\\/]base[\\/]Exchange\.ts$/.test(String(_nullishCoalesce(_optionalChain([declaration, 'access', _28165 => _28165.getSourceFile, 'optionalCall', _28166 => _28166(), 'optionalAccess', _28167 => _28167.fileName]), () => ( ""))));
   }
   rustScalarLocalKindUncached(declaration) {
@@ -106629,7 +106629,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
       return false;
     let ok = true;
     this.rustLocalUsesAll(declaration, String(declaration.name.text), false, (n) => {
-      if (_is.isReturnStatement.call(void 0, n.parent) && n.parent.expression === n && _chunkSLNKTM7Ocjs.findAncestor.call(void 0, n.parent.parent, _chunkSLNKTM7Ocjs.isFunctionLike) !== scope)
+      if (_is.isReturnStatement.call(void 0, n.parent) && n.parent.expression === n && _chunkX4CKKDYQcjs.findAncestor.call(void 0, n.parent.parent, _chunkX4CKKDYQcjs.isFunctionLike) !== scope)
         ok = false;
       return true;
     });
@@ -106647,7 +106647,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
     if (declaration === void 0 || !_is.isVariableDeclaration.call(void 0, declaration))
       return false;
     const scope = this.rustEnclosingFunction(declaration);
-    return scope === _chunkSLNKTM7Ocjs.findAncestor.call(void 0, n.parent.parent, _chunkSLNKTM7Ocjs.isFunctionLike) && this.rust66s3VenueStrReturnedWhole(declaration, scope);
+    return scope === _chunkX4CKKDYQcjs.findAncestor.call(void 0, n.parent.parent, _chunkX4CKKDYQcjs.isFunctionLike) && this.rust66s3VenueStrReturnedWhole(declaration, scope);
   }
   // ── end ral-66s3 ──
   /** A local some `return` of a method with a declared string return hands back as-is. */
@@ -107185,7 +107185,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
     } catch (e) {
       return false;
     }
-    return _chunkSLNKTM7Ocjs.symbolDeclarations.call(void 0, symbol).some((d) => d.kind === _ast.SyntaxKind.PropertyDeclaration && _RustTranspiler.RUST_BASE_TIER_FILE.test(String(_nullishCoalesce(_optionalChain([d, 'access', _28252 => _28252.getSourceFile, 'optionalCall', _28253 => _28253(), 'optionalAccess', _28254 => _28254.fileName]), () => ( "")))));
+    return _chunkX4CKKDYQcjs.symbolDeclarations.call(void 0, symbol).some((d) => d.kind === _ast.SyntaxKind.PropertyDeclaration && _RustTranspiler.RUST_BASE_TIER_FILE.test(String(_nullishCoalesce(_optionalChain([d, 'access', _28252 => _28252.getSourceFile, 'optionalCall', _28253 => _28253(), 'optionalAccess', _28254 => _28254.fileName]), () => ( "")))));
   }
   // A test helper's `exchange.m(..)` on an untyped receiver: the test crate hands it a concrete `Exchange` (or the `ExchangeOps` shim on `Value`), whose `m` returns the same `String...
   rustStrRuntimeTestCall(node) {
@@ -108032,7 +108032,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
     const call = this.unwrapParens(owner.initializer);
     if (call === void 0 || !_is.isCallExpression.call(void 0, call) || !_is.isPropertyAccessExpression.call(void 0, call.expression) || call.expression.expression.kind !== _ast.SyntaxKind.ThisKeyword)
       return false;
-    const method = _chunkSLNKTM7Ocjs.symbolDeclarations.call(void 0, this.getChecker().getSymbolAtLocation(call.expression.name))[0];
+    const method = _chunkX4CKKDYQcjs.symbolDeclarations.call(void 0, this.getChecker().getSymbolAtLocation(call.expression.name))[0];
     if (method === void 0 || !_is.isMethodDeclaration.call(void 0, method) || method.getSourceFile() !== node.getSourceFile() || method.body === void 0)
       return false;
     if (method.type === void 0 || _optionalChain([method, 'access', _28333 => _28333.type, 'access', _28334 => _28334.getText, 'optionalCall', _28335 => _28335(), 'optionalAccess', _28336 => _28336.replace, 'call', _28337 => _28337(/\s+/g, "")]) !== "number[]")
@@ -108585,7 +108585,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
         handed = true;
       if (_is.isVariableDeclaration.call(void 0, top.parent) && top.parent.initializer === top && !moved && !solved && !armOfOstr)
         handed = true;
-      if (_is.isReturnStatement.call(void 0, top.parent) && !(top === n && (this.rustMethodTypedReturnKind(_chunkSLNKTM7Ocjs.findAncestor.call(void 0, top.parent.parent, _chunkSLNKTM7Ocjs.isFunctionLike)) !== void 0 || this.rustVenueKeptStrArm(_chunkSLNKTM7Ocjs.findAncestor.call(void 0, top.parent.parent, _chunkSLNKTM7Ocjs.isFunctionLike)))))
+      if (_is.isReturnStatement.call(void 0, top.parent) && !(top === n && (this.rustMethodTypedReturnKind(_chunkX4CKKDYQcjs.findAncestor.call(void 0, top.parent.parent, _chunkX4CKKDYQcjs.isFunctionLike)) !== void 0 || this.rustVenueKeptStrArm(_chunkX4CKKDYQcjs.findAncestor.call(void 0, top.parent.parent, _chunkX4CKKDYQcjs.isFunctionLike)))))
         handed = true;
       return true;
     });
@@ -108687,7 +108687,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
     const idx = call.arguments.findIndex((a) => this.unwrapParens(a) === arg);
     let decl;
     try {
-      decl = _chunkSLNKTM7Ocjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(call));
+      decl = _chunkX4CKKDYQcjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(call));
     } catch (e) {
       return false;
     }
@@ -108814,10 +108814,10 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
         return false;
       if (form === "concat" && (trial === "str" || trial === "ostr"))
         continue;
-      const push = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, n, (m) => _is.isStatement.call(void 0, m) || _is.isCallExpression.call(void 0, m) && _is.isPropertyAccessExpression.call(void 0, m.expression) && m.expression.name.text === "push");
+      const push = _chunkX4CKKDYQcjs.findAncestor.call(void 0, n, (m) => _is.isStatement.call(void 0, m) || _is.isCallExpression.call(void 0, m) && _is.isPropertyAccessExpression.call(void 0, m.expression) && m.expression.name.text === "push");
       if (push !== void 0 && _is.isCallExpression.call(void 0, push) && !this.rustCopyPushPairElement(n, push, trial) && !this.rustPushSelfCallArgUse(n, push, trial) && !(this.rust90reParsedPairElement(n, push, trial) && this.rust90rePairAdmitted.add(declaration)) && !r70f)
         return false;
-      const write = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, n, (m) => _is.isStatement.call(void 0, m) || _is.isBinaryExpression.call(void 0, m) && m.operatorToken.kind === _ast.SyntaxKind.EqualsToken);
+      const write = _chunkX4CKKDYQcjs.findAncestor.call(void 0, n, (m) => _is.isStatement.call(void 0, m) || _is.isBinaryExpression.call(void 0, m) && m.operatorToken.kind === _ast.SyntaxKind.EqualsToken);
       if (write !== void 0 && _is.isBinaryExpression.call(void 0, write) && this.isNodeInsideNode(n, write.right) && !this.rustScalarBoxedField(n, write, declaration) && !this.rustScalarFeedsElementWrite(n, write) && !this.rustScalarPreciseFeed(n, write, declaration) && !this.rustScalarCacheFieldCtor(n, write) && !this.rustScalarSumOperandWrite(n, write) && !this.rust58kDictReaderKeyWrite(n, write) && !this.rust60kBaseCallArgDictWrite(n, write) && !this.h29r08ClockLiteralValue(n, declaration) && !this.rust62pBaseCallArgKeyWrite(n, write) && !this.rust64nTypedArgWrite(n, write, form) && !this.rust68fReaderSelfArgWrite(n, write, form, declaration) && !(r70f && (form !== "targ" || this.rust70fTargLocalWrite(write))))
         return false;
     }
@@ -109121,7 +109121,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
     let declaration = this.rustCallDeclarations.get(call);
     if (declaration === void 0) {
       try {
-        declaration = _nullishCoalesce(_chunkSLNKTM7Ocjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(call)), () => ( null));
+        declaration = _nullishCoalesce(_chunkX4CKKDYQcjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(call)), () => ( null));
       } catch (e) {
         return void 0;
       }
@@ -109406,7 +109406,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
     const expected = kind === "ostr" ? "string" : kind === "bool" ? "boolean" : "number";
     let ok = declaration.body.statements.length > 0;
     const visit = (n) => {
-      if (!ok || n !== declaration.body && _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n))
+      if (!ok || n !== declaration.body && _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n))
         return;
       if (_is.isReturnStatement.call(void 0, n)) {
         const value = this.unwrapParens(n.expression);
@@ -109425,7 +109425,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
           return;
         }
         const type = nullish ? void 0 : this.getCheckedTypeOf(_nullishCoalesce(this.rustVenueReturnSource(n), () => ( value)));
-        if (nullish ? kind !== "ostr" : type === void 0 || (type.flags & _sync.TypeFlags.Any) !== 0 || this.primitiveKindOfType(type) !== expected || kind !== "ostr" && (type.flags & _sync.TypeFlags.Union) !== 0 && _chunkSLNKTM7Ocjs.typeParts.call(void 0, type).some((t) => (t.flags & (_sync.TypeFlags.Undefined | _sync.TypeFlags.Null)) !== 0))
+        if (nullish ? kind !== "ostr" : type === void 0 || (type.flags & _sync.TypeFlags.Any) !== 0 || this.primitiveKindOfType(type) !== expected || kind !== "ostr" && (type.flags & _sync.TypeFlags.Union) !== 0 && _chunkX4CKKDYQcjs.typeParts.call(void 0, type).some((t) => (t.flags & (_sync.TypeFlags.Undefined | _sync.TypeFlags.Null)) !== 0))
           ok = false;
       }
       n.forEachChild(visit);
@@ -109875,7 +109875,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
   rustParamReadAfter(declaration) {
     const init = this.rustSkipWrappers(declaration.initializer);
     const param = this.rustDeclaredNode(init);
-    if (_chunkSLNKTM7Ocjs.findAncestor.call(void 0, declaration, (a) => a.kind === _ast.SyntaxKind.ForStatement || a.kind === _ast.SyntaxKind.ForInStatement || a.kind === _ast.SyntaxKind.ForOfStatement || a.kind === _ast.SyntaxKind.WhileStatement || a.kind === _ast.SyntaxKind.DoStatement || _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, a)) !== this.rustEnclosingFunction(declaration))
+    if (_chunkX4CKKDYQcjs.findAncestor.call(void 0, declaration, (a) => a.kind === _ast.SyntaxKind.ForStatement || a.kind === _ast.SyntaxKind.ForInStatement || a.kind === _ast.SyntaxKind.ForOfStatement || a.kind === _ast.SyntaxKind.WhileStatement || a.kind === _ast.SyntaxKind.DoStatement || _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, a)) !== this.rustEnclosingFunction(declaration))
       return true;
     let after = false;
     const end = declaration.getEnd();
@@ -110160,7 +110160,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
     if (this.rustDictWriteValue(n))
       return "box";
     if (_is.isReturnStatement.call(void 0, parent) && parent.expression === n) {
-      const fn = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, parent.parent, _chunkSLNKTM7Ocjs.isFunctionLike);
+      const fn = _chunkX4CKKDYQcjs.findAncestor.call(void 0, parent.parent, _chunkX4CKKDYQcjs.isFunctionLike);
       const typedReturn = this.rustMethodTypedReturnKind(fn);
       if (typedReturn !== void 0)
         return typedReturn === kind || typedReturn === `o${kind}` ? "native" : void 0;
@@ -110244,7 +110244,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
     if (!last)
       return false;
     for (let up = node.parent; up !== void 0 && !(up.pos <= declaration.pos && declaration.end <= up.end); up = up.parent) {
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up) || up.kind === _ast.SyntaxKind.ForStatement || up.kind === _ast.SyntaxKind.ForOfStatement || up.kind === _ast.SyntaxKind.ForInStatement || up.kind === _ast.SyntaxKind.WhileStatement || up.kind === _ast.SyntaxKind.DoStatement)
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up) || up.kind === _ast.SyntaxKind.ForStatement || up.kind === _ast.SyntaxKind.ForOfStatement || up.kind === _ast.SyntaxKind.ForInStatement || up.kind === _ast.SyntaxKind.WhileStatement || up.kind === _ast.SyntaxKind.DoStatement)
         return false;
     }
     return true;
@@ -110262,14 +110262,14 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
     if (own === void 0 || scope === void 0 || this.rustEnclosingFunction(node) !== scope)
       return false;
     const settled = (n) => {
-      const prop = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, node, (a) => a.kind === _ast.SyntaxKind.PropertyAssignment || _is.isStatement.call(void 0, a));
-      if (_optionalChain([prop, 'optionalAccess', _28533 => _28533.kind]) === _ast.SyntaxKind.PropertyAssignment && _is.isObjectLiteralExpression.call(void 0, prop.parent) && n.end <= prop.pos && n.pos >= prop.parent.pos && _optionalChain([_chunkSLNKTM7Ocjs.findAncestor.call(void 0, n, (a) => a.kind === _ast.SyntaxKind.PropertyAssignment || _is.isStatement.call(void 0, a)), 'optionalAccess', _28534 => _28534.parent]) === prop.parent && !this.rustUnderHoistedCall(prop.parent))
+      const prop = _chunkX4CKKDYQcjs.findAncestor.call(void 0, node, (a) => a.kind === _ast.SyntaxKind.PropertyAssignment || _is.isStatement.call(void 0, a));
+      if (_optionalChain([prop, 'optionalAccess', _28533 => _28533.kind]) === _ast.SyntaxKind.PropertyAssignment && _is.isObjectLiteralExpression.call(void 0, prop.parent) && n.end <= prop.pos && n.pos >= prop.parent.pos && _optionalChain([_chunkX4CKKDYQcjs.findAncestor.call(void 0, n, (a) => a.kind === _ast.SyntaxKind.PropertyAssignment || _is.isStatement.call(void 0, a)), 'optionalAccess', _28534 => _28534.parent]) === prop.parent && !this.rustUnderHoistedCall(prop.parent))
         return true;
       const call = node.parent;
       if (_is.isCallExpression.call(void 0, call) && call.arguments.indexOf(node) > 0 && n.parent === call && call.arguments.indexOf(n) >= 0 && call.arguments.indexOf(n) < call.arguments.indexOf(node) && !this.rustUnderHoistedCall(call))
         return true;
       for (let up = node.parent; up !== void 0 && up !== statement.parent; up = up.parent) {
-        if (_is.isConditionalExpression.call(void 0, up) && up.condition.pos <= n.pos && n.end <= up.condition.end && up.condition.end <= node.pos && _optionalChain([_chunkSLNKTM7Ocjs.findAncestor.call(void 0, up.parent, (a) => _is.isCallExpression.call(void 0, a) || _is.isStatement.call(void 0, a)), 'optionalAccess', _28535 => _28535.kind]) !== _ast.SyntaxKind.CallExpression)
+        if (_is.isConditionalExpression.call(void 0, up) && up.condition.pos <= n.pos && n.end <= up.condition.end && up.condition.end <= node.pos && _optionalChain([_chunkX4CKKDYQcjs.findAncestor.call(void 0, up.parent, (a) => _is.isCallExpression.call(void 0, a) || _is.isStatement.call(void 0, a)), 'optionalAccess', _28535 => _28535.kind]) !== _ast.SyntaxKind.CallExpression)
           return true;
         if (_is.isBinaryExpression.call(void 0, up) && up.operatorToken.kind === _ast.SyntaxKind.EqualsToken && up.left === n && up.right.pos <= node.pos && node.end <= up.right.end)
           return true;
@@ -110286,7 +110286,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
         return false;
     }
     for (let up = node.parent; up !== void 0 && !(up.pos <= declaration.pos && declaration.end <= up.end); up = up.parent) {
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up) || up.kind === _ast.SyntaxKind.ForStatement || up.kind === _ast.SyntaxKind.ForOfStatement || up.kind === _ast.SyntaxKind.ForInStatement || up.kind === _ast.SyntaxKind.WhileStatement || up.kind === _ast.SyntaxKind.DoStatement)
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up) || up.kind === _ast.SyntaxKind.ForStatement || up.kind === _ast.SyntaxKind.ForOfStatement || up.kind === _ast.SyntaxKind.ForInStatement || up.kind === _ast.SyntaxKind.WhileStatement || up.kind === _ast.SyntaxKind.DoStatement)
         return false;
     }
     return true;
@@ -110296,7 +110296,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
     const prop = node.parent;
     if (_optionalChain([prop, 'optionalAccess', _28536 => _28536.kind]) !== _ast.SyntaxKind.PropertyAssignment || prop.initializer !== node || !_is.isObjectLiteralExpression.call(void 0, prop.parent))
       return false;
-    const statement = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, node, (a) => _is.isStatement.call(void 0, a));
+    const statement = _chunkX4CKKDYQcjs.findAncestor.call(void 0, node, (a) => _is.isStatement.call(void 0, a));
     const scope = this.rustEnclosingFunction(declaration);
     const own = this.rustSymbolOf(node);
     if (statement === void 0 || own === void 0 || scope === void 0 || this.rustEnclosingFunction(node) !== scope)
@@ -110304,7 +110304,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
     const returned = _is.isReturnStatement.call(void 0, statement);
     let looped = false;
     for (let up = statement.parent; up !== void 0 && up !== scope; up = up.parent) {
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up) || up.kind === _ast.SyntaxKind.TryStatement)
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up) || up.kind === _ast.SyntaxKind.TryStatement)
         return false;
       const below = !(up.pos <= declaration.pos && declaration.end <= up.end);
       if (below && (up.kind === _ast.SyntaxKind.ForStatement || up.kind === _ast.SyntaxKind.ForOfStatement || up.kind === _ast.SyntaxKind.ForInStatement || up.kind === _ast.SyntaxKind.WhileStatement || up.kind === _ast.SyntaxKind.DoStatement))
@@ -110336,13 +110336,13 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
   }
   // Every later read of the local sits in the other arm of an enclosing `if` (no read in this statement, no loop, `try` or closure between the use and the declaration): no read runs...
   rustOwnedOtherArmLastUse(node, declaration) {
-    const statement = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, node, (a) => _is.isStatement.call(void 0, a));
+    const statement = _chunkX4CKKDYQcjs.findAncestor.call(void 0, node, (a) => _is.isStatement.call(void 0, a));
     const scope = this.rustEnclosingFunction(declaration);
     const own = this.rustSymbolOf(node);
     if (statement === void 0 || own === void 0 || scope === void 0 || this.rustEnclosingFunction(node) !== scope)
       return false;
     for (let up = statement.parent; up !== void 0 && up !== scope; up = up.parent) {
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up) || up.kind === _ast.SyntaxKind.TryStatement)
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up) || up.kind === _ast.SyntaxKind.TryStatement)
         return false;
       if (!(up.pos <= declaration.pos && declaration.end <= up.end) && (up.kind === _ast.SyntaxKind.ForStatement || up.kind === _ast.SyntaxKind.ForOfStatement || up.kind === _ast.SyntaxKind.ForInStatement || up.kind === _ast.SyntaxKind.WhileStatement || up.kind === _ast.SyntaxKind.DoStatement))
         return false;
@@ -110385,7 +110385,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
     if (scope === void 0 || own === void 0 || this.rustEnclosingFunction(node) !== scope)
       return false;
     for (let up = ctor.parent; up !== void 0 && up !== scope; up = up.parent)
-      if (up.kind === _ast.SyntaxKind.TryStatement || _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up))
+      if (up.kind === _ast.SyntaxKind.TryStatement || _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up))
         return false;
     const statement = ctor.parent;
     return !this.rustScopeNameNodes(scope, String(declaration.name.text)).some((n) => n !== node && n.pos >= statement.pos && n.end <= statement.end && _is.isIdentifier.call(void 0, n) && !this.rustIdentifierIsPropertyName(n) && [void 0, own].includes(this.rustSymbolOf(n)));
@@ -110403,7 +110403,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
     if (block === void 0 || !_is.isBlock.call(void 0, block))
       return false;
     for (let up = block; up !== void 0 && up !== scope; up = up.parent)
-      if (up.kind === _ast.SyntaxKind.TryStatement || _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up))
+      if (up.kind === _ast.SyntaxKind.TryStatement || _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up))
         return false;
     const siblings = Array.from(block.statements);
     const write = siblings.slice(siblings.indexOf(statement) + 1).find((s) => this.rustScopeNameNodes(scope, String(declaration.name.text)).some((n) => n.pos >= s.pos && n.end <= s.end && _is.isIdentifier.call(void 0, n) && !this.rustIdentifierIsPropertyName(n) && [void 0, own].includes(this.rustSymbolOf(n))));
@@ -110423,7 +110423,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
     }
     let jumps = false;
     const visit = (n) => {
-      if (jumps || _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n))
+      if (jumps || _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n))
         return;
       if (n.kind === _ast.SyntaxKind.BreakStatement || n.kind === _ast.SyntaxKind.ContinueStatement || n.kind === _ast.SyntaxKind.TryStatement) {
         jumps = true;
@@ -110456,13 +110456,13 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
         return false;
     }
     for (let up = node.parent; up !== void 0 && !(up.pos <= declaration.pos && declaration.end <= up.end); up = up.parent) {
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up) || up.kind === _ast.SyntaxKind.ForStatement || up.kind === _ast.SyntaxKind.ForOfStatement || up.kind === _ast.SyntaxKind.ForInStatement || up.kind === _ast.SyntaxKind.WhileStatement || up.kind === _ast.SyntaxKind.DoStatement)
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up) || up.kind === _ast.SyntaxKind.ForStatement || up.kind === _ast.SyntaxKind.ForOfStatement || up.kind === _ast.SyntaxKind.ForInStatement || up.kind === _ast.SyntaxKind.WhileStatement || up.kind === _ast.SyntaxKind.DoStatement)
         return false;
     }
     return true;
   }
   rustInOtherIfBranch(node, other) {
-    for (let up = node.parent; up !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up); up = up.parent) {
+    for (let up = node.parent; up !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up); up = up.parent) {
       const k = up.kind;
       if (k === _ast.SyntaxKind.ForStatement || k === _ast.SyntaxKind.ForOfStatement || k === _ast.SyntaxKind.ForInStatement || k === _ast.SyntaxKind.WhileStatement || k === _ast.SyntaxKind.DoStatement)
         return false;
@@ -110639,7 +110639,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
   }
   /** The handle plan of the method enclosing `node`, or undefined. */
   rustClientHandlePlan(node) {
-    const method = _is.isMethodDeclaration.call(void 0, node) ? node : _chunkSLNKTM7Ocjs.findAncestor.call(void 0, node, (n) => _is.isMethodDeclaration.call(void 0, n));
+    const method = _is.isMethodDeclaration.call(void 0, node) ? node : _chunkX4CKKDYQcjs.findAncestor.call(void 0, node, (n) => _is.isMethodDeclaration.call(void 0, n));
     if (method === void 0 || method.body === void 0)
       return void 0;
     let plan = this.rustClientHandlePlans.get(method);
@@ -110735,14 +110735,14 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
   rustClientHandleClassType(type) {
     if (this.rustIsWsClientType(type))
       return true;
-    const decl = _chunkSLNKTM7Ocjs.symbolDeclarations.call(void 0, this.typeSymbolOf(type)).find((d) => _is.isClassDeclaration.call(void 0, d));
-    let parent = decl === void 0 ? void 0 : _chunkSLNKTM7Ocjs.getAllSuperTypeNodes.call(void 0, decl)[0];
+    const decl = _chunkX4CKKDYQcjs.symbolDeclarations.call(void 0, this.typeSymbolOf(type)).find((d) => _is.isClassDeclaration.call(void 0, d));
+    let parent = decl === void 0 ? void 0 : _chunkX4CKKDYQcjs.getAllSuperTypeNodes.call(void 0, decl)[0];
     for (let hops = 0; parent !== void 0 && hops < 4; hops++) {
       const parentType = this.getChecker().getTypeAtLocation(parent);
       if (this.rustIsWsClientType(parentType))
         return true;
-      const parentDecl = _chunkSLNKTM7Ocjs.symbolDeclarations.call(void 0, this.typeSymbolOf(parentType)).find((d) => _is.isClassDeclaration.call(void 0, d));
-      parent = parentDecl === void 0 ? void 0 : _chunkSLNKTM7Ocjs.getAllSuperTypeNodes.call(void 0, parentDecl)[0];
+      const parentDecl = _chunkX4CKKDYQcjs.symbolDeclarations.call(void 0, this.typeSymbolOf(parentType)).find((d) => _is.isClassDeclaration.call(void 0, d));
+      parent = parentDecl === void 0 ? void 0 : _chunkX4CKKDYQcjs.getAllSuperTypeNodes.call(void 0, parentDecl)[0];
     }
     return false;
   }
@@ -110764,7 +110764,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
   }
   /** `client.<key> = v` anywhere in the method: the field itself is replaced, so key methods keep the old guard. */
   rustClientHandleWholeWrite(node, key) {
-    const method = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, node, (n) => _is.isMethodDeclaration.call(void 0, n));
+    const method = _chunkX4CKKDYQcjs.findAncestor.call(void 0, node, (n) => _is.isMethodDeclaration.call(void 0, n));
     if (method === void 0)
       return true;
     return this.rustScopeNameNodes(method, "client").some((r) => {
@@ -110779,7 +110779,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
     const test = this.rustSkipWrappersUp(node.parent);
     if (!_is.isBinaryExpression.call(void 0, test) || test.operatorToken.kind !== _ast.SyntaxKind.InKeyword || this.unwrapParens(test.right) !== node)
       return false;
-    const method = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, node, (n) => _is.isMethodDeclaration.call(void 0, n));
+    const method = _chunkX4CKKDYQcjs.findAncestor.call(void 0, node, (n) => _is.isMethodDeclaration.call(void 0, n));
     if (method === void 0)
       return false;
     let awaits = false;
@@ -110817,7 +110817,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
     const call = this.rustSkipWrappersUp(node.parent);
     if (!_is.isCallExpression.call(void 0, call) || this.unwrapParens(call.arguments[0]) !== node || !_is.isPropertyAccessExpression.call(void 0, call.expression) || call.expression.expression.kind !== _ast.SyntaxKind.ThisKeyword || !RUST_PARAM_SHADOWS.SAFE_READS.has(String(call.expression.name.text)) || !this.rustCalleeIsRuntimeBase(call))
       return false;
-    const method = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, node, (n) => _is.isMethodDeclaration.call(void 0, n));
+    const method = _chunkX4CKKDYQcjs.findAncestor.call(void 0, node, (n) => _is.isMethodDeclaration.call(void 0, n));
     if (method === void 0)
       return false;
     const loops = [];
@@ -110886,7 +110886,7 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
     if (!_is.isPropertyAccessExpression.call(void 0, key) || !_is.isIdentifier.call(void 0, key.expression) || key.expression.text !== "client" || key.name.text !== "url")
       return void 0;
     const plan = this.rustClientHandlePlan(declaration);
-    const method = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, declaration, (n) => _is.isMethodDeclaration.call(void 0, n));
+    const method = _chunkX4CKKDYQcjs.findAncestor.call(void 0, declaration, (n) => _is.isMethodDeclaration.call(void 0, n));
     if (plan === void 0 || plan.kind !== "param" || method === void 0 || this.rustDeclaredNode(key.expression) !== plan.decl)
       return void 0;
     const nodes = this.rustScopeNameNodes(method, String(declaration.name.text));
@@ -111272,7 +111272,7 @@ ${binding(plan.indent)}` : ""), head: "" };
     for (let up = n.parent; up !== void 0 && up !== declaration.parent; up = up.parent) {
       if (this.isNodeInsideNode(declaration, up))
         return false;
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up) || up.kind === _ast.SyntaxKind.ForStatement || up.kind === _ast.SyntaxKind.ForInStatement || up.kind === _ast.SyntaxKind.ForOfStatement || up.kind === _ast.SyntaxKind.WhileStatement || up.kind === _ast.SyntaxKind.DoStatement)
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up) || up.kind === _ast.SyntaxKind.ForStatement || up.kind === _ast.SyntaxKind.ForInStatement || up.kind === _ast.SyntaxKind.ForOfStatement || up.kind === _ast.SyntaxKind.WhileStatement || up.kind === _ast.SyntaxKind.DoStatement)
         return true;
     }
     return false;
@@ -111664,7 +111664,7 @@ ${binding(plan.indent)}` : ""), head: "" };
     const init = this.rustSkipWrappers(decl.initializer);
     if (init === void 0 || _is.isIdentifier.call(void 0, init) || _is.isCallExpression.call(void 0, init) && _is.isPropertyAccessExpression.call(void 0, init.expression) && /^safe/.test(String(init.expression.name.text)))
       return false;
-    const fn = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, n, (x) => _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, x));
+    const fn = _chunkX4CKKDYQcjs.findAncestor.call(void 0, n, (x) => _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, x));
     let returned = false;
     const visit = (x) => {
       if (returned || x === void 0)
@@ -111904,7 +111904,7 @@ ${binding(plan.indent)}` : ""), head: "" };
     let reads = false;
     let named = false;
     const visit = (x) => {
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, x))
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, x))
         self = true;
       if (x.kind === _ast.SyntaxKind.ThisKeyword)
         reads = true;
@@ -112153,7 +112153,7 @@ ${binding(plan.indent)}` : ""), head: "" };
     for (const call of this.rustCallSitesForName(name)) {
       let declaration;
       try {
-        declaration = _chunkSLNKTM7Ocjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(call));
+        declaration = _chunkX4CKKDYQcjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(call));
       } catch (e) {
         return false;
       }
@@ -112174,7 +112174,7 @@ ${binding(plan.indent)}` : ""), head: "" };
     const checker = this.checkerOrUndefined();
     let type = checker === void 0 ? void 0 : this.typeOfNodeIfAny(node);
     if (type !== void 0 && (type.flags & _sync.TypeFlags.Union) !== 0) {
-      const parts = (_nullishCoalesce(_chunkSLNKTM7Ocjs.typeParts.call(void 0, type), () => ( []))).filter((t) => (t.flags & (_sync.TypeFlags.Undefined | _sync.TypeFlags.Null)) === 0);
+      const parts = (_nullishCoalesce(_chunkX4CKKDYQcjs.typeParts.call(void 0, type), () => ( []))).filter((t) => (t.flags & (_sync.TypeFlags.Undefined | _sync.TypeFlags.Null)) === 0);
       type = parts.length === 1 ? parts[0] : void 0;
     }
     return type !== void 0 && checker.isArrayType(type) && this.primitiveKindOfType(_optionalChain([checker, 'access', _28695 => _28695.getTypeArguments, 'optionalCall', _28696 => _28696(type), 'optionalAccess', _28697 => _28697[0]])) === "string";
@@ -112290,7 +112290,7 @@ ${binding(plan.indent)}` : ""), head: "" };
     const head = _is.isCallExpression.call(void 0, call) ? call.arguments[0] : void 0;
     if (head === void 0 || !_is.isPropertyAccessExpression.call(void 0, head) || !this.rust59kFieldSafeDictKeyArg(n, String(head.name.text)))
       return false;
-    const write = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, n, (m) => _is.isStatement.call(void 0, m) || _is.isBinaryExpression.call(void 0, m) && m.operatorToken.kind === _ast.SyntaxKind.EqualsToken);
+    const write = _chunkX4CKKDYQcjs.findAncestor.call(void 0, n, (m) => _is.isStatement.call(void 0, m) || _is.isBinaryExpression.call(void 0, m) && m.operatorToken.kind === _ast.SyntaxKind.EqualsToken);
     if (write === void 0 || !_is.isBinaryExpression.call(void 0, write) || _optionalChain([write, 'access', _28703 => _28703.parent, 'optionalAccess', _28704 => _28704.kind]) !== _ast.SyntaxKind.ExpressionStatement || !this.isNodeInsideNode(n, write.right))
       return false;
     const target = write.left;
@@ -113128,7 +113128,7 @@ ${indent}let mut ${varName}: ${_RustTranspiler.RUST_SCALAR_TYPES[kind]} = ${spli
     const decl = this.rustDeclaredNode(recv);
     if (decl === void 0 || !_is.isVariableDeclaration.call(void 0, decl) || !_is.isVariableDeclarationList.call(void 0, decl.parent) || (decl.parent.flags & _ast.NodeFlags.Const) === 0)
       return false;
-    if (_chunkSLNKTM7Ocjs.findAncestor.call(void 0, decl, _chunkSLNKTM7Ocjs.isFunctionLike) !== _chunkSLNKTM7Ocjs.findAncestor.call(void 0, keyDecl, _chunkSLNKTM7Ocjs.isFunctionLike))
+    if (_chunkX4CKKDYQcjs.findAncestor.call(void 0, decl, _chunkX4CKKDYQcjs.isFunctionLike) !== _chunkX4CKKDYQcjs.findAncestor.call(void 0, keyDecl, _chunkX4CKKDYQcjs.isFunctionLike))
       return false;
     const q = p.parent;
     if (q !== void 0 && _is.isBinaryExpression.call(void 0, q) && q.left === p && q.operatorToken.kind >= _ast.SyntaxKind.FirstAssignment && q.operatorToken.kind <= _ast.SyntaxKind.LastAssignment)
@@ -115115,7 +115115,7 @@ ${ind}];`;
         written = true;
         return;
       }
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, m)) {
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, m)) {
         written = true;
         return;
       }
@@ -115188,7 +115188,7 @@ ${ind}];`;
     if (statement.parent.kind === _ast.SyntaxKind.Block && statement.parent.statements[statement.parent.statements.length - 1] !== statement)
       return false;
     for (let up = ifs; up !== void 0 && !(up.pos <= declaration.pos && declaration.end <= up.end); up = up.parent) {
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up) || up.kind === _ast.SyntaxKind.ForStatement || up.kind === _ast.SyntaxKind.ForOfStatement || up.kind === _ast.SyntaxKind.ForInStatement || up.kind === _ast.SyntaxKind.WhileStatement || up.kind === _ast.SyntaxKind.DoStatement)
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up) || up.kind === _ast.SyntaxKind.ForStatement || up.kind === _ast.SyntaxKind.ForOfStatement || up.kind === _ast.SyntaxKind.ForInStatement || up.kind === _ast.SyntaxKind.WhileStatement || up.kind === _ast.SyntaxKind.DoStatement)
         return false;
     }
     const own = this.rustSymbolOf(key);
@@ -115211,7 +115211,7 @@ ${ind}];`;
     if (!_is.isCallExpression.call(void 0, init) || !_is.isPropertyAccessExpression.call(void 0, init.expression) || init.expression.expression.kind !== _ast.SyntaxKind.ThisKeyword || String(init.expression.name.text) !== "safeString" || init.arguments.length !== 2)
       return false;
     const name = String(n.text);
-    for (let up = n.parent; up !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up); up = up.parent) {
+    for (let up = n.parent; up !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up); up = up.parent) {
       if (_is.isIfStatement.call(void 0, up) && up.thenStatement !== void 0 && n.pos >= up.thenStatement.pos && n.end <= up.thenStatement.end) {
         const conjuncts = [];
         const split = (e) => {
@@ -115573,7 +115573,7 @@ ${ind}];`;
     const body = method.body;
     let found = false;
     const visit = (n) => {
-      if (found || n !== body && _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n))
+      if (found || n !== body && _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n))
         return;
       const value = _is.isReturnStatement.call(void 0, n) && n.expression !== void 0 ? this.unwrapParensNode(n.expression) : void 0;
       if (value !== void 0 && _is.isIdentifier.call(void 0, value) && params.has(this.rustDeclaredNode(value))) {
@@ -116128,7 +116128,7 @@ ${ind}];`;
     if (!last)
       return false;
     for (let up = node.parent; up !== void 0 && !(up.pos <= declaration.pos && declaration.end <= up.end); up = up.parent) {
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up) || up.kind === _ast.SyntaxKind.ForStatement || up.kind === _ast.SyntaxKind.ForOfStatement || up.kind === _ast.SyntaxKind.ForInStatement || up.kind === _ast.SyntaxKind.WhileStatement || up.kind === _ast.SyntaxKind.DoStatement)
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up) || up.kind === _ast.SyntaxKind.ForStatement || up.kind === _ast.SyntaxKind.ForOfStatement || up.kind === _ast.SyntaxKind.ForInStatement || up.kind === _ast.SyntaxKind.WhileStatement || up.kind === _ast.SyntaxKind.DoStatement)
         return false;
     }
     return true;
@@ -116174,7 +116174,7 @@ ${ind}];`;
       return _nullishCoalesce(cached, () => ( void 0));
     }
     const chain = [];
-    let parentClass = _chunkSLNKTM7Ocjs.getAllSuperTypeNodes.call(void 0, classDecl)[0];
+    let parentClass = _chunkX4CKKDYQcjs.getAllSuperTypeNodes.call(void 0, classDecl)[0];
     let ok = true;
     while (parentClass !== void 0) {
       const parentClassDecl = _optionalChain([this, 'access', _29054 => _29054.getChecker, 'call', _29055 => _29055(), 'access', _29056 => _29056.getTypeAtLocation, 'call', _29057 => _29057(parentClass), 'optionalAccess', _29058 => _29058.getSymbol, 'call', _29059 => _29059(), 'optionalAccess', _29060 => _29060.valueDeclaration, 'optionalAccess', _29061 => _29061.resolve, 'call', _29062 => _29062()]);
@@ -116189,7 +116189,7 @@ ${ind}];`;
         }
       }
       chain.push(byName);
-      parentClass = _nullishCoalesce(_chunkSLNKTM7Ocjs.getAllSuperTypeNodes.call(void 0, parentClassDecl)[0], () => ( void 0));
+      parentClass = _nullishCoalesce(_chunkX4CKKDYQcjs.getAllSuperTypeNodes.call(void 0, parentClassDecl)[0], () => ( void 0));
     }
     this.rustClassAncestorTables.set(classDecl, ok ? chain : null);
     return ok ? chain : void 0;
@@ -116226,7 +116226,7 @@ ${ind}];`;
       return false;
     let ok = true;
     const visit = (n) => {
-      if (!ok || n !== body && _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n))
+      if (!ok || n !== body && _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n))
         return;
       if (_is.isReturnStatement.call(void 0, n)) {
         const inner = this.unwrapParensNode(n.expression);
@@ -116310,7 +116310,7 @@ ${ind}];`;
       return true;
     if (_is.isIdentifier.call(void 0, inner) && this.rust66s3ReturnedWholeRead(inner))
       return true;
-    if (_is.isIdentifier.call(void 0, inner) && (this.rustBaseNativeStrMethod(_chunkSLNKTM7Ocjs.findAncestor.call(void 0, inner, _chunkSLNKTM7Ocjs.isFunctionLike)) || this.rustVenueKeptStrArm(_chunkSLNKTM7Ocjs.findAncestor.call(void 0, inner, _chunkSLNKTM7Ocjs.isFunctionLike))) && ((_nullishCoalesce(_optionalChain([this, 'access', _29086 => _29086.getCheckedTypeOf, 'call', _29087 => _29087(inner), 'optionalAccess', _29088 => _29088.flags]), () => ( 0))) & ~(_sync.TypeFlags.Undefined | _sync.TypeFlags.Null)) === 0)
+    if (_is.isIdentifier.call(void 0, inner) && (this.rustBaseNativeStrMethod(_chunkX4CKKDYQcjs.findAncestor.call(void 0, inner, _chunkX4CKKDYQcjs.isFunctionLike)) || this.rustVenueKeptStrArm(_chunkX4CKKDYQcjs.findAncestor.call(void 0, inner, _chunkX4CKKDYQcjs.isFunctionLike))) && ((_nullishCoalesce(_optionalChain([this, 'access', _29086 => _29086.getCheckedTypeOf, 'call', _29087 => _29087(inner), 'optionalAccess', _29088 => _29088.flags]), () => ( 0))) & ~(_sync.TypeFlags.Undefined | _sync.TypeFlags.Null)) === 0)
       return true;
     return this.printsValueExpression(inner) && this.primitiveKindOfType(this.getCheckedTypeOf(inner)) === "string";
   }
@@ -116336,7 +116336,7 @@ ${ind}];`;
     let declaration = this.rustCallDeclarations.get(node);
     if (declaration === void 0) {
       try {
-        declaration = _nullishCoalesce(_chunkSLNKTM7Ocjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(node)), () => ( null));
+        declaration = _nullishCoalesce(_chunkX4CKKDYQcjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(node)), () => ( null));
       } catch (e) {
         return void 0;
       }
@@ -116363,7 +116363,7 @@ ${ind}];`;
       return false;
     }
     if (_is.isReturnStatement.call(void 0, parent) && parent.expression === current) {
-      return this.rustNativeStrReturnKind(_chunkSLNKTM7Ocjs.findAncestor.call(void 0, parent.parent, _chunkSLNKTM7Ocjs.isFunctionLike)) !== "str";
+      return this.rustNativeStrReturnKind(_chunkX4CKKDYQcjs.findAncestor.call(void 0, parent.parent, _chunkX4CKKDYQcjs.isFunctionLike)) !== "str";
     }
     return !this.rustVenueStrArgSlot(current);
   }
@@ -116845,7 +116845,7 @@ ${i1}}`;
       return void 0;
     let decl;
     try {
-      decl = _chunkSLNKTM7Ocjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(node));
+      decl = _chunkX4CKKDYQcjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(node));
     } catch (e) {
       return void 0;
     }
@@ -117190,7 +117190,7 @@ ${i1}}`;
         keyReads++;
         return true;
       }
-      if (this.rustMarketSlotUse(n) || this.rustMarketReaderArg(n) || _is.isReturnStatement.call(void 0, n.parent) && this.rustReturnsOptMarket(_chunkSLNKTM7Ocjs.findAncestor.call(void 0, n.parent.parent, _chunkSLNKTM7Ocjs.isFunctionLike)) || this.rustMarketAliasTargetOf(n) !== void 0) {
+      if (this.rustMarketSlotUse(n) || this.rustMarketReaderArg(n) || _is.isReturnStatement.call(void 0, n.parent) && this.rustReturnsOptMarket(_chunkX4CKKDYQcjs.findAncestor.call(void 0, n.parent.parent, _chunkX4CKKDYQcjs.isFunctionLike)) || this.rustMarketAliasTargetOf(n) !== void 0) {
         slotUses++;
         return true;
       }
@@ -117853,7 +117853,7 @@ ${i1}}`;
       return false;
     let ok = true;
     const visit = (n) => {
-      if (!ok || n !== node.body && _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n))
+      if (!ok || n !== node.body && _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n))
         return;
       if (_is.isReturnStatement.call(void 0, n)) {
         const e = n.expression === void 0 ? void 0 : this.unwrapParens(n.expression);
@@ -117909,7 +117909,7 @@ ${i1}}`;
     let nones = 0;
     let records = 0;
     const visit = (n) => {
-      if (!ok || n === void 0 || n !== node && _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n))
+      if (!ok || n === void 0 || n !== node && _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n))
         return;
       if (_is.isReturnStatement.call(void 0, n)) {
         const inner = n.expression === void 0 ? void 0 : this.unwrapParens(n.expression);
@@ -117963,7 +117963,7 @@ ${i1}}`;
   rustSuperFetchOutcome(call) {
     if (!_is.isPropertyAccessExpression.call(void 0, call.expression) || call.expression.expression.kind !== _ast.SyntaxKind.SuperKeyword || String(call.expression.name.text) !== "fetchOutcome")
       return false;
-    const fn = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, call, _is.isMethodDeclaration);
+    const fn = _chunkX4CKKDYQcjs.findAncestor.call(void 0, call, _is.isMethodDeclaration);
     return fn !== void 0 && _is.isIdentifier.call(void 0, fn.name) && String(fn.name.text) === "fetchOutcome" && this.rustReturnsOptOutcome(fn);
   }
   /** ral-50c: `c ? this.outcome (s) : {}` (either arm order): the outcome arm. Its local only takes key reads, where `None` reads as `{}` did. */
@@ -118769,7 +118769,7 @@ ${this.getIden(identation + 1)}let mut ${this.printNode(p.name, 0)}: Value = get
   rustCalleeIsRuntimeBase(node) {
     let decl;
     try {
-      decl = _chunkSLNKTM7Ocjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(node));
+      decl = _chunkX4CKKDYQcjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(node));
     } catch (e) {
       return false;
     }
@@ -118777,7 +118777,7 @@ ${this.getIden(identation + 1)}let mut ${this.printNode(p.name, 0)}: Value = get
     if (decl !== void 0 && /ts[/]src[/]base[/]/.test(String(_nullishCoalesce(_optionalChain([decl, 'access', _29300 => _29300.getSourceFile, 'optionalCall', _29301 => _29301(), 'optionalAccess', _29302 => _29302.fileName]), () => ( "")))))
       return true;
     const symbol = this.getChecker().getSymbolAtLocation(_nullishCoalesce(node.expression.name, () => ( node.expression)));
-    const member = symbol === void 0 ? void 0 : _optionalChain([_chunkSLNKTM7Ocjs.symbolDeclarations.call(void 0, symbol), 'optionalAccess', _29303 => _29303[0]]);
+    const member = symbol === void 0 ? void 0 : _optionalChain([_chunkX4CKKDYQcjs.symbolDeclarations.call(void 0, symbol), 'optionalAccess', _29303 => _29303[0]]);
     return member !== void 0 && /ts[/]src[/]base[/]/.test(String(_nullishCoalesce(_optionalChain([member, 'access', _29304 => _29304.getSourceFile, 'optionalCall', _29305 => _29305(), 'optionalAccess', _29306 => _29306.fileName]), () => ( ""))));
   }
   // `exchange.m(..)` in a test source, the receiver typed as the base `Exchange` class.
@@ -118788,14 +118788,14 @@ ${this.getIden(identation + 1)}let mut ${this.printNode(p.name, 0)}: Value = get
     if (type !== void 0 && (type.flags & _sync.TypeFlags.Any) !== 0)
       return node.expression.expression.text === "exchange";
     const symbol = _optionalChain([type, 'optionalAccess', _29307 => _29307.getSymbol, 'optionalCall', _29308 => _29308()]);
-    const decl = symbol === void 0 ? void 0 : _optionalChain([_chunkSLNKTM7Ocjs.symbolDeclarations.call(void 0, symbol), 'optionalAccess', _29309 => _29309[0]]);
+    const decl = symbol === void 0 ? void 0 : _optionalChain([_chunkX4CKKDYQcjs.symbolDeclarations.call(void 0, symbol), 'optionalAccess', _29309 => _29309[0]]);
     return decl !== void 0 && /ts[/]src[/]base[/]Exchange\.ts$/.test(String(_nullishCoalesce(_optionalChain([decl, 'access', _29310 => _29310.getSourceFile, 'optionalCall', _29311 => _29311(), 'optionalAccess', _29312 => _29312.fileName]), () => ( ""))));
   }
   // `client.resolve(..)`, `future.resolve(..)`, `method.call(..)`: the callee is a ws handle method, `Function.call`, or a handle method on an `any` value; all are hand-written over...
   rustCallsRuntimeHandle(node) {
     let decl;
     try {
-      decl = _chunkSLNKTM7Ocjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(node));
+      decl = _chunkX4CKKDYQcjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(node));
     } catch (e) {
       return false;
     }
@@ -118811,7 +118811,7 @@ ${this.getIden(identation + 1)}let mut ${this.printNode(p.name, 0)}: Value = get
   printImplicitApiCall(node, methodName, identation) {
     let decl;
     try {
-      decl = _chunkSLNKTM7Ocjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(node));
+      decl = _chunkX4CKKDYQcjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(node));
     } catch (e) {
       return void 0;
     }
@@ -118838,7 +118838,7 @@ ${this.getIden(identation + 1)}let mut ${this.printNode(p.name, 0)}: Value = get
     const decl = this.rustCheckerNodeMemo(this.rustTranspiledParamsMemo, checker, node, () => {
       let d;
       try {
-        d = _chunkSLNKTM7Ocjs.signatureDeclaration.call(void 0, checker.getResolvedSignature(node));
+        d = _chunkX4CKKDYQcjs.signatureDeclaration.call(void 0, checker.getResolvedSignature(node));
       } catch (e) {
         return void 0;
       }
@@ -119192,7 +119192,7 @@ ${this.getIden(identation + 1)}let mut ${this.printNode(p.name, 0)}: Value = get
   /** File of the base-tier class above the venue override `method` when it declares `name` (its base trait has the method). */
   rustBaseTierDeclarer(method, name) {
     for (let cls = _optionalChain([method, 'optionalAccess', _29352 => _29352.parent]); cls !== void 0 && _is.isClassDeclaration.call(void 0, cls); ) {
-      const heritage = _chunkSLNKTM7Ocjs.getAllSuperTypeNodes.call(void 0, cls)[0];
+      const heritage = _chunkX4CKKDYQcjs.getAllSuperTypeNodes.call(void 0, cls)[0];
       if (heritage === void 0)
         return void 0;
       const base = _optionalChain([this, 'access', _29353 => _29353.getChecker, 'call', _29354 => _29354(), 'access', _29355 => _29355.getTypeAtLocation, 'call', _29356 => _29356(heritage), 'optionalAccess', _29357 => _29357.getSymbol, 'call', _29358 => _29358(), 'optionalAccess', _29359 => _29359.valueDeclaration, 'optionalAccess', _29360 => _29360.resolve, 'call', _29361 => _29361()]);
@@ -119224,7 +119224,7 @@ ${this.getIden(identation + 1)}let mut ${this.printNode(p.name, 0)}: Value = get
       return void 0;
     if (this.rustLentSlots.has(snake) && _optionalChain([callee, 'access', _29372 => _29372.getSourceFile, 'optionalCall', _29373 => _29373()]) === _optionalChain([node, 'access', _29374 => _29374.getSourceFile, 'optionalCall', _29375 => _29375()]) && this.rustLentSlotOverride(callee))
       return { path: "crate::exchange::DerivedExchange", snake, receiver: "self" };
-    if (!this.rustSlotOverrideBody(_chunkSLNKTM7Ocjs.findAncestor.call(void 0, node, _is.isMethodDeclaration)))
+    if (!this.rustSlotOverrideBody(_chunkX4CKKDYQcjs.findAncestor.call(void 0, node, _is.isMethodDeclaration)))
       return void 0;
     const own = String(_nullishCoalesce(_optionalChain([callee, 'access', _29376 => _29376.getSourceFile, 'optionalCall', _29377 => _29377(), 'optionalAccess', _29378 => _29378.fileName]), () => ( "")));
     const file = (_RustTranspiler.RUST_BASE_TIER_FILE.test(own) ? own : this.rustSlotOverrideBody(callee) ? _nullishCoalesce(this.rustBaseTierDeclarer(callee, name), () => ( "")) : "").replace(/\\/g, "/");
@@ -119378,7 +119378,7 @@ ${this.getIden(identation + 1)}let mut ${this.printNode(p.name, 0)}: Value = get
       return void 0;
     let decl;
     try {
-      decl = _chunkSLNKTM7Ocjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(node));
+      decl = _chunkX4CKKDYQcjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(node));
     } catch (e) {
       return void 0;
     }
@@ -119510,7 +119510,7 @@ ${this.getIden(identation + 1)}let mut ${this.printNode(p.name, 0)}: Value = get
     if (memberType === void 0 || !this.isStringType(memberType.flags))
       return void 0;
     const receiverType = this.typeOfNodeIfAny(receiver);
-    if (receiverType === void 0 || !(receiverType.flags & _sync.TypeFlags.Object) || !((_nullishCoalesce(_chunkSLNKTM7Ocjs.typeTarget.call(void 0, receiverType), () => ( receiverType))).objectFlags & _sync.ObjectFlags.Class))
+    if (receiverType === void 0 || !(receiverType.flags & _sync.TypeFlags.Object) || !((_nullishCoalesce(_chunkX4CKKDYQcjs.typeTarget.call(void 0, receiverType), () => ( receiverType))).objectFlags & _sync.ObjectFlags.Class))
       return void 0;
     return `crate::value::get_value_k(&${receiverText}, ${this.quotedStringLiteral(member)})`;
   }
@@ -119591,7 +119591,7 @@ ${this.getIden(identation + 1)}let mut ${this.printNode(p.name, 0)}: Value = get
   }
   // Types declared outside ts/src (Date, Response, Array, Promise, …) are never backed by a plain `Value` map in the rust port.
   isLibDeclaredType(type) {
-    const declarations = _chunkSLNKTM7Ocjs.symbolDeclarations.call(void 0, this.typeSymbolOf(type));
+    const declarations = _chunkX4CKKDYQcjs.symbolDeclarations.call(void 0, this.typeSymbolOf(type));
     return declarations.some((d) => {
       const file = _nullishCoalesce(_optionalChain([d, 'optionalAccess', _29406 => _29406.getSourceFile, 'optionalCall', _29407 => _29407(), 'optionalAccess', _29408 => _29408.fileName]), () => ( ""));
       return /[\\/]lib\.[^\\/]*\.d\.ts$/.test(file) || /[\\/]node_modules[\\/]typescript[\\/]/.test(file);
@@ -119601,12 +119601,12 @@ ${this.getIden(identation + 1)}let mut ${this.printNode(p.name, 0)}: Value = get
     if (type === void 0)
       return false;
     if (type.flags & (_sync.TypeFlags.Union | _sync.TypeFlags.Intersection)) {
-      return (_nullishCoalesce(_chunkSLNKTM7Ocjs.typeParts.call(void 0, type), () => ( []))).some((member) => this.isClassInstanceType(member));
+      return (_nullishCoalesce(_chunkX4CKKDYQcjs.typeParts.call(void 0, type), () => ( []))).some((member) => this.isClassInstanceType(member));
     }
     const symbol = _nullishCoalesce(this.typeSymbolOf(type), () => ( type.getAliasSymbol()));
     if (_optionalChain([symbol, 'optionalAccess', _29409 => _29409.flags]) & _sync.SymbolFlags.Class)
       return true;
-    const declarations = _chunkSLNKTM7Ocjs.symbolDeclarations.call(void 0, symbol);
+    const declarations = _chunkX4CKKDYQcjs.symbolDeclarations.call(void 0, symbol);
     return declarations.some((d) => _is.isClassDeclaration.call(void 0, d) || _is.isClassExpression.call(void 0, d));
   }
   hasCallableShape(type) {
@@ -119616,13 +119616,13 @@ ${this.getIden(identation + 1)}let mut ${this.printNode(p.name, 0)}: Value = get
   isProvenListType(type) {
     if (!(type.flags & _sync.TypeFlags.Object))
       return false;
-    const objectFlags = (_nullishCoalesce(type.objectFlags, () => ( 0))) | (_nullishCoalesce(_optionalChain([_chunkSLNKTM7Ocjs.typeTarget.call(void 0, type), 'optionalAccess', _29410 => _29410.objectFlags]), () => ( 0)));
+    const objectFlags = (_nullishCoalesce(type.objectFlags, () => ( 0))) | (_nullishCoalesce(_optionalChain([_chunkX4CKKDYQcjs.typeTarget.call(void 0, type), 'optionalAccess', _29410 => _29410.objectFlags]), () => ( 0)));
     if (objectFlags & _sync.ObjectFlags.Tuple)
       return true;
     const name = _optionalChain([this, 'access', _29411 => _29411.typeSymbolOf, 'call', _29412 => _29412(type), 'optionalAccess', _29413 => _29413.name]);
     if (name === "Array" || name === "ReadonlyArray")
       return true;
-    const targetName = _optionalChain([this, 'access', _29414 => _29414.typeSymbolOf, 'call', _29415 => _29415(_chunkSLNKTM7Ocjs.typeTarget.call(void 0, type)), 'optionalAccess', _29416 => _29416.name]);
+    const targetName = _optionalChain([this, 'access', _29414 => _29414.typeSymbolOf, 'call', _29415 => _29415(_chunkX4CKKDYQcjs.typeTarget.call(void 0, type)), 'optionalAccess', _29416 => _29416.name]);
     return targetName === "Array" || targetName === "ReadonlyArray";
   }
   // True only for object types the rust port represents as `Value::Dict` (plain interfaces / index-signature / literal types — never classes).
@@ -119630,7 +119630,7 @@ ${this.getIden(identation + 1)}let mut ${this.printNode(p.name, 0)}: Value = get
     if (type === void 0)
       return false;
     if (type.flags & _sync.TypeFlags.Union) {
-      const parts = _nullishCoalesce(_chunkSLNKTM7Ocjs.typeParts.call(void 0, type), () => ( []));
+      const parts = _nullishCoalesce(_chunkX4CKKDYQcjs.typeParts.call(void 0, type), () => ( []));
       const nullish = parts.filter((p) => this.rustTypeIsNullish(p));
       const valueParts = parts.filter((p) => !this.rustTypeIsNullish(p));
       return nullish.length > 0 && valueParts.length > 0 && valueParts.every((p) => this.isProvenMapType(p));
@@ -119685,7 +119685,7 @@ ${this.getIden(identation + 1)}let mut ${this.printNode(p.name, 0)}: Value = get
       return void 0;
     return this.rustCheckerNodeMemo(this.rustCalleeDeclMemo, checker, node, () => {
       try {
-        return _chunkSLNKTM7Ocjs.signatureDeclaration.call(void 0, checker.getResolvedSignature(node));
+        return _chunkX4CKKDYQcjs.signatureDeclaration.call(void 0, checker.getResolvedSignature(node));
       } catch (e) {
         return void 0;
       }
@@ -119703,7 +119703,7 @@ ${this.getIden(identation + 1)}let mut ${this.printNode(p.name, 0)}: Value = get
       let returns = 0;
       let all = true;
       const visit = (node) => {
-        if (!all || node !== body && _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, node))
+        if (!all || node !== body && _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, node))
           return;
         if (_is.isReturnStatement.call(void 0, node)) {
           returns++;
@@ -119812,7 +119812,7 @@ ${this.getIden(identation + 1)}let mut ${this.printNode(p.name, 0)}: Value = get
         return true;
       if (this.rustVenueStrArgSlot(n))
         return true;
-      const statement = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, n.parent, (a) => _is.isStatement.call(void 0, a));
+      const statement = _chunkX4CKKDYQcjs.findAncestor.call(void 0, n.parent, (a) => _is.isStatement.call(void 0, a));
       if (statement === void 0 || _is.isBlock.call(void 0, statement))
         return true;
       const column = statement.getStart() - String(statement.getSourceFile().text).lastIndexOf("\n", statement.getStart()) - 1;
@@ -119883,7 +119883,7 @@ ${this.getIden(identation + 1)}let mut ${this.printNode(p.name, 0)}: Value = get
       return !(_is.isBinaryExpression.call(void 0, parent.parent) && parent.parent.left === parent);
     if (this.rustStrSlotThrownConcat(n))
       return true;
-    return _is.isReturnStatement.call(void 0, parent) && parent.expression === n && this.rustNativeStrReturnKind(_chunkSLNKTM7Ocjs.findAncestor.call(void 0, parent.parent, _chunkSLNKTM7Ocjs.isFunctionLike)) !== "str";
+    return _is.isReturnStatement.call(void 0, parent) && parent.expression === n && this.rustNativeStrReturnKind(_chunkX4CKKDYQcjs.findAncestor.call(void 0, parent.parent, _chunkX4CKKDYQcjs.isFunctionLike)) !== "str";
   }
   /** A `+` operand of a thrown error message: the statement diverges, so the slot moves into its `format!`. */
   rustStrSlotThrownConcat(n) {
@@ -119948,7 +119948,7 @@ ${this.getIden(identation + 1)}let mut ${this.printNode(p.name, 0)}: Value = get
       return false;
     const owner = _optionalChain([declaration, 'access', _29439 => _29439.parent, 'optionalAccess', _29440 => _29440.parent]);
     for (let up = node.parent; up !== void 0 && !(up.pos <= owner.pos && owner.end <= up.end); up = up.parent) {
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up) || up.kind === _ast.SyntaxKind.ForStatement || up.kind === _ast.SyntaxKind.ForOfStatement || up.kind === _ast.SyntaxKind.ForInStatement || up.kind === _ast.SyntaxKind.WhileStatement || up.kind === _ast.SyntaxKind.DoStatement)
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up) || up.kind === _ast.SyntaxKind.ForStatement || up.kind === _ast.SyntaxKind.ForOfStatement || up.kind === _ast.SyntaxKind.ForInStatement || up.kind === _ast.SyntaxKind.WhileStatement || up.kind === _ast.SyntaxKind.DoStatement)
         return false;
     }
     return true;
@@ -120108,10 +120108,10 @@ ${this.getIden(identation + 1)}let mut ${this.printNode(p.name, 0)}: Value = get
           return false;
         if (loose && (form !== "test" || this.literalKindOfNode(this.unwrapParens(n.parent.left === n ? n.parent.right : n.parent.left)) === "null"))
           return false;
-        const push = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, n, (m) => _is.isStatement.call(void 0, m) || _is.isCallExpression.call(void 0, m) && _is.isPropertyAccessExpression.call(void 0, m.expression) && m.expression.name.text === "push");
+        const push = _chunkX4CKKDYQcjs.findAncestor.call(void 0, n, (m) => _is.isStatement.call(void 0, m) || _is.isCallExpression.call(void 0, m) && _is.isPropertyAccessExpression.call(void 0, m.expression) && m.expression.name.text === "push");
         if (push !== void 0 && _is.isCallExpression.call(void 0, push))
           return false;
-        const write = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, n, (m) => _is.isStatement.call(void 0, m) || _is.isBinaryExpression.call(void 0, m) && m.operatorToken.kind === _ast.SyntaxKind.EqualsToken);
+        const write = _chunkX4CKKDYQcjs.findAncestor.call(void 0, n, (m) => _is.isStatement.call(void 0, m) || _is.isBinaryExpression.call(void 0, m) && m.operatorToken.kind === _ast.SyntaxKind.EqualsToken);
         if (form === "box" && write !== void 0 && _is.isBinaryExpression.call(void 0, write) && _is.isIdentifier.call(void 0, write.left) && this.isNodeInsideNode(n, write.right))
           return false;
         if (form !== "box")
@@ -120547,7 +120547,7 @@ ${this.getIden(identation + 1)}let mut ${this.printNode(p.name, 0)}: Value = get
     const type = this.getCheckedTypeOf(node);
     if (type === void 0)
       return false;
-    const parts = type.flags & _sync.TypeFlags.Union ? _nullishCoalesce(_chunkSLNKTM7Ocjs.typeParts.call(void 0, type), () => ( [])) : [type];
+    const parts = type.flags & _sync.TypeFlags.Union ? _nullishCoalesce(_chunkX4CKKDYQcjs.typeParts.call(void 0, type), () => ( [])) : [type];
     let strings = 0;
     for (const part of parts) {
       if (part.flags & (_sync.TypeFlags.String | _sync.TypeFlags.StringLiteral)) {
@@ -120690,7 +120690,7 @@ ${this.getIden(identation + 1)}let mut ${this.printNode(p.name, 0)}: Value = get
     const emitted = this.rustParamShadowEmittedSet();
     let scope = current.parent;
     while (scope !== void 0) {
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, scope)) {
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, scope)) {
         const entry = emitted.has(scope) ? this.rustParamShadowTable(scope).get(name) : void 0;
         if (entry !== void 0 && entry.declaration === declaration)
           return entry;
@@ -120703,7 +120703,7 @@ ${this.getIden(identation + 1)}let mut ${this.printNode(p.name, 0)}: Value = get
   rustFunctionDeclaresName(fn, name) {
     let found = false;
     this.rustWalkScope(fn, (node) => {
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, node))
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, node))
         return RUST_WALK_SKIP;
       if ((_is.isVariableDeclaration.call(void 0, node) || _is.isParameterDeclaration.call(void 0, node)) && _is.isIdentifier.call(void 0, node.name) && node.name.text === name) {
         found = true;
@@ -120745,13 +120745,13 @@ ${this.getIden(identation + 1)}let mut ${this.printNode(p.name, 0)}: Value = get
   isProvenShadowListType(type) {
     if (type === void 0 || !(type.flags & _sync.TypeFlags.Object))
       return false;
-    const objectFlags = (_nullishCoalesce(type.objectFlags, () => ( 0))) | (_nullishCoalesce(_optionalChain([_chunkSLNKTM7Ocjs.typeTarget.call(void 0, type), 'optionalAccess', _29499 => _29499.objectFlags]), () => ( 0)));
+    const objectFlags = (_nullishCoalesce(type.objectFlags, () => ( 0))) | (_nullishCoalesce(_optionalChain([_chunkX4CKKDYQcjs.typeTarget.call(void 0, type), 'optionalAccess', _29499 => _29499.objectFlags]), () => ( 0)));
     if (objectFlags & _sync.ObjectFlags.Tuple || this.hasCallableShape(type) || this.isClassInstanceType(type))
       return false;
     const name = _optionalChain([this, 'access', _29500 => _29500.typeSymbolOf, 'call', _29501 => _29501(type), 'optionalAccess', _29502 => _29502.name]);
     if (name === "Array" || name === "ReadonlyArray")
       return true;
-    const targetName = _optionalChain([this, 'access', _29503 => _29503.typeSymbolOf, 'call', _29504 => _29504(_chunkSLNKTM7Ocjs.typeTarget.call(void 0, type)), 'optionalAccess', _29505 => _29505.name]);
+    const targetName = _optionalChain([this, 'access', _29503 => _29503.typeSymbolOf, 'call', _29504 => _29504(_chunkX4CKKDYQcjs.typeTarget.call(void 0, type)), 'optionalAccess', _29505 => _29505.name]);
     return targetName === "Array" || targetName === "ReadonlyArray";
   }
   // Every reference to the parameter must be a printable read, and at least one must exist; anything else (a write, a `Value` pass-through, a Null comparison, a marker key) answers ...
@@ -120875,7 +120875,7 @@ ${this.getIden(identation + 1)}let mut ${this.printNode(p.name, 0)}: Value = get
     if (declaration === void 0 || !_is.isParameterDeclaration.call(void 0, declaration) || declaration.type === void 0)
       return false;
     let fn = key.parent;
-    while (fn !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, fn))
+    while (fn !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, fn))
       fn = fn.parent;
     return fn !== void 0 && declaration.parent === fn;
   }
@@ -121195,7 +121195,7 @@ ${ind}let ${view}: &${map} = &${arc};
       return void 0;
     let declaration;
     try {
-      declaration = _chunkSLNKTM7Ocjs.symbolValueDeclaration.call(void 0, this.getChecker().getSymbolAtLocation(n.name));
+      declaration = _chunkX4CKKDYQcjs.symbolValueDeclaration.call(void 0, this.getChecker().getSymbolAtLocation(n.name));
     } catch (e) {
       return void 0;
     }
@@ -121579,7 +121579,7 @@ ${ind}let ${view}: &${map} = &${arc};
       return void 0;
     let host;
     for (let current = chain.parent; current; current = current.parent) {
-      if (_is.isStatement.call(void 0, current) || _is.isSourceFile.call(void 0, current) || _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, current))
+      if (_is.isStatement.call(void 0, current) || _is.isSourceFile.call(void 0, current) || _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, current))
         break;
       if (_is.isBinaryExpression.call(void 0, current) && current.operatorToken.kind === _ast.SyntaxKind.EqualsToken && this.isNodeInsideNode(chain, current.right) && this.rootPlaceText(current.left) === root)
         host = current;
@@ -121627,7 +121627,7 @@ ${ind}let ${view}: &${map} = &${arc};
       return void 0;
     let host;
     for (let current = chain.parent; current; current = current.parent) {
-      if (_is.isStatement.call(void 0, current) || _is.isSourceFile.call(void 0, current) || _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, current))
+      if (_is.isStatement.call(void 0, current) || _is.isSourceFile.call(void 0, current) || _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, current))
         break;
       if (_is.isBinaryExpression.call(void 0, current) && current.operatorToken.kind === _ast.SyntaxKind.EqualsToken && this.isNodeInsideNode(chain, current.right) && _is.isIdentifier.call(void 0, current.left) && String(current.left.text) === String(receiver.text))
         host = current;
@@ -121835,7 +121835,7 @@ ${ind}let ${view}: &${map} = &${arc};
       return void 0;
     return this.rustCheckerNodeMemo(this.rustDeclOfIdentMemo, checker, node, () => {
       try {
-        return _chunkSLNKTM7Ocjs.symbolValueDeclaration.call(void 0, checker.getSymbolAtLocation(node));
+        return _chunkX4CKKDYQcjs.symbolValueDeclaration.call(void 0, checker.getSymbolAtLocation(node));
       } catch (e) {
         return void 0;
       }
@@ -121881,7 +121881,7 @@ ${ind}let ${view}: &${map} = &${arc};
   /** D2: the proof holds only while nothing re-assigns the local. */
   rustLocalIsReassigned(declaration, name) {
     let scope = declaration;
-    while (scope !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, scope) && !_is.isSourceFile.call(void 0, scope))
+    while (scope !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, scope) && !_is.isSourceFile.call(void 0, scope))
       scope = scope.parent;
     if (scope === void 0)
       return true;
@@ -121914,7 +121914,7 @@ ${ind}let ${view}: &${map} = &${arc};
     if (type === void 0)
       return false;
     if (type.flags & (_sync.TypeFlags.Union | _sync.TypeFlags.Intersection)) {
-      return (_nullishCoalesce(_chunkSLNKTM7Ocjs.typeParts.call(void 0, type), () => ( []))).some((member) => this.rustWsOrderBookClassType(member));
+      return (_nullishCoalesce(_chunkX4CKKDYQcjs.typeParts.call(void 0, type), () => ( []))).some((member) => this.rustWsOrderBookClassType(member));
     }
     if (!(type.flags & _sync.TypeFlags.Object))
       return false;
@@ -121937,14 +121937,14 @@ ${ind}let ${view}: &${map} = &${arc};
     const named = (t) => {
       if (t === void 0)
         return false;
-      return _chunkSLNKTM7Ocjs.symbolDeclarations.call(void 0, this.typeSymbolOf(t)).some((d) => {
+      return _chunkX4CKKDYQcjs.symbolDeclarations.call(void 0, this.typeSymbolOf(t)).some((d) => {
         if (!_is.isClassDeclaration.call(void 0, d) || d.name === void 0 || d.name.text !== "Client")
           return false;
         const file = String(d.getSourceFile().fileName).replace(/\\/g, "/");
         return file.endsWith("/ws/Client.ts") || file.endsWith("/ws/Client.d.ts");
       });
     };
-    return named(type) || (_nullishCoalesce(_chunkSLNKTM7Ocjs.typeParts.call(void 0, type), () => ( []))).some((member) => named(member));
+    return named(type) || (_nullishCoalesce(_chunkX4CKKDYQcjs.typeParts.call(void 0, type), () => ( []))).some((member) => named(member));
   }
   // Constant string argument of `parseInt`/`parseFloat` folded the way rust's `str::parse` would; undefined when the fold is not obviously exact.
   foldParsedStringLiteral(name, text) {
@@ -122040,7 +122040,7 @@ ${ind}let ${view}: &${map} = &${arc};
       return false;
     const root = this.rootPlaceText(node);
     for (let current = node.parent; current; current = current.parent) {
-      if (_is.isStatement.call(void 0, current) || _is.isSourceFile.call(void 0, current) || _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, current))
+      if (_is.isStatement.call(void 0, current) || _is.isSourceFile.call(void 0, current) || _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, current))
         break;
       if (_is.isBinaryExpression.call(void 0, current) && this.isNodeInsideNode(node, current.right)) {
         const op = current.operatorToken.kind;
@@ -122463,7 +122463,7 @@ ${idn}}`;
     if (typedSlots[0] === void 0 || this.rustTestTierSource(write) || /(?:^|[\\/])ts[\\/]src[\\/]test[\\/]/.test(String(write.getSourceFile().fileName)))
       return false;
     let depth = 0;
-    for (let up = write; up !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up); up = up.parent)
+    for (let up = write; up !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up); up = up.parent)
       if (_is.isBlock.call(void 0, up))
         depth++;
     return (depth + 1) * 4 + head.length > 400;
@@ -122473,7 +122473,7 @@ ${idn}}`;
     if (this.rustTestTierSource(write) || !write.left.elements.some((el) => _is.isIdentifier.call(void 0, el) && this.rustScalarUseForms.get(el) === "slot" && _optionalChain([this, 'access', _29558 => _29558.rustScalarLocalOf, 'call', _29559 => _29559(el), 'optionalAccess', _29560 => _29560.kind]) === "ostr"))
       return false;
     let depth = 0;
-    for (let up = write; up !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up); up = up.parent)
+    for (let up = write; up !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up); up = up.parent)
       if (_is.isBlock.call(void 0, up))
         depth++;
     const width = (depth + 1) * 4 + printed.length;
@@ -123079,7 +123079,7 @@ ${this.getIden(identation)}}`;
       const bare2 = `${this.rustBaseTypedBareText(node.expression)}.await`;
       return _optionalChain([node, 'access', _29582 => _29582.parent, 'optionalAccess', _29583 => _29583.kind]) === _ast.SyntaxKind.ExpressionStatement ? bare2 : this.rustScalarBoxText(asyncKind, bare2, node);
     }
-    if (_is.isIdentifier.call(void 0, node.expression) && this.rustInlinesValueSpawn(_chunkSLNKTM7Ocjs.findAncestor.call(void 0, node, _is.isMethodDeclaration))) {
+    if (_is.isIdentifier.call(void 0, node.expression) && this.rustInlinesValueSpawn(_chunkX4CKKDYQcjs.findAncestor.call(void 0, node, _is.isMethodDeclaration))) {
       return this.printNode(node.expression, identation);
     }
     return `${this.printNode(node.expression, identation)}.await`;
@@ -123430,7 +123430,7 @@ ${this.getIden(identation)}}`;
     const n = this.unwrapParens(node);
     if (!_is.isIdentifier.call(void 0, n))
       return false;
-    const clause = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, n, (m) => m.kind === _ast.SyntaxKind.CatchClause && _optionalChain([m, 'access', _29610 => _29610.variableDeclaration, 'optionalAccess', _29611 => _29611.name, 'optionalAccess', _29612 => _29612.text]) === n.text);
+    const clause = _chunkX4CKKDYQcjs.findAncestor.call(void 0, n, (m) => m.kind === _ast.SyntaxKind.CatchClause && _optionalChain([m, 'access', _29610 => _29610.variableDeclaration, 'optionalAccess', _29611 => _29611.name, 'optionalAccess', _29612 => _29612.text]) === n.text);
     if (clause !== void 0 && this.rustCatchBindingIsRead(clause.block, String(n.text)) && this.rustCaughtErrorBinding(clause))
       return true;
     return this.rustH140R06IsCaughtErrorAlias(n);
@@ -123445,7 +123445,7 @@ ${this.getIden(identation)}}`;
     const cls = this.rustCaughtErrorClassName(node.right);
     if (!_is.isIdentifier.call(void 0, left) || cls === void 0)
       return void 0;
-    const clause = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, node, (m) => m.kind === _ast.SyntaxKind.CatchClause && _optionalChain([m, 'access', _29613 => _29613.variableDeclaration, 'optionalAccess', _29614 => _29614.name, 'optionalAccess', _29615 => _29615.text]) === left.text);
+    const clause = _chunkX4CKKDYQcjs.findAncestor.call(void 0, node, (m) => m.kind === _ast.SyntaxKind.CatchClause && _optionalChain([m, 'access', _29613 => _29613.variableDeclaration, 'optionalAccess', _29614 => _29614.name, 'optionalAccess', _29615 => _29615.text]) === left.text);
     const isDirect = clause !== void 0 && this.rustCatchBindingIsRead(clause.block, String(left.text)) && this.rustCaughtErrorBinding(clause);
     if (!isDirect && !this.rustH140R06IsCaughtErrorAlias(left))
       return void 0;
@@ -123597,12 +123597,12 @@ ${iden}}`;
   }
   // A try block that always exits inside a sync method typed `-> bool`: the closure returns the bool itself, the Ok arm returns it from the method and the catch arm runs on a panic ...
   printRustBoolReturnTry(node, identation, read, caught) {
-    const fn = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, node.parent, _chunkSLNKTM7Ocjs.isFunctionLike);
+    const fn = _chunkX4CKKDYQcjs.findAncestor.call(void 0, node.parent, _chunkX4CKKDYQcjs.isFunctionLike);
     if (node.finallyBlock !== void 0 || node.catchClause === void 0 || this.rustMethodTypedReturnKind(fn) !== "bool" || this.isAsyncFunction(fn) || !this.rustStatementAlwaysExits(node.tryBlock))
       return void 0;
     let loopExit = false;
     const visit = (n) => {
-      if (loopExit || _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n))
+      if (loopExit || _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n))
         return;
       if (n.kind === _ast.SyntaxKind.BreakStatement || n.kind === _ast.SyntaxKind.ContinueStatement) {
         loopExit = true;
@@ -123646,7 +123646,7 @@ ${iden}} }`;
     for (let up = node.parent; up !== void 0; up = up.parent) {
       if (this.rustLabelledTryBlocks.has(up))
         return true;
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up) || up.kind === _ast.SyntaxKind.TryStatement)
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up) || up.kind === _ast.SyntaxKind.TryStatement)
         return false;
     }
     return false;
@@ -123657,7 +123657,7 @@ ${iden}} }`;
     const visit = (n) => {
       if (!ok)
         return;
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n) || n.kind === _ast.SyntaxKind.TryStatement || n.kind === _ast.SyntaxKind.BreakStatement || n.kind === _ast.SyntaxKind.ContinueStatement || n.kind === _ast.SyntaxKind.AwaitExpression || n.kind === _ast.SyntaxKind.YieldExpression) {
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n) || n.kind === _ast.SyntaxKind.TryStatement || n.kind === _ast.SyntaxKind.BreakStatement || n.kind === _ast.SyntaxKind.ContinueStatement || n.kind === _ast.SyntaxKind.AwaitExpression || n.kind === _ast.SyntaxKind.YieldExpression) {
         ok = false;
         return;
       }
@@ -123703,7 +123703,7 @@ ${iden}} }`;
       return `${idn}return;`;
     if (exp.kind === _ast.SyntaxKind.ThisKeyword)
       return `${idn}return Value::Null;`;
-    const fn = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, node.parent, _chunkSLNKTM7Ocjs.isFunctionLike);
+    const fn = _chunkX4CKKDYQcjs.findAncestor.call(void 0, node.parent, _chunkX4CKKDYQcjs.isFunctionLike);
     const typedReturn = this.printRustBaseTypedReturn(fn, exp);
     if (typedReturn !== void 0)
       return `${idn}return ${typedReturn};`;
@@ -123803,7 +123803,7 @@ ${iden}} }`;
       } catch (e) {
         d = null;
       }
-      const wsCls = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, node, _is.isClassDeclaration);
+      const wsCls = _chunkX4CKKDYQcjs.findAncestor.call(void 0, node, _is.isClassDeclaration);
       if (d === null && wsCls !== void 0 && this.rustWsResolveTableBuilding.has(wsCls))
         this.rustOwnContainerDecisions.delete(node);
       else
@@ -123823,7 +123823,7 @@ ${iden}} }`;
     const baseList = this.rustBaseStringListReturn(node);
     if (baseList !== void 0)
       return baseList;
-    const wsCls = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, node, _is.isClassDeclaration);
+    const wsCls = _chunkX4CKKDYQcjs.findAncestor.call(void 0, node, _is.isClassDeclaration);
     if (wsCls !== void 0 && this.rustWsListChannel(wsCls).methods.has(node))
       return "list";
     const kind = this.rustVenueContainerDecisionOf(node);
@@ -123836,7 +123836,7 @@ ${iden}} }`;
     let returns = 0;
     let ok = true;
     const visit = (n) => {
-      if (!ok || n !== node.body && _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n))
+      if (!ok || n !== node.body && _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n))
         return;
       if (_is.isReturnStatement.call(void 0, n)) {
         returns++;
@@ -123860,7 +123860,7 @@ ${iden}} }`;
     let returns = 0;
     let ok = true;
     const visit = (n) => {
-      if (!ok || n !== node.body && _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n))
+      if (!ok || n !== node.body && _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n))
         return;
       if (_is.isReturnStatement.call(void 0, n)) {
         returns++;
@@ -123903,7 +123903,7 @@ ${iden}} }`;
     let returns = 0;
     let ok = true;
     const visit = (n) => {
-      if (!ok || n !== node.body && _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n))
+      if (!ok || n !== node.body && _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n))
         return;
       if (_is.isReturnStatement.call(void 0, n)) {
         returns++;
@@ -124087,11 +124087,11 @@ ${iden}} }`;
     if (kind === "list") {
       const awaited = this.unwrapParens(exp);
       const wc = _optionalChain([awaited, 'optionalAccess', _29671 => _29671.kind]) === _ast.SyntaxKind.AwaitExpression ? this.unwrapParens(awaited.expression) : void 0;
-      const wCls = wc !== void 0 && _is.isCallExpression.call(void 0, wc) ? _chunkSLNKTM7Ocjs.findAncestor.call(void 0, wc, _is.isClassDeclaration) : void 0;
+      const wCls = wc !== void 0 && _is.isCallExpression.call(void 0, wc) ? _chunkX4CKKDYQcjs.findAncestor.call(void 0, wc, _is.isClassDeclaration) : void 0;
       if (wCls !== void 0 && this.rustWsListChannel(wCls).watches.has(wc))
         return this.printNode(exp, 0).trim();
     }
-    const fn = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, exp, _chunkSLNKTM7Ocjs.isFunctionLike);
+    const fn = _chunkX4CKKDYQcjs.findAncestor.call(void 0, exp, _chunkX4CKKDYQcjs.isFunctionLike);
     if (kind === "list" && fn !== void 0 && this.rustOwnContainerDecisions.get(fn) !== void 0 && this.rustBaseStringListReturn(fn) === "list")
       return this.rustBaseListPayload(this.unwrapParens(exp));
     if (kind === "list" && this.rustBoxedElementList(exp) && !this.rustUntypedLocalCaller(fn)) {
@@ -124148,7 +124148,7 @@ ${iden}} }`;
   }
   /** A venue method another venue source calls as `this.m (..)`: the child struct reaches the base stub, which keeps `Value`. */
   rustCalledFromOtherVenueFile(fn) {
-    const cls = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, fn, _is.isClassDeclaration);
+    const cls = _chunkX4CKKDYQcjs.findAncestor.call(void 0, fn, _is.isClassDeclaration);
     if (!_is.isIdentifier.call(void 0, _optionalChain([fn, 'optionalAccess', _29677 => _29677.name])) || _optionalChain([cls, 'optionalAccess', _29678 => _29678.name]) === void 0)
       return false;
     const file = String(_nullishCoalesce(_optionalChain([fn, 'access', _29679 => _29679.getSourceFile, 'optionalCall', _29680 => _29680(), 'optionalAccess', _29681 => _29681.fileName]), () => ( ""))).replace(/\\/g, "/");
@@ -124282,7 +124282,7 @@ ${iden}} }`;
     const name = String(v.expression.name.text);
     if (name !== (kind === "dict" ? "safeDict" : "safeList") || v.arguments.length !== 3 || !_is.isStringLiteral.call(void 0, v.arguments[1]))
       return void 0;
-    const cls = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, v, (n) => _is.isClassDeclaration.call(void 0, n));
+    const cls = _chunkX4CKKDYQcjs.findAncestor.call(void 0, v, (n) => _is.isClassDeclaration.call(void 0, n));
     const own = cls === void 0 || cls.members.some((m) => _is.isIdentifier.call(void 0, m.name) && String(m.name.text) === name);
     let base = false;
     try {
@@ -124377,7 +124377,7 @@ ${iden}} }`;
   // A local (single binding in its function, no closure capture of a write) whose declaration and every write is a plain-dict source or nullish. A nullish value leaves a non-Dict, w...
   rustLocalStaysPlain(ident, depth = 0) {
     const checker = this.checkerOrUndefined();
-    const declarations = checker === void 0 ? [] : _chunkSLNKTM7Ocjs.symbolDeclarations.call(void 0, checker.getSymbolAtLocation(ident));
+    const declarations = checker === void 0 ? [] : _chunkX4CKKDYQcjs.symbolDeclarations.call(void 0, checker.getSymbolAtLocation(ident));
     const declaration = declarations.length === 1 ? declarations[0] : void 0;
     if (declaration === void 0 || depth > 4) {
       return false;
@@ -124495,7 +124495,7 @@ ${iden}} }`;
     }
     let declaration;
     try {
-      declaration = _chunkSLNKTM7Ocjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(call));
+      declaration = _chunkX4CKKDYQcjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(call));
     } catch (e) {
       return false;
     }
@@ -124564,7 +124564,7 @@ ${iden}} }`;
   rustCalleeIsBase(call) {
     let declaration;
     try {
-      declaration = _chunkSLNKTM7Ocjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(call));
+      declaration = _chunkX4CKKDYQcjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(call));
     } catch (e) {
       return false;
     }
@@ -124577,7 +124577,7 @@ ${iden}} }`;
       return void 0;
     let declaration;
     try {
-      declaration = _chunkSLNKTM7Ocjs.symbolValueDeclaration.call(void 0, this.getChecker().getSymbolAtLocation(node.name));
+      declaration = _chunkX4CKKDYQcjs.symbolValueDeclaration.call(void 0, this.getChecker().getSymbolAtLocation(node.name));
     } catch (e) {
       return void 0;
     }
@@ -124594,7 +124594,7 @@ ${iden}} }`;
     if (field === void 0)
       return false;
     const fieldType = this.getCheckedTypeOf(field.type);
-    const parts = fieldType.flags & _sync.TypeFlags.Union ? (_nullishCoalesce(_chunkSLNKTM7Ocjs.typeParts.call(void 0, fieldType), () => ( []))).filter((p) => !this.rustTypeIsNullish(p)) : [fieldType];
+    const parts = fieldType.flags & _sync.TypeFlags.Union ? (_nullishCoalesce(_chunkX4CKKDYQcjs.typeParts.call(void 0, fieldType), () => ( []))).filter((p) => !this.rustTypeIsNullish(p)) : [fieldType];
     return parts.length === 1 && this.isProvenMapType(this.getChecker().getIndexTypeOfType(parts[0], _sync.IndexKind.String));
   }
   /** Multi-level literal-keyed chain rooted at a tag-free base config field (`this.urls['api']['ws']`). */
@@ -124760,7 +124760,7 @@ ${iden}} }`;
       return void 0;
     const checker = this.checkerOrUndefined();
     const symbol = _optionalChain([checker, 'optionalAccess', _29741 => _29741.getSymbolAtLocation, 'call', _29742 => _29742(node)]);
-    const declaration = _nullishCoalesce(_chunkSLNKTM7Ocjs.symbolValueDeclaration.call(void 0, symbol), () => ( _chunkSLNKTM7Ocjs.symbolDeclarations.call(void 0, symbol)[0]));
+    const declaration = _nullishCoalesce(_chunkX4CKKDYQcjs.symbolValueDeclaration.call(void 0, symbol), () => ( _chunkX4CKKDYQcjs.symbolDeclarations.call(void 0, symbol)[0]));
     return declaration !== void 0 && declaration.name !== node && this.rustVecLocalIsTyped(declaration) ? declaration : void 0;
   }
   printRustVecPush(node, name, parsedArg) {
@@ -124969,7 +124969,7 @@ ${iden}} }`;
     const type = this.typeOfNodeIfAny(target.name);
     if (type === void 0)
       return false;
-    const parts = type.flags & _sync.TypeFlags.Union ? (_nullishCoalesce(_chunkSLNKTM7Ocjs.typeParts.call(void 0, type), () => ( []))).filter((p) => !this.rustTypeIsNullish(p)) : [type];
+    const parts = type.flags & _sync.TypeFlags.Union ? (_nullishCoalesce(_chunkX4CKKDYQcjs.typeParts.call(void 0, type), () => ( []))).filter((p) => !this.rustTypeIsNullish(p)) : [type];
     return parts.length === 1 && this.isProvenMapType(parts[0]);
   }
   // ral-73a: `this.f = x` (statement, a direct property of `this`, outside the test tier): the field is a `Value` slot that stores the reference, so a native map moves into it whole...
@@ -125329,7 +125329,7 @@ ${iden}} }`;
     let returns = 0;
     let ok = true;
     const visit = (node) => {
-      if (!ok || node !== impl.body && _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, node))
+      if (!ok || node !== impl.body && _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, node))
         return;
       if (_is.isReturnStatement.call(void 0, node)) {
         returns++;
@@ -125357,7 +125357,7 @@ ${iden}} }`;
     }
     let declaration;
     try {
-      declaration = _chunkSLNKTM7Ocjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(call));
+      declaration = _chunkX4CKKDYQcjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(call));
     } catch (e) {
       return false;
     }
@@ -125367,14 +125367,14 @@ ${iden}} }`;
     let returns = 0;
     let ok = true;
     const visit = (node) => {
-      if (!ok || node !== body && _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, node))
+      if (!ok || node !== body && _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, node))
         return;
       if (_is.isReturnStatement.call(void 0, node)) {
         const inner = this.rustSkipWrappers(node.expression);
         if (inner !== void 0 && _is.isCallExpression.call(void 0, inner) && _is.isPropertyAccessExpression.call(void 0, inner.expression) && inner.expression.expression.kind === _ast.SyntaxKind.ThisKeyword) {
           let own;
           try {
-            own = _chunkSLNKTM7Ocjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(inner));
+            own = _chunkX4CKKDYQcjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(inner));
           } catch (e) {
             own = void 0;
           }
@@ -125891,7 +125891,7 @@ ${iden}} }`;
       const type = this.getCheckedTypeOf(node);
       if (type === void 0)
         return false;
-      const parts = type.flags & _sync.TypeFlags.Union ? _nullishCoalesce(_chunkSLNKTM7Ocjs.typeParts.call(void 0, type), () => ( [])) : [type];
+      const parts = type.flags & _sync.TypeFlags.Union ? _nullishCoalesce(_chunkX4CKKDYQcjs.typeParts.call(void 0, type), () => ( [])) : [type];
       return parts.length > 0 && parts.every((part) => {
         if (part.flags & (_sync.TypeFlags.Any | _sync.TypeFlags.Unknown))
           return false;
@@ -125928,7 +125928,7 @@ ${iden}} }`;
   /** ral-wf: the statement `name[k] = v` (one key, `=`) whose value holds `node`. */
   rustBearerSelfWriteHost(node, name) {
     let up = node.parent;
-    while (up !== void 0 && !_is.isStatement.call(void 0, up) && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up)) {
+    while (up !== void 0 && !_is.isStatement.call(void 0, up) && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up)) {
       if (_is.isBinaryExpression.call(void 0, up) && up.operatorToken.kind === _ast.SyntaxKind.EqualsToken && this.isNodeInsideNode(node, up.right)) {
         let left = up.left;
         while (_is.isElementAccessExpression.call(void 0, left) && _is.isElementAccessExpression.call(void 0, left.expression) && _is.isStringLiteralLikeNode.call(void 0, this.rustSkipWrappers(left.expression.argumentExpression)))
@@ -126184,7 +126184,7 @@ ${iden}} }`;
   keyPrintsAsValue(type) {
     if (type === void 0)
       return false;
-    const parts = type.flags & _sync.TypeFlags.Union ? _nullishCoalesce(_chunkSLNKTM7Ocjs.typeParts.call(void 0, type), () => ( [])) : [type];
+    const parts = type.flags & _sync.TypeFlags.Union ? _nullishCoalesce(_chunkX4CKKDYQcjs.typeParts.call(void 0, type), () => ( [])) : [type];
     if (parts.length === 0)
       return false;
     const checker = this.checkerOrUndefined();
@@ -126271,7 +126271,7 @@ ${iden}} }`;
     let returns = 0;
     let ok = true;
     const visit = (n) => {
-      if (!ok || n !== impl.body && _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n))
+      if (!ok || n !== impl.body && _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n))
         return;
       if (_is.isReturnStatement.call(void 0, n)) {
         returns++;
@@ -126453,7 +126453,7 @@ ${iden}} }`;
     if (this.rustFrameLentJsonOperand(node))
       return true;
     let fn = node.parent;
-    while (fn !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, fn))
+    while (fn !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, fn))
       fn = fn.parent;
     if (fn === void 0 || !_is.isMethodDeclaration.call(void 0, fn) || fn.body === void 0 || fn.type !== void 0 && fn.type.kind !== _ast.SyntaxKind.VoidKeyword)
       return false;
@@ -126461,7 +126461,7 @@ ${iden}} }`;
       return false;
     let valued = false;
     const visit = (n) => {
-      if (valued || _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n))
+      if (valued || _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n))
         return;
       if (_is.isReturnStatement.call(void 0, n) && n.expression !== void 0)
         valued = true;
@@ -128164,7 +128164,7 @@ ${iden}} }`;
       return false;
     }
     let depth = 0;
-    for (let up = statement; up !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up); up = up.parent)
+    for (let up = statement; up !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up); up = up.parent)
       if (_is.isBlock.call(void 0, up))
         depth++;
     return depth * 4 + first.length + 20 <= 400;
@@ -128367,7 +128367,7 @@ ${iden}} }`;
       return false;
     const write = n.parent.parent;
     let depth = 0;
-    for (let up = write; up !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up); up = up.parent)
+    for (let up = write; up !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up); up = up.parent)
       if (_is.isBlock.call(void 0, up))
         depth++;
     let rhs = "";
@@ -128413,7 +128413,7 @@ ${iden}} }`;
     const fn = this.rustEnclosingFunction(owner);
     if (fn === void 0 || this.rustEnclosingFunction(rowDecl) !== fn)
       return false;
-    const loop = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, rowDecl, (a) => a === fn || a.kind === _ast.SyntaxKind.ForStatement || a.kind === _ast.SyntaxKind.ForOfStatement || a.kind === _ast.SyntaxKind.ForInStatement || a.kind === _ast.SyntaxKind.WhileStatement);
+    const loop = _chunkX4CKKDYQcjs.findAncestor.call(void 0, rowDecl, (a) => a === fn || a.kind === _ast.SyntaxKind.ForStatement || a.kind === _ast.SyntaxKind.ForOfStatement || a.kind === _ast.SyntaxKind.ForInStatement || a.kind === _ast.SyntaxKind.WhileStatement);
     const loopStart = loop === void 0 || loop === fn ? rowDecl.getStart() : loop.getStart();
     return this.rustLocalUsesAll(owner, String(init.expression.text), true, (u) => {
       if (u === init.expression)
@@ -128427,7 +128427,7 @@ ${iden}} }`;
   rustBuiltKeyWriteLineOk(n, extra = 0) {
     const write = n.parent.parent;
     let depth = 0;
-    for (let up = write; up !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up); up = up.parent)
+    for (let up = write; up !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up); up = up.parent)
       if (_is.isBlock.call(void 0, up))
         depth++;
     let rhs = "";
@@ -128481,7 +128481,7 @@ ${iden}} }`;
       return false;
     if ((type.flags & _sync.TypeFlags.Object) === 0 || this.primitiveKindOfType(type) !== void 0)
       return false;
-    const declarations = _chunkSLNKTM7Ocjs.symbolDeclarations.call(void 0, this.typeSymbolOf(type));
+    const declarations = _chunkX4CKKDYQcjs.symbolDeclarations.call(void 0, this.typeSymbolOf(type));
     if (declarations.length === 0 || !declarations.every((d) => d.kind === _ast.SyntaxKind.InterfaceDeclaration && /ts[\\/]src[\\/]base[\\/]types\.ts$/.test(String(_nullishCoalesce(_optionalChain([d, 'access', _30088 => _30088.getSourceFile, 'optionalCall', _30089 => _30089(), 'optionalAccess', _30090 => _30090.fileName]), () => ( ""))))))
       return false;
     return this.getChecker().getSignaturesOfType(type, _sync.SignatureKind.Call).length === 0;
@@ -128494,7 +128494,7 @@ ${iden}} }`;
     const key = this.rustSkipWrappers(init.argumentExpression);
     if (!_is.isPropertyAccessExpression.call(void 0, field) || field.expression.kind !== _ast.SyntaxKind.ThisKeyword || String(field.name.text) !== "urls" || key === void 0 || !_is.isStringLiteralLikeNode.call(void 0, key))
       return false;
-    const declarations = _chunkSLNKTM7Ocjs.symbolDeclarations.call(void 0, this.getChecker().getSymbolAtLocation(field.name));
+    const declarations = _chunkX4CKKDYQcjs.symbolDeclarations.call(void 0, this.getChecker().getSymbolAtLocation(field.name));
     if (declarations.length === 0 || !declarations.every((d) => d.kind === _ast.SyntaxKind.PropertyDeclaration && _RustTranspiler.RUST_BASE_TIER_FILE.test(String(d.getSourceFile().fileName))))
       return false;
     const element = this.typeOfNodeIfAny(init);
@@ -128768,7 +128768,7 @@ ${iden}} }`;
     const d = this.rustDeclarationOfIdentifier(src);
     const text = super.transformIdentifier(src, _nullishCoalesce(this.ReservedKeywordsReplacements[src.text], () => ( src.text)));
     const fn = this.rustEnclosingFunction(at);
-    let after = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, at, (a) => a.kind === _ast.SyntaxKind.ForStatement || a.kind === _ast.SyntaxKind.ForInStatement || a.kind === _ast.SyntaxKind.ForOfStatement || a.kind === _ast.SyntaxKind.WhileStatement || a.kind === _ast.SyntaxKind.DoStatement || _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, a)) !== fn;
+    let after = _chunkX4CKKDYQcjs.findAncestor.call(void 0, at, (a) => a.kind === _ast.SyntaxKind.ForStatement || a.kind === _ast.SyntaxKind.ForInStatement || a.kind === _ast.SyntaxKind.ForOfStatement || a.kind === _ast.SyntaxKind.WhileStatement || a.kind === _ast.SyntaxKind.DoStatement || _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, a)) !== fn;
     const end = at.getEnd();
     if (!after && d !== void 0)
       this.rustLocalUsesAll(d, String(d.name.text), true, (n) => {
@@ -128894,7 +128894,7 @@ ${iden}} }`;
       return false;
     if (this.rustLocalLastUse(n, own))
       return true;
-    const guard = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, n, (a) => a.kind === _ast.SyntaxKind.IfStatement || _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, a));
+    const guard = _chunkX4CKKDYQcjs.findAncestor.call(void 0, n, (a) => a.kind === _ast.SyntaxKind.IfStatement || _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, a));
     return castRecv && guard !== void 0 && guard.kind === _ast.SyntaxKind.IfStatement && this.rustGuardedBranchLastUse(n, own, guard);
   }
   // ── rustOptReaderBoxUse: a nullable base `safeDict*` read handed on whole ── `Option<Dict>` keeps Null apart from the map, so `x.map_or(Value::Null, Value::Dict)` gives back exac...
@@ -128998,7 +128998,7 @@ ${iden}} }`;
     const type = this.typeOfNodeIfAny(node);
     if (type === void 0)
       return false;
-    const parts = type.flags & _sync.TypeFlags.Union ? _nullishCoalesce(_chunkSLNKTM7Ocjs.typeParts.call(void 0, type), () => ( [])) : [type];
+    const parts = type.flags & _sync.TypeFlags.Union ? _nullishCoalesce(_chunkX4CKKDYQcjs.typeParts.call(void 0, type), () => ( [])) : [type];
     return parts.length > 0 && parts.some((p) => (p.flags & _sync.TypeFlags.StringLike) !== 0) && parts.every((p) => (p.flags & (_sync.TypeFlags.StringLike | _sync.TypeFlags.Undefined | _sync.TypeFlags.Null)) !== 0);
   }
   // `contains_key` on the shared map for a string identifier key, printed from the key's settled decision: a `String` local by `as_str`, an `Option<String>` local by `as_deref` (`No...
@@ -129138,7 +129138,7 @@ ${iden}} }`;
     if (declaration.initializer === void 0)
       return true;
     let depth = 0;
-    for (let p = declaration.parent; p !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, p); p = p.parent)
+    for (let p = declaration.parent; p !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, p); p = p.parent)
       if (_is.isBlock.call(void 0, p))
         depth++;
     const first = String(this.printNode(declaration.initializer, 0)).trim().split("\n")[0];
@@ -129236,7 +129236,7 @@ ${iden}} }`;
     if (!_is.isConditionalExpression.call(void 0, up) || up.condition === arm || !_is.isVariableDeclaration.call(void 0, up.parent) || up.parent.initializer !== up || !_is.isIdentifier.call(void 0, up.parent.name))
       return false;
     for (let p = up.parent; p !== void 0 && !(p.pos <= declaration.pos && declaration.end <= p.end); p = p.parent) {
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, p) || p.kind === _ast.SyntaxKind.ForStatement || p.kind === _ast.SyntaxKind.ForOfStatement || p.kind === _ast.SyntaxKind.ForInStatement || p.kind === _ast.SyntaxKind.WhileStatement || p.kind === _ast.SyntaxKind.DoStatement)
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, p) || p.kind === _ast.SyntaxKind.ForStatement || p.kind === _ast.SyntaxKind.ForOfStatement || p.kind === _ast.SyntaxKind.ForInStatement || p.kind === _ast.SyntaxKind.WhileStatement || p.kind === _ast.SyntaxKind.DoStatement)
         return false;
     }
     return true;
@@ -130199,7 +130199,7 @@ ${iden}} }`;
       if (this.rustDeclaredNode(n) !== d)
         return false;
       const up = n.parent;
-      if (tuple && _is.isArrayLiteralExpression.call(void 0, up) && up.elements.length === 2 && up.elements[1] === n && _is.isReturnStatement.call(void 0, up.parent) && _chunkSLNKTM7Ocjs.findAncestor.call(void 0, up, _chunkSLNKTM7Ocjs.isFunctionLike) === d.parent) {
+      if (tuple && _is.isArrayLiteralExpression.call(void 0, up) && up.elements.length === 2 && up.elements[1] === n && _is.isReturnStatement.call(void 0, up.parent) && _chunkX4CKKDYQcjs.findAncestor.call(void 0, up, _chunkX4CKKDYQcjs.isFunctionLike) === d.parent) {
         uses++;
         return true;
       }
@@ -130423,7 +130423,7 @@ ${iden}} }`;
     };
     const enclosingFn = (n) => {
       let x = n.parent;
-      while (x !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, x))
+      while (x !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, x))
         x = x.parent;
       return x;
     };
@@ -130533,7 +130533,7 @@ ${iden}} }`;
       if (!_is.isIdentifier.call(void 0, id))
         return void 0;
       let fn = id.parent;
-      while (fn !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, fn))
+      while (fn !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, fn))
         fn = fn.parent;
       let found;
       const visit = (x) => {
@@ -130585,7 +130585,7 @@ ${iden}} }`;
       return false;
     let decl;
     try {
-      decl = _chunkSLNKTM7Ocjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(call));
+      decl = _chunkX4CKKDYQcjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(call));
     } catch (e) {
       return false;
     }
@@ -130683,7 +130683,7 @@ ${iden}} }`;
     const key = this.rustSkipWrappers(init.argumentExpression);
     if (key === void 0 || !_is.isNumericLiteral.call(void 0, key) && this.primitiveKindOfType(this.typeOfNodeIfAny(key)) !== "number")
       return false;
-    const declarations = _chunkSLNKTM7Ocjs.symbolDeclarations.call(void 0, this.getChecker().getSymbolAtLocation(field.name));
+    const declarations = _chunkX4CKKDYQcjs.symbolDeclarations.call(void 0, this.getChecker().getSymbolAtLocation(field.name));
     if (declarations.length === 0 || !declarations.every((d) => d.kind === _ast.SyntaxKind.PropertyDeclaration && _RustTranspiler.RUST_BASE_TIER_FILE.test(String(d.getSourceFile().fileName))))
       return false;
     const listType = this.typeOfNodeIfAny(field);
@@ -130762,7 +130762,7 @@ ${iden}} }`;
     let returns = 0;
     let ok = true;
     const visit = (n) => {
-      if (!ok || n !== declaration.body && _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n))
+      if (!ok || n !== declaration.body && _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n))
         return;
       if (_is.isReturnStatement.call(void 0, n)) {
         const v = this.unwrapParens(n.expression);
@@ -130794,7 +130794,7 @@ ${iden}} }`;
     let returns = 0;
     let ok = true;
     const visit = (n) => {
-      if (!ok || n !== declaration.body && _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n))
+      if (!ok || n !== declaration.body && _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n))
         return;
       if (_is.isReturnStatement.call(void 0, n)) {
         const v = this.unwrapParens(n.expression);
@@ -131378,7 +131378,7 @@ ${iden}} }`;
       return false;
     if (!_RustTranspiler.RUST_TYPED_LIST_FIELDS.has(String(node.name.text)) || this.checkerOrUndefined() === void 0)
       return false;
-    const declarations = _chunkSLNKTM7Ocjs.symbolDeclarations.call(void 0, this.getChecker().getSymbolAtLocation(node.name));
+    const declarations = _chunkX4CKKDYQcjs.symbolDeclarations.call(void 0, this.getChecker().getSymbolAtLocation(node.name));
     return declarations.length > 0 && declarations.every((d) => d.kind === _ast.SyntaxKind.PropertyDeclaration && _RustTranspiler.RUST_BASE_TIER_FILE.test(String(d.getSourceFile().fileName)) && this.getChecker().isArrayType(this.typeOfNodeIfAny(d.name)));
   }
   printTypedListFieldRead(node) {
@@ -131460,7 +131460,7 @@ ${iden}} }`;
       return this.rustHandlerTableRead(whenTrueNull ? e.whenFalse : e.whenTrue);
     }
     if (write && _is.isPropertyAccessExpression.call(void 0, e) && e.expression.kind === _ast.SyntaxKind.ThisKeyword) {
-      const member = _chunkSLNKTM7Ocjs.symbolValueDeclaration.call(void 0, this.getChecker().getSymbolAtLocation(e.name));
+      const member = _chunkX4CKKDYQcjs.symbolValueDeclaration.call(void 0, this.getChecker().getSymbolAtLocation(e.name));
       return member !== void 0 && _is.isMethodDeclaration.call(void 0, member);
     }
     if (e.kind === _ast.SyntaxKind.ElementAccessExpression && this.rustHandlerTable(this.rustSkipWrappers(e.expression)))
@@ -131500,7 +131500,7 @@ ${iden}} }`;
     return this.rustCachedBool(this.rustSubscriptionMethodFields, sf, () => this.rustSubscriptionMethodFieldUncached(call));
   }
   rustSubscriptionMethodFieldUncached(call) {
-    const cls = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, call, _is.isClassDeclaration);
+    const cls = _chunkX4CKKDYQcjs.findAncestor.call(void 0, call, _is.isClassDeclaration);
     if (cls === void 0 || cls.name === void 0)
       return false;
     const files = [call.getSourceFile()];
@@ -131551,7 +131551,7 @@ ${iden}} }`;
           const t = this.typeOfNodeIfAny(v);
           return this.isStringOrNullishType(t) && this.isStringLikeType(t);
         }
-        if (_is.isParameterDeclaration.call(void 0, d) && _is.isMethodDeclaration.call(void 0, d.parent) && _is.isIdentifier.call(void 0, d.parent.name) && _chunkSLNKTM7Ocjs.findAncestor.call(void 0, d.parent, _is.isClassDeclaration) === cls) {
+        if (_is.isParameterDeclaration.call(void 0, d) && _is.isMethodDeclaration.call(void 0, d.parent) && _is.isIdentifier.call(void 0, d.parent.name) && _chunkX4CKKDYQcjs.findAncestor.call(void 0, d.parent, _is.isClassDeclaration) === cls) {
           if (d.initializer !== void 0 && !valueOk(d.initializer))
             return false;
           const index = d.parent.parameters.indexOf(d);
@@ -131574,7 +131574,7 @@ ${iden}} }`;
         return false;
       }
       if (_is.isPropertyAccessExpression.call(void 0, v) && v.expression.kind === _ast.SyntaxKind.ThisKeyword) {
-        const member = _chunkSLNKTM7Ocjs.symbolValueDeclaration.call(void 0, checker.getSymbolAtLocation(v.name));
+        const member = _chunkX4CKKDYQcjs.symbolValueDeclaration.call(void 0, checker.getSymbolAtLocation(v.name));
         if (member !== void 0 && _is.isMethodDeclaration.call(void 0, member))
           return true;
       }
@@ -131631,7 +131631,7 @@ ${iden}} }`;
         continue;
       if (!_is.isPropertyAccessExpression.call(void 0, v) || v.expression.kind !== _ast.SyntaxKind.ThisKeyword)
         return false;
-      const member = _chunkSLNKTM7Ocjs.symbolValueDeclaration.call(void 0, this.getChecker().getSymbolAtLocation(v.name));
+      const member = _chunkX4CKKDYQcjs.symbolValueDeclaration.call(void 0, this.getChecker().getSymbolAtLocation(v.name));
       if (member === void 0 || !_is.isMethodDeclaration.call(void 0, member))
         return false;
     }
@@ -131656,7 +131656,7 @@ ${iden}} }`;
     for (const v of literal2.elements) {
       if (!_is.isPropertyAccessExpression.call(void 0, v) || v.expression.kind !== _ast.SyntaxKind.ThisKeyword)
         return false;
-      const member = _chunkSLNKTM7Ocjs.symbolValueDeclaration.call(void 0, this.getChecker().getSymbolAtLocation(v.name));
+      const member = _chunkX4CKKDYQcjs.symbolValueDeclaration.call(void 0, this.getChecker().getSymbolAtLocation(v.name));
       if (member === void 0 || !_is.isMethodDeclaration.call(void 0, member))
         return false;
     }
@@ -131995,7 +131995,7 @@ ${iden}} }`;
       return false;
     let declaration;
     try {
-      declaration = _chunkSLNKTM7Ocjs.symbolValueDeclaration.call(void 0, this.getChecker().getSymbolAtLocation(n.name));
+      declaration = _chunkX4CKKDYQcjs.symbolValueDeclaration.call(void 0, this.getChecker().getSymbolAtLocation(n.name));
     } catch (e) {
       return false;
     }
@@ -132182,7 +132182,7 @@ ${iden}} }`;
     const name = String(call.expression.name.text);
     if (name === "watch" || name === "watchMultiple" || this.isTestSource(call))
       return false;
-    const cls = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, call, _is.isClassDeclaration);
+    const cls = _chunkX4CKKDYQcjs.findAncestor.call(void 0, call, _is.isClassDeclaration);
     const table = cls === void 0 ? null : this.rustWsResolveTable(cls);
     if (table === null)
       return false;
@@ -132235,7 +132235,7 @@ ${iden}} }`;
     const call = this.unwrapParens(awaited.expression);
     if (!_is.isCallExpression.call(void 0, call) || !_is.isPropertyAccessExpression.call(void 0, call.expression) || call.expression.expression.kind !== _ast.SyntaxKind.ThisKeyword)
       return false;
-    const cls = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, call, _is.isClassDeclaration);
+    const cls = _chunkX4CKKDYQcjs.findAncestor.call(void 0, call, _is.isClassDeclaration);
     const table = cls === void 0 ? null : this.rustWsResolveTable(cls);
     if (table === null)
       return false;
@@ -132325,7 +132325,7 @@ ${iden}} }`;
       return false;
     let declaration;
     try {
-      declaration = _chunkSLNKTM7Ocjs.symbolValueDeclaration.call(void 0, this.getChecker().getSymbolAtLocation(n.name));
+      declaration = _chunkX4CKKDYQcjs.symbolValueDeclaration.call(void 0, this.getChecker().getSymbolAtLocation(n.name));
     } catch (e) {
       return false;
     }
@@ -132518,7 +132518,7 @@ ${iden}} }`;
       return false;
     let declaration;
     try {
-      declaration = _chunkSLNKTM7Ocjs.symbolValueDeclaration.call(void 0, this.getChecker().getSymbolAtLocation(n.name));
+      declaration = _chunkX4CKKDYQcjs.symbolValueDeclaration.call(void 0, this.getChecker().getSymbolAtLocation(n.name));
     } catch (e) {
       return false;
     }
@@ -132544,7 +132544,7 @@ ${iden}} }`;
       return false;
     let declaration;
     try {
-      declaration = _chunkSLNKTM7Ocjs.symbolValueDeclaration.call(void 0, this.getChecker().getSymbolAtLocation(n.name));
+      declaration = _chunkX4CKKDYQcjs.symbolValueDeclaration.call(void 0, this.getChecker().getSymbolAtLocation(n.name));
     } catch (e) {
       return false;
     }
@@ -132651,7 +132651,7 @@ ${iden}} }`;
     const selfless = (name) => {
       let declarations = [];
       try {
-        declarations = _chunkSLNKTM7Ocjs.symbolDeclarations.call(void 0, this.getChecker().getSymbolAtLocation(name));
+        declarations = _chunkX4CKKDYQcjs.symbolDeclarations.call(void 0, this.getChecker().getSymbolAtLocation(name));
       } catch (e) {
         return false;
       }
@@ -132981,7 +132981,7 @@ ${iden}} }`;
         seen.delete(declaration);
       }
     }
-    const scope = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, declaration, _chunkSLNKTM7Ocjs.isFunctionLike);
+    const scope = _chunkX4CKKDYQcjs.findAncestor.call(void 0, declaration, _chunkX4CKKDYQcjs.isFunctionLike);
     if (scope === void 0)
       return any;
     seen.add(declaration);
@@ -133095,7 +133095,7 @@ ${iden}} }`;
       }
       return false;
     };
-    for (let cur = n; cur !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, cur); cur = cur.parent) {
+    for (let cur = n; cur !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, cur); cur = cur.parent) {
       const p = cur.parent;
       if (_optionalChain([p, 'optionalAccess', _30500 => _30500.kind]) === _ast.SyntaxKind.IfStatement) {
         const lit = cur === p.thenStatement ? startsWithLit(p.expression) : cur === p.elseStatement ? negStartsWithLit(p.expression) : void 0;
@@ -133139,7 +133139,7 @@ ${iden}} }`;
     };
     if (init === void 0 || this.rustLocalReassigned(declaration) || _optionalChain([declaration, 'access', _30502 => _30502.parent, 'optionalAccess', _30503 => _30503.kind]) !== _ast.SyntaxKind.VariableDeclarationList || !(declaration.parent.flags & _ast.NodeFlags.Const))
       return void 0;
-    const handler = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, declaration, _chunkSLNKTM7Ocjs.isFunctionLike);
+    const handler = _chunkX4CKKDYQcjs.findAncestor.call(void 0, declaration, _chunkX4CKKDYQcjs.isFunctionLike);
     if (handler === void 0 || !_is.isMethodDeclaration.call(void 0, handler) || !_is.isIdentifier.call(void 0, handler.name) || handler.parameters.length < 2)
       return void 0;
     const msgParam = handler.parameters[1];
@@ -133171,7 +133171,7 @@ ${iden}} }`;
     if (!ok || table === void 0 || keys.length === 0)
       return void 0;
     const td = table.parent;
-    const dispatcher = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, table, _chunkSLNKTM7Ocjs.isFunctionLike);
+    const dispatcher = _chunkX4CKKDYQcjs.findAncestor.call(void 0, table, _chunkX4CKKDYQcjs.isFunctionLike);
     if (!_is.isVariableDeclaration.call(void 0, td) || td.initializer !== table || !_is.isIdentifier.call(void 0, td.name) || !(_optionalChain([td, 'access', _30506 => _30506.parent, 'optionalAccess', _30507 => _30507.flags]) & _ast.NodeFlags.Const) || dispatcher === void 0 || !_is.isMethodDeclaration.call(void 0, dispatcher) || !_is.isIdentifier.call(void 0, dispatcher.name) || String(dispatcher.name.text) !== "handleMessage" || dispatcher.parent !== cls || dispatcher.parameters.length !== 2)
       return void 0;
     const dClient = dispatcher.parameters[0];
@@ -133341,7 +133341,7 @@ ${iden}} }`;
         if (p.kind !== _ast.SyntaxKind.PropertyAssignment || !(_is.isStringLiteralLikeNode.call(void 0, p.name) || _is.isIdentifier.call(void 0, p.name)) || String(p.name.text) === guard && p.initializer.kind !== _ast.SyntaxKind.TrueKeyword)
           return false;
       }
-      const scope = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, d, _chunkSLNKTM7Ocjs.isFunctionLike);
+      const scope = _chunkX4CKKDYQcjs.findAncestor.call(void 0, d, _chunkX4CKKDYQcjs.isFunctionLike);
       if (scope === void 0)
         return false;
       const refs = this.rustScopeNameNodes(scope, String(d.name.text));
@@ -133374,7 +133374,7 @@ ${iden}} }`;
   // Patterns of every value the class writes under subscription key `key` (`{ 'key': v }`, `x['key'] = v`); a list field takes the elements of its array literals. Any other write of...
   rustWsSubscriptionKeyPatterns(at, key, element, depth, seen, guard) {
     const any = [[null]];
-    const cls = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, at, _is.isClassDeclaration);
+    const cls = _chunkX4CKKDYQcjs.findAncestor.call(void 0, at, _is.isClassDeclaration);
     if (cls === void 0)
       return any;
     const values = [];
@@ -133456,8 +133456,8 @@ ${iden}} }`;
       return false;
     const value = (e) => this.rustWsRequestIdValue(e);
     const structure = (n) => {
-      const m = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, n, _chunkSLNKTM7Ocjs.isFunctionLike);
-      return m !== void 0 && _is.isMethodDeclaration.call(void 0, m) && _is.isIdentifier.call(void 0, m.name) && /^parse[A-Z]/.test(String(m.name.text)) && !this.isAsyncFunction(m) && _chunkSLNKTM7Ocjs.findAncestor.call(void 0, m.parent, _chunkSLNKTM7Ocjs.isFunctionLike) === void 0;
+      const m = _chunkX4CKKDYQcjs.findAncestor.call(void 0, n, _chunkX4CKKDYQcjs.isFunctionLike);
+      return m !== void 0 && _is.isMethodDeclaration.call(void 0, m) && _is.isIdentifier.call(void 0, m.name) && /^parse[A-Z]/.test(String(m.name.text)) && !this.isAsyncFunction(m) && _chunkX4CKKDYQcjs.findAncestor.call(void 0, m.parent, _chunkX4CKKDYQcjs.isFunctionLike) === void 0;
     };
     let writes = 0;
     let ok = true;
@@ -133580,15 +133580,15 @@ ${iden}} }`;
     const isKeysOfMap = (c) => c !== void 0 && _is.isCallExpression.call(void 0, c) && c.arguments.length === 1 && _is.isPropertyAccessExpression.call(void 0, c.expression) && _is.isIdentifier.call(void 0, c.expression.expression) && c.expression.expression.text === "Object" && c.expression.name.text === "keys" && _is.isIdentifier.call(void 0, this.rustStripWrappers(c.arguments[0])) && this.rustDeclarationOfIdentifier(this.rustStripWrappers(c.arguments[0])) === map;
     if (!isKeysOfMap(keysInit))
       return void 0;
-    const fn = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, map, _chunkSLNKTM7Ocjs.isFunctionLike);
-    if (fn === void 0 || _chunkSLNKTM7Ocjs.findAncestor.call(void 0, n, _chunkSLNKTM7Ocjs.isFunctionLike) !== fn)
+    const fn = _chunkX4CKKDYQcjs.findAncestor.call(void 0, map, _chunkX4CKKDYQcjs.isFunctionLike);
+    if (fn === void 0 || _chunkX4CKKDYQcjs.findAncestor.call(void 0, n, _chunkX4CKKDYQcjs.isFunctionLike) !== fn)
       return void 0;
     let kind;
     let ok = true;
     for (const r of this.rustScopeNameNodes(fn, String(map.name.text))) {
       if (r === map.name || !_is.isIdentifier.call(void 0, r) || this.rustIdentifierIsPropertyName(r))
         continue;
-      if (this.rustDeclarationOfIdentifier(r) !== map || _chunkSLNKTM7Ocjs.findAncestor.call(void 0, r, _chunkSLNKTM7Ocjs.isFunctionLike) !== fn) {
+      if (this.rustDeclarationOfIdentifier(r) !== map || _chunkX4CKKDYQcjs.findAncestor.call(void 0, r, _chunkX4CKKDYQcjs.isFunctionLike) !== fn) {
         ok = false;
         break;
       }
@@ -133646,14 +133646,14 @@ ${iden}} }`;
       if (written && up !== f.incrementor)
         return void 0;
     }
-    const fn = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, list, _chunkSLNKTM7Ocjs.isFunctionLike);
-    if (fn === void 0 || _chunkSLNKTM7Ocjs.findAncestor.call(void 0, n, _chunkSLNKTM7Ocjs.isFunctionLike) !== fn)
+    const fn = _chunkX4CKKDYQcjs.findAncestor.call(void 0, list, _chunkX4CKKDYQcjs.isFunctionLike);
+    if (fn === void 0 || _chunkX4CKKDYQcjs.findAncestor.call(void 0, n, _chunkX4CKKDYQcjs.isFunctionLike) !== fn)
       return void 0;
     let kind;
     for (const r of this.rustScopeNameNodes(fn, String(list.name.text))) {
       if (r === list.name || !_is.isIdentifier.call(void 0, r) || this.rustIdentifierIsPropertyName(r))
         continue;
-      if (this.rustDeclarationOfIdentifier(r) !== list || _chunkSLNKTM7Ocjs.findAncestor.call(void 0, r, _chunkSLNKTM7Ocjs.isFunctionLike) !== fn)
+      if (this.rustDeclarationOfIdentifier(r) !== list || _chunkX4CKKDYQcjs.findAncestor.call(void 0, r, _chunkX4CKKDYQcjs.isFunctionLike) !== fn)
         return void 0;
       const up = r.parent;
       if (_is.isPropertyAccessExpression.call(void 0, up) && up.expression === r && up.name.text === "length" && !this.isNativeWriteTargetBase(up))
@@ -133681,7 +133681,7 @@ ${iden}} }`;
       return _is.isPropertyAccessExpression.call(void 0, e) && e.expression.kind === _ast.SyntaxKind.ThisKeyword && _is.isIdentifier.call(void 0, e.name) && _RustTranspiler.RUST_PLAIN_DICT_FIELDS.has(String(e.name.text)) && this.rustFieldStaysDict(e, String(e.name.text));
     };
     const mapType = (t) => {
-      if (t === void 0 || t.flags & _sync.TypeFlags.Any || t.flags & _sync.TypeFlags.Union && (_nullishCoalesce(_chunkSLNKTM7Ocjs.typeParts.call(void 0, t), () => ( []))).some((p) => p.flags & (_sync.TypeFlags.Undefined | _sync.TypeFlags.Null | _sync.TypeFlags.Void | _sync.TypeFlags.Any)))
+      if (t === void 0 || t.flags & _sync.TypeFlags.Any || t.flags & _sync.TypeFlags.Union && (_nullishCoalesce(_chunkX4CKKDYQcjs.typeParts.call(void 0, t), () => ( []))).some((p) => p.flags & (_sync.TypeFlags.Undefined | _sync.TypeFlags.Null | _sync.TypeFlags.Void | _sync.TypeFlags.Any)))
         return false;
       return !(t.flags & (_sync.TypeFlags.Undefined | _sync.TypeFlags.Null | _sync.TypeFlags.Void)) && this.rustWriteDictShape(t);
     };
@@ -133715,7 +133715,7 @@ ${iden}} }`;
       return mapType(this.typeOfNodeIfAny(x)) || this.rustWsResolvedMap(x, 0) || _is.isIdentifier.call(void 0, x) && this.rustWsResolvedKind(x) === "dict";
     };
     let levels = 0;
-    for (let s = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, n, _is.isStatement); s !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, s); s = s.parent) {
+    for (let s = _chunkX4CKKDYQcjs.findAncestor.call(void 0, n, _is.isStatement); s !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, s); s = s.parent) {
       const list = _is.isBlock.call(void 0, s.parent) ? Array.from(s.parent.statements) : void 0;
       if (list === void 0)
         continue;
@@ -133800,7 +133800,7 @@ ${iden}} }`;
     const file = String(_nullishCoalesce(_optionalChain([declaration, 'access', _30545 => _30545.getSourceFile, 'optionalCall', _30546 => _30546(), 'optionalAccess', _30547 => _30547.fileName]), () => ( "")));
     if (_RustTranspiler.RUST_WS_MAP_RECORD_BUILDERS.has(String(n.expression.name.text)))
       return _RustTranspiler.RUST_BASE_TIER_FILE.test(file);
-    const own = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, declaration, _is.isClassDeclaration) === _chunkSLNKTM7Ocjs.findAncestor.call(void 0, n, _is.isClassDeclaration);
+    const own = _chunkX4CKKDYQcjs.findAncestor.call(void 0, declaration, _is.isClassDeclaration) === _chunkX4CKKDYQcjs.findAncestor.call(void 0, n, _is.isClassDeclaration);
     if (!own && !this.rustWsRestParentMethod(declaration, n) || this.isAsyncFunction(declaration))
       return false;
     return this.rustWsMapReturns(declaration, depth);
@@ -133810,7 +133810,7 @@ ${iden}} }`;
     let returns = 0;
     let ok = true;
     this.rustWalkScope(declaration.body, (r) => {
-      if (r !== declaration.body && _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, r))
+      if (r !== declaration.body && _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, r))
         return RUST_WALK_SKIP;
       if (!_is.isReturnStatement.call(void 0, r))
         return;
@@ -133824,8 +133824,8 @@ ${iden}} }`;
   }
   // ral-84f: `declaration` is a method body of the REST venue class that the ws class of `site` directly extends (`ts/src/pro/<id>.ts` extends the default export of `ts/src/<id>.ts`...
   rustWsRestParentMethod(declaration, site) {
-    const cls = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, site, _is.isClassDeclaration);
-    const owner = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, declaration, _is.isClassDeclaration);
+    const cls = _chunkX4CKKDYQcjs.findAncestor.call(void 0, site, _is.isClassDeclaration);
+    const owner = _chunkX4CKKDYQcjs.findAncestor.call(void 0, declaration, _is.isClassDeclaration);
     if (cls === void 0 || owner === void 0 || owner === cls || !_is.isMethodDeclaration.call(void 0, declaration) || declaration.body === void 0)
       return false;
     const wsFile = String(cls.getSourceFile().fileName).replace(/\\/g, "/");
@@ -133838,11 +133838,11 @@ ${iden}} }`;
       return false;
     const symbol = this.getChecker().getSymbolAtLocation(heritage);
     const aliased = symbol !== void 0 && symbol.flags & _sync.SymbolFlags.Alias ? this.getChecker().getAliasedSymbol(symbol) : symbol;
-    return (_nullishCoalesce(_chunkSLNKTM7Ocjs.symbolDeclarations.call(void 0, aliased), () => ( []))).some((d) => d === owner);
+    return (_nullishCoalesce(_chunkX4CKKDYQcjs.symbolDeclarations.call(void 0, aliased), () => ( []))).some((d) => d === owner);
   }
   /** Any write of the local after its declaration (an assignment or an update). */
   rustLocalReassigned(declaration) {
-    const scope = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, declaration, _chunkSLNKTM7Ocjs.isFunctionLike);
+    const scope = _chunkX4CKKDYQcjs.findAncestor.call(void 0, declaration, _chunkX4CKKDYQcjs.isFunctionLike);
     if (scope === void 0)
       return true;
     for (const r of this.rustScopeNameNodes(scope, String(declaration.name.text))) {
@@ -133874,7 +133874,7 @@ ${iden}} }`;
     const pats = this.rustWsHashPatterns(init.arguments[1], depth + 1, seen).map((q) => _RustTranspiler.rustWsPatternNorm(q));
     if (pats.length === 0 || pats.some((q) => q.every((x) => x === null || x === "")))
       return void 0;
-    const scope = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, declaration, _chunkSLNKTM7Ocjs.isFunctionLike);
+    const scope = _chunkX4CKKDYQcjs.findAncestor.call(void 0, declaration, _chunkX4CKKDYQcjs.isFunctionLike);
     if (scope === void 0)
       return void 0;
     for (const r of this.rustScopeNameNodes(scope, String(declaration.name.text))) {
@@ -134012,8 +134012,8 @@ ${iden}} }`;
   }
   // When `site` sits in a method of `cls` with parameters: the parameter bindings of every call of that method (`this.m (..)`, or `this.spawn (this.m, ..)`), so a hash or value buil...
   rustWsHelperCallSites(cls, site, exprs) {
-    const method = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, site, _chunkSLNKTM7Ocjs.isFunctionLike);
-    if (method === void 0 || !_is.isMethodDeclaration.call(void 0, method) || _chunkSLNKTM7Ocjs.findAncestor.call(void 0, method, _is.isClassDeclaration) !== cls || !_is.isIdentifier.call(void 0, method.name))
+    const method = _chunkX4CKKDYQcjs.findAncestor.call(void 0, site, _chunkX4CKKDYQcjs.isFunctionLike);
+    if (method === void 0 || !_is.isMethodDeclaration.call(void 0, method) || _chunkX4CKKDYQcjs.findAncestor.call(void 0, method, _is.isClassDeclaration) !== cls || !_is.isIdentifier.call(void 0, method.name))
       return void 0;
     const params = Array.from(method.parameters);
     if (params.some((p) => p.dotDotDotToken !== void 0 || !_is.isIdentifier.call(void 0, p.name)) || params.length === 0 || exprs.every((e) => e === null || e === void 0))
@@ -134047,9 +134047,9 @@ ${iden}} }`;
   rustWsReturnPatterns(call, depth, seen) {
     if (!_is.isCallExpression.call(void 0, call) || !_is.isPropertyAccessExpression.call(void 0, call.expression) || call.expression.expression.kind !== _ast.SyntaxKind.ThisKeyword)
       return void 0;
-    const cls = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, call, _is.isClassDeclaration);
+    const cls = _chunkX4CKKDYQcjs.findAncestor.call(void 0, call, _is.isClassDeclaration);
     const declaration = this.rustScalarCallee(call);
-    if (cls === void 0 || declaration === void 0 || !_is.isMethodDeclaration.call(void 0, declaration) || declaration.body === void 0 || _chunkSLNKTM7Ocjs.findAncestor.call(void 0, declaration, _is.isClassDeclaration) !== cls)
+    if (cls === void 0 || declaration === void 0 || !_is.isMethodDeclaration.call(void 0, declaration) || declaration.body === void 0 || _chunkX4CKKDYQcjs.findAncestor.call(void 0, declaration, _is.isClassDeclaration) !== cls)
       return void 0;
     if (seen.has(declaration) || (_nullishCoalesce(declaration.modifiers, () => ( []))).some((m) => m.kind === _ast.SyntaxKind.AsyncKeyword))
       return void 0;
@@ -134059,7 +134059,7 @@ ${iden}} }`;
     const returns = [];
     let other = false;
     this.rustWalkScope(declaration.body, (n) => {
-      if (n !== declaration.body && _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n))
+      if (n !== declaration.body && _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n))
         return RUST_WALK_SKIP;
       if (!_is.isReturnStatement.call(void 0, n))
         return;
@@ -134183,7 +134183,7 @@ ${iden}} }`;
     this.rustWsWatchKinds.set(call, null);
     if (this.isTestSource(call))
       return void 0;
-    const cls = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, call, _is.isClassDeclaration);
+    const cls = _chunkX4CKKDYQcjs.findAncestor.call(void 0, call, _is.isClassDeclaration);
     const table = cls === void 0 ? null : this.rustWsResolveTable(cls);
     if (table === null)
       return void 0;
@@ -134240,12 +134240,12 @@ ${iden}} }`;
         return this.rustWsHashPatterns(harg, 0, /* @__PURE__ */ new Set());
       return this.rustWsHashListPatterns(harg, 0);
     }
-    if (depth >= 3 || !_is.isMethodDeclaration.call(void 0, declaration) || declaration.body === void 0 || _chunkSLNKTM7Ocjs.findAncestor.call(void 0, declaration, _is.isClassDeclaration) !== cls)
+    if (depth >= 3 || !_is.isMethodDeclaration.call(void 0, declaration) || declaration.body === void 0 || _chunkX4CKKDYQcjs.findAncestor.call(void 0, declaration, _is.isClassDeclaration) !== cls)
       return void 0;
     const inner = [];
     let other = false;
     this.rustWalkScope(declaration.body, (n) => {
-      if (n !== declaration.body && _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n))
+      if (n !== declaration.body && _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n))
         return RUST_WALK_SKIP;
       if (!_is.isReturnStatement.call(void 0, n))
         return;
@@ -134256,7 +134256,7 @@ ${iden}} }`;
       }
       if (_is.isIdentifier.call(void 0, awaited)) {
         const d = this.rustDeclarationOfIdentifier(awaited);
-        if (d !== void 0 && _is.isVariableDeclaration.call(void 0, d) && _is.isIdentifier.call(void 0, d.name) && _chunkSLNKTM7Ocjs.findAncestor.call(void 0, d, _chunkSLNKTM7Ocjs.isFunctionLike) === declaration && !this.rustLocalReassigned(d))
+        if (d !== void 0 && _is.isVariableDeclaration.call(void 0, d) && _is.isIdentifier.call(void 0, d.name) && _chunkX4CKKDYQcjs.findAncestor.call(void 0, d, _chunkX4CKKDYQcjs.isFunctionLike) === declaration && !this.rustLocalReassigned(d))
           awaited = this.unwrapParens(d.initializer);
       }
       const c = _optionalChain([awaited, 'optionalAccess', _30581 => _30581.kind]) === _ast.SyntaxKind.AwaitExpression ? this.unwrapParens(awaited.expression) : void 0;
@@ -134297,7 +134297,7 @@ ${iden}} }`;
     const declaration = this.rustScalarCallee(call);
     if (declaration === void 0 || !_is.isMethodDeclaration.call(void 0, declaration) || declaration.body === void 0 || this.isAsyncFunction(declaration))
       return false;
-    if (_chunkSLNKTM7Ocjs.findAncestor.call(void 0, declaration, _is.isClassDeclaration) !== _chunkSLNKTM7Ocjs.findAncestor.call(void 0, call, _is.isClassDeclaration))
+    if (_chunkX4CKKDYQcjs.findAncestor.call(void 0, declaration, _is.isClassDeclaration) !== _chunkX4CKKDYQcjs.findAncestor.call(void 0, call, _is.isClassDeclaration))
       return false;
     const param = declaration.parameters[at];
     if (param === void 0 || !_is.isIdentifier.call(void 0, param.name) || param.dotDotDotToken !== void 0 || this.rustLocalReassigned(param))
@@ -134326,7 +134326,7 @@ ${iden}} }`;
   }
   // ral-54h: the patterns of a method parameter as the union over every caller's argument (each read in the caller's scope); undefined when the method is referenced other than by a ...
   rustWsParamCallerPatterns(param, read, seen) {
-    const cls = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, param, _is.isClassDeclaration);
+    const cls = _chunkX4CKKDYQcjs.findAncestor.call(void 0, param, _is.isClassDeclaration);
     const sites = cls === void 0 ? void 0 : this.rustWsHelperCallSites(cls, param, [param]);
     if (sites === void 0)
       return void 0;
@@ -134354,7 +134354,7 @@ ${iden}} }`;
   }
   // ral-54h: a list parameter never written in its method: each use is `p.length`, `p[i]` read, an object literal value, an `===` operand or a hash-list argument of `this.watch|watc...
   rustWsListParamReadOnly(param, within) {
-    const method = _nullishCoalesce(within, () => ( _chunkSLNKTM7Ocjs.findAncestor.call(void 0, param, _chunkSLNKTM7Ocjs.isFunctionLike)));
+    const method = _nullishCoalesce(within, () => ( _chunkX4CKKDYQcjs.findAncestor.call(void 0, param, _chunkX4CKKDYQcjs.isFunctionLike)));
     if (method === void 0 || !_is.isMethodDeclaration.call(void 0, method) || method.body === void 0 || !_is.isIdentifier.call(void 0, param.name) || param.dotDotDotToken !== void 0 || this.rustLocalReassigned(param))
       return false;
     if (within !== void 0 && !(_optionalChain([param, 'access', _30583 => _30583.parent, 'optionalAccess', _30584 => _30584.flags]) & _ast.NodeFlags.Const))
@@ -134388,7 +134388,7 @@ ${iden}} }`;
     if (!_is.isPropertyAccessExpression.call(void 0, call.expression) || call.expression.expression.kind !== _ast.SyntaxKind.ThisKeyword)
       return false;
     const declaration = this.rustScalarCallee(call);
-    if (declaration === void 0 || !_is.isMethodDeclaration.call(void 0, declaration) || _chunkSLNKTM7Ocjs.findAncestor.call(void 0, declaration, _is.isClassDeclaration) !== _chunkSLNKTM7Ocjs.findAncestor.call(void 0, call, _is.isClassDeclaration))
+    if (declaration === void 0 || !_is.isMethodDeclaration.call(void 0, declaration) || _chunkX4CKKDYQcjs.findAncestor.call(void 0, declaration, _is.isClassDeclaration) !== _chunkX4CKKDYQcjs.findAncestor.call(void 0, call, _is.isClassDeclaration))
       return false;
     const param = declaration.parameters[at];
     return param !== void 0 && this.rustWsListParamReadOnly(param);
@@ -134421,7 +134421,7 @@ ${iden}} }`;
       return this.rustWsParamCallerPatterns(local, (arg) => this.rustWsHashListPatterns(arg, depth + 1), /* @__PURE__ */ new Set());
     }
     const init = local !== void 0 && _is.isVariableDeclaration.call(void 0, local) ? this.rustStripWrappers(local.initializer) : void 0;
-    const scope = local === void 0 ? void 0 : _chunkSLNKTM7Ocjs.findAncestor.call(void 0, local, _chunkSLNKTM7Ocjs.isFunctionLike);
+    const scope = local === void 0 ? void 0 : _chunkX4CKKDYQcjs.findAncestor.call(void 0, local, _chunkX4CKKDYQcjs.isFunctionLike);
     if (init === void 0 || !_is.isArrayLiteralExpression.call(void 0, init) || scope === void 0 || this.rustLocalReassigned(local))
       return void 0;
     const hashes = Array.from(init.elements).flatMap((e) => this.rustWsHashPatterns(e, 0, /* @__PURE__ */ new Set()));
@@ -134455,7 +134455,7 @@ ${iden}} }`;
       target = this.rustDeclarationOfIdentifier(p.left);
     else if (_is.isVariableDeclaration.call(void 0, p) && p.initializer === r && _is.isIdentifier.call(void 0, p.name))
       target = p;
-    if (depth > 3 || target === void 0 || !_is.isVariableDeclaration.call(void 0, target) || !_is.isIdentifier.call(void 0, target.name) || _chunkSLNKTM7Ocjs.findAncestor.call(void 0, target, _chunkSLNKTM7Ocjs.isFunctionLike) !== scope)
+    if (depth > 3 || target === void 0 || !_is.isVariableDeclaration.call(void 0, target) || !_is.isIdentifier.call(void 0, target.name) || _chunkX4CKKDYQcjs.findAncestor.call(void 0, target, _chunkX4CKKDYQcjs.isFunctionLike) !== scope)
       return false;
     for (const n of this.rustScopeNameNodes(scope, String(target.name.text))) {
       if (!_is.isIdentifier.call(void 0, n) || n === target.name || _is.isPropertyAccessExpression.call(void 0, n.parent) && n.parent.name === n)
@@ -134484,7 +134484,7 @@ ${iden}} }`;
       return false;
     let declaration;
     try {
-      declaration = _chunkSLNKTM7Ocjs.symbolValueDeclaration.call(void 0, this.getChecker().getSymbolAtLocation(n.name));
+      declaration = _chunkX4CKKDYQcjs.symbolValueDeclaration.call(void 0, this.getChecker().getSymbolAtLocation(n.name));
     } catch (e) {
       return false;
     }
@@ -134593,7 +134593,7 @@ ${iden}} }`;
     const n = this.rustStripWrappers(node);
     if (this.rustWsCacheUndefined(n))
       return "None";
-    if (this.rustWsWatchResultKind(n) === "book")
+    if (this.rustWsWatchResultKind(n) === "book" || this.rustH142R02WatchedBookInit(n))
       return `${this.printNode(n, 0).trim()}.into()`;
     if (this.rustWsBookMapRead(n))
       return this.rustWsBookMapReadText(n);
@@ -134678,7 +134678,7 @@ ${iden}} }`;
       this.rustWsBookLocals.set(declaration, null);
       const list = declaration.parent;
       const init = this.rustStripWrappers(declaration.initializer);
-      const kind = init === void 0 || this.isTestSource(declaration) && !this.rustH141R01TestBookCtor(init) ? void 0 : this.rustWsBookOptSource(init, false) || this.rustWsCacheUndefined(init) || this.rustWsWatchResultKind(init) === "book" ? "opt" : this.rustWsBookCtorLike(init) || this.rustH141R01TestBookCtor(init) ? "book" : void 0;
+      const kind = init === void 0 || this.isTestSource(declaration) && !this.rustH141R01TestBookCtor(init) ? void 0 : this.rustWsBookOptSource(init, false) || this.rustWsCacheUndefined(init) || this.rustWsWatchResultKind(init) === "book" || this.rustH142R02WatchedBookLocal(declaration) ? "opt" : this.rustWsBookCtorLike(init) || this.rustH141R01TestBookCtor(init) ? "book" : void 0;
       if (kind !== void 0 && _optionalChain([list, 'optionalAccess', _30620 => _30620.kind]) === _ast.SyntaxKind.VariableDeclarationList && list.declarations.length === 1) {
         const forms = /* @__PURE__ */ new Map();
         let reads = 0;
@@ -135030,12 +135030,12 @@ ${iden}} }`;
         return this.rustStrListSliceLent(arg) ? _RustTranspiler.rustLentMark(String(arg.text)) : this.rustSliceArgText(printed[at]);
       return at > 0 && this.rustWsNumberSlot(arg) ? this.rustWsNumberSlotText(arg, printed[at]) : this.rustWsWatchSlotText(arg, printed[at]);
     });
-    const wsCls = methodName === "watchMultiple" || methodName === "watch" ? _chunkSLNKTM7Ocjs.findAncestor.call(void 0, node, _is.isClassDeclaration) : void 0;
+    const wsCls = methodName === "watchMultiple" || methodName === "watch" ? _chunkX4CKKDYQcjs.findAncestor.call(void 0, node, _is.isClassDeclaration) : void 0;
     const outName = wsCls !== void 0 && this.rustWsListChannel(wsCls).watches.has(node) ? methodName === "watch" ? "watch_list" : "watch_multiple_list" : methodName;
     return `self.${outName}(${slots.join(", ")})`;
   }
   rustWsListSettleCall(call) {
-    const cls = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, call, _is.isClassDeclaration);
+    const cls = _chunkX4CKKDYQcjs.findAncestor.call(void 0, call, _is.isClassDeclaration);
     return cls !== void 0 && this.rustWsListChannel(cls).resolves.has(call);
   }
   rustWsListSettleValueText(raw) {
@@ -135143,7 +135143,7 @@ ${iden}} }`;
       this.rustWalkScope(m.body, (n) => {
         if (!ok)
           return RUST_WALK_STOP;
-        if (n !== m.body && _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n))
+        if (n !== m.body && _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n))
           return RUST_WALK_SKIP;
         if (!_is.isReturnStatement.call(void 0, n))
           return;
@@ -135509,7 +135509,7 @@ ${iden}} }`;
     }
     if (this.rustLocalLastUse(n, declaration))
       return true;
-    const guard = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, n, (a) => a.kind === _ast.SyntaxKind.IfStatement || _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, a));
+    const guard = _chunkX4CKKDYQcjs.findAncestor.call(void 0, n, (a) => a.kind === _ast.SyntaxKind.IfStatement || _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, a));
     return guard !== void 0 && guard.kind === _ast.SyntaxKind.IfStatement && this.rustGuardedBranchLastUse(n, declaration, guard);
   }
   /** ral-56s: a base `this.arrayConcat (a, b)` (two operands, non-test tier): always a `Value::Arr`. */
@@ -135550,7 +135550,7 @@ ${iden}} }`;
   /** ral-tf: no later statement of the function pushes to or writes the list, and the use is in no loop or closure. */
   rustBuiltListFrozenAfter(node, declaration, name) {
     for (let up = node.parent; up !== void 0 && !(up.pos <= declaration.pos && declaration.end <= up.end); up = up.parent) {
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up) || up.kind === _ast.SyntaxKind.ForStatement || up.kind === _ast.SyntaxKind.ForOfStatement || up.kind === _ast.SyntaxKind.ForInStatement || up.kind === _ast.SyntaxKind.WhileStatement || up.kind === _ast.SyntaxKind.DoStatement)
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up) || up.kind === _ast.SyntaxKind.ForStatement || up.kind === _ast.SyntaxKind.ForOfStatement || up.kind === _ast.SyntaxKind.ForInStatement || up.kind === _ast.SyntaxKind.WhileStatement || up.kind === _ast.SyntaxKind.DoStatement)
         return false;
     }
     const scope = this.rustEnclosingFunction(declaration);
@@ -135755,7 +135755,7 @@ ${iden}} }`;
     let returns = 0;
     let ok = true;
     const visit = (node) => {
-      if (!ok || node !== impl.body && _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, node))
+      if (!ok || node !== impl.body && _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, node))
         return;
       if (_is.isReturnStatement.call(void 0, node)) {
         returns++;
@@ -135969,7 +135969,7 @@ ${iden}} }`;
     while (statement.parent !== void 0 && !_is.isStatement.call(void 0, statement))
       statement = statement.parent;
     let guard = void 0;
-    for (let up = statement; up !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up); up = up.parent) {
+    for (let up = statement; up !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up); up = up.parent) {
       if (_optionalChain([up, 'access', _30741 => _30741.parent, 'optionalAccess', _30742 => _30742.kind]) === _ast.SyntaxKind.IfStatement && up.parent.thenStatement === up) {
         guard = up.parent;
         break;
@@ -136011,7 +136011,7 @@ ${iden}} }`;
         return false;
     }
     for (let up = node.parent; up !== void 0 && !(up.pos <= declaration.pos && declaration.end <= up.end); up = up.parent) {
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up) || up.kind === _ast.SyntaxKind.ForStatement || up.kind === _ast.SyntaxKind.ForOfStatement || up.kind === _ast.SyntaxKind.ForInStatement || up.kind === _ast.SyntaxKind.WhileStatement || up.kind === _ast.SyntaxKind.DoStatement)
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up) || up.kind === _ast.SyntaxKind.ForStatement || up.kind === _ast.SyntaxKind.ForOfStatement || up.kind === _ast.SyntaxKind.ForInStatement || up.kind === _ast.SyntaxKind.WhileStatement || up.kind === _ast.SyntaxKind.DoStatement)
         return false;
     }
     return true;
@@ -136063,7 +136063,7 @@ ${iden}} }`;
       return false;
     if (!this.rustNnGuardedWrite(up, n) || this.rustDefaultedAliasMove(up) === void 0)
       return false;
-    const guardIf = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, up, (a) => a.kind === _ast.SyntaxKind.IfStatement);
+    const guardIf = _chunkX4CKKDYQcjs.findAncestor.call(void 0, up, (a) => a.kind === _ast.SyntaxKind.IfStatement);
     const guardTest = this.rustSkipWrappers(_optionalChain([guardIf, 'optionalAccess', _30752 => _30752.expression]));
     const scope = this.rustEnclosingFunction(declaration);
     const nameNodes = this.rustScopeNameNodes(scope, String(declaration.name.text));
@@ -136137,7 +136137,7 @@ ${iden}} }`;
     const scope = this.rustEnclosingFunction(declaration);
     const nameNodes = this.rustScopeNameNodes(scope, String(declaration.name.text));
     const later = nameNodes.some((m) => m !== x && _is.isIdentifier.call(void 0, m) && m !== declaration.name && !this.rustIdentifierIsPropertyName(m) && this.rustIdentifierRefersToDeclaration(m, declaration) && m.pos >= node.end);
-    const inLoop = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, node, (a) => a === scope || a.kind === _ast.SyntaxKind.ForStatement || a.kind === _ast.SyntaxKind.ForOfStatement || a.kind === _ast.SyntaxKind.ForInStatement || a.kind === _ast.SyntaxKind.WhileStatement || a.kind === _ast.SyntaxKind.DoStatement) !== scope;
+    const inLoop = _chunkX4CKKDYQcjs.findAncestor.call(void 0, node, (a) => a === scope || a.kind === _ast.SyntaxKind.ForStatement || a.kind === _ast.SyntaxKind.ForOfStatement || a.kind === _ast.SyntaxKind.ForInStatement || a.kind === _ast.SyntaxKind.WhileStatement || a.kind === _ast.SyntaxKind.DoStatement) !== scope;
     const owned = `${name}${later || inLoop ? ".clone()" : ""}.unwrap_or_default()`;
     return bare2 ? owned : `Value::Dict(${owned})`;
   }
@@ -136635,12 +136635,12 @@ ${iden}} }`;
       this.rustOptListBoxes.set(n, this.rustLocalLastUse(n, declaration) ? "mapBoxMove" : "mapBox");
     const finals = /* @__PURE__ */ new Map();
     for (const [n] of boxes) {
-      const ret = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, n, (a) => _is.isReturnStatement.call(void 0, a) || _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, a));
+      const ret = _chunkX4CKKDYQcjs.findAncestor.call(void 0, n, (a) => _is.isReturnStatement.call(void 0, a) || _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, a));
       if (ret !== void 0 && _is.isReturnStatement.call(void 0, ret))
         finals.set(ret, (_nullishCoalesce(finals.get(ret), () => ( 0))) + 1);
     }
     for (const [n, form] of boxes) {
-      const ret = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, n, (a) => _is.isReturnStatement.call(void 0, a) || _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, a));
+      const ret = _chunkX4CKKDYQcjs.findAncestor.call(void 0, n, (a) => _is.isReturnStatement.call(void 0, a) || _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, a));
       const sole = form === "clone" && ret !== void 0 && _is.isReturnStatement.call(void 0, ret) && finals.get(ret) === 1 && !this.rustScopeNameNodes(ret, name).some((m) => m !== n && m.kind === _ast.SyntaxKind.Identifier && this.rustIdentifierRefersToDeclaration(m, declaration));
       const last = form === "clone" && !sole && this.rustLocalLastUse(n, declaration);
       this.rustOptListBoxes.set(n, sole || last ? "move" : form);
@@ -136685,7 +136685,7 @@ ${iden}} }`;
         return false;
     }
     for (let up = n.parent; up !== void 0 && !(up.pos <= declaration.pos && declaration.end <= up.end); up = up.parent) {
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up) || up.kind === _ast.SyntaxKind.ForStatement || up.kind === _ast.SyntaxKind.ForOfStatement || up.kind === _ast.SyntaxKind.ForInStatement || up.kind === _ast.SyntaxKind.WhileStatement || up.kind === _ast.SyntaxKind.DoStatement)
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up) || up.kind === _ast.SyntaxKind.ForStatement || up.kind === _ast.SyntaxKind.ForOfStatement || up.kind === _ast.SyntaxKind.ForInStatement || up.kind === _ast.SyntaxKind.WhileStatement || up.kind === _ast.SyntaxKind.DoStatement)
         return false;
     }
     return true;
@@ -136747,7 +136747,7 @@ ${iden}} }`;
       return false;
     };
     for (let child = n, at = n.parent; at !== void 0 && at !== fn; child = at, at = at.parent) {
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, at))
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, at))
         return void 0;
       if (_is.isIfStatement.call(void 0, at) && child !== at.expression) {
         const held = test(at.expression);
@@ -136816,7 +136816,7 @@ ${iden}} }`;
     const read = this.rustSkipWrappers(node);
     if (read === void 0 || !_is.isPropertyAccessExpression.call(void 0, read) || read.expression.kind !== _ast.SyntaxKind.ThisKeyword)
       return false;
-    const declaration = _chunkSLNKTM7Ocjs.symbolDeclarations.call(void 0, _optionalChain([this, 'access', _30814 => _30814.checkerOrUndefined, 'call', _30815 => _30815(), 'optionalAccess', _30816 => _30816.getSymbolAtLocation, 'call', _30817 => _30817(read.name)]))[0];
+    const declaration = _chunkX4CKKDYQcjs.symbolDeclarations.call(void 0, _optionalChain([this, 'access', _30814 => _30814.checkerOrUndefined, 'call', _30815 => _30815(), 'optionalAccess', _30816 => _30816.getSymbolAtLocation, 'call', _30817 => _30817(read.name)]))[0];
     if (declaration === void 0 || !_is.isPropertyDeclaration.call(void 0, declaration) || !_RustTranspiler.RUST_BASE_TIER_FILE.test(String(declaration.getSourceFile().fileName)))
       return false;
     const type = declaration.type;
@@ -137034,7 +137034,7 @@ ${iden}} }`;
         return void 0;
       const checker = this.checkerOrUndefined();
       const type = checker === void 0 ? void 0 : this.typeOfNodeIfAny(n);
-      const list = type === void 0 ? void 0 : type.flags & _sync.TypeFlags.Union ? (_nullishCoalesce(_chunkSLNKTM7Ocjs.typeParts.call(void 0, type), () => ( []))).find((t) => checker.isArrayType(t)) : type;
+      const list = type === void 0 ? void 0 : type.flags & _sync.TypeFlags.Union ? (_nullishCoalesce(_chunkX4CKKDYQcjs.typeParts.call(void 0, type), () => ( []))).find((t) => checker.isArrayType(t)) : type;
       if (list === void 0 || !checker.isArrayType(list) || this.primitiveKindOfType(_optionalChain([checker, 'access', _30828 => _30828.getTypeArguments, 'optionalCall', _30829 => _30829(list), 'optionalAccess', _30830 => _30830[0]])) !== "string") {
         return this.rust64iStringSliceDeclaration(declaration) ? "join" : void 0;
       }
@@ -137387,7 +137387,7 @@ ${iden}} }`;
     while (statement.parent !== void 0 && !_is.isStatement.call(void 0, statement))
       statement = statement.parent;
     let depth = 0;
-    for (let up = statement; up !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up); up = up.parent)
+    for (let up = statement; up !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up); up = up.parent)
       if (_is.isBlock.call(void 0, up))
         depth++;
     let width = 0;
@@ -138473,7 +138473,7 @@ ${iden}} }`;
       const callee = up.expression;
       if (!_is.isPropertyAccessExpression.call(void 0, callee) || callee.expression.kind !== _ast.SyntaxKind.ThisKeyword)
         return false;
-      return ++handoffs === 1 && _chunkSLNKTM7Ocjs.findAncestor.call(void 0, up, (a) => _RustTranspiler.RUST_LOOP_KINDS.has(a.kind) || _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, a)) === method;
+      return ++handoffs === 1 && _chunkX4CKKDYQcjs.findAncestor.call(void 0, up, (a) => _RustTranspiler.RUST_LOOP_KINDS.has(a.kind) || _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, a)) === method;
     });
     return ok && handoffs === 1;
   }
@@ -138862,7 +138862,7 @@ ${iden}} }`;
   /** ral-53a: no loop or closure between the source's declaration and the alias declaration. */
   rustAliasInitOutsideLoop(alias, declaration) {
     for (let p = alias.parent; p !== void 0 && !(p.pos <= declaration.pos && declaration.end <= p.end); p = p.parent) {
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, p) || p.kind === _ast.SyntaxKind.ForStatement || p.kind === _ast.SyntaxKind.ForOfStatement || p.kind === _ast.SyntaxKind.ForInStatement || p.kind === _ast.SyntaxKind.WhileStatement || p.kind === _ast.SyntaxKind.DoStatement)
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, p) || p.kind === _ast.SyntaxKind.ForStatement || p.kind === _ast.SyntaxKind.ForOfStatement || p.kind === _ast.SyntaxKind.ForInStatement || p.kind === _ast.SyntaxKind.WhileStatement || p.kind === _ast.SyntaxKind.DoStatement)
         return false;
     }
     return true;
@@ -138871,7 +138871,7 @@ ${iden}} }`;
   rustSlotUseOutsideLoop(node, element) {
     const owner = _optionalChain([element, 'access', _31068 => _31068.parent, 'optionalAccess', _31069 => _31069.parent]);
     for (let up = node.parent; up !== void 0 && !(up.pos <= owner.pos && owner.end <= up.end); up = up.parent) {
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up) || up.kind === _ast.SyntaxKind.ForStatement || up.kind === _ast.SyntaxKind.ForOfStatement || up.kind === _ast.SyntaxKind.ForInStatement || up.kind === _ast.SyntaxKind.WhileStatement || up.kind === _ast.SyntaxKind.DoStatement)
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up) || up.kind === _ast.SyntaxKind.ForStatement || up.kind === _ast.SyntaxKind.ForOfStatement || up.kind === _ast.SyntaxKind.ForInStatement || up.kind === _ast.SyntaxKind.WhileStatement || up.kind === _ast.SyntaxKind.DoStatement)
         return false;
     }
     return true;
@@ -138949,7 +138949,7 @@ ${iden}} }`;
         this.rustScalarUseForms.set(n, form);
         if (form === void 0 || form === "err" || form === "key" || form === "okey" || form === "bkey" || form === "targ" && !this.rustWsKeyUse(n) && !this.rustVenueStrLocalArg(n) || form === "kin")
           return false;
-        const push = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, n, (m) => _is.isStatement.call(void 0, m) || _is.isCallExpression.call(void 0, m) && _is.isPropertyAccessExpression.call(void 0, m.expression) && m.expression.name.text === "push");
+        const push = _chunkX4CKKDYQcjs.findAncestor.call(void 0, n, (m) => _is.isStatement.call(void 0, m) || _is.isCallExpression.call(void 0, m) && _is.isPropertyAccessExpression.call(void 0, m.expression) && m.expression.name.text === "push");
         if (push !== void 0 && _is.isCallExpression.call(void 0, push) || (form === "box" || form === "xbox") && !this.rustSlotUseOutsideLoop(n, element))
           return false;
         if (joined && this.rustScalarAliasMove(n, "ostr", element)) {
@@ -138964,7 +138964,7 @@ ${iden}} }`;
           nativeUses++;
           return true;
         }
-        const feeds = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, n, (m) => _is.isStatement.call(void 0, m) || _is.isBinaryExpression.call(void 0, m) && m.operatorToken.kind === _ast.SyntaxKind.EqualsToken && _is.isIdentifier.call(void 0, m.left) || _is.isVariableDeclaration.call(void 0, m));
+        const feeds = _chunkX4CKKDYQcjs.findAncestor.call(void 0, n, (m) => _is.isStatement.call(void 0, m) || _is.isBinaryExpression.call(void 0, m) && m.operatorToken.kind === _ast.SyntaxKind.EqualsToken && _is.isIdentifier.call(void 0, m.left) || _is.isVariableDeclaration.call(void 0, m));
         if (feeds !== void 0 && !_is.isStatement.call(void 0, feeds) && (form === "box" || form === "xbox") && !this.rustStrSlotListElement(n) && !this.rustStrSlotBoxIsNotValueOf(n, feeds))
           return false;
         if (_RustTranspiler.RUST_NIL_SCALAR_NATIVE_FORMS.has(form) || form === "write")
@@ -139043,7 +139043,7 @@ ${iden}} }`;
   }
   // ral-53f: the boxed read (`x.clone().map(Value::from).unwrap_or(Value::Null)`) keeps every printed line of its statement within 400 chars, so the guarded body never boxes a neigh...
   rustStrSlotBoxLineFits(n) {
-    const statement = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, n, (a) => _is.isStatement.call(void 0, a));
+    const statement = _chunkX4CKKDYQcjs.findAncestor.call(void 0, n, (a) => _is.isStatement.call(void 0, a));
     if (statement === void 0 || _is.isBlock.call(void 0, statement))
       return false;
     const column = statement.getStart() - String(statement.getSourceFile().text).lastIndexOf("\n", statement.getStart()) - 1;
@@ -139327,7 +139327,7 @@ ${iden}} }`;
       return _optionalChain([list, 'optionalAccess', _31144 => _31144.kind]) === _ast.SyntaxKind.VariableDeclarationList && (list.flags & _ast.NodeFlags.Const) !== 0 && _is.isObjectLiteralExpression.call(void 0, this.rustSkipWrappers(d.initializer));
     };
     const visit = (node) => {
-      if (!all || node !== declaration.body && _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, node))
+      if (!all || node !== declaration.body && _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, node))
         return;
       if (_is.isReturnStatement.call(void 0, node)) {
         returns++;
@@ -139826,7 +139826,7 @@ ${this.getIden(identation)}}`;
       return false;
     if (String(call.expression.name.text) === "extend")
       return true;
-    const target = _chunkSLNKTM7Ocjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(call));
+    const target = _chunkX4CKKDYQcjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(call));
     const first = _optionalChain([target, 'optionalAccess', _31185 => _31185.parameters, 'optionalAccess', _31186 => _31186[0], 'optionalAccess', _31187 => _31187.name]);
     const rets = [];
     this.rustWalkScope(target.body, (n) => {
@@ -139846,7 +139846,7 @@ ${this.getIden(identation)}}`;
       return false;
     let target;
     try {
-      target = _chunkSLNKTM7Ocjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(call));
+      target = _chunkX4CKKDYQcjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(call));
     } catch (e) {
       return false;
     }
@@ -139879,7 +139879,7 @@ ${this.getIden(identation)}}`;
   rustDeclaredPlainDictField(node) {
     let declaration;
     try {
-      declaration = _chunkSLNKTM7Ocjs.symbolValueDeclaration.call(void 0, this.getChecker().getSymbolAtLocation(node.name));
+      declaration = _chunkX4CKKDYQcjs.symbolValueDeclaration.call(void 0, this.getChecker().getSymbolAtLocation(node.name));
     } catch (e) {
       return false;
     }
@@ -139895,7 +139895,7 @@ ${this.getIden(identation)}}`;
       return void 0;
     }
     const type = this.typeOfNodeIfAny(arg);
-    const parts = type === void 0 ? [] : type.flags & _sync.TypeFlags.Union ? _nullishCoalesce(_chunkSLNKTM7Ocjs.typeParts.call(void 0, type), () => ( [])) : [type];
+    const parts = type === void 0 ? [] : type.flags & _sync.TypeFlags.Union ? _nullishCoalesce(_chunkX4CKKDYQcjs.typeParts.call(void 0, type), () => ( [])) : [type];
     if (parts.some((p) => this.getChecker().isArrayType(p) || this.getChecker().isTupleType(p) || (p.flags & (_sync.TypeFlags.StringLike | _sync.TypeFlags.NumberLike | _sync.TypeFlags.BooleanLike | _sync.TypeFlags.BigIntLike)) !== 0)) {
       return void 0;
     }
@@ -140006,7 +140006,7 @@ ${this.getIden(identation)}}`;
   }
   // ral-43b: `call` sits in the right side of a `+=` (the typed `String` target's push_str join keys on the old operand text, bitget / bybit `channel += limit.toString ()` went back...
   rust43bInPlusEquals(call) {
-    const top = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, call, (m) => _is.isStatement.call(void 0, m) || _is.isBinaryExpression.call(void 0, m) && m.operatorToken.kind === _ast.SyntaxKind.PlusEqualsToken);
+    const top = _chunkX4CKKDYQcjs.findAncestor.call(void 0, call, (m) => _is.isStatement.call(void 0, m) || _is.isBinaryExpression.call(void 0, m) && m.operatorToken.kind === _ast.SyntaxKind.PlusEqualsToken);
     return top !== void 0 && _is.isBinaryExpression.call(void 0, top) && this.isNodeInsideNode(call, top.right);
   }
   // ral-43b: `n` is the only argument of `recv.indexOf(n)`, a typed string local (not a ws key), and `recv` is a string-typed `Value` place (a plain identifier / property chain that...
@@ -140422,7 +140422,7 @@ ${this.getIden(identation)}}`;
     }
     let declarations;
     try {
-      declarations = _chunkSLNKTM7Ocjs.symbolDeclarations.call(void 0, checker.getSymbolAtLocation(callee.name)).filter((d) => d.kind === _ast.SyntaxKind.MethodDeclaration && d.body !== void 0);
+      declarations = _chunkX4CKKDYQcjs.symbolDeclarations.call(void 0, checker.getSymbolAtLocation(callee.name)).filter((d) => d.kind === _ast.SyntaxKind.MethodDeclaration && d.body !== void 0);
     } catch (e) {
       return void 0;
     }
@@ -140521,7 +140521,7 @@ ${this.getIden(identation)}}`;
     const checker = this.checkerOrUndefined();
     if (depth > 5)
       return false;
-    const declarations = checker === void 0 ? [] : _chunkSLNKTM7Ocjs.symbolDeclarations.call(void 0, checker.getSymbolAtLocation(ident));
+    const declarations = checker === void 0 ? [] : _chunkX4CKKDYQcjs.symbolDeclarations.call(void 0, checker.getSymbolAtLocation(ident));
     const declaration = declarations.length === 1 ? declarations[0] : void 0;
     if (declaration === void 0)
       return false;
@@ -140650,7 +140650,7 @@ ${this.getIden(identation)}}`;
     if (node === void 0 || !_is.isIdentifier.call(void 0, node) || this.rustStringLocalIdentifierIsTyped(node))
       return false;
     const checker = this.checkerOrUndefined();
-    const declarations = checker === void 0 ? [] : _chunkSLNKTM7Ocjs.symbolDeclarations.call(void 0, checker.getSymbolAtLocation(node));
+    const declarations = checker === void 0 ? [] : _chunkX4CKKDYQcjs.symbolDeclarations.call(void 0, checker.getSymbolAtLocation(node));
     if (declarations.length !== 1 || !_is.isVariableDeclaration.call(void 0, declarations[0]))
       return false;
     const declaration = declarations[0];
@@ -140907,7 +140907,7 @@ ${this.getIden(identation)}}`;
     }
     let declaration;
     try {
-      declaration = _chunkSLNKTM7Ocjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(call));
+      declaration = _chunkX4CKKDYQcjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(call));
     } catch (e) {
       return void 0;
     }
@@ -140915,7 +140915,7 @@ ${this.getIden(identation)}}`;
       return void 0;
     const kinds = [];
     const visit = (n) => {
-      if (n !== declaration && _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n))
+      if (n !== declaration && _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n))
         return;
       if (_is.isReturnStatement.call(void 0, n))
         kinds.push(n.expression === void 0 ? void 0 : this.rustNumericKind(n.expression, depth + 1));
@@ -140932,7 +140932,7 @@ ${this.getIden(identation)}}`;
       return void 0;
     const here = this.typeOfNodeIfAny(ident);
     const declared = this.typeOfNodeIfAny(declaration.name);
-    if (here !== void 0 && declared !== void 0 && (here.flags === _sync.TypeFlags.Number || here.flags === _sync.TypeFlags.NumberLiteral) && declared.flags & _sync.TypeFlags.Union && (_nullishCoalesce(_chunkSLNKTM7Ocjs.typeParts.call(void 0, declared), () => ( []))).some((t) => t.flags & (_sync.TypeFlags.Undefined | _sync.TypeFlags.Null)) && !this.rustHasWrites(declaration)) {
+    if (here !== void 0 && declared !== void 0 && (here.flags === _sync.TypeFlags.Number || here.flags === _sync.TypeFlags.NumberLiteral) && declared.flags & _sync.TypeFlags.Union && (_nullishCoalesce(_chunkX4CKKDYQcjs.typeParts.call(void 0, declared), () => ( []))).some((t) => t.flags & (_sync.TypeFlags.Undefined | _sync.TypeFlags.Null)) && !this.rustHasWrites(declaration)) {
       return "definite";
     }
     if (!_is.isVariableDeclaration.call(void 0, declaration) || declaration.initializer === void 0 || declaration.type !== void 0)
@@ -141024,7 +141024,7 @@ ${this.getIden(identation)}}`;
       return false;
     if (_is.isIdentifier.call(void 0, inner) && (this.rustStringLocalIdentifierIsTyped(inner) || this.rustVecLocalDeclarationOf(inner) !== void 0))
       return false;
-    const parts = type === void 0 ? [] : type.flags & _sync.TypeFlags.Union ? _nullishCoalesce(_chunkSLNKTM7Ocjs.typeParts.call(void 0, type), () => ( [])) : [type];
+    const parts = type === void 0 ? [] : type.flags & _sync.TypeFlags.Union ? _nullishCoalesce(_chunkX4CKKDYQcjs.typeParts.call(void 0, type), () => ( [])) : [type];
     return parts.length > 0 && parts.every((t) => String(_nullishCoalesce(_nullishCoalesce(_optionalChain([t, 'optionalAccess', _31291 => _31291.symbol, 'optionalAccess', _31292 => _31292.escapedName]), () => ( _optionalChain([t, 'optionalAccess', _31293 => _31293.symbol, 'optionalAccess', _31294 => _31294.name]))), () => ( ""))) !== "Precise");
   }
   concatIsAnchored(left, right, leftType, rightType) {
@@ -141699,7 +141699,7 @@ ${this.getIden(identation)}}`;
     const symbol = this.getChecker().getSymbolAtLocation(param.name);
     let seeds = false;
     const visit = (n) => {
-      if (seeds || n !== method.body && _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n))
+      if (seeds || n !== method.body && _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n))
         return;
       if (_is.isVariableDeclaration.call(void 0, n) && n.initializer !== void 0 && _is.isIdentifier.call(void 0, n.initializer) && this.getChecker().getSymbolAtLocation(n.initializer) === symbol) {
         seeds = true;
@@ -141923,7 +141923,7 @@ ${this.getIden(identation)}}`;
     let num = 0;
     let flag = 0;
     let nil = 0;
-    const parts = _nullishCoalesce(_chunkSLNKTM7Ocjs.typeParts.call(void 0, type), () => ( [type]));
+    const parts = _nullishCoalesce(_chunkX4CKKDYQcjs.typeParts.call(void 0, type), () => ( [type]));
     for (const part of parts) {
       if ((part.flags & (_sync.TypeFlags.String | _sync.TypeFlags.StringLiteral)) !== 0)
         text++;
@@ -142652,7 +142652,7 @@ ${this.getIden(identation)}}`;
       return this.rustCurrencyLocalOf(up.left) !== void 0;
     }
     if (_is.isReturnStatement.call(void 0, up))
-      return this.rustReturnsCurrency(_chunkSLNKTM7Ocjs.findAncestor.call(void 0, up.parent, _chunkSLNKTM7Ocjs.isFunctionLike));
+      return this.rustReturnsCurrency(_chunkX4CKKDYQcjs.findAncestor.call(void 0, up.parent, _chunkX4CKKDYQcjs.isFunctionLike));
     if (_is.isCallExpression.call(void 0, up) && up.expression !== current) {
       const at = Array.from(up.arguments).indexOf(current);
       return at >= 0 && this.rustCurrencySlot(this.rustCalleeParams(up), at);
@@ -142827,7 +142827,7 @@ ${this.getIden(identation)}}`;
     const name = super.printIdentifier(node);
     if (this.rustCurrencyLocalKind(declaration) === "copt")
       return `crate::Value::from(${name}.as_ref())`;
-    if (_is.isReturnStatement.call(void 0, up) && this.rustReturnsCurrency(_chunkSLNKTM7Ocjs.findAncestor.call(void 0, up.parent, _chunkSLNKTM7Ocjs.isFunctionLike)))
+    if (_is.isReturnStatement.call(void 0, up) && this.rustReturnsCurrency(_chunkX4CKKDYQcjs.findAncestor.call(void 0, up.parent, _chunkX4CKKDYQcjs.isFunctionLike)))
       return void 0;
     return `crate::Value::from(Some(&${name}))`;
   }
@@ -142894,7 +142894,7 @@ ${this.getIden(identation)}}`;
     let ok = true;
     let returns = 0;
     const visit = (n) => {
-      if (!ok || n === void 0 || n !== node && _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n))
+      if (!ok || n === void 0 || n !== node && _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n))
         return;
       if (_is.isReturnStatement.call(void 0, n)) {
         returns++;
@@ -143637,7 +143637,7 @@ ${this.getIden(identation)}}`;
   // A `this.json (x)` operand of a pro method called by name only from routed `handleMessage` frames, each handing its own borrowed frame: every caller holds the dict handle, so the...
   rustFrameLentJsonOperand(node) {
     let fn = node.parent;
-    while (fn !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, fn))
+    while (fn !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, fn))
       fn = fn.parent;
     if (fn === void 0 || !_is.isMethodDeclaration.call(void 0, fn) || fn.body === void 0 || !_is.isIdentifier.call(void 0, fn.name) || this.rustMethodReferencedAsValue(fn))
       return false;
@@ -143768,7 +143768,7 @@ ${this.getIden(identation)}}`;
     if (depth > 3 || decl === void 0 || !_is.isVariableDeclaration.call(void 0, decl) || decl.initializer === void 0)
       return false;
     let scope = decl;
-    while (scope !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, scope))
+    while (scope !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, scope))
       scope = scope.parent;
     if (scope === void 0)
       return false;
@@ -143824,7 +143824,7 @@ ${this.getIden(identation)}}`;
     const rets = [];
     let nested = false;
     const visit = (n) => {
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n)) {
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n)) {
         nested = true;
         return;
       }
@@ -143845,7 +143845,7 @@ ${this.getIden(identation)}}`;
     if (_is.isIdentifier.call(void 0, e) && e.text === "undefined")
       return true;
     const t = this.getChecker().getTypeAtLocation(e);
-    const parts = t !== void 0 && t.flags & _sync.TypeFlags.Union ? _nullishCoalesce(_chunkSLNKTM7Ocjs.typeParts.call(void 0, t), () => ( [])) : [t];
+    const parts = t !== void 0 && t.flags & _sync.TypeFlags.Union ? _nullishCoalesce(_chunkX4CKKDYQcjs.typeParts.call(void 0, t), () => ( [])) : [t];
     const prim = _sync.TypeFlags.StringLike | _sync.TypeFlags.NumberLike | _sync.TypeFlags.BooleanLike | _sync.TypeFlags.Undefined | _sync.TypeFlags.Null;
     return parts.length > 0 && parts.every((x) => x !== void 0 && (x.flags & prim) !== 0 && (x.flags & _sync.TypeFlags.Object) === 0);
   }
@@ -143868,7 +143868,7 @@ ${this.getIden(identation)}}`;
     const rets = [];
     let nested = false;
     const visit = (n) => {
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n)) {
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n)) {
         nested = true;
         return;
       }
@@ -143894,7 +143894,7 @@ ${this.getIden(identation)}}`;
       const out = [];
       let nested = false;
       const visit = (n) => {
-        if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n)) {
+        if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n)) {
           nested = true;
           return;
         }
@@ -144074,7 +144074,7 @@ ${this.getIden(identation)}}`;
     if (up === void 0 || !_is.isPropertyAssignment.call(void 0, up) || up.initializer !== id || !_is.isObjectLiteralExpression.call(void 0, up.parent))
       return false;
     let fn = up.parent;
-    while (fn !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, fn))
+    while (fn !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, fn))
       fn = fn.parent;
     let later = false;
     const visit = (n) => {
@@ -144216,7 +144216,7 @@ ${this.getIden(identation)}}`;
       return true;
     if (_is.isReturnStatement.call(void 0, up) && up.expression === id) {
       let fn = up.parent;
-      while (fn !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, fn))
+      while (fn !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, fn))
         fn = fn.parent;
       return fn !== void 0 && _is.isMethodDeclaration.call(void 0, fn) && _optionalChain([this, 'access', _31576 => _31576.rustDeclarationOfIdentifier, 'call', _31577 => _31577(id), 'optionalAccess', _31578 => _31578.parent]) === fn;
     }
@@ -144470,7 +144470,7 @@ ${this.getIden(identation)}}`;
       return true;
     if (this.rustMarketKeyOfLookup(n))
       return true;
-    if (_is.isReturnStatement.call(void 0, up) && up.expression === n && this.rustReturnsMarket(_chunkSLNKTM7Ocjs.findAncestor.call(void 0, up.parent, _chunkSLNKTM7Ocjs.isFunctionLike)))
+    if (_is.isReturnStatement.call(void 0, up) && up.expression === n && this.rustReturnsMarket(_chunkX4CKKDYQcjs.findAncestor.call(void 0, up.parent, _chunkX4CKKDYQcjs.isFunctionLike)))
       return true;
     if (this.rustIsNullTestOf(n) && this.rustNullTestIsCondition(n))
       return true;
@@ -144546,7 +144546,7 @@ ${this.getIden(identation)}}`;
       return declaration !== void 0 && (this.rustMarketLocalKind(declaration) === "smkt" || this.rustMarketLocalKind(declaration) === "opt");
     }
     if (_is.isReturnStatement.call(void 0, up))
-      return this.rustReturnsMarket(_chunkSLNKTM7Ocjs.findAncestor.call(void 0, up.parent, _chunkSLNKTM7Ocjs.isFunctionLike));
+      return this.rustReturnsMarket(_chunkX4CKKDYQcjs.findAncestor.call(void 0, up.parent, _chunkX4CKKDYQcjs.isFunctionLike));
     if (_is.isCallExpression.call(void 0, up) && up.expression !== current) {
       const at = Array.from(up.arguments).indexOf(current);
       return at >= 0 && this.rustMarketSlot(this.rustCalleeParams(up), at);
@@ -145066,7 +145066,7 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
   }
   rustClientFreeReceiver(arg, site) {
     let method = site;
-    while (method !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, method))
+    while (method !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, method))
       method = method.parent;
     if (arg === void 0 || method === void 0 || !_is.isMethodDeclaration.call(void 0, method) || method.body === void 0 || !_is.isIdentifier.call(void 0, method.name))
       return false;
@@ -145269,7 +145269,7 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
         return void 0;
       let declaration;
       try {
-        declaration = _chunkSLNKTM7Ocjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(call));
+        declaration = _chunkX4CKKDYQcjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(call));
       } catch (e) {
         return void 0;
       }
@@ -145310,7 +145310,7 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
       return void 0;
     let declaration;
     try {
-      declaration = _chunkSLNKTM7Ocjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(call));
+      declaration = _chunkX4CKKDYQcjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(call));
     } catch (e) {
       return void 0;
     }
@@ -145422,7 +145422,7 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
       return false;
     let declaration;
     try {
-      declaration = _chunkSLNKTM7Ocjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(rhs));
+      declaration = _chunkX4CKKDYQcjs.signatureDeclaration.call(void 0, this.getChecker().getResolvedSignature(rhs));
     } catch (e) {
       return false;
     }
@@ -145430,7 +145430,7 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
       return false;
     let returns = 0, ok = true;
     const visit = (n) => {
-      if (!ok || _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, n))
+      if (!ok || _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, n))
         return;
       if (_is.isReturnStatement.call(void 0, n)) {
         const e = n.expression === void 0 ? void 0 : this.unwrapParens(n.expression);
@@ -145450,7 +145450,7 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
     if (!_is.isCallExpression.call(void 0, call) || call.arguments.length !== 1 || call.arguments[0] !== n || !_is.isPropertyAccessExpression.call(void 0, call.expression) || String(call.expression.name.text) !== "append" || !_is.isIdentifier.call(void 0, call.expression.expression))
       return false;
     const t = this.typeOfNodeIfAny(call.expression.expression);
-    const parts = t === void 0 ? [] : _nullishCoalesce(_chunkSLNKTM7Ocjs.typeParts.call(void 0, t), () => ( [t]));
+    const parts = t === void 0 ? [] : _nullishCoalesce(_chunkX4CKKDYQcjs.typeParts.call(void 0, t), () => ( [t]));
     return parts.length > 0 && parts.every((p) => (p.flags & (_sync.TypeFlags.Undefined | _sync.TypeFlags.Null)) !== 0 || /^ArrayCache\w*$/.test(String(this.getChecker().typeToString(p))));
   }
   /** The box at such an append: moved at the last use, else the Arc bump; `None` is `Value::Null`. */
@@ -145694,7 +145694,7 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
     if (!_is.isIdentifier.call(void 0, a))
       return false;
     let fn = site;
-    while (fn !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, fn))
+    while (fn !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, fn))
       fn = fn.parent;
     if (fn === void 0)
       return false;
@@ -145926,7 +145926,7 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
     if (!_is.isIdentifier.call(void 0, a) || hops <= 0)
       return false;
     let fn = site;
-    while (fn !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, fn))
+    while (fn !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, fn))
       fn = fn.parent;
     if (fn === void 0)
       return false;
@@ -146068,7 +146068,7 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
     seen.add(method);
     let ok = true;
     const visit = (x) => {
-      if (!ok || x === void 0 || x !== method.body && _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, x))
+      if (!ok || x === void 0 || x !== method.body && _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, x))
         return;
       if (_is.isReturnStatement.call(void 0, x) && (x.expression === void 0 || !this.h29r06Origin(x.expression, method, seen)))
         ok = false;
@@ -146157,14 +146157,14 @@ ${indent}let mut ${varName}: &[crate::types::Market] = __marketsById.records_by_
         continue;
       if (this.rustEnclosingFunction(n) !== scope || n.pos >= statement.pos && n.end <= statement.end)
         return false;
-      const guard = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, statement, (a) => _is.isIfStatement.call(void 0, a) || a === scope);
+      const guard = _chunkX4CKKDYQcjs.findAncestor.call(void 0, statement, (a) => _is.isIfStatement.call(void 0, a) || a === scope);
       const inGuard = guard !== void 0 && _is.isIfStatement.call(void 0, guard) && n.pos >= guard.expression.pos && n.end <= guard.expression.end;
       const up = n.parent;
       if (!inGuard && !(_is.isCallExpression.call(void 0, up) && up.expression !== n && _is.isReturnStatement.call(void 0, up.parent) && up.parent.expression === up))
         return false;
     }
     for (let up = statement.parent; up !== void 0 && up !== scope; up = up.parent) {
-      if (_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, up) || up.kind === _ast.SyntaxKind.TryStatement || up.kind === _ast.SyntaxKind.ForStatement || up.kind === _ast.SyntaxKind.ForOfStatement || up.kind === _ast.SyntaxKind.ForInStatement || up.kind === _ast.SyntaxKind.WhileStatement || up.kind === _ast.SyntaxKind.DoStatement)
+      if (_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, up) || up.kind === _ast.SyntaxKind.TryStatement || up.kind === _ast.SyntaxKind.ForStatement || up.kind === _ast.SyntaxKind.ForOfStatement || up.kind === _ast.SyntaxKind.ForInStatement || up.kind === _ast.SyntaxKind.WhileStatement || up.kind === _ast.SyntaxKind.DoStatement)
         return false;
     }
     return true;
@@ -146309,7 +146309,7 @@ ${indent}    ${body("__r06v")}${head[1]}`;
       return void 0;
     let host;
     for (let current = chain.parent; current; current = current.parent) {
-      if (_is.isStatement.call(void 0, current) || _is.isSourceFile.call(void 0, current) || _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, current))
+      if (_is.isStatement.call(void 0, current) || _is.isSourceFile.call(void 0, current) || _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, current))
         break;
       if (_is.isBinaryExpression.call(void 0, current) && rustIsAssignmentOperator(current.operatorToken.kind)) {
         if (host !== void 0)
@@ -147254,7 +147254,7 @@ ${indent}    ${body("__r06v")}${head[1]}`;
     const arms = init !== void 0 && _is.isConditionalExpression.call(void 0, init) ? [this.unwrapParens(init.whenTrue), this.unwrapParens(init.whenFalse)] : [init];
     if (!arms.every((arm) => arm !== void 0 && _is.isArrayLiteralExpression.call(void 0, arm)))
       return void 0;
-    const cls = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, v, (n) => _is.isClassDeclaration.call(void 0, n));
+    const cls = _chunkX4CKKDYQcjs.findAncestor.call(void 0, v, (n) => _is.isClassDeclaration.call(void 0, n));
     const own = cls === void 0 || cls.members.some((m) => _is.isIdentifier.call(void 0, m.name) && String(m.name.text) === "safeList");
     let base = false;
     try {
@@ -147545,7 +147545,7 @@ ${indent}    ${body("__r06v")}${head[1]}`;
       if (rd.type !== void 0 && (_is.isArrayTypeNode.call(void 0, rd.type) || String(_nullishCoalesce(_optionalChain([rd, 'access', _31819 => _31819.type, 'access', _31820 => _31820.getText, 'optionalCall', _31821 => _31821()]), () => ( ""))).trim() === "List"))
         return true;
       if (!isWs2 && _is.isIdentifier.call(void 0, key)) {
-        const loop = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, recv, (n) => _is.isForStatement.call(void 0, n));
+        const loop = _chunkX4CKKDYQcjs.findAncestor.call(void 0, recv, (n) => _is.isForStatement.call(void 0, n));
         const cond = _optionalChain([loop, 'optionalAccess', _31822 => _31822.condition]) !== void 0 ? this.unwrapParens(loop.condition) : void 0;
         if (cond !== void 0 && _is.isBinaryExpression.call(void 0, cond) && cond.operatorToken.kind === _ast.SyntaxKind.LessThanToken && _is.isIdentifier.call(void 0, cond.left) && String(cond.left.text) === String(key.text) && _is.isPropertyAccessExpression.call(void 0, cond.right) && String(cond.right.name.text) === "length" && _is.isIdentifier.call(void 0, cond.right.expression) && this.rustDeclarationOfIdentifier(cond.right.expression) === rd) {
           return true;
@@ -148921,7 +148921,7 @@ ${pad}})`;
     return isTypeof(l) && isStrLit(r) || isTypeof(r) && isStrLit(l);
   }
   rustH140R05InTypeofStringGuard(node, name) {
-    for (let cur = node; _optionalChain([cur, 'optionalAccess', _31943 => _31943.parent]) !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, cur); cur = cur.parent) {
+    for (let cur = node; _optionalChain([cur, 'optionalAccess', _31943 => _31943.parent]) !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, cur); cur = cur.parent) {
       const p = cur.parent;
       if (p.kind === _ast.SyntaxKind.IfStatement && p.thenStatement === cur && this.rustH140R05HasTypeofStringConjunct(p.expression, name))
         return true;
@@ -149096,7 +149096,7 @@ ${pad}})`;
       return void 0;
     if (!(_is.isIdentifier.call(void 0, arg) && this.rustPlainValueBinding(arg))) {
       const type = this.typeOfNodeIfAny(arg);
-      const parts = type === void 0 ? [] : type.flags & _sync.TypeFlags.Union ? _nullishCoalesce(_chunkSLNKTM7Ocjs.typeParts.call(void 0, type), () => ( [])) : [type];
+      const parts = type === void 0 ? [] : type.flags & _sync.TypeFlags.Union ? _nullishCoalesce(_chunkX4CKKDYQcjs.typeParts.call(void 0, type), () => ( [])) : [type];
       if (parts.some((p) => this.getChecker().isArrayType(p) || this.getChecker().isTupleType(p) || (p.flags & (_sync.TypeFlags.StringLike | _sync.TypeFlags.NumberLike | _sync.TypeFlags.BooleanLike | _sync.TypeFlags.BigIntLike)) !== 0))
         return void 0;
     }
@@ -149152,7 +149152,7 @@ ${pad}})`;
         const decl = parent.parent;
         if (((_nullishCoalesce(_optionalChain([decl, 'access', _31964 => _31964.parent, 'optionalAccess', _31965 => _31965.flags]), () => ( 0))) & _ast.NodeFlags.Const) === 0)
           return false;
-        const clause = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, decl, (m) => m.kind === _ast.SyntaxKind.CatchClause);
+        const clause = _chunkX4CKKDYQcjs.findAncestor.call(void 0, decl, (m) => m.kind === _ast.SyntaxKind.CatchClause);
         const aliasName = String(decl.name.text);
         const catchName = String(_nullishCoalesce(_optionalChain([clause, 'optionalAccess', _31966 => _31966.variableDeclaration, 'optionalAccess', _31967 => _31967.name, 'optionalAccess', _31968 => _31968.text]), () => ( "")));
         if (clause === void 0 || aliasName === "" || aliasName === catchName)
@@ -149184,19 +149184,19 @@ ${pad}})`;
     if (init === void 0 || !_is.isCallExpression.call(void 0, init) || !_is.isIdentifier.call(void 0, init.expression) || String(init.expression.text) !== "getRootException" || init.arguments.length !== 1 || !_is.isIdentifier.call(void 0, init.arguments[0]))
       return false;
     const argName = String(init.arguments[0].text);
-    const clause = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, decl, (m) => m.kind === _ast.SyntaxKind.CatchClause && _optionalChain([m, 'access', _31976 => _31976.variableDeclaration, 'optionalAccess', _31977 => _31977.name, 'optionalAccess', _31978 => _31978.text]) === argName);
+    const clause = _chunkX4CKKDYQcjs.findAncestor.call(void 0, decl, (m) => m.kind === _ast.SyntaxKind.CatchClause && _optionalChain([m, 'access', _31976 => _31976.variableDeclaration, 'optionalAccess', _31977 => _31977.name, 'optionalAccess', _31978 => _31978.text]) === argName);
     return clause !== void 0 && this.rustCatchBindingIsRead(clause.block, argName) && this.rustCaughtErrorBinding(clause);
   }
   rustH140R06IsCaughtErrorAlias(ident) {
     if (!this.rustTestTierSource(ident) || !_is.isIdentifier.call(void 0, ident))
       return false;
-    const clause = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, ident, (m) => m.kind === _ast.SyntaxKind.CatchClause);
+    const clause = _chunkX4CKKDYQcjs.findAncestor.call(void 0, ident, (m) => m.kind === _ast.SyntaxKind.CatchClause);
     if (clause === void 0)
       return false;
     const target = String(ident.text);
     let found = void 0;
     const findDecl = (m) => {
-      if (found !== void 0 || _chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, m) || m !== clause && m.kind === _ast.SyntaxKind.CatchClause)
+      if (found !== void 0 || _chunkX4CKKDYQcjs.isFunctionLike.call(void 0, m) || m !== clause && m.kind === _ast.SyntaxKind.CatchClause)
         return;
       if (_is.isVariableDeclaration.call(void 0, m) && _is.isIdentifier.call(void 0, m.name) && String(m.name.text) === target) {
         found = m;
@@ -149362,7 +149362,7 @@ ${pad}})`;
   rustH140R07TestVecField(node) {
     if (!this.rustH140R07Enabled(node) || !_is.isPropertyAccessExpression.call(void 0, node) || node.expression.kind !== _ast.SyntaxKind.ThisKeyword || !_is.isIdentifier.call(void 0, node.name))
       return false;
-    const cls = _chunkSLNKTM7Ocjs.findAncestor.call(void 0, node, _is.isClassDeclaration);
+    const cls = _chunkX4CKKDYQcjs.findAncestor.call(void 0, node, _is.isClassDeclaration);
     return cls !== void 0 && this.rustH140R07ClassVecFields(cls).has(String(node.name.text));
   }
   printH140R07TestVecFieldRead(node, leftExpr, rightSide) {
@@ -150280,6 +150280,55 @@ ${pad}})`;
       return isDictBearer ? `${rawKey}.as_deref().and_then(|__k| ${recvExpr}.get(__k)).cloned().unwrap_or(Value::Null)` : `${recvExpr}.as_map().and_then(|__m| ${rawKey}.as_deref().and_then(|__k| __m.get(__k)).cloned()).unwrap_or(Value::Null)`;
     }
     return isDictBearer ? `${kExpr}.as_str().and_then(|__k| ${recvExpr}.get(__k)).cloned().unwrap_or(Value::Null)` : `${recvExpr}.as_map().and_then(|__m| ${kExpr}.as_str().and_then(|__k| __m.get(__k)).cloned()).unwrap_or(Value::Null)`;
+  }
+  // ---- H142-R02: type awaited WsOrderBook locals as Option<Book> so Value::limit reaches 0 sites ----
+  rustH142R02HasBookLimitCall(declaration) {
+    if (declaration === void 0 || !_is.isIdentifier.call(void 0, declaration.name))
+      return false;
+    const scope = this.rustEnclosingFunction(declaration);
+    if (scope === void 0)
+      return false;
+    for (const n of this.rustScopeNameNodes(scope, String(declaration.name.text))) {
+      if (n === declaration.name || !_is.isIdentifier.call(void 0, n) || this.rustDeclarationOfIdentifier(n) !== declaration)
+        continue;
+      const p = n.parent;
+      if (_is.isPropertyAccessExpression.call(void 0, p) && p.expression === n && String(p.name.text) === "limit" && _is.isCallExpression.call(void 0, p.parent) && p.parent.expression === p && p.parent.arguments.length === 0)
+        return true;
+    }
+    return false;
+  }
+  rustH142R02WatchedBookLocal(declaration) {
+    if (declaration === void 0 || !_is.isVariableDeclaration.call(void 0, declaration) || !_is.isIdentifier.call(void 0, declaration.name))
+      return false;
+    const file = String(_nullishCoalesce(_optionalChain([declaration, 'access', _32068 => _32068.getSourceFile, 'optionalCall', _32069 => _32069(), 'optionalAccess', _32070 => _32070.fileName]), () => ( ""))).replace(/\\/g, "/");
+    if (!/(?:^|\/)ts\/src\/(?:pro|prediction)\//.test(file) || /(?:^|\/)test\//.test(file) || this.isTestSource(declaration))
+      return false;
+    const init = this.rustStripWrappers(declaration.initializer);
+    if (_optionalChain([init, 'optionalAccess', _32071 => _32071.kind]) !== _ast.SyntaxKind.AwaitExpression)
+      return false;
+    const awaited = this.unwrapParens(init.expression);
+    const isSelfCall = awaited !== void 0 && _is.isCallExpression.call(void 0, awaited) && _is.isPropertyAccessExpression.call(void 0, awaited.expression) && awaited.expression.expression.kind === _ast.SyntaxKind.ThisKeyword;
+    const isFlightIdent = awaited !== void 0 && _is.isIdentifier.call(void 0, awaited);
+    if (!isSelfCall && !isFlightIdent)
+      return false;
+    const type = declaration.type;
+    const declaredBook = _optionalChain([type, 'optionalAccess', _32072 => _32072.kind]) === _ast.SyntaxKind.TypeReference && _is.isIdentifier.call(void 0, type.typeName) && String(type.typeName.text) === "WsOrderBook";
+    return declaredBook || isSelfCall && this.rustH142R02EnclosingReturnsOrderBook(declaration) && this.rustH142R02HasBookLimitCall(declaration);
+  }
+  rustH142R02EnclosingReturnsOrderBook(declaration) {
+    const fn = this.rustEnclosingFunction(declaration);
+    const ret = _optionalChain([fn, 'optionalAccess', _32073 => _32073.type]);
+    if (_optionalChain([ret, 'optionalAccess', _32074 => _32074.kind]) !== _ast.SyntaxKind.TypeReference || !_is.isIdentifier.call(void 0, ret.typeName) || String(ret.typeName.text) !== "Promise" || _optionalChain([ret, 'access', _32075 => _32075.typeArguments, 'optionalAccess', _32076 => _32076.length]) !== 1)
+      return false;
+    const inner = ret.typeArguments[0];
+    return _optionalChain([inner, 'optionalAccess', _32077 => _32077.kind]) === _ast.SyntaxKind.TypeReference && _is.isIdentifier.call(void 0, inner.typeName) && String(inner.typeName.text) === "OrderBook";
+  }
+  rustH142R02WatchedBookInit(node) {
+    let up = node;
+    while (_is.isParenthesizedExpression.call(void 0, _optionalChain([up, 'optionalAccess', _32078 => _32078.parent])) || _is.isAsExpression.call(void 0, _optionalChain([up, 'optionalAccess', _32079 => _32079.parent])) || _is.isNonNullExpression.call(void 0, _optionalChain([up, 'optionalAccess', _32080 => _32080.parent])))
+      up = up.parent;
+    const decl = _optionalChain([up, 'optionalAccess', _32081 => _32081.parent]);
+    return decl !== void 0 && _is.isVariableDeclaration.call(void 0, decl) && decl.initializer === up && this.rustH142R02WatchedBookLocal(decl);
   }
 };
 // node kinds the printer types that the core per-file prefetch leaves to single round trips
@@ -151551,7 +151600,7 @@ var RustTranspiler = _RustTranspiler;
 RustTranspiler.RUST_BY_REF_GENERATED_READERS = new RegExp(RustTranspiler.RUST_BY_REF_GENERATED_READERS.source + "|^safeStringList$");
 
 // src/rustUnusedMut.ts
-_chunkSLNKTM7Ocjs.init_cjs_shims.call(void 0, );
+_chunkX4CKKDYQcjs.init_cjs_shims.call(void 0, );
 var READ_METHODS = /* @__PURE__ */ new Set([
   "clone",
   "as_str",
@@ -151795,7 +151844,7 @@ function rustDropUnusedMut(text) {
 }
 
 // src/cppTranspiler.ts
-_chunkSLNKTM7Ocjs.init_cjs_shims.call(void 0, );
+_chunkX4CKKDYQcjs.init_cjs_shims.call(void 0, );
 
 
 var parserConfig7 = {
@@ -151950,7 +151999,7 @@ var CppTranspiler = class extends BaseTranspiler {
     const constructorBody = this.printFunctionBody(node, identation);
     let superCallParams = "";
     let hasSuperCall = false;
-    _optionalChain([node, 'access', _32068 => _32068.body, 'optionalAccess', _32069 => _32069.statements, 'access', _32070 => _32070.forEach, 'call', _32071 => _32071((statement) => {
+    _optionalChain([node, 'access', _32082 => _32082.body, 'optionalAccess', _32083 => _32083.statements, 'access', _32084 => _32084.forEach, 'call', _32085 => _32085((statement) => {
       if (_is.isExpressionStatement.call(void 0, statement)) {
         const expression = statement.expression;
         if (_is.isCallExpression.call(void 0, expression)) {
@@ -151986,7 +152035,7 @@ var CppTranspiler = class extends BaseTranspiler {
   printReturnStatement(node, identation) {
     if (this.asyncTranspiling && !node.expression) {
       let fn = node.parent;
-      while (fn !== void 0 && !_chunkSLNKTM7Ocjs.isFunctionLike.call(void 0, fn)) {
+      while (fn !== void 0 && !_chunkX4CKKDYQcjs.isFunctionLike.call(void 0, fn)) {
         fn = fn.parent;
       }
       if (fn !== void 0 && this.isAsyncFunction(fn)) {
@@ -152111,7 +152160,7 @@ var CppTranspiler = class extends BaseTranspiler {
   }
   printVariableDeclarationList(node, identation) {
     const declaration = node.declarations[0];
-    if (_optionalChain([declaration, 'optionalAccess', _32072 => _32072.name, 'access', _32073 => _32073.kind]) === _ast.SyntaxKind.ArrayBindingPattern) {
+    if (_optionalChain([declaration, 'optionalAccess', _32086 => _32086.name, 'access', _32087 => _32087.kind]) === _ast.SyntaxKind.ArrayBindingPattern) {
       const arrayBindingPattern = declaration.name;
       const arrayBindingPatternElements = arrayBindingPattern.elements;
       const parsedArrayBindingElements = arrayBindingPatternElements.map((e) => this.printNode(e.name, 0));
@@ -152364,14 +152413,14 @@ var CppTranspiler = class extends BaseTranspiler {
     }
     if (node.expression.kind === _ast.SyntaxKind.NewExpression) {
       const expression = node.expression;
-      const argumentsExp = _nullishCoalesce(_optionalChain([expression, 'optionalAccess', _32074 => _32074.arguments]), () => ( []));
+      const argumentsExp = _nullishCoalesce(_optionalChain([expression, 'optionalAccess', _32088 => _32088.arguments]), () => ( []));
       const parsedArg = _nullishCoalesce(argumentsExp.map((n) => this.printNode(n, 0)).join(", "), () => ( ""));
       const newExpression = this.printNode(expression.expression, 0);
       if (expression.expression.kind === _ast.SyntaxKind.Identifier) {
         const id = expression.expression;
         const symbol = this.getChecker().getSymbolAtLocation(expression.expression);
         if (symbol) {
-          const declarations = (_nullishCoalesce(_optionalChain([this, 'access', _32075 => _32075.getChecker, 'call', _32076 => _32076(), 'access', _32077 => _32077.getDeclaredTypeOfSymbol, 'call', _32078 => _32078(symbol), 'access', _32079 => _32079.getSymbol, 'call', _32080 => _32080(), 'optionalAccess', _32081 => _32081.declarations]), () => ( []))).map((d) => d.resolve());
+          const declarations = (_nullishCoalesce(_optionalChain([this, 'access', _32089 => _32089.getChecker, 'call', _32090 => _32090(), 'access', _32091 => _32091.getDeclaredTypeOfSymbol, 'call', _32092 => _32092(symbol), 'access', _32093 => _32093.getSymbol, 'call', _32094 => _32094(), 'optionalAccess', _32095 => _32095.declarations]), () => ( []))).map((d) => d.resolve());
           const isClassDeclaration5 = declarations.find((l) => l.kind === _ast.SyntaxKind.InterfaceDeclaration || l.kind === _ast.SyntaxKind.ClassDeclaration);
           if (isClassDeclaration5) {
             return this.getIden(identation) + `${this.THROW_TOKEN} ${id.text}(toString(${parsedArg}))${this.LINE_TERMINATOR}`;
@@ -152486,7 +152535,7 @@ function memoizePairMethod(owner, name) {
     if (args.length !== 2 || a === null || typeof a !== "object" || b === null || typeof b !== "object") {
       return original.apply(owner, args);
     }
-    const cached = _optionalChain([cache, 'access', _32082 => _32082.get, 'call', _32083 => _32083(a), 'optionalAccess', _32084 => _32084.get, 'call', _32085 => _32085(b)]);
+    const cached = _optionalChain([cache, 'access', _32096 => _32096.get, 'call', _32097 => _32097(a), 'optionalAccess', _32098 => _32098.get, 'call', _32099 => _32099(b)]);
     if (cached !== void 0) {
       return cached === UNDEFINED_SENTINEL ? void 0 : cached;
     }
@@ -152526,7 +152575,7 @@ function memoizeUnaryMethod(owner, name) {
 }
 function memoizeBinaryKindMethod(owner, name) {
   const unary = owner[name];
-  const original = _nullishCoalesce(_optionalChain([unary, 'optionalAccess', _32086 => _32086.original]), () => ( unary));
+  const original = _nullishCoalesce(_optionalChain([unary, 'optionalAccess', _32100 => _32100.original]), () => ( unary));
   if (typeof original !== "function") {
     return;
   }
@@ -152576,17 +152625,17 @@ function prefetchChecker(checker, root, options = {}) {
   const typeNodes = [], symbolNodes = [], callNodes = [];
   const visit = (node) => {
     const kind = node.kind;
-    if (wantTypes && PREFETCH_TYPE_KINDS.has(kind) && !_optionalChain([getType, 'access', _32087 => _32087.has, 'optionalCall', _32088 => _32088(node)]))
+    if (wantTypes && PREFETCH_TYPE_KINDS.has(kind) && !_optionalChain([getType, 'access', _32101 => _32101.has, 'optionalCall', _32102 => _32102(node)]))
       typeNodes.push(node);
-    if (wantSymbols && kind === _ast.SyntaxKind.Identifier && !_optionalChain([getSymbol, 'access', _32089 => _32089.has, 'optionalCall', _32090 => _32090(node)]))
+    if (wantSymbols && kind === _ast.SyntaxKind.Identifier && !_optionalChain([getSymbol, 'access', _32103 => _32103.has, 'optionalCall', _32104 => _32104(node)]))
       symbolNodes.push(node);
-    if (wantSignatures && kind === _ast.SyntaxKind.CallExpression && !_optionalChain([getSig, 'access', _32091 => _32091.has, 'optionalCall', _32092 => _32092(node)]))
+    if (wantSignatures && kind === _ast.SyntaxKind.CallExpression && !_optionalChain([getSig, 'access', _32105 => _32105.has, 'optionalCall', _32106 => _32106(node)]))
       callNodes.push(node);
     node.forEachChild(visit);
   };
   visit(root);
   const run = (nodes, fn) => {
-    if (_optionalChain([fn, 'optionalAccess', _32093 => _32093.seed]) === void 0 || fn.original === void 0)
+    if (_optionalChain([fn, 'optionalAccess', _32107 => _32107.seed]) === void 0 || fn.original === void 0)
       return;
     for (let i = 0; i < nodes.length; i += PREFETCH_BATCH) {
       const chunk = nodes.slice(i, i + PREFETCH_BATCH);
@@ -152602,7 +152651,7 @@ function prefetchChecker(checker, root, options = {}) {
   run(typeNodes, getType);
   run(symbolNodes, getSymbol);
   const api = checker.__astTranspilerApi;
-  if (callNodes.length > 0 && _optionalChain([getSig, 'optionalAccess', _32094 => _32094.seed]) !== void 0 && api !== void 0 && _optionalChain([getSig, 'access', _32095 => _32095.original, 'optionalAccess', _32096 => _32096.gen]) !== void 0) {
+  if (callNodes.length > 0 && _optionalChain([getSig, 'optionalAccess', _32108 => _32108.seed]) !== void 0 && api !== void 0 && _optionalChain([getSig, 'access', _32109 => _32109.original, 'optionalAccess', _32110 => _32110.gen]) !== void 0) {
     for (let i = 0; i < callNodes.length; i += PREFETCH_BATCH) {
       const chunk = callNodes.slice(i, i + PREFETCH_BATCH);
       const gens = chunk.map((n) => {
@@ -152629,7 +152678,7 @@ function prefetchChecker(checker, root, options = {}) {
 function prefetchDeclarationSignatures(checker, api, root) {
   const getSigDecl = checker.getSignatureFromDeclaration;
   const getTypeOfSymbolAtLocation = checker.getTypeOfSymbolAtLocation;
-  if (_optionalChain([getSigDecl, 'optionalAccess', _32097 => _32097.seed]) === void 0 || _optionalChain([getSigDecl, 'access', _32098 => _32098.original, 'optionalAccess', _32099 => _32099.gen]) === void 0)
+  if (_optionalChain([getSigDecl, 'optionalAccess', _32111 => _32111.seed]) === void 0 || _optionalChain([getSigDecl, 'access', _32112 => _32112.original, 'optionalAccess', _32113 => _32113.gen]) === void 0)
     return;
   const decls = [];
   const visit = (node) => {
@@ -152655,9 +152704,9 @@ function prefetchDeclarationSignatures(checker, api, root) {
     }())));
     api.batch(...chunk.map((decl) => safe(function* () {
       const type = checker.getTypeAtLocation(decl);
-      const symbol = _optionalChain([type, 'optionalAccess', _32100 => _32100.getSymbol, 'optionalAccess', _32101 => _32101.gen]) !== void 0 ? yield* type.getSymbol.gen() : void 0;
-      const location = _optionalChain([symbol, 'optionalAccess', _32102 => _32102.valueDeclaration, 'optionalAccess', _32103 => _32103.resolve, 'call', _32104 => _32104()]);
-      if (location === void 0 || _optionalChain([getTypeOfSymbolAtLocation, 'optionalAccess', _32105 => _32105.seed2]) === void 0)
+      const symbol = _optionalChain([type, 'optionalAccess', _32114 => _32114.getSymbol, 'optionalAccess', _32115 => _32115.gen]) !== void 0 ? yield* type.getSymbol.gen() : void 0;
+      const location = _optionalChain([symbol, 'optionalAccess', _32116 => _32116.valueDeclaration, 'optionalAccess', _32117 => _32117.resolve, 'call', _32118 => _32118()]);
+      if (location === void 0 || _optionalChain([getTypeOfSymbolAtLocation, 'optionalAccess', _32119 => _32119.seed2]) === void 0)
         return;
       const symbolType = yield* getTypeOfSymbolAtLocation.original.gen(symbol, location);
       getTypeOfSymbolAtLocation.seed2(symbol, location, symbolType);
@@ -152688,7 +152737,7 @@ function closeApiServers() {
   printers[0].rustSignProofApi = void 0;
   printers[1].csharpProParseApi = void 0;
   for (const api of owned)
-    _optionalChain([api, 'optionalAccess', _32106 => _32106.close, 'call', _32107 => _32107()]);
+    _optionalChain([api, 'optionalAccess', _32120 => _32120.close, 'call', _32121 => _32121()]);
 }
 function createSnapshotProgram(cache, rootFiles, files) {
   const snapshot = getApi(cache).createSnapshot({
@@ -152766,7 +152815,7 @@ var Transpiler = class _Transpiler {
     const src = _nullishCoalesce(program.getSourceFile(fileName), () => ( program.getSourceFile(path3.resolve(fileName))));
     const previous = this.snapshot;
     this.snapshot = snapshot;
-    _optionalChain([previous, 'optionalAccess', _32108 => _32108.dispose, 'call', _32109 => _32109()]);
+    _optionalChain([previous, 'optionalAccess', _32122 => _32122.dispose, 'call', _32123 => _32123()]);
     return this.setContext({ src, checker, program });
   }
   createProgramInMemoryAndSetContext(content) {
@@ -152790,7 +152839,7 @@ var Transpiler = class _Transpiler {
   // long as the file's text on disk still equals the snapshot's. Replaces any
   // previous shared program; pass [] to drop it.
   setSharedProgram(paths) {
-    _optionalChain([this, 'access', _32110 => _32110.programCache, 'access', _32111 => _32111.shared, 'optionalAccess', _32112 => _32112.snapshot, 'access', _32113 => _32113.dispose, 'call', _32114 => _32114()]);
+    _optionalChain([this, 'access', _32124 => _32124.programCache, 'access', _32125 => _32125.shared, 'optionalAccess', _32126 => _32126.snapshot, 'access', _32127 => _32127.dispose, 'call', _32128 => _32128()]);
     this.programCache.shared = void 0;
     if (paths.length === 0) {
       return;
