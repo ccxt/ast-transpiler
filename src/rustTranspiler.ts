@@ -1113,7 +1113,7 @@ export class RustTranspiler extends BaseTranspiler {
     }
     // `X["k"] = v` on a checker-proven plain Dict receiver: mutate the Dict natively. The helper's tag hooks (book meta, ws subscriptions, cache hashmap) only fire on tagged dicts, wh...
     printNativeBookMetaWrite(baseExpr, keyNode, keyText, valueText): string | undefined {
-        if (!isIdentifier(baseExpr) || !isStringLiteral(keyNode)) return undefined;
+        if (!isIdentifier(baseExpr) || !isStringLiteral(keyNode) || this.rustH141R02PlainOrderBookDict(baseExpr)) return undefined;
         const isEntry = this.rustReadsOrderbooksEntry(baseExpr);
         if (!isEntry && !RustTranspiler.RUST_ORDERBOOK_META_FIELDS.has(keyNode.text)) return undefined;
         if (this.rustDictBearerDeclaration(baseExpr) !== undefined || this.rustMapParamDeclaration(baseExpr) !== undefined) { return undefined; }
@@ -1189,7 +1189,7 @@ export class RustTranspiler extends BaseTranspiler {
         return isPropertyAccessExpression(store) && store.expression.kind === SyntaxKind.ThisKeyword && store.name.text === 'orderbooks';
     }
     printNativeDictInsert(baseExpr, keyNode, keyText, valueText): string | undefined {
-        const fresh = this.rustFreshDictInsertReceiver(baseExpr, keyNode) ?? this.rustFreshDictDynamicKeyReceiver(baseExpr, keyNode) ?? this.rustPlainUntaggedInsertReceiver(baseExpr, keyNode);
+        const fresh = this.rustFreshDictInsertReceiver(baseExpr, keyNode) ?? this.rustFreshDictDynamicKeyReceiver(baseExpr, keyNode) ?? this.rustPlainUntaggedInsertReceiver(baseExpr, keyNode) ?? this.rustH141R02PlainOrderBookInsertReceiver(baseExpr);
         const receiver = fresh ?? this.rustNativeInsertReceiver(baseExpr);
         if (receiver === undefined || (fresh === undefined && !this.rustReceiverStaysDict(baseExpr, receiver))) { return undefined; }
         // A bucket read off `cache.hashmap` / client `subscriptions`/`futures` carries a runtime backref: only the helper writes through to the shared store, so keep it.
@@ -3500,6 +3500,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (this.rustParamIsLentResponse(param) || this.rustParamIsLentVenue(param) || this.rustSafeDictKeyParam(param) || this.rustLentSlotParam(param) || this.rustPriceSlotParam(param)) return 'impl Into<crate::Value>';
         if (this.rustBookSideParam(param)) return this.rustWsBookPath(param, 'pro::order_book::Side');
         if (this.rustBookParam(param)) return `&mut Option<${this.rustWsBookPath(param, RustTranspiler.RUST_BOOK_TYPE)}>`;
+        if (this.rustH141R02CacheParam(param)) return `&mut ${this.rustWsBookPath(param, RustTranspiler.RUST_CACHE_TYPE)}`;
         if (this.rustVenueStrListParam(param)) return '&[crate::Value]';
         return this.rustVenueStrParamType(param) ?? 'Value';
     }
@@ -13516,6 +13517,8 @@ export class RustTranspiler extends BaseTranspiler {
             const d: any = ok ? this.rustDeclarationOfIdentifier(r) : undefined;
             return d !== undefined && this.rustWsBookLocal(d) !== undefined ? d : undefined;
         };
+        const extraSide = this.rustH141R02SideLocalExtra(declaration, init, scope);
+        if (extraSide !== undefined) return extraSide;
         // ral-xe: `c ? book['bids'] : book['asks']`: both arms are sides of the same proven book
         if (init !== undefined && isConditionalExpression(init)) {
             const t: any = this.rustSkipWrappers(init.whenTrue);
@@ -13544,7 +13547,7 @@ export class RustTranspiler extends BaseTranspiler {
                 const w: any = up.parent;
                 return !(isBinaryExpression(w) && w.left === up) && !((isPropertyAccessExpression(w) || isCallExpression(w) || isElementAccessExpression(w)) && w.expression === up);
             }
-            return this.rustBookSideArgSlot(n);
+            return this.rustBookSideArgSlot(n) || this.rustH141R02SideAliasUse(n);
         });
         return ok && uses > 0;
     }
@@ -13574,7 +13577,11 @@ export class RustTranspiler extends BaseTranspiler {
         return decision;
     }
     // ── ral-we: the handleDelta / handleDeltas group (base Exchange declaration + every ts/src/pro override) ── The base calls handle_deltas by name (dispatch_to_derived) and every o...
-    private static readonly RUST_BOOK_SIDE_GROUP: Record<string, number> = { 'handleDelta': 0, 'handleDeltas': 0 };
+    private static readonly RUST_BOOK_SIDE_GROUP: Record<string, number> = {
+        'handleDelta': 0,
+        'handleDeltas': 0,
+        'handleDeltasWithKeys': 0,
+    };
     rustBookSideGroupParam(param: any): boolean {
         const method: any = param.parent;
         if (!isMethodDeclaration(method) || method.body === undefined || !isIdentifier(method.name) || !isClassDeclaration(method.parent)) return false;
@@ -13703,7 +13710,11 @@ export class RustTranspiler extends BaseTranspiler {
         return `${path}::of(${this.printNode(arg, identation).trim()})`;
     }
     // ── the handleBookDelta group: slot 0 is declared `WsOrderBook` on the base and every ts/src/pro override; it lends the caller's optional book (`&mut Option<Book>`), read and wri...
-    private static readonly RUST_BOOK_PARAM_GROUP: Record<string, number> = { 'handleBookDelta': 0 };
+    private static readonly RUST_BOOK_PARAM_GROUP: Record<string, number> = {
+        'handleBookDelta': 0,
+        'handleOrderBookMessage': 2,
+        'parseWsBidAsk': 0,
+    };
     private rustBookParams = new WeakMap<any, boolean>();
     rustBookParam(param: any): boolean {
         if (param?.kind !== SyntaxKind.Parameter) return false;
@@ -13771,6 +13782,7 @@ export class RustTranspiler extends BaseTranspiler {
     printBookParamArg(arg: any, identation: number): string {
         const inner: any = this.unwrapParens(arg);
         if (isIdentifier(inner) && this.rustWsBookUses.get(inner) === 'lend' && this.rustWsBookLocalOf(inner) === 'opt') return this.printNode(arg, identation).trim();
+        if (this.rustWsBookMapRead(inner)) return `&mut ${this.rustWsBookMapReadText(inner)}`;
         let text = this.printNode(arg, identation).trim();
         if (RustTranspiler.isBareLocal(text)) text += '.clone()';
         return `&mut <Option<${this.rustWsBookPath(arg, RustTranspiler.RUST_BOOK_TYPE)}>>::from(${text})`;
@@ -13778,6 +13790,8 @@ export class RustTranspiler extends BaseTranspiler {
     printBookSideLocal(declaration: any, indent: string, varName: string): string | undefined {
         if (!this.rustBookSideLocal(declaration) && !this.rustH140R07TestSideLocal(declaration)) return undefined;
         const path = this.rustWsBookPath(declaration, 'pro::order_book::Side');
+        const init: any = this.rustSkipWrappers(declaration.initializer);
+        if (isIdentifier(init) && this.rustBookSideLocalOf(init)) return `${indent}let mut ${varName}: ${path} = ${super.printIdentifier(init)}`;
         return `${indent}let mut ${varName}: ${path} = ${path}::of(${this.printNode(declaration.initializer, 0).trim()})`;
     }
     /** `s.length` / `s[i]` on a side handle: the marker's own length and level reads. */
@@ -14506,7 +14520,7 @@ export class RustTranspiler extends BaseTranspiler {
             if (sig) {
                 const watchCall = this.printWsWatchCall(node, 'self', methodName, identation); if (watchCall !== undefined) return watchCall;
                 const calleeParams = this.rustCalleeParams(node);
-                const printArg = (a, at) => this.rustGroupMapSlot(calleeParams, at) !== undefined ? this.rustGroupMapArgText(a, this.rustGroupMapSlot(calleeParams, at)!, 0) : calleeParams !== undefined && at < calleeParams.length && this.rustBookSideParam(calleeParams[at]) ? this.printBookSideArg(a, 0) : this.rustMarketSlot(calleeParams, at) ? this.rustMarketSlotArgText(a, 0) : this.rustCurrencySlot(calleeParams, at) ? this.rustCurrencySlotArgText(a, 0) : this.rustVenueStrSlot(calleeParams, at) !== undefined ? this.rustVenueStrArgText(a, this.rustVenueStrSlot(calleeParams, at), 0) : this.rustNativeMapArgumentSlot(calleeParams, at) !== undefined
+                const printArg = (a, at) => this.rustGroupMapSlot(calleeParams, at) !== undefined ? this.rustGroupMapArgText(a, this.rustGroupMapSlot(calleeParams, at)!, 0) : calleeParams !== undefined && at < calleeParams.length && this.rustBookSideParam(calleeParams[at]) ? this.printBookSideArg(a, 0) : calleeParams !== undefined && at < calleeParams.length && this.rustBookParam(calleeParams[at]) ? this.printBookParamArg(a, 0) : calleeParams !== undefined && at < calleeParams.length && this.rustH141R02CacheParam(calleeParams[at]) ? this.printH141R02CacheParamArg(a, 0) : this.rustMarketSlot(calleeParams, at) ? this.rustMarketSlotArgText(a, 0) : this.rustCurrencySlot(calleeParams, at) ? this.rustCurrencySlotArgText(a, 0) : this.rustVenueStrSlot(calleeParams, at) !== undefined ? this.rustVenueStrArgText(a, this.rustVenueStrSlot(calleeParams, at), 0) : this.rustNativeMapArgumentSlot(calleeParams, at) !== undefined
                     ? this.rustMapArgumentText(a, 0)
                     : this.rustNativeStrVecArgumentSlot(calleeParams, at)
                         ? this.rustStrVecArgumentText(a, 0)
@@ -14717,6 +14731,7 @@ export class RustTranspiler extends BaseTranspiler {
             const venueStr = this.rustVenueStrSlot(params, at); if (venueStr !== undefined) return this.rustVenueStrArgText(arg, venueStr, identation);
             if (at < params.length && this.rustBookSideParam(params[at])) return this.printBookSideArg(arg, identation);
             if (at < params.length && this.rustBookParam(params[at])) return this.printBookParamArg(arg, identation);
+            if (at < params.length && this.rustH141R02CacheParam(params[at])) return this.printH141R02CacheParamArg(arg, identation);
             // a lent `Option<&Market>` is `Copy`: a bare one is marked so the by-value clone step leaves it
             if (this.rustMarketSlot(params, at)) return RustTranspiler.rustLentMark(this.rustMarketSlotArgText(arg, identation));
             if (this.rustCurrencySlot(params, at)) return this.rustCurrencySlotArgText(arg, identation);
@@ -15795,6 +15810,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (!RustTranspiler.RUST_ORDERBOOK_READ_FIELDS.has(keyText)) return undefined;
         // Test sources keep `get_value(&book, "bids")`: their side-extraction pass matches it.
         if (/\/test\//.test(String((receiverNode as any).getSourceFile?.().fileName ?? '')) || this.rustDictBearerDeclaration(receiverNode) !== undefined || this.rustMapParamDeclaration(receiverNode) !== undefined) return undefined;
+        if (this.rustH141R02PlainOrderBookDict(receiverNode)) return `crate::value::KeyRead::key_read(&${receiverText}, "${this.escapeRustStringLiteral(keyText)}")`;
         const type = this.typeOfNodeIfAny(receiverNode);
         const name = type === undefined ? undefined : (this.typeSymbolOf(type) as any)?.name;
         if ((name === undefined || !RustTranspiler.RUST_ORDERBOOK_CLASSES.has(name)) && !(viaStore && this.rustReadsOrderbooksStore(receiverNode))) return undefined;
@@ -25096,8 +25112,8 @@ export class RustTranspiler extends BaseTranspiler {
     rustWsCacheCtor(node: any): boolean {
         const n: any = this.unwrapParens(node);
         if (n?.kind !== SyntaxKind.NewExpression || !isIdentifier(n.expression) || !RustTranspiler.RUST_CACHE_CTORS.has(String(n.expression.text))) return false;
-        // the REST base tests build their caches from the test crate's own `Value` stubs
-        if (/ts[\\/]src[\\/]test[\\/]/.test(String(n.getSourceFile().fileName))) return false;
+        // the REST base tests build their caches from the test crate's own `Value` stubs except test.safeMethods
+        if (/ts[\\/]src[\\/]test[\\/]/.test(String(n.getSourceFile().fileName)) && !this.rustH141R02TestCacheFile(n)) return false;
         const declaration: any = this.rustScalarCallee(n);
         return declaration !== undefined && /ts[\\/]src[\\/]base[\\/]ws[\\/]Cache\.ts$/.test(String(declaration.getSourceFile?.()?.fileName ?? ''));
     }
@@ -25128,10 +25144,10 @@ export class RustTranspiler extends BaseTranspiler {
         return isArrayLiteralExpression(p);
     }
     /** `x = new ArrayCache*(..)` / `x = undefined` (an optional local) as a statement. */
-    rustWsCacheLocalWrite(n: any, optional: boolean): boolean {
+    rustWsCacheLocalWrite(n: any, optional: boolean, allowValue = false): boolean {
         const p: any = n.parent;
         if (!isBinaryExpression(p) || p.left !== n || p.operatorToken.kind !== SyntaxKind.EqualsToken || p.parent?.kind !== SyntaxKind.ExpressionStatement) return false;
-        return this.rustWsCacheCtor(p.right) || (optional && (this.rustWsCacheUndefined(p.right) || this.rustWsCacheField(p.right) || this.rustWsCacheOptSource(p.right, false)));
+        return this.rustWsCacheCtor(p.right) || (optional && (this.rustWsCacheUndefined(p.right) || this.rustWsCacheField(p.right) || this.rustWsCacheOptSource(p.right, false) || allowValue));
     }
     /** `this.F = x` for a typed cache field. */
     rustWsCacheFieldWriteBack(n: any): boolean {
@@ -25149,31 +25165,45 @@ export class RustTranspiler extends BaseTranspiler {
             known = null;
             const list: any = declaration.parent;
             const init: any = this.unwrapParens(declaration.initializer);
-            const kind = slot ? (this.rustWsTupleCacheSlot(declaration) ? 'opt' : undefined)
-                : init === undefined ? undefined : (this.rustWsCacheField(init) || this.rustWsCacheOptSource(init, false) || this.rustWsWatchResultKind(init) === 'cache' || this.rustWsDeclaredCacheWatch(declaration) || (this as any).rustH105R05WatchedCacheLocal(declaration) ? 'opt' : (this.rustWsCacheCtor(init) ? 'cache' : undefined));
+            const h141Opt = !slot && init !== undefined && !this.rustWsCacheCtor(init) && this.rustH141R02CacheLocalInit(declaration);
+            const kind = slot ? (this.rustWsTupleCacheSlot(declaration) || this.rustH141R02TupleCacheSlot(declaration) ? 'opt' : undefined)
+                : init === undefined ? undefined : (this.rustWsCacheCtor(init) ? 'cache' : (this.rustWsCacheField(init) || this.rustWsCacheOptSource(init, false) || this.rustWsWatchResultKind(init) === 'cache' || this.rustWsDeclaredCacheWatch(declaration) || (this as any).rustH105R05WatchedCacheLocal(declaration) || h141Opt ? 'opt' : undefined));
             if (kind !== undefined && (slot || (list?.kind === SyntaxKind.VariableDeclarationList && list.declarations.length === 1))) {
                 const forms = new Map<Node, 'bare' | 'box' | 'test' | 'len' | 'split' | 'llen' | 'lret'>();
                 const split: any = kind === 'opt' && !slot ? this.rustWsCacheListSplit(declaration) : undefined;
-                const ok = this.rustLocalUsesAll(declaration, String(declaration.name.text), false, (n) => {
-                    const p: any = n.parent;
-                    if (split !== undefined && n === split.left) { forms.set(n, 'split'); return true; }
-                    // ral-56w: after the split statement the name reads the list local: only `.length` and `return x`
-                    if (split !== undefined && n.pos >= split.parent.end) {
-                        if (this.rustEnclosingFunction(n) !== this.rustEnclosingFunction(declaration)) return false;
-                        if (isPropertyAccessExpression(p) && p.expression === n && String(p.name.text) === 'length' && !this.isNativeWriteTargetBase(p)
-                            && !(isBinaryExpression(p.parent) && p.parent.left === p)) { forms.set(n, 'llen'); return true; }
-                        if (isReturnStatement(p) && p.expression === n) { forms.set(n, 'lret'); return true; }
+                const shadowSkip = this.rustDisjointShadowSkip;
+                this.rustDisjointShadowSkip = true;
+                let ok: boolean;
+                try {
+                    ok = this.rustLocalUsesAll(declaration, String(declaration.name.text), false, (n) => {
+                        const p: any = n.parent;
+                        if ((isPropertyAccessExpression(p) || p?.kind === SyntaxKind.PropertyAssignment) && p.name === n) return true;
+                        if (!this.rustIdentifierRefersToDeclaration(n, declaration)) {
+                            const other: any = this.rustDeclarationOfIdentifier(n);
+                            return other !== undefined && other !== declaration && this.rustDisjointBinding(other, declaration);
+                        }
+                        if (split !== undefined && n === split.left) { forms.set(n, 'split'); return true; }
+                        // ral-56w: after the split statement the name reads the list local: only `.length` and `return x`
+                        if (split !== undefined && n.pos >= split.parent.end) {
+                            if (this.rustEnclosingFunction(n) !== this.rustEnclosingFunction(declaration)) return false;
+                            if (isPropertyAccessExpression(p) && p.expression === n && String(p.name.text) === 'length' && !this.isNativeWriteTargetBase(p)
+                                && !(isBinaryExpression(p.parent) && p.parent.left === p)) { forms.set(n, 'llen'); return true; }
+                            if (isReturnStatement(p) && p.expression === n) { forms.set(n, 'lret'); return true; }
+                            return false;
+                        }
+                        if (kind === 'opt' && isBinaryExpression(p) && this.isEqualityOp(p.operatorToken.kind) && this.rustWsCacheUndefined(p.left === n ? p.right : p.left)) { forms.set(n, 'test'); return true; }
+                        if (this.rustWsCacheMethodReceiver(n) || this.rustWsCacheLocalWrite(n, kind === 'opt', h141Opt)) { forms.set(n, 'bare'); return true; }
+                        if (kind === 'cache' && this.rustH141R02CacheParamArgSlot(n)) { forms.set(n, 'bare'); return true; }
+                        if (this.rustWsCacheFieldWriteBack(n)) { forms.set(n, kind === 'opt' ? 'bare' : 'box'); return true; }
+                        if (this.rustWsCacheMapWriteValue(n)) { forms.set(n, 'bare'); return true; }
+                        if ((kind === 'opt' || this.rustH140R07Enabled(declaration) || this.rustH141R02TestCacheFile(declaration)) && this.rustWsCacheLengthRead(n)) { forms.set(n, 'len'); return true; }
+                        if (this.rustWsCacheBoxUse(n) || (h141Opt && isVariableDeclaration(p) && p.initializer === n)) { forms.set(n, 'box'); return true; }
                         return false;
-                    }
-                    if ((isPropertyAccessExpression(p) || p?.kind === SyntaxKind.PropertyAssignment) && p.name === n) return true;
-                    if (kind === 'opt' && isBinaryExpression(p) && this.isEqualityOp(p.operatorToken.kind) && this.rustWsCacheUndefined(p.left === n ? p.right : p.left)) { forms.set(n, 'test'); return true; }
-                    if (this.rustWsCacheMethodReceiver(n) || this.rustWsCacheLocalWrite(n, kind === 'opt')) { forms.set(n, 'bare'); return true; }
-                    if (this.rustWsCacheFieldWriteBack(n)) { forms.set(n, kind === 'opt' ? 'bare' : 'box'); return true; }
-                    if (this.rustWsCacheMapWriteValue(n)) { forms.set(n, 'bare'); return true; }
-                    if ((kind === 'opt' || this.rustH140R07Enabled(declaration)) && this.rustWsCacheLengthRead(n)) { forms.set(n, 'len'); return true; }
-                    if (this.rustWsCacheBoxUse(n)) { forms.set(n, 'box'); return true; }
-                    return false;
-                });
+                    });
+                } finally {
+                    this.rustDisjointShadowSkip = shadowSkip;
+                    this.rustDisjointShadowSeen = false;
+                }
                 if (ok) { known = kind; for (const [n, form] of forms) this.rustWsCacheUses.set(n, form); }
             }
             this.rustWsCacheLocals.set(declaration, known);
@@ -25310,7 +25340,7 @@ export class RustTranspiler extends BaseTranspiler {
     }
     /** ral-54w: a watched tuple's cache slot: the runtime's marker test converts the slot once. */
     printWsTupleCacheSlot(element: any, printedName: string, read: string, nativeList: boolean, indent: string): string | undefined {
-        if (nativeList || element?.kind !== SyntaxKind.BindingElement || this.rustWsCacheLocal(element) !== 'opt') return undefined;
+        if ((nativeList && !this.rustH141R02TupleCacheSlot(element)) || element?.kind !== SyntaxKind.BindingElement || this.rustWsCacheLocal(element) !== 'opt') return undefined;
         return `${indent}let mut ${printedName}: Option<crate::${RustTranspiler.RUST_CACHE_TYPE}> = ${read}.into()`;
     }
     /** ral-84a: a watched tuple's string slot reads its text once. */
@@ -25335,7 +25365,8 @@ export class RustTranspiler extends BaseTranspiler {
         const name = super.printIdentifier(node);
         if (form === 'lret') return `Value::Arr(${name})`;
         if (form === 'bare') return name;
-        return `Value::from(&${name})`;
+        const param = this.rustDeclarationOfIdentifier(node)?.kind === SyntaxKind.Parameter;
+        return `Value::from(${param ? '&*' : '&'}${name})`;
     }
     /** `x === undefined` on an optional cache local or a typed field. */
     printWsCacheNullTest(left: any, right: any, op: any): string | undefined {
@@ -25353,7 +25384,9 @@ export class RustTranspiler extends BaseTranspiler {
     printWsCacheHashmapRead(node: any): string | undefined {
         if (!isPropertyAccessExpression(node) || String(node.name.text) !== 'hashmap' || !this.rustWsCacheMethodReceiver(node.expression)) return undefined;
         const text = this.rustWsCacheHashmapText(node);
-        return text !== undefined && isCallExpression(node.parent) && node.parent.expression !== node ? `&${text}` : text;
+        if (text === undefined) return undefined;
+        if (this.rustH141R02TestCacheFile(node) && isVariableDeclaration(node.parent) && node.parent.initializer === node) return `Value::Dict(${text})`;
+        return isCallExpression(node.parent) && node.parent.expression !== node ? `&${text}` : text;
     }
     rustReadOnlyCacheBucket(declaration: any): boolean {
         if (!isVariableDeclaration(declaration) || !isIdentifier(declaration.name) || (declaration.parent.flags & NodeFlags.Const) === 0 || !String(declaration.getSourceFile?.()?.fileName ?? '').includes('ts/src/pro/')) return false;
@@ -25395,7 +25428,11 @@ export class RustTranspiler extends BaseTranspiler {
         const declaration: any = this.rustDeclarationOfIdentifier(left);
         const kind = this.rustWsCacheLocal(declaration);
         if (kind === 'opt' && (this.rustWsCacheField(rhs) || this.rustWsCacheOptSource(rhs, false))) return `${super.printIdentifier(left)} = ${this.rustWsCacheOptText(rhs)}`;
-        if (kind === 'opt') return `${super.printIdentifier(left)} = ${this.rustWsCacheUndefined(rhs) ? 'None' : `Some(${this.printNode(rhs, 0).trim()})`}`;
+        if (kind === 'opt') {
+            if (this.rustWsCacheUndefined(rhs)) return `${super.printIdentifier(left)} = None`;
+            if (this.rustWsCacheCtor(rhs)) return `${super.printIdentifier(left)} = Some(${this.printNode(rhs, 0).trim()})`;
+            return `${super.printIdentifier(left)} = ${this.printNode(rhs, 0).trim()}.into()`;
+        }
         return kind === 'cache' ? `${super.printIdentifier(left)} = ${this.printNode(rhs, 0).trim()}` : undefined;
     }
     /** A constructor stays a `Cache` where a cache slot takes it (a typed field / local write, a cache local's initializer); elsewhere it is boxed. */
@@ -25562,7 +25599,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (this.rustWsCacheUndefined(n)) return 'None';
         // a proven watch result: the runtime's marker test converts the resolved value once
         if (this.rustWsWatchResultKind(n) === 'cache') return `${this.printNode(n, 0).trim()}.into()`;
-        if (isVariableDeclaration(n?.parent) && this.unwrapParens(n.parent.initializer) === n && (this.rustWsDeclaredCacheWatch(n.parent) || (this as any).rustH105R05WatchedCacheLocal(n.parent))) return `${this.printNode(n, 0).trim()}.into()`;
+        if (isVariableDeclaration(n?.parent) && this.unwrapParens(n.parent.initializer) === n && (this.rustWsDeclaredCacheWatch(n.parent) || (this as any).rustH105R05WatchedCacheLocal(n.parent) || this.rustH141R02CacheLocalInit(n.parent))) return `${this.printNode(n, 0).trim()}.into()`;
         if (this.rustWsCacheField(n)) return `self.${String(n.name.text)}.clone()`;
         if (this.rustWsCacheMapEntry(n) || this.rustWsCacheMapLookup(n)) return this.rustWsCacheMapReadText(n);
         const shelfBinding: any = this.rustWsCacheShelfLocalEntry(n);
@@ -26944,7 +26981,7 @@ export class RustTranspiler extends BaseTranspiler {
     private static readonly RUST_BOOK_CTORS = new Set([ 'orderBook', 'indexedOrderBook', 'countedOrderBook' ]);
     private static readonly RUST_BOOK_SIDE_FIELDS = new Set([ 'bids', 'asks', 'timestamp', 'datetime', 'nonce', 'symbol', 'cache' ]);
     // `set_book_meta` writes these to the shared store (`cache` replaces the shared delta buffer)
-    private static readonly RUST_BOOK_META_WRITES = new Set([ 'timestamp', 'datetime', 'nonce', 'symbol', 'cache' ]);
+    private static readonly RUST_BOOK_META_WRITES = new Set([ 'timestamp', 'datetime', 'nonce', 'symbol', 'cache', 'maxTimestamp' ]);
     private rustWsBookMapFields = new WeakMap<Node, boolean>();
     private rustWsBookLocals = new WeakMap<Node, 'opt' | 'book' | null>();
     private rustWsBookUses = new WeakMap<Node, 'bare' | 'box' | 'test' | 'field' | 'meta' | 'cpush' | 'lend'>();
@@ -27108,7 +27145,7 @@ export class RustTranspiler extends BaseTranspiler {
                         if (kind === 'opt' && isBinaryExpression(p) && this.isEqualityOp(p.operatorToken.kind) && this.rustWsCacheUndefined(p.left === n ? p.right : p.left)) { forms.set(n, 'test'); return true; }
                         if (this.rustWsBookMethodReceiver(n) || (kind === 'opt' && this.rustWsBookLimitReturn(n))) { forms.set(n, 'bare'); reads++; return true; }
                         const key = this.rustWsBookFieldKey(n);
-                        if (key !== undefined && RustTranspiler.RUST_BOOK_SIDE_FIELDS.has(key)) {
+                        if (key !== undefined && (RustTranspiler.RUST_BOOK_SIDE_FIELDS.has(key) || RustTranspiler.RUST_BOOK_META_WRITES.has(key))) {
                             const access: any = p;
                             const write: any = access.parent;
                             if (isBinaryExpression(write) && write.left === access && write.operatorToken.kind === SyntaxKind.EqualsToken) {
@@ -38955,6 +38992,253 @@ export class RustTranspiler extends BaseTranspiler {
         if (n === undefined || n.kind !== SyntaxKind.NewExpression || !isIdentifier(n.expression)) return false;
         const file = String(n.getSourceFile?.()?.fileName ?? '').replace(/\\/g, '/');
         return /ts\/src\/pro\/test\/base\//.test(file) && /^(?:OrderBook|IndexedOrderBook|CountedOrderBook)$/.test(String(n.expression.text));
+    }
+    // ---- H141-R02: concrete Book/Side/Cache typing for zero Value-receiver helpers ----
+    private rustH141R02CacheParams = new WeakMap<any, boolean>();
+    rustH141R02TestCacheFile(node: any): boolean {
+        const file = String(node?.getSourceFile?.()?.fileName ?? '').replace(/\\/g, '/');
+        return /(?:^|\/)ts\/src\/test\/base\/test\.safeMethods\.ts$/.test(file);
+    }
+    rustH141R02PlainOrderBookDict(node: any): boolean {
+        if (node === undefined || !isIdentifier(node) || this.rustTestTierSource(node)) return false;
+        const declaration: any = this.rustSingleLocalDeclaration(node);
+        if (declaration === undefined || !isVariableDeclaration(declaration) || !isIdentifier(declaration.name)) return false;
+        const type = this.typeOfNodeIfAny(node);
+        const typeName = type === undefined ? undefined : (this.typeSymbolOf(type) as any)?.name;
+        if (typeName !== 'OrderBook') return false;
+        const isPlainSource = (rhs: any): boolean => {
+            let e: any = this.rustSkipWrappers(rhs);
+            if (e?.kind === SyntaxKind.AwaitExpression) e = this.rustSkipWrappers(e.expression);
+            if (e === undefined || !isCallExpression(e) || !isPropertyAccessExpression(e.expression)) return false;
+            if (e.expression.expression.kind !== SyntaxKind.ThisKeyword) return false;
+            const fn = String(e.expression.name.text);
+            return fn === 'parseOrderBook' || fn === 'fetchOrderBook';
+        };
+        let sawSource = false;
+        if (declaration.initializer !== undefined) {
+            if (isPlainSource(declaration.initializer)) sawSource = true;
+            else if (!this.rustWsCacheUndefined(declaration.initializer)) return false;
+        }
+        const scope = this.rustEnclosingFunction(declaration);
+        if (scope === undefined) return false;
+        const name = String(declaration.name.text);
+        let ok = true;
+        this.rustWalkScope(scope, (n) => {
+            if (!ok) return RUST_WALK_STOP;
+            if (isBinaryExpression(n) && rustIsAssignmentOperator(n.operatorToken.kind) && isIdentifier(n.left) && String(n.left.text) === name && this.rustDeclarationOfIdentifier(n.left) === declaration) {
+                if (n.operatorToken.kind !== SyntaxKind.EqualsToken) { ok = false; return RUST_WALK_STOP; }
+                if (isPlainSource(n.right)) sawSource = true;
+                else if (!this.rustWsCacheUndefined(n.right)) { ok = false; return RUST_WALK_STOP; }
+            }
+        });
+        return ok && sawSource;
+    }
+    rustH141R02PlainOrderBookInsertReceiver(baseExpr: any): { text: string, isField: boolean, plain: boolean, nameNode: any } | undefined {
+        if (!this.rustH141R02PlainOrderBookDict(baseExpr)) return undefined;
+        return { text: String(baseExpr.text), isField: false, plain: true, nameNode: baseExpr };
+    }
+    private rustH141R02SideUsesOnly(declaration: any, scope: any, requireStore: boolean): boolean {
+        let uses = 0;
+        let stores = 0;
+        const shadowSkip = this.rustDisjointShadowSkip;
+        this.rustDisjointShadowSkip = true;
+        let ok: boolean;
+        try {
+            ok = this.rustLocalUsesAll(declaration, String(declaration.name.text), false, (n) => {
+                const up: any = n.parent;
+                if ((isPropertyAccessExpression(up) || up?.kind === SyntaxKind.PropertyAssignment) && up.name === n) return true;
+                if (!this.rustIdentifierRefersToDeclaration(n, declaration)) {
+                    const other: any = this.rustDeclarationOfIdentifier(n);
+                    return other !== undefined && other !== declaration && this.rustDisjointBinding(other, declaration);
+                }
+                if (this.rustEnclosingFunction(n) !== scope) return false;
+                uses++;
+                if (isPropertyAccessExpression(up) && up.expression === n) {
+                    const name = String(up.name.text);
+                    if (name === 'length') return !(isBinaryExpression(up.parent) && up.parent.left === up);
+                    if ((name === 'store' || name === 'storeArray') && isCallExpression(up.parent) && up.parent.expression === up && up.parent.parent?.kind === SyntaxKind.ExpressionStatement) { stores++; return true; }
+                    return false;
+                }
+                if (isElementAccessExpression(up) && up.expression === n) {
+                    const w: any = up.parent;
+                    return !(isBinaryExpression(w) && w.left === up) && !((isPropertyAccessExpression(w) || isCallExpression(w) || isElementAccessExpression(w)) && w.expression === up);
+                }
+                return this.rustBookSideArgSlot(n);
+            });
+        } finally {
+            this.rustDisjointShadowSkip = shadowSkip;
+            this.rustDisjointShadowSeen = false;
+        }
+        return ok && uses > 0 && (!requireStore || stores > 0);
+    }
+    rustH141R02SideAliasUse(n: any): boolean {
+        const up: any = this.rustSkipWrappersUp(n.parent);
+        if (up === undefined || !isVariableDeclaration(up) || !isIdentifier(up.name)) return false;
+        if (this.rustSkipWrappers(up.initializer) !== n || (up.parent?.flags & NodeFlags.Const) === 0 || up.parent?.declarations?.length !== 1) return false;
+        return this.rustH141R02SideUsesOnly(up, this.rustEnclosingFunction(up), true);
+    }
+    rustH141R02SideLocalExtra(declaration: any, init: any, scope: any): boolean | undefined {
+        if (init === undefined) return undefined;
+        if (isIdentifier(init)) {
+            const target: any = this.rustDeclarationOfIdentifier(init);
+            if (target !== undefined && isVariableDeclaration(target) && this.rustBookSideLocal(target)) return this.rustH141R02SideUsesOnly(declaration, scope, true);
+            return undefined;
+        }
+        if (isElementAccessExpression(init)) {
+            const r: any = this.rustSkipWrappers(init.expression);
+            const d: any = isIdentifier(r) ? this.rustDeclarationOfIdentifier(r) : undefined;
+            if (d !== undefined && this.rustWsBookLocal(d) !== undefined && !isStringLiteralLikeNode(this.rustSkipWrappers(init.argumentExpression))) {
+                return this.rustH141R02SideUsesOnly(declaration, scope, true);
+            }
+            return undefined;
+        }
+        if (isCallExpression(init) && isPropertyAccessExpression(init.expression) && init.expression.expression.kind === SyntaxKind.ThisKeyword
+            && String(init.expression.name.text) === 'safeValue' && init.arguments.length === 2) {
+            return this.rustH141R02SideUsesOnly(declaration, scope, true);
+        }
+        return undefined;
+    }
+    rustH141R02CacheParam(param: any): boolean {
+        if (param?.kind !== SyntaxKind.Parameter) return false;
+        let decision = this.rustH141R02CacheParams.get(param);
+        if (decision !== undefined) return decision;
+        this.rustH141R02CacheParams.set(param, false);
+        decision = false;
+        const method: any = param.parent;
+        const file = String(method?.getSourceFile?.()?.fileName ?? '').replace(/\\/g, '/');
+        if (isMethodDeclaration(method) && method.body !== undefined && isIdentifier(method.name) && isClassDeclaration(method.parent)
+            && isIdentifier(param.name) && param.dotDotDotToken === undefined && param.initializer === undefined && param.questionToken === undefined
+            && /(?:^|\/)ts\/src\/pro\/[^/]+\.ts$/.test(file) && !this.isAsyncFunction(method)
+            && !(method.modifiers ?? []).some((m: any) => m.kind === SyntaxKind.StaticKeyword || m.kind === SyntaxKind.OverrideKeyword)
+            && this.getMethodOverride(method) === undefined && !(this.toSnakeCaseName(String(method.name.text)) in (this.rustVirtualDispatch ?? {}))
+            && this.rustTypedSignature(method) === undefined && !this.rustMethodReferencedAsValue(method)
+            && param.type?.kind === SyntaxKind.TypeReference && isIdentifier(param.type.typeName) && RustTranspiler.RUST_CACHE_CTORS.has(String(param.type.typeName.text))) {
+            const at = Array.from(method.parameters as any).indexOf(param);
+            const calls = this.rustVenueStrCallSites(method);
+            const allCacheArgs = calls.length > 0 && calls.every((c: any) => {
+                if (c.arguments.some((a: any) => a.kind === SyntaxKind.SpreadElement) || at >= c.arguments.length) return false;
+                const a: any = this.unwrapParens(c.arguments[at]);
+                if (this.rustWsCacheCtor(a)) return true;
+                if (!isIdentifier(a)) return false;
+                const d: any = this.rustDeclarationOfIdentifier(a);
+                return d !== undefined && isVariableDeclaration(d) && this.rustWsCacheCtor(this.unwrapParens(d.initializer));
+            });
+            if (allCacheArgs) {
+                const forms = new Map<Node, 'bare' | 'box'>();
+                let ops = 0;
+                const ok = this.rustLocalUsesAll(param, String(param.name.text), false, (n) => {
+                    const p: any = n.parent;
+                    if ((isPropertyAccessExpression(p) || p?.kind === SyntaxKind.PropertyAssignment) && p.name === n) return true;
+                    if (!this.rustIdentifierRefersToDeclaration(n, param)) return false;
+                    if (this.rustWsCacheMethodReceiver(n)) { forms.set(n, 'bare'); ops++; return true; }
+                    if (this.rustWsCacheBoxUse(n)) { forms.set(n, 'box'); return true; }
+                    return false;
+                });
+                if (ok && ops > 0) {
+                    decision = true;
+                    for (const [n, form] of forms) this.rustWsCacheUses.set(n, form);
+                }
+            }
+        }
+        this.rustH141R02CacheParams.set(param, decision);
+        return decision;
+    }
+    rustH141R02CacheParamArgSlot(n: any): boolean {
+        const call: any = n?.parent;
+        if (!isCallExpression(call) || call.expression === n || !isPropertyAccessExpression(call.expression) || call.expression.expression.kind !== SyntaxKind.ThisKeyword) return false;
+        if (call.arguments.some((a: any) => a.kind === SyntaxKind.SpreadElement)) return false;
+        const at = Array.from(call.arguments).indexOf(n);
+        const params = this.rustCalleeParams(call);
+        return at >= 0 && params !== undefined && at < params.length && this.rustH141R02CacheParam(params[at]);
+    }
+    printH141R02CacheParamArg(arg: any, identation: number): string {
+        const inner: any = this.unwrapParens(arg);
+        if (isIdentifier(inner) && this.rustWsCacheUses.get(inner) === 'bare' && this.rustWsCacheLocal(this.rustDeclarationOfIdentifier(inner)) === 'cache') {
+            return `&mut ${super.printIdentifier(inner)}`;
+        }
+        return `&mut ${this.printNode(arg, identation).trim()}`;
+    }
+    private rustH141R02ProSource(node: any): boolean {
+        const file = String(node?.getSourceFile?.()?.fileName ?? '').replace(/\\/g, '/');
+        return /(?:^|\/)ts\/src\/(?:pro|prediction)\//.test(file) && !/(?:^|\/)test\//.test(file) && !this.isTestSource(node);
+    }
+    private rustH141R02HasCacheOp(declaration: any, wantOp: 'getLimit' | 'append'): boolean {
+        if (declaration === undefined || !isIdentifier(declaration.name) || !this.rustH141R02ProSource(declaration)) return false;
+        const scope = this.rustEnclosingFunction(declaration);
+        if (scope === undefined) return false;
+        for (const n of this.rustScopeNameNodes(scope, String(declaration.name.text)) as any[]) {
+            if (n === declaration.name || !isIdentifier(n) || this.rustDeclarationOfIdentifier(n) !== declaration) continue;
+            const p: any = n.parent;
+            if (!isPropertyAccessExpression(p) || p.expression !== n) continue;
+            const op = String(p.name.text);
+            if (wantOp === 'getLimit' && op === 'getLimit' && isCallExpression(p.parent) && p.parent.expression === p && this.rustLimitCall(p.parent)) return true;
+            if (wantOp === 'append' && op === 'append' && isCallExpression(p.parent) && p.parent.expression === p && p.parent.arguments.length === 1 && p.parent.parent?.kind === SyntaxKind.ExpressionStatement) return true;
+        }
+        return false;
+    }
+    private rustH141R02IsAwaitedSelfCall(node: any, allowDirectWatch: boolean): boolean {
+        const n: any = this.unwrapParens(node);
+        if (n?.kind !== SyntaxKind.AwaitExpression) return false;
+        const call: any = this.unwrapParens(n.expression);
+        if (call === undefined || !isCallExpression(call) || !isPropertyAccessExpression(call.expression) || call.expression.expression.kind !== SyntaxKind.ThisKeyword) return false;
+        return allowDirectWatch || String(call.expression.name.text) !== 'watch';
+    }
+    rustH141R02TupleCacheSlot(element: any): boolean {
+        if (element?.kind !== SyntaxKind.BindingElement || !this.rustH141R02HasCacheOp(element, 'getLimit')) return false;
+        const pattern: any = element.parent;
+        const declaration: any = pattern?.parent;
+        if (pattern?.kind !== SyntaxKind.ArrayBindingPattern || declaration === undefined || !isVariableDeclaration(declaration) || declaration.name !== pattern) return false;
+        const init: any = this.unwrapParens(declaration.initializer);
+        if (init === undefined) return false;
+        if (this.rustH141R02IsAwaitedSelfCall(init, false)) return true;
+        if (isIdentifier(init)) {
+            const target: any = this.rustDeclarationOfIdentifier(init);
+            return target !== undefined && isVariableDeclaration(target) && this.rustH141R02IsAwaitedSelfCall(target.initializer, false);
+        }
+        return false;
+    }
+    rustH141R02CacheLocalInit(declaration: any): boolean {
+        if (declaration === undefined || !isVariableDeclaration(declaration) || !isIdentifier(declaration.name) || !this.rustH141R02ProSource(declaration)) return false;
+        const init: any = this.unwrapParens(declaration.initializer);
+        if (init === undefined || this.rustWsCacheCtor(init) || this.rustWsCacheField(init) || this.rustWsCacheOptSource(init, false)) return false;
+        if (this.rustWsWatchResultKind(init) === 'cache' || this.rustWsDeclaredCacheWatch(declaration) || (this as any).rustH105R05WatchedCacheLocal(declaration)) return false;
+        const type: any = declaration.type;
+        if (type?.kind === SyntaxKind.TypeReference && isIdentifier(type.typeName) && RustTranspiler.RUST_CACHE_CTORS.has(String(type.typeName.text)) && this.rustH141R02IsAwaitedSelfCall(init, true)) {
+            return true;
+        }
+        if (this.rustH141R02HasCacheOp(declaration, 'getLimit')) {
+            if (this.rustH141R02IsAwaitedSelfCall(init, false)) return true;
+            if (init.kind === SyntaxKind.AwaitExpression && isIdentifier(this.unwrapParens(init.expression))) return true;
+            if (isElementAccessExpression(init) && isNumericLiteral(this.rustSkipWrappers(init.argumentExpression)) && String(this.rustSkipWrappers(init.argumentExpression).text) === '2') return true;
+            if (isCallExpression(init) && isPropertyAccessExpression(init.expression) && init.expression.expression.kind === SyntaxKind.ThisKeyword && String(init.expression.name.text) === 'safeValue' && init.arguments.length >= 2 && isNumericLiteral(this.rustSkipWrappers(init.arguments[1])) && String(this.rustSkipWrappers(init.arguments[1]).text) === '2') return true;
+            if (this.rustWsCacheUndefined(init)) {
+                const scope = this.rustEnclosingFunction(declaration);
+                if (scope === undefined) return false;
+                let sawAwait = false;
+                let ok = true;
+                for (const n of this.rustScopeNameNodes(scope, String(declaration.name.text)) as any[]) {
+                    if (n === declaration.name || !isIdentifier(n) || this.rustDeclarationOfIdentifier(n) !== declaration) continue;
+                    const p: any = n.parent;
+                    if (!isBinaryExpression(p) || p.left !== n || !rustIsAssignmentOperator(p.operatorToken.kind)) continue;
+                    if (p.operatorToken.kind !== SyntaxKind.EqualsToken) { ok = false; break; }
+                    if (this.rustH141R02IsAwaitedSelfCall(p.right, false)) { sawAwait = true; continue; }
+                    const r: any = this.unwrapParens(p.right);
+                    if (isCallExpression(r) && isPropertyAccessExpression(r.expression) && r.expression.expression.kind === SyntaxKind.ThisKeyword && String(r.expression.name.text) === 'requireValue') continue;
+                    ok = false; break;
+                }
+                if (ok && sawAwait) return true;
+            }
+        }
+        if (isCallExpression(init) && isPropertyAccessExpression(init.expression) && init.expression.expression.kind === SyntaxKind.ThisKeyword && String(init.expression.name.text) === 'safeValue' && this.rustH141R02HasCacheOp(declaration, 'append')) {
+            const scope = this.rustEnclosingFunction(declaration);
+            if (scope === undefined) return false;
+            for (const n of this.rustScopeNameNodes(scope, String(declaration.name.text)) as any[]) {
+                if (n === declaration.name || !isIdentifier(n) || this.rustDeclarationOfIdentifier(n) !== declaration) continue;
+                const p: any = n.parent;
+                if (isBinaryExpression(p) && p.left === n && p.operatorToken.kind === SyntaxKind.EqualsToken && (this.rustWsCacheCtor(p.right) || this.rustWsCacheField(p.right))) return true;
+            }
+        }
+        return false;
     }
 }
 (RustTranspiler as any).RUST_BY_REF_GENERATED_READERS = new RegExp((RustTranspiler as any).RUST_BY_REF_GENERATED_READERS.source + '|^safeStringList$');
