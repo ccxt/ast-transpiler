@@ -14551,10 +14551,10 @@ export class RustTranspiler extends BaseTranspiler {
                     const head = optName.key !== undefined ? `${ownedArgs(args.slice(0, 1))}, ${optName.key}` : requiredArgs;
                     return `self.${optName.name}(${head}, &[${this.rustH143R02OmitOptBoolTail ? '' : tail}])`;
                 }
-                const boxedSelfBool = this.rustH143R02BoxedSelfOptBoolCall(node, methodName, sig.requiredCount, ownedArgs(args.slice(0, 1)), requiredArgs);
-                if (boxedSelfBool !== undefined) return boxedSelfBool;
                 const callArgs = `${reqPart}&[${tail}]`;
-                return this.rustSlotCallHead(node, callArgs) ?? `self.${methodName}(${callArgs})`;
+                return this.rustSlotCallHead(node, callArgs)
+                    ?? this.rustH143R02BoxedSelfOptBoolCall(node, methodName, sig.requiredCount, ownedArgs(args.slice(0, 1)), requiredArgs)
+                    ?? `self.${methodName}(${callArgs})`;
             }
         }
         return undefined;
@@ -14629,10 +14629,10 @@ export class RustTranspiler extends BaseTranspiler {
             const head = optName.key !== undefined ? [ cloned[0], optName.key ] : cloned.slice(0, fixed);
             return `${receiver}.${optName.name}(${head.join(', ')}, &[${this.rustH143R02OmitOptBoolTail ? '' : cloned.slice(fixed).join(', ')}])`;
         }
-        const boxedOptBool = this.rustH143R02BoxedOptBoolCall(node, receiver, methodName, cloned, fixed);
-        if (boxedOptBool !== undefined) return boxedOptBool;
         const callArgs = `${cloned.slice(0, fixed).join(', ')}${fixed > 0 ? ', ' : ''}&[${cloned.slice(fixed).join(', ')}]`;
-        return (receiver === 'self' || receiver === 'super' ? this.rustSlotCallHead(node, callArgs) : undefined) ?? `${receiver}.${methodName}(${callArgs})`;
+        return (receiver === 'self' || receiver === 'super' ? this.rustSlotCallHead(node, callArgs) : undefined)
+            ?? this.rustH143R02BoxedOptBoolCall(node, receiver, methodName, cloned, fixed)
+            ?? `${receiver}.${methodName}(${callArgs})`;
     }
     // A ws `super.parseX (x, market)` to a fixed-arity parser with a lent market slot: by-value locals are cloned as on the slice path (the parent call takes them by value).
     printSuperMarketSlotCall(node, methodName: string, identation: number): string | undefined {
