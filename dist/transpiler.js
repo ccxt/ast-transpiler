@@ -111131,8 +111131,8 @@ var _RustTranspiler = class _RustTranspiler extends BaseTranspiler {
       return box(`${this.rustClientHandleReceiver(access.plan, false)}.get_${name}(${this.rustWsKeyText(node.argumentExpression)})`);
     if (isElementAccessExpression5(this.unwrapParens(node.argumentExpression)) && name === "subscription")
       return `${this.rustClientHandleReceiver(access.plan, false)}.get_subscription(${this.rustWsKeyText(node.argumentExpression)})`;
-    if (isStringLiteral3(this.unwrapParens(node.argumentExpression)) && name === "subscription")
-      return `${this.rustClientHandleReceiver(access.plan, false)}.get_subscription(${this.rustWsKeyText(node.argumentExpression)})`;
+    if (isStringLiteral3(this.unwrapParens(node.argumentExpression)) && (name === "subscription" || name === "future"))
+      return box(`${this.rustClientHandleReceiver(access.plan, false)}.get_${name}(${this.rustWsKeyText(node.argumentExpression)})`);
     const key = this.printNode(node.argumentExpression, 0).trim();
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key))
       return void 0;
@@ -118837,9 +118837,9 @@ ${this.getIden(identation + 1)}let mut ${this.printNode(p.name, 0)}: Value = get
       return this.printRuntimeVariadicCall(node, this.printNode(expr.expression, 0), expr.name.text, identation, true, true);
     }
     if (isIdentifier4(expr.expression) && this.rustWsSettleCall(node))
-      return this.printWsSettleCall(node, (String(expr.name.text) === "reject" ? this.rustH141R01ClientHandleCallReceiver(expr.expression) : void 0) ?? this.printNode(expr.expression, 0), identation);
+      return this.printWsSettleCall(node, this.rustH141R01ClientHandleCallReceiver(expr.expression) ?? this.printNode(expr.expression, 0), identation);
     if (isIdentifier4(expr.expression) && this.rustWsFlightCall(node))
-      return this.printWsFlightCall(node, this.printNode(expr.expression, 0), identation);
+      return this.printWsFlightCall(node, this.rustH141R01ClientHandleCallReceiver(expr.expression) ?? this.printNode(expr.expression, 0), identation);
     const clientReset = this.printH141R01ClientResetCall(node, identation);
     if (clientReset !== void 0)
       return clientReset;
@@ -132010,7 +132010,8 @@ ${iden}} }`;
     if (!isElementAccessExpression5(node) || this.isNativeWriteTargetBase(node))
       return false;
     const access = this.rustClientHandleAccess(node.expression);
-    return access !== void 0 && !access.write && access.key === "futures" && isIdentifier4(node.argumentExpression);
+    const keyArg = this.unwrapParens(node.argumentExpression);
+    return access !== void 0 && !access.write && access.key === "futures" && (isIdentifier4(keyArg) || isStringLiteral3(keyArg));
   }
   rustWsFlightLocal(declaration) {
     if (declaration === void 0 || !isVariableDeclaration3(declaration) || !isIdentifier4(declaration.name))

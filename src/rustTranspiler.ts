@@ -8041,8 +8041,8 @@ export class RustTranspiler extends BaseTranspiler {
         if (this.rustWsStrKey(node.argumentExpression)) return box(`${this.rustClientHandleReceiver(access.plan, false)}.get_${name}(${this.rustWsKeyText(node.argumentExpression)})`);
         // an element of a key list (`client.subscriptions[keys[i]]`) is lent like a plain key local
         if (isElementAccessExpression(this.unwrapParens(node.argumentExpression)) && name === 'subscription') return `${this.rustClientHandleReceiver(access.plan, false)}.get_subscription(${this.rustWsKeyText(node.argumentExpression)})`;
-        // a literal key (`client.subscriptions['token']`) is lent as a `&str`
-        if (isStringLiteral(this.unwrapParens(node.argumentExpression)) && name === 'subscription') return `${this.rustClientHandleReceiver(access.plan, false)}.get_subscription(${this.rustWsKeyText(node.argumentExpression)})`;
+        // a literal key (`client.subscriptions['token']`, `client.futures['auth']`) is lent as a `&str`
+        if (isStringLiteral(this.unwrapParens(node.argumentExpression)) && (name === 'subscription' || name === 'future')) return box(`${this.rustClientHandleReceiver(access.plan, false)}.get_${name}(${this.rustWsKeyText(node.argumentExpression)})`);
         const key = this.printNode(node.argumentExpression, 0).trim();
         if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) return undefined;
         return box(`${this.rustClientHandleReceiver(access.plan, false)}.get_${name}(&${key})`);
@@ -14505,8 +14505,8 @@ export class RustTranspiler extends BaseTranspiler {
         }
         if (expr.expression.kind === SyntaxKind.ThisKeyword && !this.methodSignatures[expr.name.text]) return this.printRuntimeVariadicCall(node, 'self', expr.name.text, identation) ?? this.printTranspiledVariadicCall(node, 'self', expr.name.text, identation);
         if (isIdentifier(expr.expression) && this.rustCallsTestExchange(node)) { return this.printRuntimeVariadicCall(node, this.printNode(expr.expression, 0), expr.name.text, identation, true, true); }
-        if (isIdentifier(expr.expression) && this.rustWsSettleCall(node)) return this.printWsSettleCall(node, (String(expr.name.text) === 'reject' ? this.rustH141R01ClientHandleCallReceiver(expr.expression) : undefined) ?? this.printNode(expr.expression, 0), identation);
-        if (isIdentifier(expr.expression) && this.rustWsFlightCall(node)) return this.printWsFlightCall(node, this.printNode(expr.expression, 0), identation);
+        if (isIdentifier(expr.expression) && this.rustWsSettleCall(node)) return this.printWsSettleCall(node, this.rustH141R01ClientHandleCallReceiver(expr.expression) ?? this.printNode(expr.expression, 0), identation);
+        if (isIdentifier(expr.expression) && this.rustWsFlightCall(node)) return this.printWsFlightCall(node, this.rustH141R01ClientHandleCallReceiver(expr.expression) ?? this.printNode(expr.expression, 0), identation);
         const clientReset = this.printH141R01ClientResetCall(node, identation); if (clientReset !== undefined) return clientReset;
         if (isIdentifier(expr.expression) && this.rustCallsRuntimeHandle(node)) { return this.printRuntimeVariadicCall(node, (String(expr.name.text) === 'send' ? this.rustH141R01ClientHandleCallReceiver(expr.expression) : undefined) ?? this.printNode(expr.expression, 0), expr.name.text, identation, false, true); }
         // a ws class reaches its REST parent's methods through `self.parent`; REST `super_*` shims are fixed-arity except the network ones
@@ -24976,7 +24976,8 @@ export class RustTranspiler extends BaseTranspiler {
         if (isCallExpression(node)) return (isPropertyAccessExpression(node.expression) && isIdentifier(node.expression.expression) && this.rustWsFlightCall(node)) || this.rustWsFlightSafeRead(node) !== undefined;
         if (!isElementAccessExpression(node) || this.isNativeWriteTargetBase(node)) return false;
         const access = this.rustClientHandleAccess(node.expression);
-        return access !== undefined && !access.write && access.key === 'futures' && isIdentifier(node.argumentExpression);
+        const keyArg: any = this.unwrapParens(node.argumentExpression);
+        return access !== undefined && !access.write && access.key === 'futures' && (isIdentifier(keyArg) || isStringLiteral(keyArg));
     }
     rustWsFlightLocal(declaration: any): boolean {
         if (declaration === undefined || !isVariableDeclaration(declaration) || !isIdentifier(declaration.name)) return false;
