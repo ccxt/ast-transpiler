@@ -205,4 +205,33 @@ async function testLoop (exchange: any, response: any) {
         expect (out).not.toContain ('GetValue(');
         expect (out).not.toContain ('Add(');
     });
+
+    test ('BaseExchange return types and Exchange/base/test.orderBook.ts fmt.Sprint', () => {
+        const baseOut = transpileTestFile ('ts/src/base/Exchange.ts', `
+export class BaseExchange {
+    checkProxySettings (url: any = undefined): any {
+        return [ url, undefined, undefined ];
+    }
+    stringToBase16 (str: any): any {
+        return '0x' + str;
+    }
+    removeRepeatedElementsFromArray (input: any[], fallbackToTimestamp: boolean = true): any {
+        return input;
+    }
+}
+`);
+        expect (baseOut).toContain ('func (this *BaseExchange) CheckProxySettings(optionalArgs ...any) []any');
+        expect (baseOut).toContain ('func (this *BaseExchange) StringToBase16(str any) string');
+        expect (baseOut).toContain ('func (this *BaseExchange) RemoveRepeatedElementsFromArray(input any, fallbackToTimestamp bool) []any');
+        const obOut = transpileTestFile ('ts/src/test/Exchange/base/test.orderBook.ts', `
+function testOrderBook (exchange: any, orderbook: any) {
+    const bids = exchange.safeList (orderbook, 'bids', []);
+    const firstBid = exchange.safeString (bids[0], 0);
+    assert (firstBid !== undefined, 'bid: ' + firstBid);
+}
+`);
+        expect (obOut).toContain ('import "fmt"');
+        expect (obOut).toContain ('fmt.Sprint(');
+        expect (obOut).not.toContain ('Add(');
+    });
 });
