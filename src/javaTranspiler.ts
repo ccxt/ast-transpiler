@@ -1206,7 +1206,7 @@ export class JavaTranspiler extends BaseTranspiler {
         return super.printExpressionStatement(node, identation);
     }
     printCallExpression(node, identation) {
-        return javaFeeTierLiteral(node) ?? this.printJavaWsReceiverCall(node, identation) ?? this.javaSpawnAsyncDirectCall(node, identation) ?? this.h141J03TestHelperCall(node, identation) ?? this.h142J05TestHelperCall(node, identation) ?? super.printCallExpression(node, identation);
+        return javaFeeTierLiteral(node) ?? this.printJavaWsReceiverCall(node, identation) ?? this.javaSpawnAsyncDirectCall(node, identation) ?? this.h141J03TestHelperCall(node, identation) ?? this.h142J05TestHelperCall(node, identation) ?? this.h143J03TestHelperCall(node, identation) ?? super.printCallExpression(node, identation);
     }
     printDynamicCall(node, identation) {
         const testConst = this.h140J02PrintTestConstDynamicCall(node, identation);
@@ -8000,6 +8000,8 @@ export class JavaTranspiler extends BaseTranspiler {
                 if (this.h141J03IsJsonStringifyCall(init)) { return 'String'; }
                 const h142Type = this.h142J05TestTypedLocalType(init);
                 if (h142Type !== undefined) { return h142Type; }
+                const h143Type = this.h143J03TestTypedLocalType(init);
+                if (h143Type !== undefined) { return h143Type; }
                 if (this.h140J05IsExchangeSafeBoolCall(init)) { return 'Boolean'; }
                 if (this.h140J05IsAwaitedTestAsyncBoolCall(init)) { return 'Boolean'; }
                 const exCall = this.javaTestExchangeCallName(init);
@@ -9762,6 +9764,111 @@ export class JavaTranspiler extends BaseTranspiler {
         if (name === 'crc32' && this.h142J05IsUnshadowedTestCallRange(node, 'crc32', 1, 2)) {
             const a1 = args.length >= 2 ? p(1) : 'null';
             return `io.github.ccxt.base.Crypto.Crc32(${p(0)}, ${a1})`;
+        }
+        return undefined;
+    }
+    // ---- H143-J03: native Java test-tier jwt & jsonParse ----
+    h143J03IsDirectJwtCall(node): boolean {
+        if (!this.h142J05IsUnshadowedTestCallRange(node, 'jwt', 2, 5)) { return false; }
+        const inner = this.unwrapParenthesized(node);
+        const args = inner.arguments ?? [];
+        return args.length < 4 || this.h140J05ExprPrintsPrimitiveBoolean(args[3]);
+    }
+    h143J03TestTypedLocalType(init): string | undefined {
+        if (this.h143J03IsDirectJwtCall(init)) { return 'String'; }
+        return undefined;
+    }
+    h143J03JsonParseStringArg(arg): boolean {
+        const inner = this.unwrapPrintTransparentExpression(arg);
+        if (inner === undefined) { return false; }
+        if (isStringLiteralLikeNode(inner) || this.h141J03IsJsonStringifyCall(inner)) { return true; }
+        if (isIdentifier(inner) && this.javaIdentifierPrintsDeclaredName(inner)
+            && this.javaIdentifierKeepsDeclaredName(inner) && this.javaDeclaredStringType(inner)) {
+            return true;
+        }
+        return false;
+    }
+    h143J03JsonParseSplitElementExpr(node, arg): string | undefined {
+        const unwrappedArg = this.unwrapParenthesized(arg);
+        if (unwrappedArg === undefined || !isIdentifier(unwrappedArg)) { return undefined; }
+        const assign = node.parent;
+        if (assign === undefined || !isBinaryExpression(assign) || assign.operatorToken.kind !== SyntaxKind.EqualsToken || assign.right !== node) {
+            return undefined;
+        }
+        const lhs = this.unwrapParenthesized(assign.left);
+        if (lhs === undefined || !isIdentifier(lhs) || lhs.text !== unwrappedArg.text) { return undefined; }
+        const checker: any = this.checkerOrUndefined();
+        if (checker === undefined) { return undefined; }
+        const sym = this.javaTry(() => checker.getSymbolAtLocation(unwrappedArg));
+        if (sym === undefined || this.javaTry(() => checker.getSymbolAtLocation(lhs)) !== sym) { return undefined; }
+        const decl = this.javaDeclarationOfIdentifier(unwrappedArg);
+        if (decl === undefined || !isVariableDeclaration(decl) || decl.initializer === undefined) { return undefined; }
+        const declBlock = decl.parent?.parent?.parent;
+        let cur: any = assign.parent;
+        while (cur !== undefined && cur !== declBlock) {
+            if (cur.kind === SyntaxKind.ForStatement || cur.kind === SyntaxKind.ForOfStatement || cur.kind === SyntaxKind.ForInStatement
+                || cur.kind === SyntaxKind.WhileStatement || cur.kind === SyntaxKind.DoStatement || isFunctionLike(cur)) {
+                return undefined;
+            }
+            cur = cur.parent;
+        }
+        if (cur !== declBlock) { return undefined; }
+        const init = this.unwrapPrintTransparentExpression(decl.initializer);
+        if (init === undefined || !isElementAccessExpression(init) || !isIdentifier(init.expression)) { return undefined; }
+        const idx = this.unwrapParenthesized(init.argumentExpression);
+        if (idx === undefined || !isNumericLiteral(idx) || !/^\d+$/.test(idx.text) || Number(idx.text) > 2147483647) { return undefined; }
+        const listDecl = this.javaDeclarationOfIdentifier(init.expression);
+        if (listDecl === undefined || !isVariableDeclaration(listDecl) || (getCombinedNodeFlags(listDecl) & NodeFlags.Const) === 0) { return undefined; }
+        if (this.javaLocalHasWriteAtAll(listDecl.name) || !this.javaIdentifierPrintsDeclaredName(init.expression)) { return undefined; }
+        const listType = this.javaDeclaredTypeOf(init.expression);
+        if (listType === undefined || !/^(?:java\.util\.)?List<String>$/.test(listType.trim())) { return undefined; }
+        const otherWrite = this.javaLocalIsReassigned(decl.name, (rhs) => this.unwrapParenthesized(rhs) === node, false);
+        if (otherWrite) { return undefined; }
+        const recv = init.expression.text;
+        return `io.github.ccxt.base.JsonHelper.deserialize((${recv} == null || ${idx.text} >= ${recv}.size() ? null : ${recv}.get(${idx.text})))`;
+    }
+    h143J03HasExchangeBinding(node): boolean {
+        const fn = this.javaEnclosingFunction(node);
+        if (fn === undefined) { return false; }
+        if (fn.parameters?.some((p: any) => isIdentifier(p.name) && p.name.text === 'exchange')) {
+            return true;
+        }
+        if (fn.body?.kind !== SyntaxKind.Block) { return false; }
+        for (const stmt of fn.body.statements ?? []) {
+            if (stmt.pos >= node.pos) { break; }
+            if (stmt.kind !== SyntaxKind.VariableStatement) { continue; }
+            for (const decl of stmt.declarationList?.declarations ?? []) {
+                if (isIdentifier(decl.name) && decl.name.text === 'exchange') {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+    h143J03TestHelperCall(node, identation): string | undefined {
+        if (!this.h140J05IsTestTier(node) || !isCallExpression(node) || !isIdentifier(node.expression)) {
+            return undefined;
+        }
+        const name = node.expression.text;
+        const args = node.arguments ?? [];
+        const p = (idx: number) => this.printNode(args[idx], identation).trim();
+        if (name === 'jwt' && this.h143J03IsDirectJwtCall(node)) {
+            const a2 = args.length >= 3 ? p(2) : 'null';
+            const a3 = args.length >= 4 ? p(3) : 'false';
+            const a4 = args.length >= 5 ? p(4) : 'null';
+            return `io.github.ccxt.base.Crypto.Jwt(${p(0)}, ${p(1)}, ${a2}, ${a3}, ${a4})`;
+        }
+        if (name === 'jsonParse' && this.h142J05IsUnshadowedTestCallRange(node, 'jsonParse', 1, 1)) {
+            if (this.h143J03JsonParseStringArg(args[0])) {
+                return `io.github.ccxt.base.JsonHelper.deserialize(${p(0)})`;
+            }
+            const splitExpr = this.h143J03JsonParseSplitElementExpr(node, args[0]);
+            if (splitExpr !== undefined) {
+                return splitExpr;
+            }
+            if (this.h143J03HasExchangeBinding(node)) {
+                return `exchange.parseJson(${p(0)})`;
+            }
         }
         return undefined;
     }
