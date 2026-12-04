@@ -356,5 +356,33 @@ class testMainClass {
         expect (out4).toContain ('var eventQuery *string = exchange.SafeString(this.SkippedSettingsForExchange, "preferredEventQuery")');
         expect (out4).not.toContain ('DerefScalar(');
         expect (out4).not.toContain ('EvalTruthy(');
+
+        const out5 = transpileTestFile ('ts/src/test/tests.ts', `
+class testMainClass {
+    assertStaticRequestOutput (exchange: any, type: Str, skipKeys: string[], storedUrl: string, requestUrl: string, storedOutput: any, newOutput: Str, storedOutputStr: Str) {
+        if ((type === 'json') && (storedOutput !== undefined) && (newOutput !== undefined)) {
+            return true;
+        } else if ((type === 'urlencoded') && (storedOutput !== undefined) && (newOutput !== undefined)) {
+            return true;
+        } else if (type === 'both') {
+            return true;
+        }
+        return false;
+    }
+    async testRequestStatically (exchange: any, method: string, data: any, type: Str, skipKeys: string[]) {
+        const storedUrl = exchange.safeString (data, 'url');
+        this.assertStaticRequestOutput (exchange, type, skipKeys, storedUrl as string, storedUrl as string, undefined, undefined, undefined);
+    }
+    async testExchangeRequestStatically (exchange: any, exchangeData: any, method: string, result: any, skipKeys: string[]) {
+        const type = exchange.safeString (exchangeData, 'outputType');
+        await this.testRequestStatically (exchange, method, result, type, skipKeys);
+    }
+}
+`);
+        expect (out5).toContain ('AssertStaticRequestOutput(exchange any, typeVar *string,');
+        expect (out5).toContain ('TestRequestStatically(exchange any, method any, data any, typeVar *string, skipKeys any)');
+        expect (out5).toContain ('typeVar != nil && *typeVar == "json"');
+        expect (out5).toContain ('typeVar != nil && *typeVar == "urlencoded"');
+        expect (out5).toContain ('typeVar != nil && *typeVar == "both"');
     });
 });

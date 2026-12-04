@@ -60178,7 +60178,8 @@ function h142g06DeclIsDefaultedSafeBoolLocal (go: any, decl: any): boolean {
 
 function h142g06DeclIsDefaultedSafeStringLocal (go: any, decl: any): boolean {
     if ((decl?.kind !== SyntaxKind.VariableDeclaration) || (decl.name?.kind !== SyntaxKind.Identifier)
-        || (decl.type !== undefined) || !h142g06IsDefaultedExchangeSafeStringLit(go, decl.initializer)) { return false; }
+        || (decl.type !== undefined) || h141g04IsTypedTestSafeStringLocal(go, decl)
+        || !h142g06IsDefaultedExchangeSafeStringLit(go, decl.initializer)) { return false; }
     const scope = go.goEnclosingFunction(decl);
     if ((scope === undefined) || go.goLocalIsRebound(scope, decl.name) || go.goTypeNameIsShadowed(scope, 'string')) { return false; }
     return !go.goAnnotatedStringLocalHasNilShapedRead(scope, decl, decl.name.text);
@@ -60279,11 +60280,18 @@ function h142g06IsPointerFreeTestList (go: any, node: any, depth = 0): boolean {
 
 goChainFirst('goNativeParameterType', function (param: any) {
     if ((param?.kind !== SyntaxKind.Parameter) || (param.initializer !== undefined) || (param.dotDotDotToken !== undefined) || (param.questionToken !== undefined)
-        || (param.type?.kind !== SyntaxKind.BooleanKeyword)
         || (param.name?.kind !== SyntaxKind.Identifier) || !h131g07IsTestSource(this, param)) { return undefined; }
     const fn: any = param.parent;
     if (fn?.body === undefined) { return undefined; }
     const paramIndex = (fn.parameters ?? []).indexOf(param);
+    if ((fn.kind === SyntaxKind.MethodDeclaration) && (h131g07EnclosingTestMainClass(fn) !== undefined)) {
+        const mName = fn.name?.text;
+        const isStrType = (param.type?.kind === SyntaxKind.TypeReference) && (param.type.typeName?.text === 'Str');
+        if (isStrType && (((mName === 'assertStaticRequestOutput') && (paramIndex === 1)) || ((mName === 'testRequestStatically') && (paramIndex === 3)))) {
+            return '*string';
+        }
+    }
+    if (param.type?.kind !== SyntaxKind.BooleanKeyword) { return undefined; }
     if ((fn.kind === SyntaxKind.FunctionDeclaration) && (fn.parent?.kind === SyntaxKind.SourceFile)) {
         const fnName = fn.name?.text;
         if ((fnName === 'assertOrderState') && (paramIndex === 5)) { return 'bool'; }
