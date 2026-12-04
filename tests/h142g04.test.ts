@@ -149,9 +149,10 @@ function testPosition (exchange: any, skippedProperties: object, method: string,
     return market;
 }
 `);
-        expect (outPos).toContain ('var symbolForMarket *string = nil');
-        expect (outPos).toContain ('if symbolStr, ok := symbol.(string); ok {');
-        expect (outPos).toContain ('if _, ok := exchange.Markets[*symbolForMarket]; ok {');
+        // H142-G05 lowers symbolForMarket for both string and *string with hasIn
+        expect (outPos).toContain ('var symbolForMarket *string');
+        expect (outPos).toContain ('if symStr, ok := symbol.(string); ok {');
+        expect (outPos).toContain ('if _, hasIn := exchange.Markets[*symbolForMarket]; hasIn {');
         expect (outPos).toContain ('exchange.Market(symbolForMarket)');
         expect (outPos).not.toContain ('SafeStringPtr(');
         expect (outPos).not.toContain ('func() bool');
@@ -173,7 +174,8 @@ function callCur (exchange: any, skippedProperties: object, method: string, entr
 `);
         expect (outCur).toContain ('currencyCode *string');
         expect (outCur).toContain ('exchange.Currency(currencyCode)');
-        expect (outCur).toContain ('(GetValue(currencyById, "code") == *currencyCode)');
+        // H142-G07 types currencyById as map[string]any for native map lookup
+        expect (outCur).toContain ('(currencyById["code"] == *currencyCode)');
         expect (outCur).toContain ('exchange.SafeString(entry, "code")');
         expect (outCur).not.toContain ('SafeStringPtr(');
 
@@ -242,7 +244,10 @@ class testMainClass {
 `);
         expect (out).toContain ('_, isBool := active.(bool)');
         expect (out).toContain ('assert(isBool, "event active must be a bool")');
-        expect (out).toContain ('if _, isBool := value.(bool); (IsString(value)) || isBool {');
+        // H142-G04 + H142-G05 lower both typeof string and typeof boolean natively
+        expect (out).toContain ('_, isStr := value.(string)');
+        expect (out).toContain ('if _, isBool := value.(bool); (isStr) || isBool {');
+        expect (out).not.toContain ('IsString(');
         expect (out).toContain ('_, isComputedBool := sanitizedNewOutput.(bool)');
         expect (out).toContain ('_, isStoredBool := sanitizedStoredOutput.(bool)');
         expect (out).not.toContain ('IsBool(');

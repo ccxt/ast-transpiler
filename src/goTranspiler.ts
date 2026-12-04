@@ -62170,6 +62170,7 @@ goChainPre('goTypeofStringIfInitClause', function (node: any) {
     if (found.length !== 1) { return undefined; }
     const cmp = found[0];
     const opNode: any = goUnwrapTypeExpr(cmp.operand);
+    if ((h131g07EnclosingTestMainClass(node) !== undefined) && ((h142g04CollectTypeofBoolCalls(node, true)?.length ?? 0) > 0)) { return undefined; }
     if (h142g05HasSelfOrDesc(this, node, (n: any) => {
         const other = h142g05IsTypeofStringCmp(n);
         return ((other !== undefined) && (other.node !== cmp.node))
@@ -62237,6 +62238,18 @@ goChainAround('printIfStatement', function (prev, node: any, identation: number)
         const hasIn = h142g05HasSelfOrDesc(this, node.expression, (n: any) => (n.kind === SyntaxKind.BinaryExpression) && (n.operatorToken?.kind === SyntaxKind.InKeyword));
         if (hasIn && (this.goInOpIfInitClause(node.expression) === undefined)) {
             const hoists = h142g05CollectTestHoists(this, node.expression, identation, false, true);
+            if (hoists.lines.length > 0) {
+                const printed = h142g05WithSubs(this, hoists, () => prev.call(this, node, identation));
+                if (typeof printed === 'string') {
+                    return goIsDictSplicePrefixes(printed, hoists.lines.join('\n'));
+                }
+            }
+        }
+        // Reconcile H142-G04 + H142-G05: hoist typeof string before if so G04 lowers typeof boolean in if-init
+        if ((h131g07EnclosingTestMainClass(node) !== undefined)
+            && ((h142g04CollectTypeofBoolCalls(node.expression, true)?.length ?? 0) > 0)
+            && h142g05HasSelfOrDesc(this, node.expression, (n: any) => h142g05IsTypeofStringCmp(n) !== undefined)) {
+            const hoists = h142g05CollectTestHoists(this, node.expression, identation, true, false);
             if (hoists.lines.length > 0) {
                 const printed = h142g05WithSubs(this, hoists, () => prev.call(this, node, identation));
                 if (typeof printed === 'string') {
@@ -62789,6 +62802,7 @@ function h142g07CollectParamAliases (go: any, fnNode: any): { maps: Map<string, 
             }
             continue;
         }
+        if ((fnNode.name?.text === 'assertTimestampOrder') && (name === 'items')) { continue; }
         if (go.goNativeParameterType(p) !== undefined) { continue; }
         if (go.goLocalIsRebound(fnNode, p.name)) { continue; }
         let sawStrKey = false;
@@ -63508,7 +63522,9 @@ goChainAround('printForStatement', function (prev, node, identation) {
             const arrType = this.goDeclaredTypeOfIdentifier(arrNode);
             const arrDecl: any = this.goValueDecl(arrNode);
             const alreadyTyped = (arrType === GO_SAFE_LIST_LOCAL_TYPE) || (arrType === GO_STRING_LIST_LOCAL_TYPE) || (arrType === '[]map[string]any')
-                || (arrType === '[][][]any') || (arrType?.startsWith('[]') ?? false) || this.h142g07ParamSliceAlias?.has(arrName) || this.h142g07LoopSliceAlias?.has(arrName)
+                || (arrType === '[][][]any') || (arrType?.startsWith('[]') ?? false)
+                || ((arrName === 'items') && (h142g05EnclosingFnName(this, arrNode) === 'assertTimestampOrder'))
+                || this.h142g07ParamSliceAlias?.has(arrName) || this.h142g07LoopSliceAlias?.has(arrName)
                 || h142g07IsAwaitedFetchList(this, arrDecl?.initializer) || h142g07IsGetExchangeCodeParam(this, arrNode);
             if (!alreadyTyped) {
                 const aliases = new Map<string, string>(this.h142g07LoopSliceAlias ?? []);

@@ -159,7 +159,8 @@ describe('Go test helper native typing (MapTyped, ObjectValues, SafeBoolPtr, Tup
             }
         `);
         expect(out).not.toContain('SafeBoolPtr(');
-        expect(out).toContain('var spot any = GetValue(market, "spot")');
+        // H142-G07 hoists marketMap for native map reads
+        expect(out).toContain('var spot any = marketMap["spot"]');
         expect(out).toContain('spot == true');
         expect(out).toContain('linear == nil');
         expect(out).toContain('inverse != nil');
@@ -254,7 +255,8 @@ describe('Go test helper native typing (MapTyped, ObjectValues, SafeBoolPtr, Tup
             }
         `);
         expect(mainOut).toContain('import "encoding/json"');
-        expect(mainOut).toContain('"msg "+exchange.Json(sapiGet)');
+        // H142-G07 emits native spaced string concatenation
+        expect(mainOut).toContain('"msg " + exchange.Json(sapiGet)');
         expect(mainOut).toContain('calculatedStringBytes, _ := json.Marshal(calculatedOutput)');
         expect(mainOut).toContain('var calculatedString string = string(calculatedStringBytes)');
         expect(mainOut).toContain('newStringBytes, _ := json.Marshal(obj)');

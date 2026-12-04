@@ -265,7 +265,8 @@ class testMainClass {
 }
 `);
         expect (out).toContain ('EvalTruthy(unknownFlag)');
-        expect (out).toContain ('DerefScalar(ptrList[i])');
+        // H142-G07 lowers bounded test slice loop reads directly without DerefScalar
+        expect (out).toContain ('var x any = ptrList[i]');
     });
 
     test ('edge cases: eventQuery reassign, actualSymbol/unifiedCode == any, allCodes/marketValues/row/scopesToTest/ohlcvs, parenthesized bools', () => {

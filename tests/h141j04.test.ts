@@ -129,8 +129,9 @@ describe('java test-tier concrete equality typing without Helpers.isEqual', () =
         expect(testOut).toContain('long lenA = ');
         expect(testOut).toContain('long lenB = ');
         expect(testOut).toContain('(lenA == lenB)');
-        expect(testOut).toContain('java.util.Objects.equals(crc32("hello", true), 907060870L)');
-        expect(testOut).toContain('java.util.Objects.equals(crc32("neg", true), -51055998L)');
+        // H142-J05 emits direct io.github.ccxt.base.Crypto.Crc32 instead of deleted BaseTest.crc32
+        expect(testOut).toContain('java.util.Objects.equals(io.github.ccxt.base.Crypto.Crc32("hello", true), 907060870L)');
+        expect(testOut).toContain('java.util.Objects.equals(io.github.ccxt.base.Crypto.Crc32("neg", true), -51055998L)');
         expect(testOut).toContain('java.util.Objects.equals(exchange.safeInteger(d, "i"), 1L)');
         expect(testOut).toContain('java.util.Objects.equals(exchange.safeTimestamp(d, "t"), 1000L)');
         expect(testOut).toContain('java.util.Objects.equals(exchange.safeIntegerOmitZero(d, "i"), 3L)');
@@ -145,7 +146,8 @@ describe('java test-tier concrete equality typing without Helpers.isEqual', () =
         expect(testOut).toContain('Number numB = exchange.parseToNumeric(b);');
         expect(testOut).toContain('(exchange.parseToNumeric(a).doubleValue() == exchange.parseToNumeric(b).doubleValue())');
         expect(testOut).toContain('(numA.doubleValue() == numB.doubleValue())');
-        expect(testOut).toContain('java.util.Objects.equals(convertAscii(a), convertAscii(b))');
+        // H142-J05 lowers convertAscii to java.util.Objects.toString
+        expect(testOut).toContain('java.util.Objects.equals(java.util.Objects.toString(a, null), java.util.Objects.toString(b, null))');
         expect(testOut).toContain('!java.util.Objects.equals(');
         expect(testOut).toContain('java.util.Objects.equals(ts, lastTs)');
         expect(testOut).toContain('java.util.Objects.equals(sanA, sanB)');

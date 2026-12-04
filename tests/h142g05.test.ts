@@ -200,9 +200,10 @@ describe('H142-G05: Go test concrete slice/string/map typing (IsArray, IsString,
                 return bidsLength;
             }
         `);
-        expect(out).toContain('var bids any = exchange.SafeList(orderbook, "bids", []any{})');
-        expect(out).toContain('var bidsLength int = reflect.ValueOf(bids).Len()');
-        expect(out).toContain('var isArr bool = (bids != nil && reflect.TypeOf(bids).Kind() == reflect.Slice)');
+        // H142-G07 types safeList bids as []any with native len(bids)
+        expect(out).toContain('bids, _ := exchange.SafeList(orderbook, "bids", []any{}).([]any)');
+        expect(out).toContain('var bidsLength int = len(bids)');
+        expect(out).toContain('var isArr bool = true');
         expect(out).not.toContain('EvalTruthy(');
         expect(out).not.toContain('GetArrayLength(');
     });
@@ -244,8 +245,11 @@ describe('H142-G05: Go test concrete slice/string/map typing (IsArray, IsString,
                 return 0;
             }
         `);
-        expect(out).toContain('if _, isStr := value.(string); isStr || (IsBool(value))');
-        expect(out).toContain('reflect.ValueOf(input).Len()');
+        // H142-G04 lowers typeof boolean natively; H142-G07 hoists inputSlice with len(inputSlice)
+        expect(out).toContain('_, isStr := value.(string)');
+        expect(out).toContain('if _, isBool := value.(bool); (isStr) || isBool');
+        expect(out).not.toContain('IsBool(');
+        expect(out).toContain('len(inputSlice)');
         expect(out).not.toContain('symbol.(string)');
         expect(out).not.toContain('i.(string)');
         expect(out).not.toContain('EvalTruthy(false)');

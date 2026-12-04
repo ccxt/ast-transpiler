@@ -230,8 +230,9 @@ function testOrderBook (exchange: any, orderbook: any) {
     assert (firstBid !== undefined, 'bid: ' + firstBid);
 }
 `);
-        expect (obOut).toContain ('import "fmt"');
-        expect (obOut).toContain ('fmt.Sprint(');
+        // H142-G06 types exchange.safeString as *string so H142-G07 emits nil-guarded *firstBid without fmt.Sprint
+        expect (obOut).toContain ('var firstBid *string = exchange.SafeString(bids[0], 0)');
+        expect (obOut).toContain ('firstBidStr1 = *firstBid');
         expect (obOut).not.toContain ('Add(');
     });
 
