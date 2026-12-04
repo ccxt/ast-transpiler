@@ -13,7 +13,7 @@ import {
   tsUtils_exports,
   typeParts,
   typeTarget
-} from "./chunk-KPY3GE55.js";
+} from "./chunk-6FGPFSEW.js";
 
 // src/dirname.cjs
 var require_dirname = __commonJS({
@@ -2761,7 +2761,7 @@ function csharpMultiMapAdd(table, key, value) {
     row.push(value);
   }
 }
-var H30_T01_BOUND_LIST_CALLEES = ["parseTickersList", "parseLastPricesList"];
+var H30_T01_BOUND_LIST_CALLEES = ["parseTickersList", "parseLastPricesList", "parseTrades"];
 var CSHARP_BASE_LIST_PARAM_DICT_OVERRIDES = { parseOHLCVs: [0] };
 function csharpListParamInTradingTier(node) {
   const owner = findAncestor(node, (n) => isClassDeclaration2(n));
@@ -4781,6 +4781,12 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
   // A call of a base-tier method whose array parameter this rule typed from its declared type: an argument the printer does not hold as a list is converted at the call (toArray)
   printArgsForCallExpression(node, identation) {
     const printed = this.csharpListParamArgs(node, identation);
+    if (node.kind === SyntaxKind4.CallExpression && node.arguments?.length > 0 && printed.length > 0) {
+      const bound = this.h30t01BoundListArg(node, this.csharpUnwrapAssertion(node.arguments[0]));
+      if (bound !== void 0) {
+        printed[0] = bound;
+      }
+    }
     return this.csharpCallSiteArgs(node, printed);
   }
   csharpListParamArgs(node, identation) {
@@ -13172,7 +13178,8 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
     if (ifStatement === void 0 || this.h30t01BindingCall(ifStatement) !== call) {
       return void 0;
     }
-    return this.h30t01BindingName(argument.text);
+    const printed = this.printNode(argument, 0).trim();
+    return /^\w+$/.test(printed) ? this.h30t01BindingName(printed) : void 0;
   }
   h30t01IsArrayBinding(node, parsedArg) {
     const printed = String(parsedArg ?? "").trim();
@@ -13181,7 +13188,7 @@ var CSharpTranspiler = class _CSharpTranspiler extends BaseTranspiler {
       top = top.parent;
     }
     const ifStatement = top.parent;
-    if (!/^\w+$/.test(printed) || !isIfStatement(ifStatement) || ifStatement.expression !== top || node.arguments?.length !== 1 || !isIdentifier2(node.arguments[0]) || node.arguments[0].text !== printed)
+    if (!/^\w+$/.test(printed) || !isIfStatement(ifStatement) || ifStatement.expression !== top || node.arguments?.length !== 1 || !isIdentifier2(node.arguments[0]))
       return void 0;
     if (this.h30t01BindingCall(ifStatement) === void 0) {
       return void 0;
