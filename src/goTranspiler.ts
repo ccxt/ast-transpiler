@@ -63837,3 +63837,111 @@ goChainRewrite('getGoLocalType', function (known: string, declaration: any) {
     if (h143g01MatchSanitizedToStringDecl(this, declaration) !== undefined) { return 'string'; }
     return known;
 });
+
+// ---- H143-G03: Go test-tier native equality (reflect.DeepEqual / ToArray / ToMap+json.Marshal) ----
+
+function h143g03EnclosingEqualsFn (node: any): boolean {
+    for (let cur: any = node; cur !== undefined; cur = cur.parent) {
+        if ((cur.kind === SyntaxKind.FunctionDeclaration) && (cur.name?.text === 'equals')) { return true; }
+    }
+    return false;
+}
+
+function h143g03IsNewOfCtor (node: any, ctors: Set<string>): boolean {
+    const inner: any = goUnwrapTypeExpr(node);
+    return (inner?.kind === SyntaxKind.NewExpression) && (inner.expression?.kind === SyntaxKind.Identifier)
+        && ctors.has(inner.expression.text);
+}
+
+function h143g03IsOrderBookLocal (go: any, node: any): boolean {
+    const inner: any = goUnwrapTypeExpr(node);
+    if ((inner?.kind !== SyntaxKind.Identifier) || !h131g07IsTestSource(go, inner)) { return false; }
+    const decl: any = go.goValueDecl(inner);
+    if ((decl?.kind !== SyntaxKind.VariableDeclaration) || (decl.name?.kind !== SyntaxKind.Identifier)) { return false; }
+    if (!h143g03IsNewOfCtor(decl.initializer, GO_H141_ORDERBOOK_CTORS)) { return false; }
+    const scope = go.goEnclosingFunction(decl);
+    if (scope === undefined) { return false; }
+    for (const d of go.goDescendantsOf(scope)) {
+        if ((d.kind === SyntaxKind.BinaryExpression) && (d.operatorToken?.kind === SyntaxKind.EqualsToken)
+            && (d.left?.kind === SyntaxKind.Identifier) && (d.left.text === decl.name.text)
+            && (go.goValueDecl(d.left) === decl)) {
+            if (!h143g03IsNewOfCtor(d.right, GO_H141_ORDERBOOK_CTORS)) { return false; }
+        }
+    }
+    return true;
+}
+
+function h143g03EqualsTargetKind (go: any, node: any): 'base' | 'cache' | 'orderbook' | undefined {
+    const fileName = String(node?.getSourceFile?.()?.fileName ?? go.getSrc?.()?.fileName ?? '');
+    if (/(?:^|[\\/])ts[\\/]src[\\/]test[\\/]base[\\/]/.test(fileName)) { return 'base'; }
+    if (/(?:^|[\\/])ts[\\/]src[\\/]pro[\\/]test[\\/]base[\\/]test\.cache\.ts$/.test(fileName)) { return 'cache'; }
+    if (/(?:^|[\\/])ts[\\/]src[\\/]pro[\\/]test[\\/]base[\\/]test\.orderBook\.ts$/.test(fileName)) { return 'orderbook'; }
+    return undefined;
+}
+
+function h143g03EqualsCallShadowed (go: any, call: any): boolean {
+    const decl: any = go.goValueDecl(call.expression);
+    return (decl !== undefined) && (decl.kind !== SyntaxKind.FunctionDeclaration);
+}
+
+goChainPre('printCallExpression', function (node, identation) {
+    if (!h131g05IsBareCall(node, 'equals', 2) || h143g03EnclosingEqualsFn(node) || h143g03EqualsCallShadowed(this, node)) { return undefined; }
+    const kind = h143g03EqualsTargetKind(this, node);
+    if ((kind !== 'base') && (kind !== 'cache')) { return undefined; }
+    const args: any[] = goUnwrapParens(node).arguments;
+    const scope = this.goEnclosingFunction(node);
+    if ((scope !== undefined) && (this.goScopeIdents(scope, 'reflect').length > 0)) { return undefined; }
+    if (kind === 'base') {
+        if (!this.goStdlibImportIsPlaceable()) { return undefined; }
+        const aText = this.printNode(args[0], identation).trim();
+        const bText = this.printNode(args[1], identation).trim();
+        this.goFileStdlibImports.add('reflect');
+        return `reflect.DeepEqual(${aText}, ${bText})`;
+    }
+    const cacheBase = h142g07IsArrayCacheBase(this, args[0]);
+    if (cacheBase === undefined) { return undefined; }
+    const bText = this.printNode(args[1], identation).trim();
+    const lhs = cacheBase.needsToArray ? `${cacheBase.text}.ToArray()` : cacheBase.text;
+    if (this.goFileKeepsFileLevelImports() && this.goStdlibImportIsPlaceable()) {
+        this.goFileStdlibImports.add('reflect');
+    }
+    return `reflect.DeepEqual(${lhs}, ${bText})`;
+});
+
+goChainAround('printExpressionStatement', function (prev, node, identation) {
+    const expr: any = goUnwrapParens(node?.expression);
+    if ((node?.parent?.kind === SyntaxKind.Block) && h131g05IsBareCall(expr, 'assert', 1)) {
+        const innerCall: any = goUnwrapParens(expr.arguments[0]);
+        if (h131g05IsBareCall(innerCall, 'equals', 2) && !h143g03EnclosingEqualsFn(innerCall)
+            && !h143g03EqualsCallShadowed(this, innerCall) && (h143g03EqualsTargetKind(this, innerCall) === 'orderbook')) {
+            const bookArg = innerCall.arguments[0];
+            const targetArg = innerCall.arguments[1];
+            if (h143g03IsOrderBookLocal(this, bookArg)) {
+                const scope = this.goEnclosingFunction(node) ?? node.getSourceFile();
+                const used = h142g07FnUsedNames(this, scope);
+                if (!used.has('bytes') && !used.has('json')) {
+                    const bookText = this.printNode(bookArg, 0).trim();
+                    const targetText = this.printNode(targetArg, identation).trim();
+                    if (!bookText.includes('\n')) {
+                        const actualVar = h142g07FreshName(used, 'actualJson');
+                        const actualErr = h142g07FreshName(used, 'actualErr');
+                        const expectedVar = h142g07FreshName(used, 'expectedJson');
+                        const expectedErr = h142g07FreshName(used, 'expectedErr');
+                        const iden = this.getIden(identation);
+                        if (this.goFileKeepsFileLevelImports() && this.goStdlibImportIsPlaceable()) {
+                            this.goFileStdlibImports.add('bytes');
+                            this.goFileStdlibImports.add('encoding/json');
+                        }
+                        const body = [
+                            `${iden}${actualVar}, ${actualErr} := json.Marshal(${bookText}.ToMap())`,
+                            `${iden}${expectedVar}, ${expectedErr} := json.Marshal(${targetText})`,
+                            `${iden}assert(${actualErr} == nil && ${expectedErr} == nil && bytes.Equal(${actualVar}, ${expectedVar}))`,
+                        ].join('\n');
+                        return this.printNodeCommentsIfAny(node, identation, body);
+                    }
+                }
+            }
+        }
+    }
+    return prev.call(this, node, identation);
+});
