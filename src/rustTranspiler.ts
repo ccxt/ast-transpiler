@@ -39628,7 +39628,9 @@ export class RustTranspiler extends BaseTranspiler {
         const parent: any = top?.parent;
         if (parent === undefined || !isBinaryExpression(parent) || parent.right !== top || parent.operatorToken.kind !== SyntaxKind.EqualsToken) return false;
         const lhs: any = this.unwrapParens(parent.left);
-        return isIdentifier(lhs) && (this.rustNativeBoolLocal(lhs) || this.rustScalarLocalOf(lhs)?.kind === 'bool');
+        if (!isIdentifier(lhs)) return false;
+        const decl: any = this.rustDeclaredNode(lhs);
+        return (decl !== undefined && this.rustBoolDeclaredLocals.has(decl)) || this.rustScalarLocalOf(lhs)?.kind === 'bool';
     }
     rustH142R06TestValueLogical(node: any): boolean {
         return this.rustH140R07Enabled(node) && !this.isBooleanPosition(node)
@@ -39676,7 +39678,9 @@ export class RustTranspiler extends BaseTranspiler {
         if (isIdentifier(inner)) {
             const decl: any = this.rustDeclaredNode(inner);
             const scalarKind = this.rustScalarLocalOf(inner)?.kind;
-            if (this.rustNativeBoolLocal(inner) || this.rustBoolMemberLocal(inner) || scalarKind === 'bool'
+            if ((decl !== undefined && (this.rustBoolDeclaredLocals.has(decl)
+                || (decl.kind === SyntaxKind.BindingElement && this.rustTupleSlotKind(decl) === 'bool')))
+                || scalarKind === 'bool'
                 || (decl?.kind === SyntaxKind.Parameter && this.rustParamPrintsBool(decl))) {
                 return trimmed;
             }

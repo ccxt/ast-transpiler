@@ -28,6 +28,7 @@ describe('H142-R06: native test-tier bool conditions and assert without is_true'
         + '}\n'
         + 'export function assert (cond: any, msg?: any): void {}\n'
         + 'export function isSync (): boolean { return false; }\n'
+        + 'export function ioFileExists (p: string): boolean { return false; }\n'
         + 'export function getCliArgValue (arg: string): any { return false; }\n'
         + 'export const testSharedMethods = { isTemporaryFailure (e: any): boolean { return false; } };\n'
         + 'export default class Exchange {\n'
@@ -38,8 +39,12 @@ describe('H142-R06: native test-tier bool conditions and assert without is_true'
         + '}\n';
 
     test('test-tier assert and conditions emit native bool without is_true or outer Value::Bool', () => {
-        const testFile = "import Exchange, { Precise, assert, isSync, getCliArgValue, testSharedMethods } from '../../base/Exchange.js';\n"
+        const testFile = "import Exchange, { Precise, assert, isSync, ioFileExists, getCliArgValue, testSharedMethods } from '../../base/Exchange.js';\n"
             + 'function checkConditions (exchange: Exchange, dict: any, flag: any, e: any) {\n'
+            + '    const exists = ioFileExists ("keys.json");\n'
+            + '    if (!exists) {\n'
+            + '        return false;\n'
+            + '    }\n'
             + "    assert (dict !== undefined);\n"
             + "    assert (!('maxCapacity' in dict) || exchange.inArray (dict['k'], [ 1, 2 ]));\n"
             + "    assert (!exchange.isEmpty (dict));\n"
@@ -67,6 +72,7 @@ describe('H142-R06: native test-tier bool conditions and assert without is_true'
         expect(on).toContain('Precise::stringEq(');
         expect(on).toContain('.as_bool() == Some(true)');
         expect(on).toContain('assert((true))');
+        expect(on).toContain('if !(exists.as_bool() == Some(true))');
         expect(on).toContain('assert(!isDifferent)');
         expect(on).toContain('if !testSharedMethods.isTemporaryFailure(e)');
         expect(on).toContain('if isSync() || !(getCliArgValue(');
