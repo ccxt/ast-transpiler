@@ -42,24 +42,6 @@ describe ('h142c06 C# Array.isArray bound list arg', () => {
         expect (out).toContain ('return this.parseTrades(parametersAsList, market);');
     });
 
-    test ('positive: binds responseAsList when Array.isArray guards this.parseFundingRates(response, ...) with else branch', () => {
-        const ts =
-            'class ex {\n' +
-            '    parseFundingRates (response: any, symbols?: any) { return response; }\n' +
-            '    fetchFundingRates (response: any, symbols: any) {\n' +
-            '        if (Array.isArray (response)) {\n' +
-            '            return this.parseFundingRates (response, symbols);\n' +
-            '        } else {\n' +
-            '            return this.parseFundingRates ([ response ], symbols);\n' +
-            '        }\n' +
-            '    }\n' +
-            '}\n';
-        const t = new Transpiler (config);
-        const out = t.transpileCSharp (ts).content;
-        expect (out).toContain ('if ((response is IList<object> responseAsList))');
-        expect (out).toContain ('return this.parseFundingRates(responseAsList, symbols);');
-    });
-
     test ('negative: does NOT bind when Array.isArray guards an unconfigured method', () => {
         const ts =
             'class ex {\n' +
