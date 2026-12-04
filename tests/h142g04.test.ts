@@ -87,7 +87,10 @@ class testMainClass {
         expect (out).toContain ('TestExchangeRequestStatically(exchangeName any, exchangeData any, testName *string)');
         expect (out).toContain ('TestExchangeResponseStatically(exchangeName any, exchangeData any, testName *string)');
         expect (out).toContain ('(*testName != description)');
+        expect (out).toContain ('if _, ok := exchange.Currencies[codes[i]]; ok {');
+        expect (out).toContain ('if obj == nil {');
         expect (out).not.toContain ('GetArg(');
+        expect (out).not.toContain ('func() bool');
     });
 
     test ('test.sharedMethods optional params emit concrete signatures without GetArg', () => {
@@ -148,8 +151,10 @@ function testPosition (exchange: any, skippedProperties: object, method: string,
 `);
         expect (outPos).toContain ('var symbolForMarket *string = nil');
         expect (outPos).toContain ('if symbolStr, ok := symbol.(string); ok {');
+        expect (outPos).toContain ('if _, ok := exchange.Markets[*symbolForMarket]; ok {');
         expect (outPos).toContain ('exchange.Market(symbolForMarket)');
         expect (outPos).not.toContain ('SafeStringPtr(');
+        expect (outPos).not.toContain ('func() bool');
 
         const outCur = transpileTestFile ('ts/src/test/Exchange/base/test.sharedMethods.ts', `
 function assertValidCurrencyIdAndCode (exchange: any, skippedProperties: object, method: string, entry: object, currencyId: any, currencyCode: any, allowNull = true) {

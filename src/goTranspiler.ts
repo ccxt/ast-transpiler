@@ -60454,7 +60454,7 @@ goChainPre('printCustomBinaryExpressionIfAny', function (node: any, identation: 
             return `${leftName} = []string{${elems}}`;
         }
     }
-    // Compare *string against any without interface-pointer mismatch
+    // Preserve native nil comparison on concrete `any` params in H142-G04 test specs (`Concat`, `VarToString`)
     const isEq = (op === SyntaxKind.EqualsEqualsEqualsToken) || (op === SyntaxKind.EqualsEqualsToken);
     const isNeq = (op === SyntaxKind.ExclamationEqualsEqualsToken) || (op === SyntaxKind.ExclamationEqualsToken);
     if (isEq || isNeq) {
@@ -60464,6 +60464,12 @@ goChainPre('printCustomBinaryExpressionIfAny', function (node: any, identation: 
         const rType = (r?.kind === SyntaxKind.Identifier) ? this.goDeclaredTypeOfIdentifier(r) : undefined;
         const lIsNil = goIsNilNode(l);
         const rIsNil = goIsNilNode(r);
+        if ((l?.kind === SyntaxKind.Identifier) && rIsNil && (h142g04ConcreteParamSpec(this, this.goValueDecl(l))?.type === 'any')) {
+            return `${this.printNode(l, 0).trim()} ${isEq ? '==' : '!='} nil`;
+        }
+        if ((r?.kind === SyntaxKind.Identifier) && lIsNil && (h142g04ConcreteParamSpec(this, this.goValueDecl(r))?.type === 'any')) {
+            return `nil ${isEq ? '==' : '!='} ${this.printNode(r, 0).trim()}`;
+        }
         if (!lIsNil && !rIsNil && (((lType === '*string') && (rType !== '*string') && (r?.kind !== SyntaxKind.StringLiteral))
             || ((rType === '*string') && (lType !== '*string') && (l?.kind !== SyntaxKind.StringLiteral)))) {
             const lText = this.printNode(node.left, identation).trim();
@@ -60481,11 +60487,65 @@ goChainPre('printCustomBinaryExpressionIfAny', function (node: any, identation: 
     return undefined;
 });
 
+goChainAround('printIfStatement', function (prev, node: any, identation: number) {
+    // Split `if ((ptr != nil) && ... && (ptr in m))` with no else into nested ifs so no `func() bool` closure is emitted
+    if (h131g07IsTestSource(this, node) && (node?.elseStatement === undefined) && (node?.parent?.kind !== SyntaxKind.IfStatement)) {
+        const cond: any = goUnwrapTypeExpr(node.expression);
+        if ((cond?.kind === SyntaxKind.BinaryExpression) && (cond.operatorToken?.kind === SyntaxKind.AmpersandAmpersandToken)) {
+            const rhs: any = goUnwrapTypeExpr(cond.right);
+            if ((rhs?.kind === SyntaxKind.BinaryExpression) && (rhs.operatorToken?.kind === SyntaxKind.InKeyword)) {
+                const keyNode: any = goUnwrapTypeExpr(rhs.left);
+                const mapNode: any = goUnwrapTypeExpr(rhs.right);
+                const isMarketsOrCurrencies = (mapNode?.kind === SyntaxKind.PropertyAccessExpression)
+                    && (mapNode.expression?.kind === SyntaxKind.Identifier) && (mapNode.expression.text === 'exchange')
+                    && ((mapNode.name?.text === 'markets') || (mapNode.name?.text === 'currencies'));
+                if ((keyNode?.kind === SyntaxKind.Identifier) && (this.goDeclaredTypeOfIdentifier(keyNode) === '*string')
+                    && isMarketsOrCurrencies && (node.thenStatement?.kind === SyntaxKind.Block)) {
+                    const hasNilGuard = (n: any): boolean => {
+                        const u: any = goUnwrapTypeExpr(n);
+                        if (this.goNilComparisonOf(u, keyNode, SyntaxKind.ExclamationEqualsToken, SyntaxKind.ExclamationEqualsEqualsToken)) { return true; }
+                        if ((u?.kind === SyntaxKind.BinaryExpression) && (u.operatorToken?.kind === SyntaxKind.AmpersandAmpersandToken)) {
+                            return hasNilGuard(u.left) || hasNilGuard(u.right);
+                        }
+                        return false;
+                    };
+                    if (hasNilGuard(cond.left)) {
+                        const iden = this.getIden(identation);
+                        const inner = this.getIden(identation + 1);
+                        const outerCond = this.printNode(cond.left, 0).trim();
+                        const mapText = this.printNode(mapNode, 0).trim();
+                        const keyText = this.printNode(keyNode, 0).trim();
+                        const body = this.printBlock(node.thenStatement, identation + 1);
+                        const sep = body.startsWith(' ') ? '' : ' ';
+                        return `${iden}if ${outerCond} {\n${inner}if _, ok := ${mapText}[*${keyText}]; ok${sep}${body}\n${iden}}`;
+                    }
+                }
+            }
+        }
+    }
+    return prev.call(this, node, identation);
+});
+
 goChainAround('printCondition', function (prev, node: any, identation: number) {
     const parent = node?.parent;
     if ((parent?.kind === SyntaxKind.IfStatement) && (parent.expression === node) && h131g07IsTestSource(this, node)) {
-        // AssertFeeStructure: key is string or loop int -> native comma-ok int check
+        // `if (codes[i] in exchange.currencies)` on a `[]string` slice -> comma-ok if-init without `func() bool` closure
         const u: any = goUnwrapTypeExpr(node);
+        if ((u?.kind === SyntaxKind.BinaryExpression) && (u.operatorToken?.kind === SyntaxKind.InKeyword)) {
+            const k: any = goUnwrapTypeExpr(u.left);
+            const m: any = goUnwrapTypeExpr(u.right);
+            if ((k?.kind === SyntaxKind.ElementAccessExpression) && (k.expression?.kind === SyntaxKind.Identifier)
+                && (this.goDeclaredTypeOfIdentifier(k.expression) === '[]string')
+                && (m?.kind === SyntaxKind.PropertyAccessExpression) && (m.expression?.kind === SyntaxKind.Identifier)
+                && (m.expression.text === 'exchange') && ((m.name?.text === 'currencies') || (m.name?.text === 'markets'))) {
+                const mapText = this.printNode(m, 0).trim();
+                const keyText = this.printNode(k, 0).trim();
+                if (!mapText.includes('\n') && !keyText.includes('\n')) {
+                    return `${this.getIden(identation)}_, ok := ${mapText}[${keyText}]; ok`;
+                }
+            }
+        }
+        // AssertFeeStructure: key is string or loop int -> native comma-ok int check
         const fn: any = this.goEnclosingFunction(node);
         if ((fn?.kind === SyntaxKind.FunctionDeclaration) && (fn.name?.text === 'assertFeeStructure')
             && (u?.kind === SyntaxKind.CallExpression) && (u.arguments?.length === 1)
