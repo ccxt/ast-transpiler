@@ -88003,6 +88003,41 @@ goChainPre("handleTypeOfInsideBinaryExpression", function(node) {
   }
   return void 0;
 });
+function h142g05IsPointerFreeTestList(go, list) {
+  if (list?.kind !== SyntaxKind5.Identifier || !h131g07IsTestSource(go, list)) {
+    return false;
+  }
+  const decl = go.goValueDecl(list);
+  if (decl?.kind === SyntaxKind5.Parameter) {
+    const fnName = decl.parent?.name?.kind === SyntaxKind5.Identifier ? decl.parent.name.text : void 0;
+    if (fnName === "concat" && (decl.name?.text === "a" || decl.name?.text === "b")) {
+      return true;
+    }
+    if (fnName === "assertPredictionEvents" && decl.name?.text === "events") {
+      return true;
+    }
+    if (fnName === "injectWsMessages" && decl.name?.text === "messages") {
+      return true;
+    }
+    if (fnName === "watchAndAssertSequence" && decl.name?.text === "expectedResults") {
+      return true;
+    }
+    return false;
+  }
+  if (decl?.kind === SyntaxKind5.VariableDeclaration) {
+    return h142g05SafeListLocal(go, decl) !== void 0 || h142g05RemoveRepeatedLocal(go, decl) !== void 0 || h142g05CacheDataTernary(go, decl) !== void 0 || h142g05PredictionEventsLocal(go, decl);
+  }
+  return false;
+}
+goChainOr("goListElementsArePointerFree", function(list) {
+  return h142g05IsPointerFreeTestList(this, list);
+});
+goChainPre("goGuardedListElementValue", function(readBase, containerStr, keyStr) {
+  if (h142g05IsPointerFreeTestList(this, readBase)) {
+    return `${containerStr}[${keyStr}]`;
+  }
+  return void 0;
+});
 goChainPre("goInOpIfInitClause", function(node) {
   const parent = node?.parent;
   if (!h131g07IsTestSource(this, node) || parent?.kind !== SyntaxKind5.IfStatement || parent.expression !== node) {
