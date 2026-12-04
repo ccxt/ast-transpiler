@@ -89348,7 +89348,7 @@ goChainPre("printVariableDeclarationList", function(node, identation) {
   const rr = h142g05RemoveRepeatedLocal(this, decl);
   if (rr !== void 0) {
     const printedCall = this.printNode(rr, identation).trimStart();
-    return `${iden}${name}, _ := ${printedCall}.([]any)`;
+    return `${iden}var ${name} []any = ${printedCall}`;
   }
   const cd = h142g05CacheDataTernary(this, decl);
   if (cd !== void 0) {
@@ -89494,7 +89494,9 @@ goChainPre("printInlineArrayLength", function(expression, printedText) {
       return `len(${printedText})`;
     }
     if (fnName !== void 0 && _optionalChain([H142G05_REFLECT_LEN_LOCALS, 'access', _26638 => _26638[fnName], 'optionalAccess', _26639 => _26639.has, 'call', _26640 => _26640(inner.text)]) && this.goStdlibImportIsPlaceable()) {
-      this.goFileStdlibImports.add("reflect");
+      if (this.goLocalTypeResolution.size === 0 && this.goDeclaredTypeInProgress.size === 0) {
+        this.goFileStdlibImports.add("reflect");
+      }
       return `reflect.ValueOf(${printedText}).Len()`;
     }
   }
@@ -89514,7 +89516,9 @@ goChainAround("printArrayIsArrayCall", function(prev, node, identation, parsedAr
     }
   }
   if (this.goStdlibImportIsPlaceable()) {
-    this.goFileStdlibImports.add("reflect");
+    if (this.goLocalTypeResolution.size === 0 && this.goDeclaredTypeInProgress.size === 0) {
+      this.goFileStdlibImports.add("reflect");
+    }
     const expr = `${parsedArg} != nil && reflect.TypeOf(${parsedArg}).Kind() == reflect.Slice`;
     return this.goIsControlClauseCondition(node) ? expr : `(${expr})`;
   }
@@ -90830,9 +90834,15 @@ goChainRewrite("goIndexableTypeOf", function(known, node) {
   }
   return void 0;
 });
-goChainFirst("goInOpDictMapType", function(dictNode) {
+goChainFirst("goInOpDictMapType", function(dictNode, dictText) {
   if (h142g07IsTestMainMapProp(dictNode) || h142g07IsExchangeLastReqHeaders(this, dictNode)) {
     return GO_SAFE_DICT_LOCAL_TYPE;
+  }
+  if (this.h142g07Subst !== void 0) {
+    const sub = _nullishCoalesce(this.h142g07Subst.get(dictNode), () => ( dictText));
+    if (typeof sub === "string" && /^nestedMap\d*$/.test(sub)) {
+      return GO_SAFE_DICT_LOCAL_TYPE;
+    }
   }
   return void 0;
 });
