@@ -5006,8 +5006,8 @@ export class RustTranspiler extends BaseTranspiler {
         'ethGetAddressFromPrivateKey',
         'extendedStarknetSign' ]);
     private static readonly RUST_STR_RUNTIME_APPEND_VETO = new Set([ 'implodeParams', 'intToBase16' ]);
-    // The runtime's free signers with a TS `string` return (`base/functions/crypto.ts`, `rsa.ts`).
-    private static readonly RUST_STR_RUNTIME_FREE = new Set([ 'eddsa', 'jwt', 'rsa', 'hash' ]);
+    // The runtime's free signers with a TS `string` return (`base/functions/crypto.ts`, `rsa.ts`, `totp.ts`).
+    private static readonly RUST_STR_RUNTIME_FREE = new Set([ 'eddsa', 'jwt', 'rsa', 'hash', 'totp' ]);
     /** A call of an imported base function (`ts/src/base/functions/`) named in `names`. */
     rustFreeSignerCall(node, names: Set<string>): boolean {
         const callee: any = node.expression;
@@ -14560,7 +14560,7 @@ export class RustTranspiler extends BaseTranspiler {
             'fetch_orders fetch_open_orders fetch_order_books client spawn order_book indexed_order_book ' +
             'counted_order_book safe_order_tracker market_symbols future call resolve reject ' +
             'check_required_credentials send lock_id unlock_id lock_last_nonce unlock_last_nonce ' +
-            'extend_exchange_options on_error on_close crc32 load_order_book load_accounts market_ids ' +
+            'extend_exchange_options on_error on_close load_order_book load_accounts market_ids ' +
             'decode_proto_msg get_market_from_symbols '],
         [1, 'remove_repeated_elements_from_array string_to_base64 base16_to_binary base58_to_binary base64_to_binary ' +
             'binary_to_base58 binary_to_base16 binary_to_base64 binary_to_string binary_length number_to_be ' +
@@ -14568,7 +14568,7 @@ export class RustTranspiler extends BaseTranspiler {
             'eth_get_address_from_private_key int_to_base16 packb yymmdd yyyymmdd ymd ymdhms rawencode ' +
             'safe_order2 urlencode ' +
             'network_code_to_id handle_market_type_and_params handle_sub_type_and_params ' +
-            'handle_margin_mode_and_params binary_concat totp extend deep_extend keysort parse_number create_orders ' +
+            'handle_margin_mode_and_params binary_concat extend deep_extend keysort parse_number create_orders ' +
             'fetch_ticker fetch fetch_trading_fee fetch_trades fetch_order_book delay un_watch ' +
             'fetch_rest_order_book_safe find_timeframe ' +
             'exception_message is_linear is_inverse filter_by_since_limit filter_by_symbol_since_limit ' +
@@ -14584,7 +14584,7 @@ export class RustTranspiler extends BaseTranspiler {
         [3, 'safe_value2 safe_string2 safe_string_upper2 safe_string_lower2 safe_integer2 safe_timestamp2 ' +
             'safe_integer_product safe_integer_product_n safe_float2 safe_bool2 safe_dict2 safe_list2 safe_number2 ' +
             'handle_request_network handle_option_and_params handle_option_string_and_params ' +
-            'handle_option_bool_and_params handle_option_integer_and_params hmac ecdsa eddsa jwt rsa sort_by2 ' +
+            'handle_option_bool_and_params handle_option_integer_and_params hmac sort_by2 ' +
             'filter_by decimal_to_precision clean_unsubscription handle_param_string2 '],
         [4, 'safe_integer_product2 handle_option_and_params2 handle_option_string_and_params2 ' + 'handle_option_bool_and_params2 handle_option_integer_and_params2 create_order '],
     ] as [number, string][]).flatMap(([arity, names]) => names.trim().split(/\s+/).map((n) => [n, arity] as [string, number])));
@@ -15029,6 +15029,8 @@ export class RustTranspiler extends BaseTranspiler {
         if (typedCall !== undefined) return typedCall;
         const dynamicCall = this.printDynamicSelfCall(node, identation);
         if (dynamicCall !== undefined) return dynamicCall;
+        const cryptoMethodCall = this.printRustEcdsaCall(node, identation) ?? this.printRustH142R04CryptoCall(node, identation);
+        if (cryptoMethodCall !== undefined) return cryptoMethodCall;
         const selfCall = this.printSelfCallShape(node, identation);
         if (selfCall !== undefined) return selfCall;
         const valueSpawn = this.printValueSpawnCall(node, identation);
@@ -39647,6 +39649,139 @@ export class RustTranspiler extends BaseTranspiler {
         while (isParenthesizedExpression(up?.parent) || isAsExpression(up?.parent) || isNonNullExpression(up?.parent)) up = up.parent;
         const decl: any = up?.parent;
         return decl !== undefined && isVariableDeclaration(decl) && decl.initializer === up && this.rustH142R02WatchedBookLocal(decl);
+    }
+    // ---- H142-R04: concrete Exchange crypto methods (totp, rsa, crc32, eddsa, jwt, ecdsa) ----
+    rustH142R04CryptoReceiver(node: any): string {
+        return findAncestor(node, isClassDeclaration) !== undefined ? 'self' : 'exchange';
+    }
+    rustH142R04StrArg(arg: any, identation: number): string {
+        if (arg === undefined) return '""';
+        const u: any = this.unwrapParens(arg);
+        if (isStringLiteralLikeNode(u) && !(u.text in this.StringLiteralReplacements)) {
+            return this.quotedStringLiteral(u.text);
+        }
+        if (isIdentifier(u) && RustTranspiler.RUST_NAME_VALUE_IMPORTS.has(String(u.text))
+            && (this.rustIsImportedValueName(u) || this.rustDeclarationOfIdentifier(u) === undefined)) {
+            return this.quotedStringLiteral(String(u.text));
+        }
+        if (isIdentifier(u)) {
+            const local = this.rustScalarLocalOf(u);
+            if (local?.kind === 'str') return `&${super.printIdentifier(u)}`;
+            if (local?.kind === 'ostr') return `${super.printIdentifier(u)}.as_deref().unwrap_or("")`;
+        }
+        const printed = this.printNode(arg, identation).trim();
+        const litMatch = /^Value::Str\(("(?:[^"\\]|\\.)*")\.into\(\)\)$/.exec(printed);
+        if (litMatch) return litMatch[1];
+        const mapBoxSuffix = '.map(Value::from).unwrap_or(Value::Null)';
+        if (printed.endsWith(mapBoxSuffix)) {
+            return `${printed.slice(0, -mapBoxSuffix.length)}.as_deref().unwrap_or("")`;
+        }
+        if (printed.startsWith('Value::from(') && printed.endsWith(')') && this.rustBalancedText(printed.slice('Value::from('.length, -1))) {
+            const inner = printed.slice('Value::from('.length, -1).trim();
+            const sliceToStr = /^\((&[\s\S]+)\)\.to_string\(\)$/.exec(inner);
+            if (sliceToStr) return sliceToStr[1];
+            if (inner.endsWith('.as_deref()')) return `${inner}.unwrap_or("")`;
+            if (inner.startsWith('&') || inner.endsWith('.as_str()')) return inner;
+            if (inner.endsWith('.clone()')) return `&${inner.slice(0, -'.clone()'.length)}`;
+            return `&${inner}`;
+        }
+        return `${printed}.as_str().unwrap_or("")`;
+    }
+    rustH142R04OptStrArg(arg: any, identation: number): string {
+        if (arg === undefined) return 'None';
+        const u: any = this.unwrapParens(arg);
+        if (this.literalKindOfNode(u) === 'null') return 'None';
+        if (isStringLiteralLikeNode(u) && !(u.text in this.StringLiteralReplacements)) {
+            return `Some(${this.quotedStringLiteral(u.text)})`;
+        }
+        if (isIdentifier(u) && RustTranspiler.RUST_NAME_VALUE_IMPORTS.has(String(u.text))
+            && (this.rustIsImportedValueName(u) || this.rustDeclarationOfIdentifier(u) === undefined)) {
+            return `Some(${this.quotedStringLiteral(String(u.text))})`;
+        }
+        if (isIdentifier(u)) {
+            const local = this.rustScalarLocalOf(u);
+            if (local?.kind === 'str') return `Some(${super.printIdentifier(u)}.as_str())`;
+            if (local?.kind === 'ostr') return `${super.printIdentifier(u)}.as_deref()`;
+        }
+        const printed = this.printNode(arg, identation).trim();
+        if (printed === 'Value::Null') return 'None';
+        const litMatch = /^Value::Str\(("(?:[^"\\]|\\.)*")\.into\(\)\)$/.exec(printed);
+        if (litMatch) return `Some(${litMatch[1]})`;
+        return `${printed}.as_str()`;
+    }
+    rustH142R04BoolArg(arg: any, identation: number): string {
+        if (arg === undefined) return 'false';
+        const u: any = this.unwrapParens(arg);
+        if (u.kind === SyntaxKind.TrueKeyword) return 'true';
+        if (u.kind === SyntaxKind.FalseKeyword) return 'false';
+        const printed = this.printNode(arg, identation).trim();
+        if (printed === 'Value::Bool(true)') return 'true';
+        if (printed === 'Value::Bool(false)') return 'false';
+        if (printed.startsWith('Value::Bool(') && printed.endsWith(')') && this.rustBalancedText(printed.slice('Value::Bool('.length, -1))) {
+            return printed.slice('Value::Bool('.length, -1).trim();
+        }
+        return `matches!(${printed}, Value::Bool(true))`;
+    }
+    rustH142R04EncodeArg(arg: any, identation: number): string {
+        if (arg === undefined) return '&crate::value::NULL';
+        const printed = this.printNode(arg, identation).trim();
+        if (printed.startsWith('&') || printed.includes('(')) return printed;
+        return `&${printed}`;
+    }
+    rustH142R04DictRefArg(arg: any, identation: number): string {
+        if (arg === undefined) return '&indexmap::IndexMap::new()';
+        const u: any = this.unwrapParens(arg);
+        if (isObjectLiteralExpression(u)) return `&(${this.rustObjectLiteralBlock(u, identation)})`;
+        const printed = this.printNode(arg, identation).trim();
+        if (printed.startsWith('&')) return printed;
+        if (printed.startsWith('Value::Map(') && printed.endsWith(')') && this.rustBalancedText(printed.slice('Value::Map('.length, -1))) {
+            return `&(${printed.slice('Value::Map('.length, -1)})`;
+        }
+        return `&${printed}`;
+    }
+    rustH142R04OptDictRefArg(arg: any, identation: number): string {
+        if (arg === undefined) return 'None';
+        const u: any = this.unwrapParens(arg);
+        if (this.literalKindOfNode(u) === 'null') return 'None';
+        if (isObjectLiteralExpression(u)) return `Some(&(${this.rustObjectLiteralBlock(u, identation)}))`;
+        const printed = this.printNode(arg, identation).trim();
+        if (printed === 'Value::Null') return 'None';
+        if (printed.startsWith('&')) return `Some(${printed})`;
+        if (printed.startsWith('Value::Map(') && printed.endsWith(')') && this.rustBalancedText(printed.slice('Value::Map('.length, -1))) {
+            return `Some(&(${printed.slice('Value::Map('.length, -1)}))`;
+        }
+        return `${printed}.as_map()`;
+    }
+    printRustH142R04CryptoCall(node: any, identation: number): string | undefined {
+        const callee: any = node.expression;
+        if (isPropertyAccessExpression(callee) && this.rustScalarReceiver(callee.expression)
+            && String(callee.name.text) === 'crc32' && this.rustCalleeIsRuntimeBase(node)) {
+            const recv = callee.expression.kind === SyntaxKind.ThisKeyword ? 'self' : this.printNode(callee.expression, identation).trim();
+            return `${recv}.crc32(${this.rustH142R04StrArg(node.arguments[0], identation)}, ${this.rustH142R04BoolArg(node.arguments[1], identation)})`;
+        }
+        if (!isIdentifier(callee)) return undefined;
+        const name = String(callee.text);
+        if (name !== 'totp' && name !== 'rsa' && name !== 'crc32' && name !== 'eddsa' && name !== 'jwt' && name !== 'ecdsa') return undefined;
+        if (!this.rustBaseFunctionCall(node, name)) return undefined;
+        const recv = this.rustH142R04CryptoReceiver(node);
+        if (name === 'crc32') {
+            const call = `${recv}.crc32(${this.rustH142R04StrArg(node.arguments[0], identation)}, ${this.rustH142R04BoolArg(node.arguments[1], identation)})`;
+            return this.rustBaseTypedBare.has(node) ? call : `Value::Int(${call})`;
+        }
+        if (name === 'totp') {
+            return `${recv}.totp(${this.rustH142R04StrArg(node.arguments[0], identation)})`;
+        }
+        if (name === 'rsa') {
+            return `${recv}.rsa(${this.rustH142R04StrArg(node.arguments[0], identation)}, ${this.rustH142R04StrArg(node.arguments[1], identation)}, ${this.rustH142R04StrArg(node.arguments[2], identation)})`;
+        }
+        if (name === 'eddsa') {
+            const req = node.arguments[0] === undefined ? 'crate::value::Bytes::default()' : this.printNode(node.arguments[0], identation).trim();
+            return `${recv}.eddsa(${req}, ${this.rustH142R04EncodeArg(node.arguments[1], identation)}, ${this.rustH142R04StrArg(node.arguments[2], identation)})`;
+        }
+        if (name === 'jwt') {
+            return `${recv}.jwt(${this.rustH142R04DictRefArg(node.arguments[0], identation)}, ${this.rustH142R04EncodeArg(node.arguments[1], identation)}, ${this.rustH142R04StrArg(node.arguments[2], identation)}, ${this.rustH142R04BoolArg(node.arguments[3], identation)}, ${this.rustH142R04OptDictRefArg(node.arguments[4], identation)})`;
+        }
+        return `${recv}.ecdsa(${this.rustH142R04StrArg(node.arguments[0], identation)}, ${this.rustH142R04StrArg(node.arguments[1], identation)}, ${this.rustH142R04StrArg(node.arguments[2], identation)}, ${this.rustH142R04OptStrArg(node.arguments[3], identation)})`;
     }
 }
 (RustTranspiler as any).RUST_BY_REF_GENERATED_READERS = new RegExp((RustTranspiler as any).RUST_BY_REF_GENERATED_READERS.source + '|^safeStringList$');

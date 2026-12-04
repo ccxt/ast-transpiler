@@ -6032,10 +6032,10 @@ describe('byte buffers, signer strings and ecdsa records from the crypto helpers
     test('a Bytes local handed to a Value slot shares its list, a byte slot of a free signer lends it', () => {
         expect(out).toMatch(/eddsa\(self\.encode\([^;]*, &seed, /);
         expect(out).toMatch(/Value::from\(&seed\)|Value::from\(seed\)/);
-        expect(out).toMatch(/let mut ed: String = eddsa\(/);
+        expect(out).toMatch(/let mut ed: String = self\.eddsa\(/);
     });
     test('ecdsa results are crate::value::Dict locals read by key', () => {
-        expect(out).toMatch(/let mut signature: crate::value::Dict = ecdsa\(/);
+        expect(out).toMatch(/let mut signature: crate::value::Dict = self\.ecdsa\(/);
         expect(out).toMatch(/safe_string_k\(&signature, "r"|safeString\(&signature/);
         expect(out).toMatch(/KeyRead::key_read\(&&signature, "v"\)/);
     });
