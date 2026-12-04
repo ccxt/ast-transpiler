@@ -64909,16 +64909,13 @@ function h143g06BoolWriteKind(go: any, rhs: any): string | undefined {
     if (inner === undefined) { return undefined; }
     if (isNilLiteralExpression(inner)) { return 'nil'; }
     if ((inner.kind === SyntaxKind.TrueKeyword) || (inner.kind === SyntaxKind.FalseKeyword)) { return 'bool'; }
-    if (inner.kind === SyntaxKind.ConditionalExpression) {
-        const t1 = h143g06BoolWriteKind(go, inner.whenTrue);
-        const t2 = h143g06BoolWriteKind(go, inner.whenFalse);
-        return ((t1 === 'bool') && (t2 === 'bool')) ? 'bool' : undefined;
-    }
+    if (inner.kind === SyntaxKind.ConditionalExpression) { return undefined; }
     if (inner.kind === SyntaxKind.Identifier) {
         const t = go.goDeclaredTypeOfIdentifier?.(inner);
         return ((t === 'bool') || (t === '*bool')) ? t : undefined;
     }
     const printed = go.printNode(inner, 0) ?? '';
+    if (printed.includes('\n') || printed.includes('func(')) { return undefined; }
     const t = go.goTypeOfInitializer(inner, printed);
     return ((t === 'bool') || (t === '*bool')) ? t : undefined;
 }
@@ -64935,11 +64932,7 @@ function h143g06ZeroWriteKind(go: any, rhs: any): string | undefined {
     const inner = goUnwrapParens(rhs);
     if (inner === undefined) { return undefined; }
     if (h143g06IsIntLiteralNode(inner)) { return 'int64'; }
-    if (inner.kind === SyntaxKind.ConditionalExpression) {
-        const t1 = h143g06ZeroWriteKind(go, inner.whenTrue);
-        const t2 = h143g06ZeroWriteKind(go, inner.whenFalse);
-        return ((t1 === 'int64') && (t2 === 'int64')) ? 'int64' : undefined;
-    }
+    if (inner.kind === SyntaxKind.ConditionalExpression) { return undefined; }
     if ((inner.kind === SyntaxKind.CallExpression) && (inner.expression?.kind === SyntaxKind.Identifier) && (inner.expression.text === 'parseInt')) {
         return 'int64';
     }
@@ -64968,6 +64961,7 @@ function h143g06ZeroWriteKind(go: any, rhs: any): string | undefined {
         }
     }
     const printed = (go.printNode(inner, 0) ?? '').trim();
+    if (printed.includes('\n') || printed.includes('func(')) { return undefined; }
     if (/^\(\*this\.SafeInteger\(/.test(printed)) { return 'int64'; }
     const t = go.goTypeOfInitializer(inner, printed);
     return ((t === 'int64') || (t === 'float64') || (t === '*float64') || (t === '*int64')) ? t : undefined;

@@ -179,13 +179,16 @@ describe('H143-G06 Go untyped scalar/crypto/nil-init locals', () => {
         expect(out).not.toContain('var orderFlag any');
     });
 
-    test('negative: HandleOption, ParseJson, and mixed-type nil-init locals stay any', () => {
+    test('negative: HandleOption, ParseJson, mixed nil-init, and ternary writes stay any without IIFE blobs', () => {
         const out = transpileFile('ts/src/demo.ts', `
+            type Bool = boolean | undefined;
+            type Int = number | undefined;
             type Dict = { [key: string]: any };
             class demo {
                 handleOption (m: string, o: string, d?: any): any { return d; }
                 parseJson (s: any): any { return s; }
-                f (raw: string, cond: boolean): Dict {
+                safeInteger (obj: any, key: string): Int { return undefined; }
+                f (raw: string, cond: boolean, obj: Dict, timeout: number): Dict {
                     const opt = this.handleOption ('fetchOrderBook', 'precision', 'R0');
                     const parsed = this.parseJson (raw);
                     let mixed: any = undefined;
@@ -194,12 +197,25 @@ describe('H143-G06 Go untyped scalar/crypto/nil-init locals', () => {
                     } else {
                         mixed = 123;
                     }
-                    return { 'opt': opt, 'parsed': parsed, 'mixed': mixed };
+                    const rawInt = this.safeInteger (obj, 't');
+                    let internal: Bool = undefined;
+                    if (rawInt !== undefined) {
+                        internal = (rawInt !== 0) ? true : false;
+                    }
+                    let triggerAfter = 0;
+                    if (timeout > 0) {
+                        triggerAfter = (timeout > 900000) ? 900000 : timeout;
+                    }
+                    return { 'opt': opt, 'parsed': parsed, 'mixed': mixed, 'internal': internal, 'triggerAfter': triggerAfter };
                 }
             }
         `);
         expect(out).toContain('var opt any = this.HandleOption(');
         expect(out).toContain('var parsed any = this.ParseJson(raw)');
         expect(out).toContain('var mixed any = nil');
+        expect(out).toContain('var internal any = nil');
+        expect(out).toContain('var triggerAfter any = 0');
+        expect(out).not.toContain('internalBool :=');
+        expect(out).not.toContain('func() any');
     });
 });
