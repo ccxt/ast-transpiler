@@ -13,7 +13,7 @@ import {
   tsUtils_exports,
   typeParts,
   typeTarget
-} from "./chunk-KPY3GE55.js";
+} from "./chunk-6FGPFSEW.js";
 
 // src/dirname.cjs
 var require_dirname = __commonJS({
@@ -87223,6 +87223,1574 @@ goChainAround("printVariableStatement", function(prev, node, identation) {
         }
         if (shipped !== void 0) {
           return shipped;
+        }
+      }
+    }
+  }
+  return prev.call(this, node, identation);
+});
+var GO_H142_BASE_RETURN_TYPES = {
+  "stringToBase16": "string",
+  "checkProxySettings": "[]any",
+  "removeRepeatedElementsFromArray": "[]any"
+};
+var GO_H142_TEST_RETURN_TYPES = {
+  "logTemplate": "string",
+  "stringValue": "string",
+  "getLastRequestUrl": "string",
+  "varToString": "string"
+};
+var GO_H142_TEST_STRING_EXCHANGE_CALLS = /* @__PURE__ */ new Set([
+  "json",
+  "getTempDir",
+  "readFile",
+  "urlencodeNested",
+  "urlencodeWithArrayRepeat",
+  "stringToBase16"
+]);
+var GO_H142_TEST_STRING_EXCHANGE_PROPS = /* @__PURE__ */ new Set([
+  "id",
+  "hostname",
+  "ccxtVersion"
+]);
+var GO_H142_TEST_STRPTR_EXCHANGE_CALLS = /* @__PURE__ */ new Set([
+  "iso8601",
+  "networkCodeToId",
+  "networkIdToCode",
+  "safeString"
+]);
+var GO_H142_TEST_STRPTR_DECL_CALLS = /* @__PURE__ */ new Set([
+  "iso8601"
+]);
+var GO_H142_TEST_BARE_STRING_CALLS = /* @__PURE__ */ new Set([
+  "logTemplate",
+  "stringValue",
+  "getRootDir",
+  "exceptionMessage"
+]);
+var GO_H142_TEST_MAP_EXCHANGE_CALLS = /* @__PURE__ */ new Set([
+  "market",
+  "safeMarket",
+  "safeTicker",
+  "currency",
+  "safeCurrency"
+]);
+var GO_H142_TEST_SLICE_EXCHANGE_CALLS = /* @__PURE__ */ new Set([
+  "checkProxySettings",
+  "removeRepeatedElementsFromArray",
+  "parseMarkets"
+]);
+var GO_H142_TEST_AWAIT_LIST_METHODS = /* @__PURE__ */ new Set([
+  "fetchAccounts",
+  "fetchBorrowInterest",
+  "fetchClosedOrders",
+  "fetchDepositWithdrawals",
+  "fetchDeposits",
+  "fetchFundingRateHistory",
+  "fetchLedger",
+  "fetchMarketLeverageTiers",
+  "fetchMyTrades",
+  "fetchOpenInterestHistory",
+  "fetchOpenOrders",
+  "fetchOrders",
+  "fetchTrades",
+  "fetchTransactions",
+  "fetchTransfers",
+  "fetchWithdrawals",
+  "fetchPositions",
+  "fetchLiquidations",
+  "fetchMyLiquidations",
+  "fetchOHLCV"
+]);
+var GO_H142_TEST_EXCHANGE_MAP_FIELDS = /* @__PURE__ */ new Set([
+  "options",
+  "markets",
+  "currencies",
+  "has",
+  "networkAliases",
+  "api"
+]);
+var GO_H142_TEST_MAP_FIELDS = /* @__PURE__ */ new Set([
+  "checkedPublicTests",
+  "testFiles",
+  "skippedMethods"
+]);
+function h142g07UnwrapUp(node) {
+  let cur = node;
+  while (cur?.parent?.kind === SyntaxKind5.ParenthesizedExpression || cur?.parent?.kind === SyntaxKind5.AsExpression || cur?.parent?.kind === SyntaxKind5.TypeAssertionExpression || cur?.parent?.kind === SyntaxKind5.NonNullExpression) {
+    cur = cur.parent;
+  }
+  return { "expr": cur, "parent": cur?.parent };
+}
+function h142g07IsRealTestFn(go, node) {
+  if (!h131g07IsTestSource(go, node)) {
+    return false;
+  }
+  const fn = isFunctionLike(node) ? node : go.goEnclosingFunction(node);
+  if (fn === void 0) {
+    return false;
+  }
+  if (fn.kind === SyntaxKind5.FunctionDeclaration) {
+    return true;
+  }
+  return fn.kind === SyntaxKind5.MethodDeclaration && h131g07EnclosingTestMainClass(fn) !== void 0;
+}
+function h142g07IsExchangeCall(node, names) {
+  const call = goUnwrapTypeExpr(node);
+  return call?.kind === SyntaxKind5.CallExpression && call.expression?.kind === SyntaxKind5.PropertyAccessExpression && call.expression.expression?.kind === SyntaxKind5.Identifier && call.expression.expression.text === "exchange" && names.has(call.expression.name?.text);
+}
+function h142g07IsExchangeMapProp(go, node) {
+  const expr = goUnwrapTypeExpr(node);
+  return expr?.kind === SyntaxKind5.PropertyAccessExpression && expr.expression?.kind === SyntaxKind5.Identifier && expr.expression.text === "exchange" && GO_H142_TEST_EXCHANGE_MAP_FIELDS.has(expr.name?.text) && h131g07IsTestSource(go, expr);
+}
+function h142g07IsTestMainMapProp(node) {
+  const expr = goUnwrapTypeExpr(node);
+  return expr?.kind === SyntaxKind5.PropertyAccessExpression && expr.expression?.kind === SyntaxKind5.ThisKeyword && GO_H142_TEST_MAP_FIELDS.has(expr.name?.text) && h131g07EnclosingTestMainClass(expr) !== void 0;
+}
+function h142g07IsExchangeLastReqHeaders(go, node) {
+  const expr = goUnwrapTypeExpr(node);
+  return expr?.kind === SyntaxKind5.PropertyAccessExpression && expr.expression?.kind === SyntaxKind5.Identifier && expr.expression.text === "exchange" && expr.name?.text === "last_request_headers" && h131g07IsTestSource(go, expr);
+}
+function h142g07IsBaseTestFile(go, node) {
+  const fileName = String(node?.getSourceFile?.()?.fileName ?? go.getSrc?.()?.fileName ?? "");
+  return /(?:^|[\\/])ts[\\/]src[\\/]test[\\/]base[\\/]/.test(fileName);
+}
+function h142g07IsExchangePropMap(go, node) {
+  const call = goUnwrapTypeExpr(node);
+  if (call?.kind !== SyntaxKind5.CallExpression || call.arguments?.length !== 2 || !h131g07IsTestSource(go, call)) {
+    return void 0;
+  }
+  const callee = call.expression;
+  const isPropCall = callee?.kind === SyntaxKind5.Identifier && callee.text === "exchangeProp" || callee?.kind === SyntaxKind5.PropertyAccessExpression && callee.expression?.kind === SyntaxKind5.Identifier && callee.expression.text === "testSharedMethods" && callee.name?.text === "exchangeProp";
+  if (!isPropCall) {
+    return void 0;
+  }
+  const arg0 = goUnwrapTypeExpr(call.arguments[0]);
+  const arg1 = goUnwrapTypeExpr(call.arguments[1]);
+  if (arg0?.kind !== SyntaxKind5.Identifier || arg0.text !== "exchange" || arg1?.kind !== SyntaxKind5.StringLiteral) {
+    return void 0;
+  }
+  if (arg1.text === "tokenBucket") {
+    return "TokenBucket";
+  }
+  if (arg1.text === "userAgents") {
+    return "UserAgents";
+  }
+  return void 0;
+}
+function h142g07IsArrayCacheHashmapExpr(go, node) {
+  const expr = goUnwrapTypeExpr(node);
+  if (expr?.kind !== SyntaxKind5.PropertyAccessExpression || expr.name?.text !== "hashmap" || !h131g07IsTestSource(go, expr)) {
+    return false;
+  }
+  const base = goUnwrapTypeExpr(expr.expression);
+  return h141g07IsConstNewOf(go, base, /* @__PURE__ */ new Set(["ArrayCache", "ArrayCacheBySymbolById", "ArrayCacheBySymbolBySide", "ArrayCacheByOutcomeById"]));
+}
+function h142g07IsTestStringExpr(go, node) {
+  const expr = goUnwrapTypeExpr(node);
+  if (expr === void 0 || !h131g07IsTestSource(go, expr)) {
+    return false;
+  }
+  if (expr.kind === SyntaxKind5.CallExpression) {
+    const callee = expr.expression;
+    if (callee?.kind === SyntaxKind5.Identifier && GO_H142_TEST_BARE_STRING_CALLS.has(callee.text)) {
+      return true;
+    }
+    if (callee?.kind === SyntaxKind5.PropertyAccessExpression) {
+      const recv = callee.expression;
+      const name = callee.name?.text;
+      if (recv?.kind === SyntaxKind5.Identifier && recv.text === "exchange" && GO_H142_TEST_STRING_EXCHANGE_CALLS.has(name)) {
+        return true;
+      }
+      if (recv?.kind === SyntaxKind5.Identifier && recv.text === "testSharedMethods" && (name === "logTemplate" || name === "stringValue")) {
+        return true;
+      }
+      if (recv?.kind === SyntaxKind5.ThisKeyword && (name === "getLastRequestUrl" || name === "varToString") && h131g07EnclosingTestMainClass(expr) !== void 0) {
+        return true;
+      }
+    }
+  }
+  if (expr.kind === SyntaxKind5.PropertyAccessExpression) {
+    const recv = expr.expression;
+    const name = expr.name?.text;
+    if (recv?.kind === SyntaxKind5.Identifier && recv.text === "exchange" && GO_H142_TEST_STRING_EXCHANGE_PROPS.has(name)) {
+      return true;
+    }
+  }
+  return false;
+}
+function h142g07IsAwaitedFetchList(go, node) {
+  const expr = goUnwrapTypeExpr(node);
+  if (expr?.kind !== SyntaxKind5.AwaitExpression || !h131g07IsTestSource(go, expr)) {
+    return false;
+  }
+  const call = goUnwrapTypeExpr(expr.expression);
+  if (call?.kind !== SyntaxKind5.CallExpression) {
+    return false;
+  }
+  if (h142g07IsExchangeCall(call, GO_H142_TEST_AWAIT_LIST_METHODS)) {
+    return true;
+  }
+  const callee = call.expression;
+  return callee?.kind === SyntaxKind5.PropertyAccessExpression && callee.expression?.kind === SyntaxKind5.Identifier && callee.expression.text === "Promise" && callee.name?.text === "all";
+}
+function h142g07IsNilInitExchangeMapLocal(go, decl) {
+  if (decl?.kind !== SyntaxKind5.VariableDeclaration || decl.name?.kind !== SyntaxKind5.Identifier || !h142g07IsRealTestFn(go, decl)) {
+    return false;
+  }
+  if (!go.goNilInitInitializer(decl.initializer)) {
+    return false;
+  }
+  const scope = go.goEnclosingFunction(decl);
+  if (scope === void 0 || go.goTypeNameIsShadowed(scope, GO_SAFE_DICT_LOCAL_TYPE)) {
+    return false;
+  }
+  const name = decl.name.text;
+  let writes = 0;
+  for (const n of go.goScopeIdents(scope, name)) {
+    if (n === decl.name) {
+      continue;
+    }
+    const p = n.parent;
+    if (p?.kind === SyntaxKind5.VariableDeclaration && p.name === n) {
+      return false;
+    }
+    if (p?.kind === SyntaxKind5.BinaryExpression && p.left === n && p.operatorToken?.kind === SyntaxKind5.EqualsToken) {
+      if (!h142g07IsExchangeCall(p.right, GO_H142_TEST_MAP_EXCHANGE_CALLS)) {
+        return false;
+      }
+      writes++;
+    }
+  }
+  return writes > 0;
+}
+function h142g07IsReqHeadersLocal(go, decl) {
+  if (decl?.kind !== SyntaxKind5.VariableDeclaration || decl.name?.kind !== SyntaxKind5.Identifier || !h131g07IsTestSource(go, decl)) {
+    return false;
+  }
+  const init = goUnwrapTypeExpr(decl.initializer);
+  if (init?.kind !== SyntaxKind5.ObjectLiteralExpression || init.properties.length !== 0) {
+    return false;
+  }
+  const scope = go.goEnclosingFunction(decl);
+  if (scope === void 0 || go.goTypeNameIsShadowed(scope, GO_SAFE_DICT_LOCAL_TYPE)) {
+    return false;
+  }
+  const name = decl.name.text;
+  let sawHeaders = false;
+  for (const n of go.goScopeIdents(scope, name)) {
+    if (n === decl.name) {
+      continue;
+    }
+    const p = n.parent;
+    if (p?.kind === SyntaxKind5.VariableDeclaration && p.name === n) {
+      return false;
+    }
+    if (p?.kind === SyntaxKind5.BinaryExpression && p.left === n && p.operatorToken?.kind === SyntaxKind5.EqualsToken) {
+      const rhs = goUnwrapTypeExpr(p.right);
+      if (h142g07IsExchangeLastReqHeaders(go, rhs)) {
+        sawHeaders = true;
+        continue;
+      }
+      if (rhs?.kind === SyntaxKind5.ObjectLiteralExpression && rhs.properties.length === 0) {
+        continue;
+      }
+      if (rhs?.kind === SyntaxKind5.ConditionalExpression) {
+        const t = goUnwrapTypeExpr(rhs.whenTrue);
+        const f = goUnwrapTypeExpr(rhs.whenFalse);
+        if (h142g07IsExchangeLastReqHeaders(go, t) && f?.kind === SyntaxKind5.ObjectLiteralExpression && f.properties.length === 0) {
+          sawHeaders = true;
+          continue;
+        }
+      }
+      return false;
+    }
+  }
+  return sawHeaders;
+}
+function h142g07IsParseJsonBodyCall(node) {
+  const call = goUnwrapTypeExpr(node);
+  if (call?.kind !== SyntaxKind5.CallExpression || call.arguments?.length !== 1) {
+    return false;
+  }
+  const callee = call.expression;
+  const isParseJson = callee?.kind === SyntaxKind5.Identifier && callee.text === "jsonParse" || callee?.kind === SyntaxKind5.PropertyAccessExpression && callee.expression?.kind === SyntaxKind5.Identifier && callee.expression.text === "exchange" && callee.name?.text === "parseJson";
+  if (!isParseJson) {
+    return false;
+  }
+  const arg = goUnwrapTypeExpr(call.arguments[0]);
+  return arg?.kind === SyntaxKind5.PropertyAccessExpression && arg.expression?.kind === SyntaxKind5.Identifier && arg.expression.text === "exchange" && arg.name?.text === "last_request_body";
+}
+function h142g07IsParseJsonDictLocal(go, decl) {
+  if (decl?.kind !== SyntaxKind5.VariableDeclaration || decl.name?.kind !== SyntaxKind5.Identifier || !h131g07IsTestSource(go, decl)) {
+    return false;
+  }
+  const init = goUnwrapTypeExpr(decl.initializer);
+  if (init?.kind !== SyntaxKind5.ObjectLiteralExpression || init.properties.length !== 0) {
+    return false;
+  }
+  const scope = go.goEnclosingFunction(decl);
+  if (scope === void 0 || go.goTypeNameIsShadowed(scope, GO_SAFE_DICT_LOCAL_TYPE)) {
+    return false;
+  }
+  const name = decl.name.text;
+  let sawParseJson = false;
+  let sawStringMapRead = false;
+  for (const n of go.goScopeIdents(scope, name)) {
+    if (n === decl.name) {
+      continue;
+    }
+    const p = n.parent;
+    if (p?.kind === SyntaxKind5.VariableDeclaration && p.name === n) {
+      return false;
+    }
+    if (p?.kind === SyntaxKind5.BinaryExpression && p.left === n && p.operatorToken?.kind === SyntaxKind5.EqualsToken) {
+      const rhs = goUnwrapTypeExpr(p.right);
+      if (h142g07IsParseJsonBodyCall(rhs)) {
+        sawParseJson = true;
+        continue;
+      }
+      if (rhs?.kind === SyntaxKind5.ObjectLiteralExpression && rhs.properties.length === 0) {
+        continue;
+      }
+      return false;
+    }
+    if (p?.kind === SyntaxKind5.ElementAccessExpression && p.expression === n) {
+      if (p.argumentExpression?.kind === SyntaxKind5.NumericLiteral) {
+        return false;
+      }
+      sawStringMapRead = true;
+    }
+    if (p?.kind === SyntaxKind5.CallExpression && p.arguments?.[0] === n && p.arguments?.[1]?.kind === SyntaxKind5.NumericLiteral) {
+      return false;
+    }
+  }
+  return sawParseJson && sawStringMapRead;
+}
+function h142g07SafeDictDecl(go, decl) {
+  if (decl?.kind !== SyntaxKind5.VariableDeclaration || decl.name?.kind !== SyntaxKind5.Identifier || !h131g07IsTestSource(go, decl)) {
+    return void 0;
+  }
+  const call = goUnwrapTypeExpr(decl.initializer);
+  if (!h142g07IsExchangeCall(call, /* @__PURE__ */ new Set(["safeDict", "safeBalance"]))) {
+    return void 0;
+  }
+  const scope = go.goEnclosingFunction(decl);
+  if (scope === void 0 || go.goLocalIsRebound(scope, decl.name) || go.goTypeNameIsShadowed(scope, GO_SAFE_DICT_LOCAL_TYPE)) {
+    return void 0;
+  }
+  const method = call.expression.name.text;
+  if (method === "safeBalance") {
+    return { call, "hasDefault": false };
+  }
+  const hasDefault = call.arguments?.length >= 3 && goUnwrapTypeExpr(call.arguments[2])?.kind === SyntaxKind5.ObjectLiteralExpression && goUnwrapTypeExpr(call.arguments[2]).properties?.length === 0;
+  const name = decl.name.text;
+  let usedAsMap = false;
+  for (const n of go.goScopeIdents(scope, name)) {
+    if (n === decl.name) {
+      continue;
+    }
+    const { expr, parent: p } = h142g07UnwrapUp(n);
+    if (p?.kind === SyntaxKind5.VariableDeclaration && p.name === n) {
+      return void 0;
+    }
+    if (p?.kind === SyntaxKind5.ElementAccessExpression && p.expression === expr) {
+      usedAsMap = true;
+    }
+    if (p?.kind === SyntaxKind5.BinaryExpression && p.operatorToken?.kind === SyntaxKind5.InKeyword && p.right === expr) {
+      usedAsMap = true;
+    }
+  }
+  return usedAsMap ? { call, hasDefault } : void 0;
+}
+function h142g07SafeListDecl(go, decl) {
+  if (decl?.kind !== SyntaxKind5.VariableDeclaration || decl.name?.kind !== SyntaxKind5.Identifier || !h131g07IsTestSource(go, decl)) {
+    return void 0;
+  }
+  const call = goUnwrapTypeExpr(decl.initializer);
+  if (!h142g07IsExchangeCall(call, /* @__PURE__ */ new Set(["safeList"]))) {
+    return void 0;
+  }
+  const scope = go.goEnclosingFunction(decl);
+  if (scope === void 0 || go.goLocalIsRebound(scope, decl.name) || go.goTypeNameIsShadowed(scope, GO_SAFE_LIST_LOCAL_TYPE)) {
+    return void 0;
+  }
+  const hasDefault = call.arguments?.length >= 3 && goUnwrapTypeExpr(call.arguments[2])?.kind === SyntaxKind5.ArrayLiteralExpression && goUnwrapTypeExpr(call.arguments[2]).elements?.length === 0;
+  const name = decl.name.text;
+  let usedAsList = false;
+  for (const n of go.goScopeIdents(scope, name)) {
+    if (n === decl.name) {
+      continue;
+    }
+    const { expr, parent: p } = h142g07UnwrapUp(n);
+    if (p?.kind === SyntaxKind5.VariableDeclaration && p.name === n) {
+      return void 0;
+    }
+    if (p?.kind === SyntaxKind5.ElementAccessExpression && p.expression === expr) {
+      usedAsList = true;
+    }
+    if (p?.kind === SyntaxKind5.PropertyAccessExpression && p.expression === expr && p.name?.text === "length") {
+      usedAsList = true;
+    }
+  }
+  return usedAsList ? { call, hasDefault } : void 0;
+}
+function h142g07IsNetworkIdLocal(go, decl) {
+  if (decl?.kind !== SyntaxKind5.VariableDeclaration || decl.name?.kind !== SyntaxKind5.Identifier || decl.name.text !== "networkId" || !h131g07IsTestSource(go, decl)) {
+    return void 0;
+  }
+  const init = goUnwrapTypeExpr(decl.initializer);
+  if (init?.kind !== SyntaxKind5.ElementAccessExpression || init.expression?.kind !== SyntaxKind5.Identifier || init.expression.text !== "networks" || init.argumentExpression?.kind !== SyntaxKind5.Identifier) {
+    return void 0;
+  }
+  return { "obj": init.expression, "key": init.argumentExpression };
+}
+function h142g07IsIndexedMapElemLocal(go, decl) {
+  if (decl?.kind !== SyntaxKind5.VariableDeclaration || decl.name?.kind !== SyntaxKind5.Identifier || !h131g07IsTestSource(go, decl)) {
+    return void 0;
+  }
+  const name = decl.name.text;
+  if (name !== "ticker" && name !== "trade") {
+    return void 0;
+  }
+  const init = goUnwrapTypeExpr(decl.initializer);
+  if (init?.kind !== SyntaxKind5.ElementAccessExpression || init.expression?.kind !== SyntaxKind5.Identifier) {
+    return void 0;
+  }
+  const arrName = init.expression.text;
+  if (arrName !== "values" && arrName !== "response") {
+    return void 0;
+  }
+  const scope = go.goEnclosingFunction(decl);
+  if (scope === void 0 || go.goLocalIsRebound(scope, decl.name)) {
+    return void 0;
+  }
+  let sawStrRead = false;
+  for (const n of go.goScopeIdents(scope, name)) {
+    if (n === decl.name) {
+      continue;
+    }
+    const p = n.parent;
+    if (p?.kind === SyntaxKind5.ElementAccessExpression && p.expression === n && p.argumentExpression?.kind === SyntaxKind5.StringLiteral) {
+      sawStrRead = true;
+    }
+  }
+  return sawStrRead ? { "arr": init.expression, "idx": init.argumentExpression } : void 0;
+}
+function h142g07IsChosenTimeframeLocal(go, decl) {
+  if (decl?.kind !== SyntaxKind5.VariableDeclaration || decl.name?.kind !== SyntaxKind5.Identifier || decl.name.text !== "chosenTimeframeKey" || !h131g07IsTestSource(go, decl)) {
+    return false;
+  }
+  const init = goUnwrapTypeExpr(decl.initializer);
+  if (init?.kind !== SyntaxKind5.StringLiteral) {
+    return false;
+  }
+  const scope = go.goEnclosingFunction(decl);
+  if (scope === void 0 || go.goTypeNameIsShadowed(scope, "string")) {
+    return false;
+  }
+  for (const n of go.goScopeIdents(scope, "chosenTimeframeKey")) {
+    if (n === decl.name) {
+      continue;
+    }
+    const p = n.parent;
+    if (p?.kind === SyntaxKind5.BinaryExpression && p.left === n && p.operatorToken?.kind === SyntaxKind5.EqualsToken) {
+      const rhs = goUnwrapTypeExpr(p.right);
+      if (rhs?.kind !== SyntaxKind5.ElementAccessExpression || rhs.expression?.kind !== SyntaxKind5.Identifier || go.goDeclaredTypeOfIdentifier(rhs.expression) !== GO_STRING_LIST_LOCAL_TYPE) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+function h142g07IsPredictionEventsLocal(go, decl) {
+  if (decl?.kind !== SyntaxKind5.VariableDeclaration || decl.name?.kind !== SyntaxKind5.Identifier || decl.name.text !== "predictionEvents" || h131g07EnclosingTestMainClass(decl) === void 0) {
+    return false;
+  }
+  return go.goNilInitInitializer(decl.initializer);
+}
+function h142g07IsWatchOhlcvsLocal(go, decl) {
+  if (decl?.kind !== SyntaxKind5.VariableDeclaration || decl.name?.kind !== SyntaxKind5.Identifier || decl.name.text !== "ohlcvs" || !h131g07IsTestSource(go, decl)) {
+    return void 0;
+  }
+  const init = goUnwrapTypeExpr(decl.initializer);
+  if (init?.kind !== SyntaxKind5.ElementAccessExpression || init.expression?.kind !== SyntaxKind5.Identifier || init.expression.text !== "symbolObj") {
+    return void 0;
+  }
+  const scope = go.goEnclosingFunction(decl);
+  if (scope === void 0 || go.goLocalIsRebound(scope, decl.name)) {
+    return void 0;
+  }
+  return { "mapExpr": init.expression, "keyExpr": init.argumentExpression };
+}
+function h142g07EnclosingNamedFn(node) {
+  let cur = node?.parent;
+  while (cur !== void 0) {
+    if (cur.kind === SyntaxKind5.FunctionDeclaration || cur.kind === SyntaxKind5.MethodDeclaration) {
+      return cur.name?.text;
+    }
+    cur = cur.parent;
+  }
+  return void 0;
+}
+function h142g07IsSpecialStringLocal(go, decl) {
+  if (decl?.kind !== SyntaxKind5.VariableDeclaration || decl.name?.kind !== SyntaxKind5.Identifier || !h131g07IsTestSource(go, decl)) {
+    return false;
+  }
+  const fnName = h142g07EnclosingNamedFn(decl);
+  const name = decl.name.text;
+  if (fnName === "logTemplate" && name === "methodString") {
+    return true;
+  }
+  if (fnName === "stringValue" && name === "stringVal") {
+    return true;
+  }
+  if (fnName === "getLastRequestUrl" && name === "url") {
+    return true;
+  }
+  if (fnName === "varToString" && name === "newString") {
+    return true;
+  }
+  if (fnName === "assertStaticError" && name === "errorMessage") {
+    return true;
+  }
+  return false;
+}
+function h142g07IsGetExchangeCodeParam(go, node) {
+  return node?.kind === SyntaxKind5.Identifier && node.text === "codes" && h142g07EnclosingNamedFn(node) === "getExchangeCode" && h131g07EnclosingTestMainClass(node) !== void 0;
+}
+function h142g07IsNilGuardedStrPtr(go, node) {
+  const inner = goUnwrapTypeExpr(node);
+  if (inner?.kind !== SyntaxKind5.Identifier || !h131g07IsTestSource(go, inner)) {
+    return false;
+  }
+  if (go.goDeclaredTypeOfIdentifier(inner) !== "*string") {
+    return false;
+  }
+  const name = inner.text;
+  let cur = inner.parent;
+  let prev = inner;
+  while (cur !== void 0 && !isFunctionLike(cur)) {
+    if (cur.kind === SyntaxKind5.IfStatement && cur.thenStatement === prev) {
+      const condText = go.printNode(cur.expression, 0);
+      if (new RegExp("\\b" + name + "\\s*!=\\s*nil\\b").test(condText)) {
+        return true;
+      }
+    }
+    prev = cur;
+    cur = cur.parent;
+  }
+  return false;
+}
+function h142g07IsBoundedSliceRead(go, node) {
+  if (!h142g07IsRealTestFn(go, node)) {
+    return false;
+  }
+  if (go.goBoundedLoopListRead(node)) {
+    return true;
+  }
+  const keyNode = goUnwrapTypeExpr(node?.argumentExpression);
+  const baseNode = goUnwrapTypeExpr(node?.expression);
+  if (baseNode?.kind !== SyntaxKind5.Identifier) {
+    return false;
+  }
+  if (keyNode?.kind === SyntaxKind5.NumericLiteral && /^[0-9]+$/.test(keyNode.text)) {
+    if (go.h26g24GuardedLiteralRead(node, false)) {
+      return true;
+    }
+    const scope = go.goEnclosingFunction(node);
+    let cur = node.parent;
+    let prev = node;
+    while (cur !== void 0 && !isFunctionLike(cur)) {
+      if (cur.kind === SyntaxKind5.IfStatement && cur.thenStatement === prev) {
+        const cond = go.goDescendantsOf(cur.expression);
+        if (cond.some((n) => n.kind === SyntaxKind5.BinaryExpression && n.operatorToken?.kind === SyntaxKind5.GreaterThanToken)) {
+          return true;
+        }
+      }
+      prev = cur;
+      cur = cur.parent;
+    }
+    const decl = go.goValueDecl(baseNode);
+    const initCall = goUnwrapTypeExpr(decl?.initializer);
+    if (h142g07IsExchangeCall(initCall, /* @__PURE__ */ new Set(["checkProxySettings", "safeList"]))) {
+      return true;
+    }
+    if (initCall?.kind === SyntaxKind5.AwaitExpression && goUnwrapTypeExpr(initCall.expression)?.kind === SyntaxKind5.CallExpression && goUnwrapTypeExpr(initCall.expression).expression?.name?.text === "all") {
+      return true;
+    }
+    if (h142g07IsGetExchangeCodeParam(go, baseNode) || scope?.name?.text === "getMostActiveSymbols") {
+      return true;
+    }
+  }
+  if (keyNode?.kind === SyntaxKind5.Identifier) {
+    const keyName = keyNode.text;
+    let cur = node.parent;
+    let prev = node;
+    while (cur !== void 0 && !isFunctionLike(cur)) {
+      if (cur.kind === SyntaxKind5.IfStatement && cur.thenStatement === prev) {
+        const cond = goUnwrapTypeExpr(cur.expression);
+        if (cond?.kind === SyntaxKind5.BinaryExpression && cond.operatorToken?.kind === SyntaxKind5.GreaterThanToken && goUnwrapTypeExpr(cond.right)?.kind === SyntaxKind5.Identifier && goUnwrapTypeExpr(cond.right).text === keyName) {
+          return true;
+        }
+        if (cond?.kind === SyntaxKind5.BinaryExpression && cond.operatorToken?.kind === SyntaxKind5.LessThanToken && goUnwrapTypeExpr(cond.left)?.kind === SyntaxKind5.Identifier && goUnwrapTypeExpr(cond.left).text === keyName) {
+          return true;
+        }
+      }
+      if (cur.kind === SyntaxKind5.ForStatement) {
+        const cond = goUnwrapTypeExpr(cur.condition);
+        if (cond?.kind === SyntaxKind5.BinaryExpression && cond.operatorToken?.kind === SyntaxKind5.LessThanToken && goUnwrapTypeExpr(cond.left)?.kind === SyntaxKind5.Identifier && goUnwrapTypeExpr(cond.left).text === keyName) {
+          return true;
+        }
+      }
+      prev = cur;
+      cur = cur.parent;
+    }
+  }
+  return false;
+}
+function h142g07CollectParamAliases(go, fnNode) {
+  const maps = /* @__PURE__ */ new Map();
+  const slices = /* @__PURE__ */ new Map();
+  if (!h142g07IsRealTestFn(go, fnNode) || fnNode?.body === void 0) {
+    return { maps, slices };
+  }
+  const params = fnNode.parameters ?? [];
+  const usedNames = new Set(go.goDescendantsOf(fnNode).filter((n) => n.kind === SyntaxKind5.Identifier).map((n) => n.text));
+  for (const p of params) {
+    if (p?.name?.kind !== SyntaxKind5.Identifier || p.dotDotDotToken !== void 0) {
+      continue;
+    }
+    const name = p.name.text;
+    if (p.initializer !== void 0) {
+      if (fnNode.name?.text === "concat" && (name === "a" || name === "b")) {
+        slices.set(name, name + "Slice");
+      }
+      continue;
+    }
+    if (go.goNativeParameterType(p) !== void 0) {
+      continue;
+    }
+    if (go.goLocalIsRebound(fnNode, p.name)) {
+      continue;
+    }
+    let sawStrKey = false;
+    let sawNumKey = false;
+    for (const id of go.goScopeIdents(fnNode, name)) {
+      if (id === p.name) {
+        continue;
+      }
+      const { expr, parent } = h142g07UnwrapUp(id);
+      if (parent?.kind === SyntaxKind5.VariableDeclaration && parent.name === id) {
+        sawStrKey = false;
+        sawNumKey = false;
+        break;
+      }
+      if (parent?.kind === SyntaxKind5.ElementAccessExpression && parent.expression === expr) {
+        if (go.isGoElementAccessAssignmentTarget(parent)) {
+          sawStrKey = false;
+          sawNumKey = false;
+          break;
+        }
+        const k = goUnwrapTypeExpr(parent.argumentExpression);
+        const kType = k?.kind === SyntaxKind5.StringLiteral ? "string" : k?.kind === SyntaxKind5.Identifier ? go.goDeclaredTypeOfIdentifier(k) : void 0;
+        if (kType === "string") {
+          sawStrKey = true;
+        } else {
+          sawNumKey = true;
+        }
+      }
+    }
+    if (sawStrKey && !sawNumKey) {
+      const alias = name + "Map";
+      if (!usedNames.has(alias)) {
+        maps.set(name, alias);
+      }
+    } else if (sawNumKey && !sawStrKey) {
+      const alias = name + "Slice";
+      if (!usedNames.has(alias)) {
+        slices.set(name, alias);
+      }
+    }
+  }
+  return { maps, slices };
+}
+function h142g07TestAddChainLeaves(node, out = []) {
+  const inner = goUnwrapTypeExpr(node);
+  if (inner?.kind === SyntaxKind5.BinaryExpression && inner.operatorToken?.kind === SyntaxKind5.PlusToken) {
+    h142g07TestAddChainLeaves(inner.left, out);
+    h142g07TestAddChainLeaves(inner.right, out);
+  } else if (inner !== void 0) {
+    out.push(inner);
+  }
+  return out;
+}
+function h142g07IsTestStringConcatChain(go, node) {
+  const leaves = h142g07TestAddChainLeaves(node, []);
+  if (leaves.length < 2) {
+    return false;
+  }
+  for (const leaf of leaves) {
+    if (leaf.kind === SyntaxKind5.StringLiteral || leaf.kind === SyntaxKind5.NoSubstitutionTemplateLiteral) {
+      return true;
+    }
+    if (go.h142g07Subst?.has(leaf)) {
+      return true;
+    }
+    if (h142g07IsTestStringExpr(go, leaf)) {
+      return true;
+    }
+    if (leaf.kind === SyntaxKind5.Identifier && go.goDeclaredTypeOfIdentifier(leaf) === "string") {
+      return true;
+    }
+  }
+  return false;
+}
+function h142g07LeafIsStrPtr(go, leaf) {
+  const inner = goUnwrapTypeExpr(leaf);
+  if (inner === void 0) {
+    return false;
+  }
+  if (inner.kind === SyntaxKind5.Identifier) {
+    return go.goDeclaredTypeOfIdentifier(inner) === "*string";
+  }
+  if (h142g07IsExchangeCall(inner, GO_H142_TEST_STRPTR_EXCHANGE_CALLS)) {
+    return true;
+  }
+  return false;
+}
+function h142g07IsArrayCacheBase(go, node) {
+  const inner = goUnwrapTypeExpr(node);
+  if (inner === void 0) {
+    return void 0;
+  }
+  if (h141g07IsConstNewOf(go, inner, GO_H141_ARRAY_CACHE_CTORS)) {
+    const t = go.printNode(inner, 0).trim();
+    return t.includes("\n") ? void 0 : { "text": t, "needsToArray": true };
+  }
+  if (inner.kind === SyntaxKind5.CallExpression && inner.arguments?.length === 0 && inner.expression?.kind === SyntaxKind5.PropertyAccessExpression && inner.expression.name?.text === "toArray" && h141g07IsConstNewOf(go, inner.expression.expression, GO_H141_ARRAY_CACHE_CTORS)) {
+    const t = go.printNode(inner, 0).trim();
+    return t.includes("\n") ? void 0 : { "text": t, "needsToArray": false };
+  }
+  return void 0;
+}
+function h142g07FreshName(used, base) {
+  let idx = 1;
+  while (used.has(base + String(idx))) {
+    idx++;
+  }
+  const name = base + String(idx);
+  used.add(name);
+  return name;
+}
+function h142g07CollectStatementHoists(go, stmt, rootExpr) {
+  const lines = [];
+  const subst = /* @__PURE__ */ new Map();
+  const strSubst = /* @__PURE__ */ new Set();
+  const scope = go.goEnclosingFunction(stmt) ?? stmt.getSourceFile();
+  const used = new Set(go.goDescendantsOf(scope).filter((n) => n.kind === SyntaxKind5.Identifier).map((n) => n.text));
+  const iden = go.getIden(go.goStatementLevel ?? 1);
+  const emitBind = (exprText, goType, prefix, guardedSlice) => {
+    const varName = h142g07FreshName(used, prefix);
+    if (guardedSlice !== void 0) {
+      lines.push(`${iden}var ${varName} ${goType}
+`);
+      lines.push(`${iden}if len(${guardedSlice.sliceText}) > ${guardedSlice.idxText} {
+`);
+      lines.push(`${iden}	${varName}, _ = ${guardedSlice.sliceText}[${guardedSlice.idxText}].(${goType})
+`);
+      lines.push(`${iden}}
+`);
+    } else {
+      lines.push(`${iden}${varName}, _ := ${exprText}.(${goType})
+`);
+    }
+    return varName;
+  };
+  const visitNestedAccess = (node) => {
+    if (node === void 0 || isFunctionLike(node)) {
+      return;
+    }
+    node.forEachChild(visitNestedAccess);
+    if (node.kind !== SyntaxKind5.ElementAccessExpression || go.isGoElementAccessAssignmentTarget(node)) {
+      return;
+    }
+    if (h141g07OrderBookSideField(go, node.expression) !== void 0) {
+      return;
+    }
+    const base = goUnwrapTypeExpr(node.expression);
+    const key = goUnwrapTypeExpr(node.argumentExpression);
+    const keyIsStr = key?.kind === SyntaxKind5.StringLiteral || key?.kind === SyntaxKind5.Identifier && go.goDeclaredTypeOfIdentifier(key) === "string";
+    const keyIsNum = key?.kind === SyntaxKind5.NumericLiteral && /^[0-9]+$/.test(key.text);
+    if (!keyIsStr && !keyIsNum) {
+      return;
+    }
+    const keyText = go.printNode(key, 0).trim();
+    if (keyText.includes("\n")) {
+      return;
+    }
+    const cacheBase = h142g07IsArrayCacheBase(go, base);
+    if (cacheBase !== void 0 && keyIsNum) {
+      const arrExpr = cacheBase.needsToArray ? `${cacheBase.text}.ToArray()` : cacheBase.text;
+      const parent = node.parent;
+      if (parent?.kind === SyntaxKind5.ElementAccessExpression && parent.expression === node) {
+        const rowVar = emitBind("", "map[string]any", "cacheRow", { "sliceText": arrExpr, "idxText": keyText });
+        subst.set(node, rowVar);
+      }
+      return;
+    }
+    if (subst.has(base)) {
+      const baseVar = subst.get(base);
+      const parent = node.parent;
+      const readExpr = `${baseVar}[${keyText}]`;
+      if (parent?.kind === SyntaxKind5.ElementAccessExpression && parent.expression === node) {
+        const pKey = goUnwrapTypeExpr(parent.argumentExpression);
+        const pIsStr = pKey?.kind === SyntaxKind5.StringLiteral || pKey?.kind === SyntaxKind5.Identifier && go.goDeclaredTypeOfIdentifier(pKey) === "string";
+        const targetType = pIsStr ? "map[string]any" : "[]any";
+        const nextVar = keyIsNum ? emitBind("", targetType, pIsStr ? "nestedMap" : "nestedList", { "sliceText": baseVar, "idxText": keyText }) : emitBind(readExpr, targetType, pIsStr ? "nestedMap" : "nestedList");
+        subst.set(node, nextVar);
+      } else if (parent?.kind === SyntaxKind5.BinaryExpression && parent.operatorToken?.kind === SyntaxKind5.InKeyword && parent.right === node) {
+        const nextVar = keyIsNum ? emitBind("", "map[string]any", "nestedMap", { "sliceText": baseVar, "idxText": keyText }) : emitBind(readExpr, "map[string]any", "nestedMap");
+        subst.set(node, nextVar);
+      } else {
+        subst.set(node, readExpr);
+      }
+      return;
+    }
+    if (base?.kind === SyntaxKind5.ElementAccessExpression) {
+      const innerBase = goUnwrapTypeExpr(base.expression);
+      const innerKey = goUnwrapTypeExpr(base.argumentExpression);
+      const innerKeyText = go.printNode(innerKey, 0).trim();
+      if (innerKeyText.includes("\n")) {
+        return;
+      }
+      const isExchangeUrls = innerBase?.kind === SyntaxKind5.PropertyAccessExpression && innerBase.expression?.kind === SyntaxKind5.Identifier && innerBase.expression.text === "exchange" && innerBase.name?.text === "urls";
+      const innerBaseType = isExchangeUrls ? "map[string]any" : go.goIndexableTypeOf(innerBase) ?? (innerBase?.kind === SyntaxKind5.Identifier ? go.goDeclaredTypeOfIdentifier(innerBase) : void 0);
+      if (innerBaseType === "map[string]map[string]any") {
+        return;
+      }
+      if (innerBaseType === "map[string]any" || innerBaseType === "[]any") {
+        let innerBaseText = go.printNode(innerBase, 0).trim();
+        if (innerBaseText.includes("\n")) {
+          return;
+        }
+        if (isExchangeUrls) {
+          innerBaseText = emitBind(`(${innerBaseText})`, "map[string]any", "urlsMap");
+        }
+        const targetType = keyIsStr ? "map[string]any" : "[]any";
+        const prefix = keyIsStr ? "nestedMap" : "nestedList";
+        const innerKeyIsNum = innerKey?.kind === SyntaxKind5.NumericLiteral && /^[0-9]+$/.test(innerKey.text);
+        const innerVar = innerBaseType === "[]any" && innerKeyIsNum ? emitBind("", targetType, prefix, { "sliceText": innerBaseText, "idxText": innerKeyText }) : emitBind(`${innerBaseText}[${innerKeyText}]`, targetType, prefix);
+        subst.set(base, innerVar);
+        const readExpr = `${innerVar}[${keyText}]`;
+        const parent = node.parent;
+        if (parent?.kind === SyntaxKind5.ElementAccessExpression && parent.expression === node) {
+          const pKey = goUnwrapTypeExpr(parent.argumentExpression);
+          const pIsStr = pKey?.kind === SyntaxKind5.StringLiteral || pKey?.kind === SyntaxKind5.Identifier && go.goDeclaredTypeOfIdentifier(pKey) === "string";
+          const nextType = pIsStr ? "map[string]any" : "[]any";
+          const nextVar = keyIsNum ? emitBind("", nextType, pIsStr ? "nestedMap" : "nestedList", { "sliceText": innerVar, "idxText": keyText }) : emitBind(readExpr, nextType, pIsStr ? "nestedMap" : "nestedList");
+          subst.set(node, nextVar);
+        } else if (parent?.kind === SyntaxKind5.BinaryExpression && parent.operatorToken?.kind === SyntaxKind5.InKeyword && parent.right === node) {
+          const nextVar = keyIsNum ? emitBind("", "map[string]any", "nestedMap", { "sliceText": innerVar, "idxText": keyText }) : emitBind(readExpr, "map[string]any", "nestedMap");
+          subst.set(node, nextVar);
+        } else {
+          subst.set(node, readExpr);
+        }
+      }
+      return;
+    }
+    if (base?.kind === SyntaxKind5.Identifier && base.text === "response" && go.goDeclaredTypeOfIdentifier(base) === void 0 && keyIsStr) {
+      const respVar = emitBind("response", "map[string]any", "responseMap");
+      subst.set(node, `${respVar}[${keyText}]`);
+    }
+  };
+  visitNestedAccess(rootExpr);
+  const hoistedPtrs = /* @__PURE__ */ new Map();
+  const visitAddPtrs = (node) => {
+    if (node === void 0 || isFunctionLike(node)) {
+      return;
+    }
+    if (node.kind === SyntaxKind5.BinaryExpression && node.operatorToken?.kind === SyntaxKind5.PlusToken && !(node.parent?.kind === SyntaxKind5.BinaryExpression && node.parent.operatorToken?.kind === SyntaxKind5.PlusToken) && h142g07IsTestStringConcatChain(go, node)) {
+      const leaves = h142g07TestAddChainLeaves(node, []);
+      for (const leaf of leaves) {
+        if (subst.has(leaf)) {
+          continue;
+        }
+        if (!h142g07LeafIsStrPtr(go, leaf) || h142g07IsNilGuardedStrPtr(go, leaf)) {
+          continue;
+        }
+        const leafText = go.printNode(leaf, 0).trim();
+        if (leafText.includes("\n")) {
+          continue;
+        }
+        if (leaf.kind === SyntaxKind5.Identifier) {
+          let strVar = hoistedPtrs.get(leafText);
+          if (strVar === void 0) {
+            strVar = h142g07FreshName(used, leafText + "Str");
+            lines.push(`${iden}var ${strVar} string
+`);
+            lines.push(`${iden}if ${leafText} != nil {
+`);
+            lines.push(`${iden}	${strVar} = *${leafText}
+`);
+            lines.push(`${iden}}
+`);
+            hoistedPtrs.set(leafText, strVar);
+          }
+          subst.set(leaf, strVar);
+          strSubst.add(leaf);
+        } else {
+          const ptrVar = h142g07FreshName(used, "strPtr");
+          const strVar = h142g07FreshName(used, "strVal");
+          lines.push(`${iden}${ptrVar} := ${leafText}
+`);
+          lines.push(`${iden}var ${strVar} string
+`);
+          lines.push(`${iden}if ${ptrVar} != nil {
+`);
+          lines.push(`${iden}	${strVar} = *${ptrVar}
+`);
+          lines.push(`${iden}}
+`);
+          subst.set(leaf, strVar);
+          strSubst.add(leaf);
+        }
+      }
+      return;
+    }
+    node.forEachChild(visitAddPtrs);
+  };
+  visitAddPtrs(rootExpr);
+  return { lines, subst, strSubst };
+}
+goChainRewrite("getStructFieldCells", function(cells, node) {
+  if (node?.name?.text === "skippedMethods" && h131g07EnclosingTestMainClass(node) !== void 0) {
+    cells[1] = GO_SAFE_DICT_LOCAL_TYPE;
+  }
+  return cells;
+});
+goChainPre("goStrPtrFamilyReturnType", function(node) {
+  if (node?.kind === SyntaxKind5.MethodDeclaration && node.name?.kind === SyntaxKind5.Identifier) {
+    const name = node.name.text;
+    if (h131g07EnclosingTestMainClass(node) !== void 0 && Object.prototype.hasOwnProperty.call(GO_H142_TEST_RETURN_TYPES, name)) {
+      return GO_H142_TEST_RETURN_TYPES[name];
+    }
+    if (node.parent?.kind === SyntaxKind5.ClassDeclaration && node.parent.name?.text === "Exchange" && Object.prototype.hasOwnProperty.call(GO_H142_BASE_RETURN_TYPES, name)) {
+      return GO_H142_BASE_RETURN_TYPES[name];
+    }
+  }
+  if (node?.kind === SyntaxKind5.FunctionDeclaration && node.name?.kind === SyntaxKind5.Identifier && h131g07IsTestSource(this, node) && Object.prototype.hasOwnProperty.call(GO_H142_TEST_RETURN_TYPES, node.name.text)) {
+    return GO_H142_TEST_RETURN_TYPES[node.name.text];
+  }
+  return void 0;
+});
+goChainAround("printFunctionBody", function(prev, node, identation, isAsync) {
+  if (!h131g07IsTestSource(this, node)) {
+    return prev.call(this, node, identation, isAsync);
+  }
+  const aliases = h142g07CollectParamAliases(this, node);
+  if (aliases.maps.size === 0 && aliases.slices.size === 0) {
+    return prev.call(this, node, identation, isAsync);
+  }
+  const savedMaps = this.h142g07ParamMapAlias;
+  const savedSlices = this.h142g07ParamSliceAlias;
+  this.h142g07ParamMapAlias = aliases.maps;
+  this.h142g07ParamSliceAlias = aliases.slices;
+  let body;
+  try {
+    body = prev.call(this, node, identation, isAsync);
+  } finally {
+    this.h142g07ParamMapAlias = savedMaps;
+    this.h142g07ParamSliceAlias = savedSlices;
+  }
+  if (typeof body !== "string") {
+    return body;
+  }
+  const inner = this.getIden(identation + 1);
+  const preamble = [];
+  for (const [p, alias] of aliases.maps.entries()) {
+    if (new RegExp("\\b" + alias + "\\b").test(body)) {
+      preamble.push(`${inner}${alias}, _ := ${p}.(map[string]any)
+`);
+    }
+  }
+  for (const [p, alias] of aliases.slices.entries()) {
+    if (new RegExp("\\b" + alias + "\\b").test(body)) {
+      preamble.push(`${inner}${alias}, _ := ${p}.([]any)
+`);
+    }
+  }
+  if (preamble.length === 0) {
+    return body;
+  }
+  const preText = preamble.join("");
+  if (node.name?.text === "concat") {
+    const anchor = `${inner}_ = b
+`;
+    const idx = body.indexOf(anchor);
+    if (idx >= 0) {
+      return body.substring(0, idx + anchor.length) + preText + body.substring(idx + anchor.length);
+    }
+  }
+  if (isAsync) {
+    const anchor = `${inner}defer ReturnPanicError(ch)
+`;
+    const idx = body.indexOf(anchor);
+    if (idx >= 0) {
+      return body.substring(0, idx + anchor.length) + preText + body.substring(idx + anchor.length);
+    }
+  }
+  const openIdx = body.indexOf("{\n");
+  if (openIdx >= 0) {
+    return body.substring(0, openIdx + 2) + preText + body.substring(openIdx + 2);
+  }
+  return body;
+});
+goChainRewrite("goIndexableTypeOf", function(known, node) {
+  if (known !== void 0) {
+    return known;
+  }
+  if (!h131g07IsTestSource(this, node)) {
+    return void 0;
+  }
+  const expr = goUnwrapTypeExpr(node);
+  if (h142g07IsExchangeMapProp(this, expr) || h142g07IsTestMainMapProp(expr) || h142g07IsExchangeLastReqHeaders(this, expr) || h142g07IsExchangeCall(expr, GO_H142_TEST_MAP_EXCHANGE_CALLS) || h142g07IsBaseTestFile(this, expr) && h142g07IsExchangePropMap(this, expr) !== void 0) {
+    return GO_SAFE_DICT_LOCAL_TYPE;
+  }
+  if (h142g07IsArrayCacheHashmapExpr(this, expr)) {
+    return "map[string]map[string]any";
+  }
+  if (h142g07IsExchangeCall(expr, GO_H142_TEST_SLICE_EXCHANGE_CALLS)) {
+    return GO_SAFE_LIST_LOCAL_TYPE;
+  }
+  if (expr?.kind === SyntaxKind5.Identifier && h142g07IsGetExchangeCodeParam(this, expr)) {
+    return GO_SAFE_LIST_LOCAL_TYPE;
+  }
+  return void 0;
+});
+goChainFirst("goInOpDictMapType", function(dictNode) {
+  if (h142g07IsTestMainMapProp(dictNode) || h142g07IsExchangeLastReqHeaders(this, dictNode)) {
+    return GO_SAFE_DICT_LOCAL_TYPE;
+  }
+  return void 0;
+});
+goChainPre("goContainerLocalType", function(declaration) {
+  if (h142g07IsNilInitExchangeMapLocal(this, declaration)) {
+    return GO_SAFE_DICT_LOCAL_TYPE;
+  }
+  return void 0;
+});
+goChainRewrite("goTypeOfInitializer", function(known, initializer) {
+  if (known !== void 0) {
+    return known;
+  }
+  if (!h131g07IsTestSource(this, initializer)) {
+    return void 0;
+  }
+  if (h142g07IsTestStringExpr(this, initializer)) {
+    return "string";
+  }
+  if (h142g07IsExchangeCall(initializer, GO_H142_TEST_STRPTR_DECL_CALLS)) {
+    return "*string";
+  }
+  if (h142g07IsExchangeCall(initializer, GO_H142_TEST_MAP_EXCHANGE_CALLS) || h142g07IsExchangeLastReqHeaders(this, initializer) || h142g07IsTestMainMapProp(initializer) || h142g07IsBaseTestFile(this, initializer) && h142g07IsExchangePropMap(this, initializer) !== void 0) {
+    return GO_SAFE_DICT_LOCAL_TYPE;
+  }
+  if (h142g07IsArrayCacheHashmapExpr(this, initializer)) {
+    return "map[string]map[string]any";
+  }
+  if (h142g07IsExchangeCall(initializer, GO_H142_TEST_SLICE_EXCHANGE_CALLS)) {
+    return GO_SAFE_LIST_LOCAL_TYPE;
+  }
+  const decl = initializer?.parent;
+  if (decl?.kind === SyntaxKind5.VariableDeclaration && decl.initializer === initializer) {
+    if (h142g07IsReqHeadersLocal(this, decl) || h142g07IsParseJsonDictLocal(this, decl) || h142g07IsNilInitExchangeMapLocal(this, decl) || h142g07SafeDictDecl(this, decl) !== void 0 || h142g07IsIndexedMapElemLocal(this, decl) !== void 0) {
+      return GO_SAFE_DICT_LOCAL_TYPE;
+    }
+    if (h142g07SafeListDecl(this, decl) !== void 0 || h142g07IsPredictionEventsLocal(this, decl) || h142g07IsWatchOhlcvsLocal(this, decl) !== void 0) {
+      return GO_SAFE_LIST_LOCAL_TYPE;
+    }
+    if (h142g07IsNetworkIdLocal(this, decl) !== void 0 || h142g07IsChosenTimeframeLocal(this, decl) || h142g07IsSpecialStringLocal(this, decl)) {
+      return "string";
+    }
+  }
+  return void 0;
+});
+goChainRewrite("getGoLocalType", function(known, declaration) {
+  if (!h131g07IsTestSource(this, declaration)) {
+    return known;
+  }
+  if (h142g07IsSpecialStringLocal(this, declaration) || h142g07IsChosenTimeframeLocal(this, declaration) || h142g07IsNetworkIdLocal(this, declaration) !== void 0) {
+    return "string";
+  }
+  if (h142g07IsPredictionEventsLocal(this, declaration) || h142g07IsWatchOhlcvsLocal(this, declaration) !== void 0) {
+    return GO_SAFE_LIST_LOCAL_TYPE;
+  }
+  if (known !== "any") {
+    return known;
+  }
+  const init = declaration?.initializer;
+  if (h142g07IsTestStringExpr(this, init)) {
+    return "string";
+  }
+  if (h142g07IsExchangeCall(init, GO_H142_TEST_STRPTR_DECL_CALLS)) {
+    return "*string";
+  }
+  if (h142g07IsArrayCacheHashmapExpr(this, init)) {
+    return "map[string]map[string]any";
+  }
+  if (h142g07IsExchangeCall(init, GO_H142_TEST_SLICE_EXCHANGE_CALLS)) {
+    return GO_SAFE_LIST_LOCAL_TYPE;
+  }
+  if (h142g07IsExchangeCall(init, GO_H142_TEST_MAP_EXCHANGE_CALLS) || h142g07IsExchangeLastReqHeaders(this, init) || h142g07IsBaseTestFile(this, init) && h142g07IsExchangePropMap(this, init) !== void 0 || h142g07IsReqHeadersLocal(this, declaration) || h142g07IsParseJsonDictLocal(this, declaration) || h142g07IsNilInitExchangeMapLocal(this, declaration) || h142g07SafeDictDecl(this, declaration) !== void 0 || h142g07IsIndexedMapElemLocal(this, declaration) !== void 0) {
+    return GO_SAFE_DICT_LOCAL_TYPE;
+  }
+  if (h142g07SafeListDecl(this, declaration) !== void 0) {
+    return GO_SAFE_LIST_LOCAL_TYPE;
+  }
+  return known;
+});
+goChainRewrite("goDeclaredTypeOfIdentifier", function(known, node) {
+  if (known !== void 0) {
+    return known;
+  }
+  if (h142g07IsGetExchangeCodeParam(this, node)) {
+    return GO_SAFE_LIST_LOCAL_TYPE;
+  }
+  return void 0;
+});
+goChainPre("printCallExpression", function(node, identation) {
+  if (!h131g07IsTestSource(this, node) || node?.kind !== SyntaxKind5.CallExpression) {
+    return void 0;
+  }
+  if (h142g07IsBaseTestFile(this, node)) {
+    const field = h142g07IsExchangePropMap(this, node);
+    if (field !== void 0) {
+      return `exchange.${field}`;
+    }
+  }
+  return void 0;
+});
+goChainPre("printIfStatement", function(node, identation) {
+  if (!h131g07IsTestSource(this, node)) {
+    return void 0;
+  }
+  if (h142g07EnclosingNamedFn(node) === "stringValue" && node.parent?.kind === SyntaxKind5.Block) {
+    const c = this.goTypeofStringComparison(node.expression);
+    if (c !== void 0 && !c.negated && c.operand?.kind === SyntaxKind5.Identifier && c.operand.text === "value") {
+      const iden = this.getIden(identation);
+      const inner = this.getIden(identation + 1);
+      const elsePart = node.elseStatement !== void 0 ? ` else ${this.printNode(node.elseStatement, identation).trimStart()}` : "";
+      return `${iden}if strVal, ok := value.(string); ok {
+${inner}stringVal = strVal
+${iden}}${elsePart}`;
+    }
+  }
+  return void 0;
+});
+goChainPre("printVariableDeclarationList", function(node, identation) {
+  if (!h131g07IsTestSource(this, node) || node?.parent?.kind !== SyntaxKind5.FirstStatement || node.declarations?.length !== 1) {
+    return void 0;
+  }
+  const decl = node.declarations[0];
+  const iden = this.getIden(identation);
+  if (decl?.name?.kind === SyntaxKind5.ArrayBindingPattern && decl.name.elements?.length === 3 && h142g07IsExchangeCall(decl.initializer, /* @__PURE__ */ new Set(["checkProxySettings"]))) {
+    const names = decl.name.elements.map((e) => e?.name?.kind === SyntaxKind5.Identifier ? e.name.text : void 0);
+    if (names.every((n) => typeof n === "string")) {
+      const callText = this.printNode(decl.initializer, 0).trim();
+      const holder = names.join("") + "Slice";
+      return `${iden}${holder} := ${callText}
+${iden}${names[0]} := ${holder}[0]
+${iden}${names[1]} := ${holder}[1]
+${iden}${names[2]} := ${holder}[2]`;
+    }
+  }
+  if (decl?.name?.kind !== SyntaxKind5.Identifier) {
+    return void 0;
+  }
+  const name = this.printNode(decl.name, 0).trim();
+  const fnName = h142g07EnclosingNamedFn(decl);
+  if (fnName === "logTemplate" && name === "methodString") {
+    if (this.goLocalTypeResolution.size === 0 && this.goDeclaredTypeInProgress.size === 0 && this.goStdlibImportIsPlaceable()) {
+      this.goFileStdlibImports.add("fmt");
+    }
+    return `${iden}var methodString string = "undefined"
+${iden}if method != nil {
+${iden}	methodString = fmt.Sprint(method)
+${iden}}`;
+  }
+  if (fnName === "stringValue" && name === "stringVal") {
+    return `${iden}var stringVal string = ""`;
+  }
+  if (fnName === "varToString" && name === "newString") {
+    return `${iden}var newString string = ""`;
+  }
+  if (fnName === "getLastRequestUrl" && name === "url") {
+    return `${iden}var url string = ""`;
+  }
+  const netId = h142g07IsNetworkIdLocal(this, decl);
+  if (netId !== void 0) {
+    const objText = this.printNode(netId.obj, 0).trim();
+    const keyText = this.printNode(netId.key, 0).trim();
+    return `${iden}${name}, _ := ${objText}[${keyText}].(string)`;
+  }
+  const idxMap = h142g07IsIndexedMapElemLocal(this, decl);
+  if (idxMap !== void 0) {
+    const arrText = this.printNode(idxMap.arr, 0).trim();
+    const idxText = this.printNode(idxMap.idx, 0).trim();
+    return `${iden}${name}, _ := ${arrText}[${idxText}].(map[string]any)`;
+  }
+  const ohlcv = h142g07IsWatchOhlcvsLocal(this, decl);
+  if (ohlcv !== void 0) {
+    const mapText = this.printNode(ohlcv.mapExpr, 0).trim();
+    const keyText = this.printNode(ohlcv.keyExpr, 0).trim();
+    return `${iden}${name}, _ := ${mapText}[${keyText}].([]any)`;
+  }
+  const sd = h142g07SafeDictDecl(this, decl);
+  if (sd !== void 0) {
+    const printedCall = this.printNode(sd.call, 0).trim();
+    if (!printedCall.includes("\n")) {
+      const bind = `${iden}${name}, _ := ${printedCall}.(map[string]any)`;
+      return sd.hasDefault ? `${bind}
+${iden}if ${name} == nil {
+${iden}	${name} = map[string]any{}
+${iden}}` : bind;
+    }
+  }
+  const sl = h142g07SafeListDecl(this, decl);
+  if (sl !== void 0) {
+    const printedCall = this.printNode(sl.call, 0).trim();
+    if (!printedCall.includes("\n")) {
+      const bind = `${iden}${name}, _ := ${printedCall}.([]any)`;
+      return sl.hasDefault ? `${bind}
+${iden}if ${name} == nil {
+${iden}	${name} = []any{}
+${iden}}` : bind;
+    }
+  }
+  return void 0;
+});
+goChainRewrite("printMethodParameters", function(printed) {
+  return printed;
+});
+goChainAround("printFunctionBody", function(prev, node, identation, isAsync) {
+  const out = prev.call(this, node, identation, isAsync);
+  if (typeof out === "string" && node?.name?.text === "getExchangeCode" && h131g07EnclosingTestMainClass(node) !== void 0) {
+    return out.replace("codes := GetArg(optionalArgs, 0, nil)", "codes, _ := GetArg(optionalArgs, 0, nil).([]any)");
+  }
+  return out;
+});
+goChainPre("printCustomBinaryExpressionIfAny", function(node) {
+  if (!h131g07IsTestSource(this, node)) {
+    return void 0;
+  }
+  const op = node?.operatorToken?.kind;
+  if (op === SyntaxKind5.EqualsToken && node.left?.kind === SyntaxKind5.Identifier) {
+    const leftDecl = this.goValueDecl(node.left);
+    const leftName = this.printNode(node.left, 0).trim();
+    if (h142g07EnclosingNamedFn(node) === "getLastRequestUrl" && leftName === "url") {
+      const rhsText = this.printNode(node.right, 0).trim();
+      return `${leftName} = *${rhsText}`;
+    }
+    if (h142g07IsParseJsonDictLocal(this, leftDecl) && h142g07IsParseJsonBodyCall(node.right)) {
+      const rhsText = this.printNode(node.right, 0).trim();
+      return `${leftName}, _ = ${rhsText}.(map[string]any)`;
+    }
+    if (h142g07IsPredictionEventsLocal(this, leftDecl)) {
+      const rhsText = this.printNode(node.right, 0).trim();
+      return `${leftName}, _ = ${rhsText}.([]any)`;
+    }
+    if (h142g07IsChosenTimeframeLocal(this, leftDecl)) {
+      const rhs = goUnwrapTypeExpr(node.right);
+      if (rhs?.kind === SyntaxKind5.ElementAccessExpression && rhs.expression?.kind === SyntaxKind5.Identifier) {
+        const arrName = this.printNode(rhs.expression, 0).trim();
+        const idxText = this.printNode(rhs.argumentExpression, 0).trim();
+        return `${leftName} = ${arrName}[${idxText}]`;
+      }
+    }
+  }
+  if (op === SyntaxKind5.EqualsToken && node.left?.kind === SyntaxKind5.PropertyAccessExpression && node.left.expression?.kind === SyntaxKind5.ThisKeyword && node.left.name?.text === "skippedMethods" && h131g07EnclosingTestMainClass(node) !== void 0) {
+    const rhs = goUnwrapTypeExpr(node.right);
+    if (h142g07IsExchangeCall(rhs, /* @__PURE__ */ new Set(["safeDict"]))) {
+      const rhsText = this.printNode(rhs, 0).trim();
+      return `this.SkippedMethods, _ = ${rhsText}.(map[string]any)`;
+    }
+  }
+  return void 0;
+});
+goChainPre("printElementAccessExpression", function(node) {
+  if (!h131g07IsTestSource(this, node) || this.isGoElementAccessAssignmentTarget(node)) {
+    return void 0;
+  }
+  if (this.h142g07Subst?.has(node)) {
+    return this.h142g07Subst.get(node);
+  }
+  const base = goUnwrapTypeExpr(node?.expression);
+  const keyNode = goUnwrapTypeExpr(node?.argumentExpression);
+  const obSide = h141g07OrderBookSideField(this, base);
+  if (obSide !== void 0) {
+    const bookText = this.printNode(obSide.book, 0).trim();
+    const idxText = this.printNode(keyNode, 0).trim();
+    if (!bookText.includes("\n") && !idxText.includes("\n")) {
+      return `${bookText}.${obSide.field}.GetData()[${idxText}]`;
+    }
+  }
+  if (base?.kind === SyntaxKind5.Identifier) {
+    const loopAlias = this.h142g07LoopSliceAlias?.get(base.text);
+    if (loopAlias !== void 0) {
+      const kText = this.printNode(keyNode, 0).trim();
+      if (!kText.includes("\n")) {
+        return `${loopAlias}[${kText}]`;
+      }
+    }
+    const mapAlias = this.h142g07ParamMapAlias?.get(base.text);
+    if (mapAlias !== void 0) {
+      const kText = this.printNode(keyNode, 0).trim();
+      if (!kText.includes("\n") && this.goKeyIsString(keyNode, kText)) {
+        return `${mapAlias}[${kText}]`;
+      }
+    }
+    const sliceAlias = this.h142g07ParamSliceAlias?.get(base.text);
+    if (sliceAlias !== void 0) {
+      const kText = this.printNode(keyNode, 0).trim();
+      if (!kText.includes("\n")) {
+        return `${sliceAlias}[${kText}]`;
+      }
+    }
+  }
+  if (base?.kind === SyntaxKind5.ElementAccessExpression) {
+    const innerBase = goUnwrapTypeExpr(base.expression);
+    const innerType = innerBase?.kind === SyntaxKind5.Identifier ? this.goDeclaredTypeOfIdentifier(innerBase) : h142g07IsArrayCacheHashmapExpr(this, innerBase) ? "map[string]map[string]any" : void 0;
+    if (innerType === "map[string]map[string]any") {
+      const bText = this.printNode(innerBase, 0).trim();
+      const k1 = this.printNode(base.argumentExpression, 0).trim();
+      const k2 = this.printNode(keyNode, 0).trim();
+      if (!bText.includes("\n") && !k1.includes("\n") && !k2.includes("\n") && this.goKeyIsString(base.argumentExpression, k1) && this.goKeyIsString(keyNode, k2)) {
+        return `${bText}[${k1}][${k2}]`;
+      }
+    }
+  }
+  if (base?.kind === SyntaxKind5.Identifier && this.goDeclaredTypeOfIdentifier(base) === "map[string]map[string]any") {
+    const bText = this.printNode(base, 0).trim();
+    const kText = this.printNode(keyNode, 0).trim();
+    if (!bText.includes("\n") && !kText.includes("\n") && this.goKeyIsString(keyNode, kText)) {
+      return `${bText}[${kText}]`;
+    }
+  }
+  if (base?.kind === SyntaxKind5.Identifier) {
+    const decl = this.goValueDecl(base);
+    const declType = this.goDeclaredTypeOfIdentifier(base);
+    const isTestSlice = declType === GO_SAFE_LIST_LOCAL_TYPE || h142g07IsAwaitedFetchList(this, decl?.initializer) || h142g07IsGetExchangeCodeParam(this, base);
+    if (isTestSlice && h142g07IsBoundedSliceRead(this, node)) {
+      const bText = this.printNode(base, 0).trim();
+      const kText = this.printNode(keyNode, 0).trim();
+      if (!bText.includes("\n") && !kText.includes("\n")) {
+        return `${bText}[${kText}]`;
+      }
+    }
+  }
+  return void 0;
+});
+goChainPre("printInlineArrayLength", function(expression, printedText) {
+  if (typeof printedText !== "string" || printedText.includes("\n") || !h131g07IsTestSource(this, expression)) {
+    return void 0;
+  }
+  const inner = goUnwrapTypeExpr(expression);
+  if (inner?.kind === SyntaxKind5.Identifier) {
+    const loopAlias = this.h142g07LoopSliceAlias?.get(inner.text);
+    if (loopAlias !== void 0) {
+      return `len(${loopAlias})`;
+    }
+    const sliceAlias = this.h142g07ParamSliceAlias?.get(inner.text);
+    if (sliceAlias !== void 0) {
+      return `len(${sliceAlias})`;
+    }
+    const decl = this.goValueDecl(inner);
+    if (this.goDeclaredTypeOfIdentifier(inner) === GO_SAFE_LIST_LOCAL_TYPE || h142g07IsAwaitedFetchList(this, decl?.initializer) || h142g07IsGetExchangeCodeParam(this, inner)) {
+      return `len(${printedText})`;
+    }
+  }
+  return void 0;
+});
+goChainPre("goNativeStringConcat", function(node) {
+  if (!h142g07IsRealTestFn(this, node) || node?.operatorToken?.kind !== SyntaxKind5.PlusToken) {
+    return void 0;
+  }
+  if (!h142g07IsTestStringConcatChain(this, node)) {
+    return void 0;
+  }
+  const canImport = this.goLocalTypeResolution.size === 0 && this.goDeclaredTypeInProgress.size === 0 && this.goStdlibImportIsPlaceable();
+  const formatLeaf = (leaf) => {
+    if (this.h142g07StrSubst?.has(leaf)) {
+      return this.h142g07Subst.get(leaf);
+    }
+    const text = this.h142g07Subst?.has(leaf) ? this.h142g07Subst.get(leaf) : this.printNode(leaf, 0).trim();
+    if (text.includes("\n")) {
+      return void 0;
+    }
+    if (!this.h142g07Subst?.has(leaf)) {
+      if (this.goStringConcatOperandType(leaf, text) === "string") {
+        return text;
+      }
+      if (h142g07IsNilGuardedStrPtr(this, leaf)) {
+        return `*${text}`;
+      }
+      const st = this.goOperandStaticType(leaf, text);
+      if (st === "string") {
+        return text;
+      }
+      if (st === "int") {
+        if (!this.goStdlibImportIsPlaceable()) {
+          return void 0;
+        }
+        if (canImport) {
+          this.goFileStdlibImports.add("strconv");
+        }
+        return `strconv.Itoa(${text})`;
+      }
+      if (st === "int64") {
+        if (!this.goStdlibImportIsPlaceable()) {
+          return void 0;
+        }
+        if (canImport) {
+          this.goFileStdlibImports.add("strconv");
+        }
+        return `strconv.FormatInt(${text}, 10)`;
+      }
+      if (h142g07LeafIsStrPtr(this, leaf)) {
+        return void 0;
+      }
+    }
+    if (!this.goStdlibImportIsPlaceable()) {
+      return void 0;
+    }
+    if (canImport) {
+      this.goFileStdlibImports.add("fmt");
+    }
+    return `fmt.Sprint(${text})`;
+  };
+  const leaves = h142g07TestAddChainLeaves(node, []);
+  const parts = [];
+  for (const leaf of leaves) {
+    const formatted = formatLeaf(leaf);
+    if (formatted === void 0) {
+      return void 0;
+    }
+    parts.push(formatted);
+  }
+  return { "goType": "string", "text": parts.join(" + ") };
+});
+goChainAround("printForStatement", function(prev, node, identation) {
+  if (h142g07IsRealTestFn(this, node) && node?.parent?.kind === SyntaxKind5.Block && node.condition?.kind === SyntaxKind5.BinaryExpression && node.condition.operatorToken?.kind === SyntaxKind5.LessThanToken && node.condition.left?.kind === SyntaxKind5.Identifier) {
+    const idxName = node.condition.left.text;
+    const rhs = goUnwrapTypeExpr(node.condition.right);
+    if (rhs?.kind === SyntaxKind5.PropertyAccessExpression && rhs.name?.text === "length" && rhs.expression?.kind === SyntaxKind5.Identifier) {
+      const arrNode = rhs.expression;
+      const arrName = arrNode.text;
+      const arrType = this.goDeclaredTypeOfIdentifier(arrNode);
+      const arrDecl = this.goValueDecl(arrNode);
+      const alreadyTyped = arrType === GO_SAFE_LIST_LOCAL_TYPE || arrType === GO_STRING_LIST_LOCAL_TYPE || arrType === "[]map[string]any" || arrType === "[][][]any" || (arrType?.startsWith("[]") ?? false) || this.h142g07ParamSliceAlias?.has(arrName) || this.h142g07LoopSliceAlias?.has(arrName) || h142g07IsAwaitedFetchList(this, arrDecl?.initializer) || h142g07IsGetExchangeCodeParam(this, arrNode);
+      if (!alreadyTyped) {
+        const aliases = new Map(this.h142g07LoopSliceAlias ?? []);
+        const toEmit = [];
+        const scope = this.goEnclosingFunction(node) ?? node.getSourceFile();
+        const used = new Set(this.goDescendantsOf(scope).filter((n) => n.kind === SyntaxKind5.Identifier).map((n) => n.text));
+        const addAlias = (varName) => {
+          if (aliases.has(varName)) {
+            return;
+          }
+          const alias = h142g07FreshName(used, varName + "Slice");
+          aliases.set(varName, alias);
+          toEmit.push([varName, alias]);
+        };
+        addAlias(arrName);
+        for (const d of this.goDescendantsOf(node.statement)) {
+          if (d.kind === SyntaxKind5.ElementAccessExpression && !this.isGoElementAccessAssignmentTarget(d) && d.expression?.kind === SyntaxKind5.Identifier && d.argumentExpression?.kind === SyntaxKind5.Identifier && d.argumentExpression.text === idxName) {
+            const n = d.expression.text;
+            if (n !== arrName && !aliases.has(n) && this.goDeclaredTypeOfIdentifier(d.expression) === void 0 && !this.h142g07ParamSliceAlias?.has(n) && !this.h142g07ParamMapAlias?.has(n)) {
+              addAlias(n);
+            }
+          }
+        }
+        if (toEmit.length > 0) {
+          const saved = this.h142g07LoopSliceAlias;
+          this.h142g07LoopSliceAlias = aliases;
+          let printed;
+          try {
+            printed = prev.call(this, node, identation);
+          } finally {
+            this.h142g07LoopSliceAlias = saved;
+          }
+          if (typeof printed === "string") {
+            const iden = this.getIden(identation);
+            const hoisted = toEmit.filter(([, a]) => new RegExp("\\b" + a + "\\b").test(printed)).map(([v, a]) => `${iden}${a}, _ := ${v}.([]any)
+`).join("");
+            if (hoisted.length > 0) {
+              const lead = this.printLeadingComments(node, identation);
+              if (printed.startsWith(lead)) {
+                return lead + hoisted + printed.substring(lead.length);
+              }
+              return hoisted + printed;
+            }
+          }
+          return printed;
+        }
+      }
+    }
+  }
+  return prev.call(this, node, identation);
+});
+goChainAround("printExpressionStatement", function(prev, node, identation) {
+  if (this.h142g07Subst === void 0 && h142g07IsRealTestFn(this, node) && node?.parent?.kind === SyntaxKind5.Block) {
+    const savedLevel = this.goStatementLevel;
+    this.goStatementLevel = identation;
+    const { lines, subst, strSubst } = h142g07CollectStatementHoists(this, node, node.expression);
+    this.goStatementLevel = savedLevel;
+    if (lines.length > 0) {
+      this.h142g07Subst = subst;
+      this.h142g07StrSubst = strSubst;
+      let printed;
+      try {
+        printed = prev.call(this, node, identation);
+      } finally {
+        this.h142g07Subst = void 0;
+        this.h142g07StrSubst = void 0;
+      }
+      if (typeof printed === "string") {
+        const lead = this.printLeadingComments(node, identation);
+        if (printed.startsWith(lead)) {
+          return lead + lines.join("") + printed.substring(lead.length);
+        }
+        return lines.join("") + printed;
+      }
+    }
+  }
+  return prev.call(this, node, identation);
+});
+goChainAround("printVariableStatement", function(prev, node, identation) {
+  if (this.h142g07Subst === void 0 && h142g07IsRealTestFn(this, node) && node?.parent?.kind === SyntaxKind5.Block) {
+    const decls = node?.declarationList?.declarations ?? [];
+    if (decls.length === 1 && decls[0]?.initializer !== void 0) {
+      const savedLevel = this.goStatementLevel;
+      this.goStatementLevel = identation;
+      const { lines, subst, strSubst } = h142g07CollectStatementHoists(this, node, decls[0].initializer);
+      this.goStatementLevel = savedLevel;
+      if (lines.length > 0) {
+        this.h142g07Subst = subst;
+        this.h142g07StrSubst = strSubst;
+        let printed;
+        try {
+          printed = prev.call(this, node, identation);
+        } finally {
+          this.h142g07Subst = void 0;
+          this.h142g07StrSubst = void 0;
+        }
+        if (typeof printed === "string") {
+          const lead = this.printLeadingComments(node, identation);
+          if (printed.startsWith(lead)) {
+            return lead + lines.join("") + printed.substring(lead.length);
+          }
+          return lines.join("") + printed;
         }
       }
     }
