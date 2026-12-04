@@ -88817,6 +88817,10 @@ var JavaTranspiler = class extends BaseTranspiler {
     if (testConst !== void 0) {
       return testConst;
     }
+    const testClosedList = this.h142J02PrintTestClosedListDynamicCall(node, identation);
+    if (testClosedList !== void 0) {
+      return testClosedList;
+    }
     const elementAccess = node.expression;
     if (elementAccess?.kind === SyntaxKind6.ElementAccessExpression) {
       const parsedArg = node.arguments?.map((n) => this.printNode(n, identation).trimStart()).join(", ") ?? "";
@@ -100204,6 +100208,150 @@ ${this.getIden(identation)}}}`;
     }
     return void 0;
   }
+  // ---- H142-J02: typed Java test-tier closed-list exchange dispatch ----
+  h142J02IsImmutableStringList(listDecl) {
+    if (listDecl === void 0 || !isVariableDeclaration2(listDecl) || !isIdentifier3(listDecl.name) || listDecl.initializer === void 0) {
+      return void 0;
+    }
+    if ((getCombinedNodeFlags(listDecl) & NodeFlags5.Const) !== NodeFlags5.Const) {
+      return void 0;
+    }
+    const listInit = this.unwrapPrintTransparentExpression(listDecl.initializer);
+    if (listInit === void 0 || !isArrayLiteralExpression3(listInit) || listInit.elements.length === 0) {
+      return void 0;
+    }
+    const names = [];
+    for (const elem of listInit.elements) {
+      const inner = this.unwrapPrintTransparentExpression(elem);
+      if (inner === void 0 || !isStringLiteral2(inner) || !/^[A-Za-z_]\w*$/.test(inner.text)) {
+        return void 0;
+      }
+      if (!names.includes(inner.text)) {
+        names.push(inner.text);
+      }
+    }
+    const scope = this.javaFunctionOrFile(listDecl.name);
+    const sym = this.javaTry(() => this.checkerOrUndefined()?.getSymbolAtLocation(listDecl.name));
+    if (scope === void 0 || sym === void 0) {
+      return void 0;
+    }
+    const mutated2 = this.javaTreeSome(scope, (cur) => {
+      if (!isIdentifier3(cur) || cur === listDecl.name) {
+        return void 0;
+      }
+      if (this.javaTry(() => this.checkerOrUndefined()?.getSymbolAtLocation(cur)) !== sym) {
+        return void 0;
+      }
+      const p = cur.parent;
+      if (isPropertyAccessExpression3(p) && p.expression === cur && p.name.text === "length") {
+        return void 0;
+      }
+      if (isElementAccessExpression4(p) && p.expression === cur && !this.isLeftSideOfAssignment(p)) {
+        return void 0;
+      }
+      return true;
+    });
+    return mutated2 ? void 0 : names;
+  }
+  h142J02ArgumentMatchesSlot(arg, slot) {
+    const inner = this.unwrapPrintTransparentExpression(arg);
+    if (inner === void 0) {
+      return false;
+    }
+    if (inner.kind === SyntaxKind6.NullKeyword || this.javaIsUndefinedLiteral(inner)) {
+      return true;
+    }
+    if (slot === "String") {
+      if (isStringLiteralLikeNode3(inner) || this.javaProvableString(inner)) {
+        return true;
+      }
+      return isIdentifier3(inner) && this.javaIdentifierPrintsDeclaredName(inner) && this.javaIdentifierKeepsDeclaredName(inner) && this.javaDeclaredStringType(inner);
+    }
+    if (slot === "Long") {
+      if (isNumericLiteral4(inner) && !/[.eE]/.test(inner.text)) {
+        return true;
+      }
+      if (!isIdentifier3(inner) || !this.javaIdentifierPrintsDeclaredName(inner) || !this.javaIdentifierKeepsDeclaredName(inner)) {
+        return false;
+      }
+      const decl = this.javaDeclarationOfIdentifier(inner);
+      const declared = this.javaDeclaredTypeOf(inner) ?? (decl !== void 0 && isVariableDeclaration2(decl) ? this.javaArithmeticLocalType(decl) : void 0);
+      const norm = declared?.replace(/^final\s+/, "").trim();
+      return norm === "Long" || norm === "long";
+    }
+    if (slot === "Map") {
+      return isObjectLiteralExpression3(inner) || this.javaNativeArgumentAlreadyTyped(inner, JAVA_NATIVE_RETURN_MAP_TYPE);
+    }
+    return false;
+  }
+  h142J02PrintTestClosedListDynamicCall(node, identation) {
+    if (!this.javaTestFile(node)) {
+      return void 0;
+    }
+    const elementAccess = node.expression;
+    if (elementAccess?.kind !== SyntaxKind6.ElementAccessExpression) {
+      return void 0;
+    }
+    const recv = elementAccess.expression;
+    const keyExpr = elementAccess.argumentExpression;
+    if (!isIdentifier3(recv) || recv.text !== "exchange" || !isIdentifier3(keyExpr)) {
+      return void 0;
+    }
+    if (!this.javaDeclaredStringType(keyExpr) || !this.javaIdentifierPrintsDeclaredName(keyExpr) || !this.javaIdentifierKeepsDeclaredName(keyExpr)) {
+      return void 0;
+    }
+    const keyDecl = this.javaDeclarationOfIdentifier(keyExpr);
+    if (keyDecl === void 0 || !isVariableDeclaration2(keyDecl) || !isIdentifier3(keyDecl.name) || keyDecl.initializer === void 0) {
+      return void 0;
+    }
+    if ((getCombinedNodeFlags(keyDecl) & NodeFlags5.Const) !== NodeFlags5.Const || this.javaLocalHasWriteAtAll(keyDecl.name)) {
+      return void 0;
+    }
+    const keyInit = this.unwrapPrintTransparentExpression(keyDecl.initializer);
+    if (keyInit === void 0 || !isElementAccessExpression4(keyInit) || !isIdentifier3(keyInit.expression)) {
+      return void 0;
+    }
+    const names = this.h142J02IsImmutableStringList(this.javaDeclarationOfIdentifier(keyInit.expression));
+    if (names === void 0) {
+      return void 0;
+    }
+    const callArgs = node.arguments ?? [];
+    for (const name of names) {
+      const spec = JAVA_SHARED_SURFACE_DISPATCH_SPECS[name];
+      if (spec === void 0 || callArgs.length > spec.params.length) {
+        return void 0;
+      }
+      for (let i = 0; i < callArgs.length; i++) {
+        if (!this.h142J02ArgumentMatchesSlot(callArgs[i], spec.params[i])) {
+          return void 0;
+        }
+      }
+    }
+    const target = this.printNode(recv, 0);
+    const keyText = this.printNode(keyExpr, 0);
+    const iden = this.getIden(identation);
+    const caseIden = this.getIden(identation + 1);
+    const arms = names.map((name) => {
+      const spec = JAVA_SHARED_SURFACE_DISPATCH_SPECS[name];
+      const printedArgs = callArgs.map((arg, idx) => {
+        const text = this.printNode(arg, identation).trimStart();
+        const inner = this.unwrapPrintTransparentExpression(arg);
+        if (spec.params[idx] === "Long" && inner !== void 0 && isNumericLiteral4(inner)) {
+          return this.javaPrintOperandAsLong(inner, text);
+        }
+        return text;
+      });
+      const fullArgs = [...printedArgs, ...spec.defaults.slice(printedArgs.length)].join(", ");
+      return `${caseIden}case ${JSON.stringify(name)} -> ${target}.${this.transformMethodNameIfNeeded(name)}(${fullArgs});`;
+    });
+    return [
+      `switch (${keyText})`,
+      `${iden}{`,
+      ...arms,
+      `${caseIden}case null, default -> throw new RuntimeException("Method not found: " + ${keyText} + " on " + ${target}.getClass().getName());`,
+      `${iden}}`
+    ].join("\n");
+  }
 };
 function javaFeeTierLiteral(node) {
   const arg = node?.arguments?.[0];
@@ -100222,6 +100370,16 @@ function javaFeeTierLiteral(node) {
   }
   return void 0;
 }
+var JAVA_SHARED_SURFACE_DISPATCH_SPECS = {
+  fetchOrder: { params: ["String", "String", "Map"], defaults: ["null", "null", "new java.util.HashMap<String, Object>()"] },
+  fetchOpenOrder: { params: ["String", "String", "Map"], defaults: ["null", "null", "new java.util.HashMap<String, Object>()"] },
+  fetchClosedOrder: { params: ["String", "String", "Map"], defaults: ["null", "null", "new java.util.HashMap<String, Object>()"] },
+  fetchCanceledOrder: { params: ["String", "String", "Map"], defaults: ["null", "null", "new java.util.HashMap<String, Object>()"] },
+  fetchOrders: { params: ["String", "Long", "Long", "Map"], defaults: ["null", "null", "null", "new java.util.HashMap<String, Object>()"] },
+  fetchOpenOrders: { params: ["String", "Long", "Long", "Map"], defaults: ["null", "null", "null", "new java.util.HashMap<String, Object>()"] },
+  fetchClosedOrders: { params: ["String", "Long", "Long", "Map"], defaults: ["null", "null", "null", "new java.util.HashMap<String, Object>()"] },
+  fetchCanceledOrders: { params: ["String", "Long", "Long", "Map"], defaults: ["null", "null", "null", "new java.util.HashMap<String, Object>()"] }
+};
 
 // src/rustTranspiler.ts
 init_esm_shims();

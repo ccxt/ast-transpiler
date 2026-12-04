@@ -829,5 +829,8 @@ export declare class JavaTranspiler extends BaseTranspiler {
     h141J04IsParsedSanitizedLocal(node: any): boolean;
     h141J04IsJsonEmptyZeroCheck(eqNode: any, ident: any, lit: any): boolean;
     h141J04PrintTestEquality(node: any, leftText: string, rightText: string, negated: boolean): string | undefined;
+    h142J02IsImmutableStringList(listDecl: any): string[] | undefined;
+    h142J02ArgumentMatchesSlot(arg: any, slot: 'String' | 'Long' | 'Map'): boolean;
+    h142J02PrintTestClosedListDynamicCall(node: any, identation: any): string | undefined;
 }
 export {};
