@@ -13,7 +13,6 @@ export declare const CCXT_GO_HELPER_RETURN_TYPES: {
     GetArgMap: string;
     GetArgString: string;
     GetArgBool: string;
-    GetArgInt64: string;
     GetArgStringPtr: string;
     GetArgInt64Ptr: string;
     'this.ToArray': string;
