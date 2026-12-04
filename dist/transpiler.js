@@ -87491,7 +87491,7 @@ function h142g06IsPointerFreeTestList(go, node, depth = 0) {
   return sawWrite;
 }
 goChainFirst("goNativeParameterType", function(param) {
-  if (param?.kind !== SyntaxKind5.Parameter || param.initializer !== void 0 || param.dotDotDotToken !== void 0 || param.questionToken !== void 0 || param.name?.kind !== SyntaxKind5.Identifier || !h131g07IsTestSource(this, param)) {
+  if (param?.kind !== SyntaxKind5.Parameter || param.initializer !== void 0 || param.dotDotDotToken !== void 0 || param.questionToken !== void 0 || param.type?.kind !== SyntaxKind5.BooleanKeyword || param.name?.kind !== SyntaxKind5.Identifier || !h131g07IsTestSource(this, param)) {
     return void 0;
   }
   const fn = param.parent;
