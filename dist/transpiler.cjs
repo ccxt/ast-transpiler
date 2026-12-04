@@ -2760,7 +2760,7 @@ function csharpMultiMapAdd(table, key, value) {
     row.push(value);
   }
 }
-var H30_T01_BOUND_LIST_CALLEES = ["parseTickersList", "parseLastPricesList", "parseTrades", "parseFundingRates", "arraySlice", "parseDepositWithdrawFeeEntries", "parseCurrencyEntries"];
+var H30_T01_BOUND_LIST_CALLEES = ["parseTickersList", "parseLastPricesList", "parseTrades"];
 var CSHARP_BASE_LIST_PARAM_DICT_OVERRIDES = { parseOHLCVs: [0] };
 function csharpListParamInTradingTier(node) {
   const owner = _chunkX4CKKDYQcjs.findAncestor.call(void 0, node, (n) => _is.isClassDeclaration.call(void 0, n));
