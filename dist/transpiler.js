@@ -88175,7 +88175,7 @@ goChainPre("goStrPtrFamilyReturnType", function(node) {
     if (h131g07EnclosingTestMainClass(node) !== void 0 && Object.prototype.hasOwnProperty.call(GO_H142_TEST_RETURN_TYPES, name)) {
       return GO_H142_TEST_RETURN_TYPES[name];
     }
-    if (node.parent?.kind === SyntaxKind5.ClassDeclaration && node.parent.name?.text === "Exchange" && Object.prototype.hasOwnProperty.call(GO_H142_BASE_RETURN_TYPES, name)) {
+    if (node.parent?.kind === SyntaxKind5.ClassDeclaration && (node.parent.name?.text === "Exchange" || node.parent.name?.text === "BaseExchange") && Object.prototype.hasOwnProperty.call(GO_H142_BASE_RETURN_TYPES, name)) {
       return GO_H142_BASE_RETURN_TYPES[name];
     }
   }
@@ -88796,6 +88796,13 @@ goChainAround("printVariableStatement", function(prev, node, identation) {
     }
   }
   return prev.call(this, node, identation);
+});
+goChainAround("goFileKeepsFileLevelImports", function(prev) {
+  const fileName = this.getSrc()?.fileName ?? "";
+  if (/(?:^|[\\/])Exchange[\\/]base[\\/]test\.orderBook\.ts$/.test(fileName)) {
+    return true;
+  }
+  return prev.call(this);
 });
 
 // src/javaTranspiler.ts
