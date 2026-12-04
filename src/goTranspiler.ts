@@ -60776,7 +60776,7 @@ function h142g07CollectStatementHoists (go: any, stmt: any, rootExpr: any): { li
             if ((innerBaseType === 'map[string]any') || (innerBaseType === '[]any')) {
                 let innerBaseText = go.printNode(innerBase, 0).trim();
                 if (innerBaseText.includes('\n')) { return; }
-                if (isExchangeUrls) {
+                if (isExchangeUrls && !h142g07IsBaseTestFile(go, innerBase)) {
                     innerBaseText = emitBind(`(${innerBaseText})`, 'map[string]any', 'urlsMap');
                 }
                 const targetType = keyIsStr ? 'map[string]any' : '[]any';
@@ -61371,6 +61371,15 @@ goChainAround('printForStatement', function (prev, node, identation) {
 });
 
 goChainAround('printExpressionStatement', function (prev, node, identation) {
+    if ((h142g07EnclosingNamedFn(node) === 'varToString') && (node?.expression?.kind === SyntaxKind.BinaryExpression)
+        && (node.expression.operatorToken?.kind === SyntaxKind.EqualsToken)
+        && (node.expression.left?.kind === SyntaxKind.Identifier) && (node.expression.left.text === 'newString')
+        && h131g05IsBareCall(node.expression.right, 'jsonStringify', 1) && this.goStdlibImportIsPlaceable()) {
+        this.goFileStdlibImports.add('encoding/json');
+        const iden = this.getIden(identation);
+        const argExpr = this.printNode(goUnwrapParens(node.expression.right).arguments[0], identation).trim();
+        return `${iden}newStringBytes, _ := json.Marshal(${argExpr})\n${iden}newString = string(newStringBytes)`;
+    }
     if ((this.h142g07Subst === undefined) && h142g07IsRealTestFn(this, node) && (node?.parent?.kind === SyntaxKind.Block)) {
         const savedLevel = this.goStatementLevel;
         this.goStatementLevel = identation;

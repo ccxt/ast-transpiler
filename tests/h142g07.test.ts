@@ -291,12 +291,31 @@ class testMainClass {
             }
         }
     }
+    varToString (obj: any = undefined) {
+        let newString: Str = undefined;
+        if (obj === undefined) {
+            newString = 'undefined';
+        } else {
+            newString = jsonStringify (obj);
+        }
+        return newString;
+    }
 }
 `);
         expect (mainOut).toContain ('var errorMessage string = fmt.Sprint(message)');
         expect (mainOut).toContain ('errorMessage = "[" + *key + "]"');
         expect (mainOut).toContain ('var predictionEvents []any = nil');
+        expect (mainOut).toContain ('newStringBytes, _ := json.Marshal(obj)');
+        expect (mainOut).toContain ('newString = string(newStringBytes)');
+        expect (mainOut).not.toContain ('JsonStringify(');
         expect (mainOut).not.toContain ('Add(');
         expect (mainOut).not.toContain ('GetValue(');
+        const baseUrlsOut = transpileTestFile ('ts/src/test/base/test.afterConstructor.ts', `
+function helperTestSandboxState (exchange: Exchange) {
+    assert (exchange.urls['api']['public'] === 'https://testnet.org');
+}
+`);
+        expect (baseUrlsOut).toContain ('nestedMap1, _ := exchange.Urls["api"].(map[string]any)');
+        expect (baseUrlsOut).not.toContain ('(exchange.Urls).(map[string]any)');
     });
 });
