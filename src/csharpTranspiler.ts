@@ -448,7 +448,7 @@ function csharpCensusSourceFiles(program): any[] {
 }
 function csharpMultiMapAdd(table: Map<string, any[]>, key: string, value: any) { const row = table.get(key); if (row === undefined) { table.set(key, [ value ]); } else { row.push(value); } }
 // Base-tier members whose declared array is a dictionary at run time in an override the base program cannot see (btcturk.parseOHLCVs reads its `any` parameter with string keys): t...
-const H30_T01_BOUND_LIST_CALLEES = [ 'parseTickersList', 'parseLastPricesList', 'parseTrades' ];
+const H30_T01_BOUND_LIST_CALLEES = [ 'parseTickersList', 'parseLastPricesList', 'parseTrades', 'parseFundingRates' ];
 const CSHARP_BASE_LIST_PARAM_DICT_OVERRIDES: { [name: string]: number[] } = { parseOHLCVs: [ 0 ], };
 // the unified trading tier (`class Exchange extends BaseExchange`): public typed wrappers whose callers, generated tests and user code included, pass `object`, so its parameters k...
 function csharpListParamInTradingTier (node): boolean {
