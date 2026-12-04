@@ -87983,12 +87983,23 @@ function h142g07FreshName(used, base) {
   used.add(name);
   return name;
 }
+function h142g07FnUsedNames(go, scope) {
+  if (go.h142g07UsedByScope === void 0) {
+    go.h142g07UsedByScope = /* @__PURE__ */ new WeakMap();
+  }
+  let used = go.h142g07UsedByScope.get(scope);
+  if (used === void 0) {
+    used = new Set(go.goDescendantsOf(scope).filter((n) => n.kind === SyntaxKind5.Identifier).map((n) => n.text));
+    go.h142g07UsedByScope.set(scope, used);
+  }
+  return used;
+}
 function h142g07CollectStatementHoists(go, stmt, rootExpr) {
   const lines = [];
   const subst = /* @__PURE__ */ new Map();
   const strSubst = /* @__PURE__ */ new Set();
   const scope = go.goEnclosingFunction(stmt) ?? stmt.getSourceFile();
-  const used = new Set(go.goDescendantsOf(scope).filter((n) => n.kind === SyntaxKind5.Identifier).map((n) => n.text));
+  const used = h142g07FnUsedNames(go, scope);
   const iden = go.getIden(go.goStatementLevel ?? 1);
   const emitBind = (exprText, goType, prefix, guardedSlice) => {
     const varName = h142g07FreshName(used, prefix);
@@ -88116,7 +88127,7 @@ function h142g07CollectStatementHoists(go, stmt, rootExpr) {
         if (subst.has(leaf)) {
           continue;
         }
-        if (!h142g07LeafIsStrPtr(go, leaf) || h142g07IsNilGuardedStrPtr(go, leaf)) {
+        if (!h142g07LeafIsStrPtr(go, leaf) || h142g07IsNilGuardedStrPtr(go, leaf) || go.goConcatDerefableStringOperand(leaf)) {
           continue;
         }
         const leafText = go.printNode(leaf, 0).trim();
@@ -88278,6 +88289,9 @@ goChainPre("goContainerLocalType", function(declaration) {
   if (h142g07IsNilInitExchangeMapLocal(this, declaration)) {
     return GO_SAFE_DICT_LOCAL_TYPE;
   }
+  if (h142g07IsPredictionEventsLocal(this, declaration)) {
+    return GO_SAFE_LIST_LOCAL_TYPE;
+  }
   return void 0;
 });
 goChainRewrite("goTypeOfInitializer", function(known, initializer) {
@@ -88380,7 +88394,8 @@ goChainPre("printIfStatement", function(node, identation) {
     if (c !== void 0 && !c.negated && c.operand?.kind === SyntaxKind5.Identifier && c.operand.text === "value") {
       const iden = this.getIden(identation);
       const inner = this.getIden(identation + 1);
-      const elsePart = node.elseStatement !== void 0 ? ` else ${this.printNode(node.elseStatement, identation).trimStart()}` : "";
+      const elseBody = node.elseStatement !== void 0 ? this.printNode(node.elseStatement, identation).trimStart() : "";
+      const elsePart = elseBody ? elseBody.startsWith("else") ? ` ${elseBody}` : ` else ${elseBody}` : "";
       return `${iden}if strVal, ok := value.(string); ok {
 ${inner}stringVal = strVal
 ${iden}}${elsePart}`;
@@ -88428,6 +88443,15 @@ ${iden}}`;
   if (fnName === "getLastRequestUrl" && name === "url") {
     return `${iden}var url string = ""`;
   }
+  if (fnName === "assertStaticError" && name === "errorMessage") {
+    if (this.goLocalTypeResolution.size === 0 && this.goDeclaredTypeInProgress.size === 0 && this.goStdlibImportIsPlaceable()) {
+      this.goFileStdlibImports.add("fmt");
+    }
+    return `${iden}var errorMessage string = fmt.Sprint(message)`;
+  }
+  if (h142g07IsPredictionEventsLocal(this, decl)) {
+    return `${iden}var predictionEvents []any = nil`;
+  }
   const netId = h142g07IsNetworkIdLocal(this, decl);
   if (netId !== void 0) {
     const objText = this.printNode(netId.obj, 0).trim();
@@ -88448,25 +88472,21 @@ ${iden}}`;
   }
   const sd = h142g07SafeDictDecl(this, decl);
   if (sd !== void 0) {
-    const printedCall = this.printNode(sd.call, 0).trim();
-    if (!printedCall.includes("\n")) {
-      const bind = `${iden}${name}, _ := ${printedCall}.(map[string]any)`;
-      return sd.hasDefault ? `${bind}
+    const printedCall = this.printNode(sd.call, identation).trim();
+    const bind = `${iden}${name}, _ := ${printedCall}.(map[string]any)`;
+    return sd.hasDefault ? `${bind}
 ${iden}if ${name} == nil {
 ${iden}	${name} = map[string]any{}
 ${iden}}` : bind;
-    }
   }
   const sl = h142g07SafeListDecl(this, decl);
   if (sl !== void 0) {
-    const printedCall = this.printNode(sl.call, 0).trim();
-    if (!printedCall.includes("\n")) {
-      const bind = `${iden}${name}, _ := ${printedCall}.([]any)`;
-      return sl.hasDefault ? `${bind}
+    const printedCall = this.printNode(sl.call, identation).trim();
+    const bind = `${iden}${name}, _ := ${printedCall}.([]any)`;
+    return sl.hasDefault ? `${bind}
 ${iden}if ${name} == nil {
 ${iden}	${name} = []any{}
 ${iden}}` : bind;
-    }
   }
   return void 0;
 });
@@ -88629,11 +88649,14 @@ goChainPre("goNativeStringConcat", function(node) {
       return void 0;
     }
     if (!this.h142g07Subst?.has(leaf)) {
-      if (this.goStringConcatOperandType(leaf, text) === "string") {
-        return text;
+      if (h142g07IsNilGuardedStrPtr(this, leaf) || this.goConcatDerefableStringOperand(leaf)) {
+        return text.startsWith("*") ? text : `*${text}`;
       }
-      if (h142g07IsNilGuardedStrPtr(this, leaf)) {
-        return `*${text}`;
+      if (h142g07LeafIsStrPtr(this, leaf)) {
+        return void 0;
+      }
+      if (this.h26g32StringSlotOperand(leaf)) {
+        return text;
       }
       const st = this.goOperandStaticType(leaf, text);
       if (st === "string") {
@@ -88656,9 +88679,6 @@ goChainPre("goNativeStringConcat", function(node) {
           this.goFileStdlibImports.add("strconv");
         }
         return `strconv.FormatInt(${text}, 10)`;
-      }
-      if (h142g07LeafIsStrPtr(this, leaf)) {
-        return void 0;
       }
     }
     if (!this.goStdlibImportIsPlaceable()) {
@@ -88694,7 +88714,7 @@ goChainAround("printForStatement", function(prev, node, identation) {
         const aliases = new Map(this.h142g07LoopSliceAlias ?? []);
         const toEmit = [];
         const scope = this.goEnclosingFunction(node) ?? node.getSourceFile();
-        const used = new Set(this.goDescendantsOf(scope).filter((n) => n.kind === SyntaxKind5.Identifier).map((n) => n.text));
+        const used = h142g07FnUsedNames(this, scope);
         const addAlias = (varName) => {
           if (aliases.has(varName)) {
             return;
