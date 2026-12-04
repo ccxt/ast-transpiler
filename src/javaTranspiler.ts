@@ -9717,7 +9717,7 @@ export class JavaTranspiler extends BaseTranspiler {
             return 'System.getenv()';
         }
         if (this.h142J05IsUnshadowedTestCallRange(node, 'getRootException', 1, 1)) {
-            return `io.github.ccxt.Helpers.unwrap(${p(0)})`;
+            return `io.github.ccxt.BaseExchange.unwrap(${p(0)})`;
         }
         if (this.h142J05IsUnshadowedTestCallRange(node, 'convertAscii', 1, 1)) {
             const raw = this.unwrapPrintTransparentExpression(args[0]);

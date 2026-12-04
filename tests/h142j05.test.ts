@@ -106,7 +106,7 @@ describe('java test-tier native BaseTest wrapper elimination (H142-J05)', () => 
     test('test-tier isLinux, getEnvVars, getRootException, and convertAscii emit native Java with typed locals', () => {
         expect(mainOut).toContain('boolean linux = System.getProperty("os.name").toLowerCase().contains("linux");');
         expect(mainOut).toContain('java.util.Map<String, String> envVars = System.getenv();');
-        expect(mainOut).toContain('Throwable e = io.github.ccxt.Helpers.unwrap(ex);');
+        expect(mainOut).toContain('Throwable e = io.github.ccxt.BaseExchange.unwrap(ex);');
         expect(mainOut).toContain('java.util.Objects.equals(label, "abc")');
         expect(mainOut).toContain('String convertedObj = java.util.Objects.toString(raw, null);');
         expect(mainOut).toContain('if (System.getProperty("os.name").toLowerCase().contains("linux"))');
