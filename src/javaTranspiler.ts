@@ -657,6 +657,8 @@ export class JavaTranspiler extends BaseTranspiler {
         if (defaulted !== undefined) { return defaulted; }
         const catchCause = this.javaCatchCauseArgName(node);
         if (catchCause !== undefined) { return catchCause; }
+        const cryptoAlgo = this.h142J05TestCryptoAlgoIdentifier(node, idValue);
+        if (cryptoAlgo !== undefined) { return cryptoAlgo; }
         // class references print `X.class`; the syntactic parent checks run first to skip the checker lookup
         const parent = node?.parent;
         const isLeftSide = parent?.name === node || parent?.left === node;
@@ -1204,7 +1206,7 @@ export class JavaTranspiler extends BaseTranspiler {
         return super.printExpressionStatement(node, identation);
     }
     printCallExpression(node, identation) {
-        return javaFeeTierLiteral(node) ?? this.printJavaWsReceiverCall(node, identation) ?? this.javaSpawnAsyncDirectCall(node, identation) ?? this.h141J03TestHelperCall(node, identation) ?? super.printCallExpression(node, identation);
+        return javaFeeTierLiteral(node) ?? this.printJavaWsReceiverCall(node, identation) ?? this.javaSpawnAsyncDirectCall(node, identation) ?? this.h141J03TestHelperCall(node, identation) ?? this.h142J05TestHelperCall(node, identation) ?? super.printCallExpression(node, identation);
     }
     printDynamicCall(node, identation) {
         const testConst = this.h140J02PrintTestConstDynamicCall(node, identation);
@@ -7996,6 +7998,8 @@ export class JavaTranspiler extends BaseTranspiler {
                 if (this.javaBaseIntCall(init)) { return 'int'; }
                 if (this.h140J05IsBaseTestBoolCall(init) || this.h141J03IsNativeEqualsCall(init)) { return 'boolean'; }
                 if (this.h141J03IsJsonStringifyCall(init)) { return 'String'; }
+                const h142Type = this.h142J05TestTypedLocalType(init);
+                if (h142Type !== undefined) { return h142Type; }
                 if (this.h140J05IsExchangeSafeBoolCall(init)) { return 'Boolean'; }
                 if (this.h140J05IsAwaitedTestAsyncBoolCall(init)) { return 'Boolean'; }
                 const exCall = this.javaTestExchangeCallName(init);
@@ -9643,6 +9647,123 @@ export class JavaTranspiler extends BaseTranspiler {
             `${caseIden}case null, default -> throw new RuntimeException("Method not found: " + ${keyText} + " on " + ${target}.getClass().getName());`,
             `${iden}}`,
         ].join('\n');
+    }
+    // ---- H142-J05: native Java test-tier BaseTest wrapper elimination ----
+    h142J05IsUnshadowedTestCallRange(node, name: string, minArgs: number, maxArgs: number): boolean {
+        const inner = this.unwrapParenthesized(node);
+        if (inner === undefined || !isCallExpression(inner) || !this.h140J05IsTestTier(inner)
+            || !isIdentifier(inner.expression) || inner.expression.text !== name) {
+            return false;
+        }
+        const args = inner.arguments ?? [];
+        if (args.length < minArgs || args.length > maxArgs || args.some((a) => a.kind === SyntaxKind.SpreadElement)) {
+            return false;
+        }
+        const shadowed = this.javaTry(() => {
+            const d = this.getChecker().getSymbolAtLocation(inner.expression)?.valueDeclaration?.resolve();
+            return d !== undefined && (isVariableDeclaration(d) || isParameterDeclaration(d));
+        }, false);
+        return !shadowed;
+    }
+    h142J05IsStringOrNullishArg(arg): boolean {
+        const inner = this.unwrapPrintTransparentExpression(arg);
+        if (inner === undefined) { return false; }
+        return inner.kind === SyntaxKind.NullKeyword || this.javaIsUndefinedLiteral(inner)
+            || isStringLiteralLikeNode(inner) || this.javaDeclaredStringType(inner);
+    }
+    h142J05TestCryptoAlgoIdentifier(node, idValue: string): string | undefined {
+        if (!this.h140J05IsTestTier(node)) { return undefined; }
+        if (idValue !== 'sha1' && idValue !== 'sha256' && idValue !== 'md5' && idValue !== 'secp256k1') {
+            return undefined;
+        }
+        const parent = node?.parent;
+        if (parent === undefined || !isCallExpression(parent) || parent.expression === node) {
+            return undefined;
+        }
+        const shadowed = this.javaTry(() => {
+            const d = this.getChecker().getSymbolAtLocation(node)?.valueDeclaration?.resolve();
+            return d !== undefined && (isVariableDeclaration(d) || isParameterDeclaration(d));
+        }, false);
+        if (shadowed) { return undefined; }
+        return `"${idValue}"`;
+    }
+    h142J05TestTypedLocalType(init): string | undefined {
+        if (this.h142J05IsUnshadowedTestCallRange(init, 'getRootException', 1, 1)) { return 'Throwable'; }
+        if (this.h142J05IsUnshadowedTestCallRange(init, 'getEnvVars', 0, 0)) { return 'java.util.Map<String, String>'; }
+        if (this.h142J05IsUnshadowedTestCallRange(init, 'convertAscii', 1, 1)) { return 'String'; }
+        if (this.h142J05IsUnshadowedTestCallRange(init, 'encode', 1, 1)) { return 'byte[]'; }
+        if (this.h142J05IsUnshadowedTestCallRange(init, 'hmac', 2, 4)) {
+            const inner = this.unwrapParenthesized(init);
+            if (inner.arguments.length < 4 || this.h142J05IsStringOrNullishArg(inner.arguments[3])) {
+                return 'String';
+            }
+        }
+        if (this.h142J05IsUnshadowedTestCallRange(init, 'rsa', 2, 4)) { return 'String'; }
+        if (this.h142J05IsUnshadowedTestCallRange(init, 'ecdsa', 2, 4)) { return 'java.util.Map<String, Object>'; }
+        if (this.h142J05IsUnshadowedTestCallRange(init, 'crc32', 1, 2)) { return 'Long'; }
+        return undefined;
+    }
+    h142J05TestHelperCall(node, identation): string | undefined {
+        if (!this.h140J05IsTestTier(node) || !isCallExpression(node) || !isIdentifier(node.expression)) {
+            return undefined;
+        }
+        const name = node.expression.text;
+        const args = node.arguments ?? [];
+        const p = (idx: number) => this.printNode(args[idx], identation).trim();
+        if (this.h142J05IsUnshadowedTestCallRange(node, 'isLinux', 0, 0)) {
+            return 'System.getProperty("os.name").toLowerCase().contains("linux")';
+        }
+        if (this.h142J05IsUnshadowedTestCallRange(node, 'getEnvVars', 0, 0)) {
+            return 'System.getenv()';
+        }
+        if (this.h142J05IsUnshadowedTestCallRange(node, 'getRootException', 1, 1)) {
+            return `io.github.ccxt.Helpers.unwrap(${p(0)})`;
+        }
+        if (this.h142J05IsUnshadowedTestCallRange(node, 'convertAscii', 1, 1)) {
+            const raw = this.unwrapPrintTransparentExpression(args[0]);
+            if (raw !== undefined && (isStringLiteralLikeNode(raw) || (isIdentifier(raw) && this.javaDeclaredStringType(raw)))) {
+                return p(0);
+            }
+            return `java.util.Objects.toString(${p(0)}, null)`;
+        }
+        if (this.h142J05IsUnshadowedTestCallRange(node, 'encode', 1, 1)) {
+            const raw = this.unwrapPrintTransparentExpression(args[0]);
+            if (raw !== undefined && (isStringLiteralLikeNode(raw) || (isIdentifier(raw) && this.javaDeclaredStringType(raw)))) {
+                return `${p(0)}.getBytes(java.nio.charset.StandardCharsets.UTF_8)`;
+            }
+            if (raw !== undefined && this.javaDeclaredStringType(raw)) {
+                return `(${p(0)}).getBytes(java.nio.charset.StandardCharsets.UTF_8)`;
+            }
+            return `String.valueOf(${p(0)}).getBytes(java.nio.charset.StandardCharsets.UTF_8)`;
+        }
+        if (name === 'hash' && this.h142J05IsUnshadowedTestCallRange(node, 'hash', 1, 3)) {
+            const a1 = args.length >= 2 ? p(1) : 'null';
+            const a2 = args.length >= 3 ? p(2) : 'null';
+            return `io.github.ccxt.base.Crypto.Hash(${p(0)}, ${a1}, ${a2})`;
+        }
+        if (name === 'hmac' && this.h142J05IsUnshadowedTestCallRange(node, 'hmac', 2, 4)) {
+            if (args.length === 4 && !this.h142J05IsStringOrNullishArg(args[3])) { return undefined; }
+            const a2 = args.length >= 3 ? p(2) : 'null';
+            const a3 = args.length >= 4 ? p(3) : '"hex"';
+            return `io.github.ccxt.base.Crypto.Hmac(${p(0)}, ${p(1)}, ${a2}, ${a3})`;
+        }
+        if (name === 'rsa' && this.h142J05IsUnshadowedTestCallRange(node, 'rsa', 2, 4)) {
+            if (args.length === 4) {
+                return `io.github.ccxt.base.Crypto.Rsa(${p(0)}, ${p(1)}, ${p(2)}, ${p(3)})`;
+            }
+            const a2 = args.length >= 3 ? p(2) : 'null';
+            return `io.github.ccxt.base.Crypto.Rsa(${p(0)}, ${p(1)}, ${a2})`;
+        }
+        if (name === 'ecdsa' && this.h142J05IsUnshadowedTestCallRange(node, 'ecdsa', 2, 4)) {
+            const a2 = args.length >= 3 ? p(2) : 'null';
+            const a3 = args.length >= 4 ? p(3) : 'null';
+            return `io.github.ccxt.base.Crypto.Ecdsa(${p(0)}, ${p(1)}, ${a2}, ${a3})`;
+        }
+        if (name === 'crc32' && this.h142J05IsUnshadowedTestCallRange(node, 'crc32', 1, 2)) {
+            const a1 = args.length >= 2 ? p(1) : 'null';
+            return `io.github.ccxt.base.Crypto.Crc32(${p(0)}, ${a1})`;
+        }
+        return undefined;
     }
 }
 // `this.parseNumber ('0.0025')` inside a `tiers` row is a constant: BaseExchange.parseNumber returns the Double of Double.parseDouble(text), which is the correctly rounded value t...
