@@ -837,5 +837,11 @@ export declare class JavaTranspiler extends BaseTranspiler {
     h142J05TestCryptoAlgoIdentifier(node: any, idValue: string): string | undefined;
     h142J05TestTypedLocalType(init: any): string | undefined;
     h142J05TestHelperCall(node: any, identation: any): string | undefined;
+    h143J03IsDirectJwtCall(node: any): boolean;
+    h143J03TestTypedLocalType(init: any): string | undefined;
+    h143J03JsonParseStringArg(arg: any): boolean;
+    h143J03JsonParseSplitElementExpr(node: any, arg: any): string | undefined;
+    h143J03HasExchangeBinding(node: any): boolean;
+    h143J03TestHelperCall(node: any, identation: any): string | undefined;
 }
 export {};

@@ -845,4 +845,5 @@ export declare class CSharpTranspiler extends BaseTranspiler {
     csharpH141C02ConjArrayGuardName(call: any): string | undefined;
     csharpH141C02ConjArrayGuardLength(expression: any): string | undefined;
     csharpH141C02FindConjArrayCall(expr: any, targetIdent: any): any;
+    csharpH143C04ToArray(node: any): string | undefined;
 }

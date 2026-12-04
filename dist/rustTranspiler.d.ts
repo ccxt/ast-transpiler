@@ -4799,5 +4799,17 @@ export declare class RustTranspiler extends BaseTranspiler {
     private rustH142R06IsNegated;
     private rustH142R06TextIsNativeBool;
     printH142R06TestCondition(node: any, printedExpr: string): string | undefined;
+    private static readonly RUST_H143R02_TEST_OPT_BOOL_READERS;
+    private rustH143R02OmitOptBoolTail;
+    rustH143R02IsSafeMethodsTest(node: any): boolean;
+    rustH143R02BoolOptReceiverOk(node: any): boolean;
+    rustH143R02OptBoolWithFallbackText(node: any, fallback: any): string | undefined;
+    rustH143R02OptBoolTruthiness(node: any): string | undefined;
+    rustH143R02OptBoolNullCompare(other: any, operator: string): string | undefined;
+    rustH143R02OptBoolLiteralCompare(other: any, operator: string, value: string): string | undefined;
+    rustH143R02IsSafeBoolInit(init: any): boolean;
+    rustH143R02BoxedOptBoolCall(node: any, receiver: string, methodName: string, cloned: string[], fixed: number): string | undefined;
+    rustH143R02BoxedSelfOptBoolCall(node: any, methodName: string, requiredCount: number, firstArg: string, requiredArgs: string): string | undefined;
+    rustH143R04KeyToString(expr: string): string;
 }
 export {};
