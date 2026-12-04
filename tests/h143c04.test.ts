@@ -84,4 +84,38 @@ describe ('H143-C04 native C# toArray lowering', () => {
         expect (out).toContain ('this.toArray(cache)');
         expect (out).toContain ('this.toArray(raw)');
     });
+
+    test ('csharpListParamArgs does not re-wrap this.toArray(xs) when csharpH143C04ToArray elided it', () => {
+        const fs = require ('fs');
+        const os = require ('os');
+        const path = require ('path');
+        const root = fs.mkdtempSync (path.join (os.tmpdir (), 'h143c04-'));
+        try {
+            const baseDir = path.join (root, 'ts', 'src', 'base');
+            fs.mkdirSync (baseDir, { recursive: true });
+            const baseFile = path.join (baseDir, 'Exchange.ts');
+            const exFile = path.join (root, 'ts', 'src', 'aster.ts');
+            fs.writeFileSync (baseFile,
+                'export class Exchange {\n' +
+                '    toArray (x: any): any[] { return []; }\n' +
+                '    parseFundingRates (xs: any[]): any { return xs; }\n' +
+                '}\n'
+            );
+            fs.writeFileSync (exFile,
+                'import { Exchange } from "./base/Exchange";\n' +
+                'export class aster extends Exchange {\n' +
+                '    f (response: any) {\n' +
+                '        return this.parseFundingRates (this.toArray (response));\n' +
+                '    }\n' +
+                '}\n'
+            );
+            const t = new Transpiler (config);
+            (t.csharpTranspiler as any).csharpExpressionTypeResolver = (node) => (node?.text === 'response') ? 'List<object>' : undefined;
+            const out = t.transpileCSharpByPath (exFile).content;
+            expect (out).toContain ('this.parseFundingRates(response)');
+            expect (out).not.toContain ('this.toArray(');
+        } finally {
+            fs.rmSync (root, { recursive: true, force: true });
+        }
+    });
 });

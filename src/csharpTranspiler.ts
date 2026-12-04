@@ -1994,6 +1994,7 @@ export class CSharpTranspiler extends BaseTranspiler {
             while (isParenthesizedExpression(inner)) { inner = inner.expression; }
             const proven = this.csharpExpressionTypeOf(inner);
             if ((proven === 'List<object>') || (proven === 'IList<object>')) { return printed; }
+            if (this.csharpH143C04ToArray(inner) !== undefined) { return printed; }
             if (this.csharpCacheMapSafeValue(inner) !== undefined) { return printed; } // a ws cache is a List<object>
             // a base field the runtime declares `List<object>` (`this.symbols`) already is the list
             if (isPropertyAccessExpression(inner) && inner.expression.kind === SyntaxKind.ThisKeyword && CSHARP_NATIVE_FIELDS[String(inner.name.text)] === 'List<object>') { return printed; }
