@@ -7058,6 +7058,8 @@ export class CSharpTranspiler extends BaseTranspiler {
         if (cacheMapRead !== undefined) { return cacheMapRead; }
         const dictValues = this.csharpDeclaredDictToArray(node); // toArray of a declared dictionary
         if (dictValues !== undefined) { return dictValues; }
+        const h143ToArray = this.csharpH143C04ToArray(node); // exchange.toArray(dict) / this.toArray(List<object>)
+        if (h143ToArray !== undefined) { return h143ToArray; }
         const listFilter = this.csharpUnindexedFilterToArray(node, identation); // toArray of a list-returning filterByArray
         if (listFilter !== undefined) { return listFilter; }
         const indexedFilter = this.csharpGuardedIndexedFilterToArray(node); // toArray of a guarded indexed filterByArray
@@ -9157,6 +9159,31 @@ export class CSharpTranspiler extends BaseTranspiler {
         if (isCallExpression(cur) && cur.expression?.getText() === 'Array.isArray' && cur.arguments.length === 1) {
             const arg: any = this.csharpUnparenthesized(cur.arguments[0]);
             if (isIdentifier(arg) && this.csharpIsSameDeclaration(arg, this.csharpReceiverBinding(targetIdent))) { return cur; }
+        }
+        return undefined;
+    }
+    // ---- H143-C04: native toArray lowering for exchange-receiver dicts and concrete List<object> ----
+    // Lower `exchange.toArray(d)` on a declared dict and `this.toArray(xs)` on a declared non-cache List<object>.
+    csharpH143C04ToArray(node): string | undefined {
+        const callee = node?.expression;
+        if ((callee?.kind !== SyntaxKind.PropertyAccessExpression) || (callee.name?.text !== 'toArray') || (node.arguments?.length !== 1)) {
+            return undefined;
+        }
+        const arg = this.csharpUnparenthesized(node.arguments[0]);
+        if (!isIdentifier(arg)) { return undefined; }
+        const name = this.printNode(arg, 0).trim();
+        if (!/^\w+$/.test(name)) { return undefined; }
+        if (isIdentifier(callee.expression) && (callee.expression.text === 'exchange')) {
+            const dictType = this.csharpDeclaredLocalDictType(arg);
+            if ((dictType === 'Dictionary<string, object>') || (dictType === 'IDictionary<string, object>')) {
+                return `(${name} == null ? null : new List<object>(${name}.Values))`;
+            }
+        }
+        if (callee.expression?.kind === SyntaxKind.ThisKeyword) {
+            const listType = this.csharpExpressionTypeOf(arg);
+            if (listType === 'List<object>') {
+                return name;
+            }
         }
         return undefined;
     }
