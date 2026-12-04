@@ -150298,7 +150298,10 @@ ${pad}})`;
     if (parent === void 0 || !_is.isBinaryExpression.call(void 0, parent) || parent.right !== top || parent.operatorToken.kind !== _ast.SyntaxKind.EqualsToken)
       return false;
     const lhs = this.unwrapParens(parent.left);
-    return _is.isIdentifier.call(void 0, lhs) && (this.rustNativeBoolLocal(lhs) || _optionalChain([this, 'access', _32069 => _32069.rustScalarLocalOf, 'call', _32070 => _32070(lhs), 'optionalAccess', _32071 => _32071.kind]) === "bool");
+    if (!_is.isIdentifier.call(void 0, lhs))
+      return false;
+    const decl = this.rustDeclaredNode(lhs);
+    return decl !== void 0 && this.rustBoolDeclaredLocals.has(decl) || _optionalChain([this, 'access', _32069 => _32069.rustScalarLocalOf, 'call', _32070 => _32070(lhs), 'optionalAccess', _32071 => _32071.kind]) === "bool";
   }
   rustH142R06TestValueLogical(node) {
     return this.rustH140R07Enabled(node) && !this.isBooleanPosition(node) && this.unwrapParens(this.rustClimbLogicalWrappers(node)) === node && !this.rustH142R06IsNativeBoolAssignTarget(node);
@@ -150357,7 +150360,7 @@ ${pad}})`;
     if (_is.isIdentifier.call(void 0, inner)) {
       const decl = this.rustDeclaredNode(inner);
       const scalarKind = _optionalChain([this, 'access', _32074 => _32074.rustScalarLocalOf, 'call', _32075 => _32075(inner), 'optionalAccess', _32076 => _32076.kind]);
-      if (this.rustNativeBoolLocal(inner) || this.rustBoolMemberLocal(inner) || scalarKind === "bool" || _optionalChain([decl, 'optionalAccess', _32077 => _32077.kind]) === _ast.SyntaxKind.Parameter && this.rustParamPrintsBool(decl)) {
+      if (decl !== void 0 && (this.rustBoolDeclaredLocals.has(decl) || decl.kind === _ast.SyntaxKind.BindingElement && this.rustTupleSlotKind(decl) === "bool") || scalarKind === "bool" || _optionalChain([decl, 'optionalAccess', _32077 => _32077.kind]) === _ast.SyntaxKind.Parameter && this.rustParamPrintsBool(decl)) {
         return trimmed;
       }
       if (scalarKind === "obool" || this.rustNilLocalKind(decl) === "bool") {

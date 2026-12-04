@@ -150299,7 +150299,10 @@ ${pad}})`;
     if (parent === void 0 || !isBinaryExpression5(parent) || parent.right !== top || parent.operatorToken.kind !== SyntaxKind7.EqualsToken)
       return false;
     const lhs = this.unwrapParens(parent.left);
-    return isIdentifier4(lhs) && (this.rustNativeBoolLocal(lhs) || this.rustScalarLocalOf(lhs)?.kind === "bool");
+    if (!isIdentifier4(lhs))
+      return false;
+    const decl = this.rustDeclaredNode(lhs);
+    return decl !== void 0 && this.rustBoolDeclaredLocals.has(decl) || this.rustScalarLocalOf(lhs)?.kind === "bool";
   }
   rustH142R06TestValueLogical(node) {
     return this.rustH140R07Enabled(node) && !this.isBooleanPosition(node) && this.unwrapParens(this.rustClimbLogicalWrappers(node)) === node && !this.rustH142R06IsNativeBoolAssignTarget(node);
@@ -150358,7 +150361,7 @@ ${pad}})`;
     if (isIdentifier4(inner)) {
       const decl = this.rustDeclaredNode(inner);
       const scalarKind = this.rustScalarLocalOf(inner)?.kind;
-      if (this.rustNativeBoolLocal(inner) || this.rustBoolMemberLocal(inner) || scalarKind === "bool" || decl?.kind === SyntaxKind7.Parameter && this.rustParamPrintsBool(decl)) {
+      if (decl !== void 0 && (this.rustBoolDeclaredLocals.has(decl) || decl.kind === SyntaxKind7.BindingElement && this.rustTupleSlotKind(decl) === "bool") || scalarKind === "bool" || decl?.kind === SyntaxKind7.Parameter && this.rustParamPrintsBool(decl)) {
         return trimmed;
       }
       if (scalarKind === "obool" || this.rustNilLocalKind(decl) === "bool") {
