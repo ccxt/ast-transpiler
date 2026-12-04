@@ -4075,6 +4075,7 @@ export class RustTranspiler extends BaseTranspiler {
     getRustBoolLocalInitializer(declaration, printedValue: string): string | undefined {
         const initializer = declaration.initializer;
         if (initializer === undefined || declaration.name?.kind !== SyntaxKind.Identifier) { return undefined; }
+        if (this.rustH143R02IsSafeBoolInit(initializer)) { return undefined; }
         const inner = this.stripOuterParens(printedValue);
         const peeled = this.peelValueBoolBox(inner);
         const member = peeled === undefined && !this.printedBoolHelperCall(inner) && !this.rustNodeIsBoolExpression(initializer);
@@ -14550,6 +14551,8 @@ export class RustTranspiler extends BaseTranspiler {
                     const head = optName.key !== undefined ? `${ownedArgs(args.slice(0, 1))}, ${optName.key}` : requiredArgs;
                     return `self.${optName.name}(${head}, &[${this.rustH143R02OmitOptBoolTail ? '' : tail}])`;
                 }
+                const boxedSelfBool = this.rustH143R02BoxedSelfOptBoolCall(node, methodName, sig.requiredCount, ownedArgs(args.slice(0, 1)), requiredArgs);
+                if (boxedSelfBool !== undefined) return boxedSelfBool;
                 const callArgs = `${reqPart}&[${tail}]`;
                 return this.rustSlotCallHead(node, callArgs) ?? `self.${methodName}(${callArgs})`;
             }
@@ -17687,6 +17690,10 @@ export class RustTranspiler extends BaseTranspiler {
             && this.printTypedMarketRead(this.unwrapParens(marketNot.operand), true) !== undefined) {
             return idn + this.printPrefixUnaryExpression(marketNot, 0); // `(!m.flag)` is a bool
         }
+        if (marketNot !== node && marketNot?.kind === SyntaxKind.PrefixUnaryExpression && marketNot.operator === SyntaxKind.ExclamationToken
+            && this.rustH143R02OptBoolTruthiness(marketNot.operand) !== undefined) {
+            return `${idn}(${this.printPrefixUnaryExpression(marketNot, 0)})`;
+        }
         const marketFlagLocal = this.printTypedMarketFlagLocalCondition(node);
         if (marketFlagLocal !== undefined) return idn + marketFlagLocal;
         const scalarCondition = this.printRustScalarLocalCondition(node); if (scalarCondition !== undefined) return idn + scalarCondition;
@@ -17794,6 +17801,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (this.nativeEqualityText(inner) !== undefined || this.rustClientHandleIsInTest(inner) || this.printTypedMarketRead(inner, true) !== undefined) return true; // a typed market flag is a bool
         if (this.rustBaseTypedReturnKind(inner) === 'bool' && this.rustLogicalChainIsCondition(inner)) return true; // a hand-written `-> bool` base helper
         if (this.rustH141R04IsNullValueCall(inner)) return true;
+        if (this.rustH143R02OptBoolTruthiness(inner) !== undefined && this.rustLogicalChainIsCondition(inner)) return true;
         if (inner.kind === SyntaxKind.BinaryExpression && this.nativeIndexOfLiteralTestText(inner.operatorToken.kind, inner.left, inner.right) !== undefined) return true;
         if (inner.kind === SyntaxKind.BinaryExpression && this.rustScalarOwnsOperand(inner) && this.rustScalarCompareText(inner, true) !== undefined) return true;
         return inner.kind === SyntaxKind.BinaryExpression && this.isLogicalOp(inner.operatorToken.kind) && (this.hasNativeComparisonOperand(inner.left) || this.hasNativeComparisonOperand(inner.right));
@@ -24259,7 +24267,8 @@ export class RustTranspiler extends BaseTranspiler {
         const twins = (onSelf
             ? (this.rustOptBoolReading ? RustTranspiler.RUST_OPT_BOOL_READERS : RustTranspiler.RUST_OPT_READERS)
             : (this.rustOptBoolReading ? RustTranspiler.RUST_H143R02_TEST_OPT_BOOL_READERS : RustTranspiler.RUST_TEST_OPT_READERS))[String(callee.name.text)];
-        if (twins === undefined || node.arguments.length < 2 || !this.rustCalleeIsRuntimeBase(node)) return undefined;
+        const testBool = !onSelf && this.rustOptBoolReading && !this.rustH143R02IsSafeMethodsTest(node);
+        if (twins === undefined || node.arguments.length < 2 || (!testBool && !this.rustCalleeIsRuntimeBase(node))) return undefined;
         const key: any = node.arguments[1];
         const literal = isStringLiteralLikeNode(key) && !(String(key.text) in this.StringLiteralReplacements) && !/["\\]/.test(String(key.text));
         if (literal && twins.k !== undefined) return { name: twins.k, key: this.quotedStringLiteral(String(key.text)) };
@@ -40037,8 +40046,13 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return undefined;
     }
+    rustH143R02IsSafeBoolInit(init: any): boolean {
+        const n: any = this.unwrapParens(init);
+        return n !== undefined && isCallExpression(n) && isPropertyAccessExpression(n.expression)
+            && String(n.expression.name.text) === 'safeBool' && this.rustH143R02BoolOptReceiverOk(n);
+    }
     rustH143R02BoxedOptBoolCall(node: any, receiver: string, methodName: string, cloned: string[], fixed: number): string | undefined {
-        if (methodName !== 'safeBool' || fixed !== 2 || this.rustOptReaderPrint.has(node) || !this.rustH143R02BoolOptReceiverOk(node)) return undefined;
+        if (methodName !== 'safeBool' || fixed !== 2 || this.rustOptReaderPrint.has(node) || this.rustScalarSolving.size > 0 || !this.rustH143R02BoolOptReceiverOk(node)) return undefined;
         const args: any[] = Array.from(node.arguments ?? []);
         const isTwo = args.length === 2;
         const isThreeLit = args.length === 3 && this.literalKindOfNode(this.unwrapParens(args[2])) === 'boolean';
@@ -40050,6 +40064,23 @@ export class RustTranspiler extends BaseTranspiler {
         if (opt === undefined) return undefined;
         const head = opt.key !== undefined ? [ cloned[0], opt.key ] : cloned.slice(0, fixed);
         const call = `${receiver}.${opt.name}(${head.join(', ')}, &[])`;
+        if (isTwo) return `${call}.map_or(Value::Null, Value::Bool)`;
+        const dflt = this.unwrapParens(args[2]).kind === SyntaxKind.TrueKeyword ? 'true' : 'false';
+        return `Value::Bool(${call}.unwrap_or(${dflt}))`;
+    }
+    rustH143R02BoxedSelfOptBoolCall(node: any, methodName: string, requiredCount: number, firstArg: string, requiredArgs: string): string | undefined {
+        if (methodName !== 'safeBool' || requiredCount !== 2 || this.rustOptReaderPrint.has(node) || this.rustScalarSolving.size > 0) return undefined;
+        const args: any[] = Array.from(node.arguments ?? []);
+        const isTwo = args.length === 2;
+        const isThreeLit = args.length === 3 && this.literalKindOfNode(this.unwrapParens(args[2])) === 'boolean';
+        if (!isTwo && !isThreeLit) return undefined;
+        const saved = this.rustOptBoolReading;
+        this.rustOptBoolReading = true;
+        let opt: { name: string, key?: string } | undefined;
+        try { opt = this.rustOptReaderName(node); } finally { this.rustOptBoolReading = saved; }
+        if (opt === undefined) return undefined;
+        const head = opt.key !== undefined ? `${firstArg}, ${opt.key}` : requiredArgs;
+        const call = `self.${opt.name}(${head}, &[])`;
         if (isTwo) return `${call}.map_or(Value::Null, Value::Bool)`;
         const dflt = this.unwrapParens(args[2]).kind === SyntaxKind.TrueKeyword ? 'true' : 'false';
         return `Value::Bool(${call}.unwrap_or(${dflt}))`;

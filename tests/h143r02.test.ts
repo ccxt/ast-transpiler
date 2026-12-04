@@ -99,6 +99,76 @@ describe('H143-R02: unboxed Option<bool> safeBool emission', () => {
         expect(out).toContain('"active"');
     });
 
+    test('parenthesized negated safeBool in && condition emits native bool without is_true, and bool locals keep scalar typing and default tail', () => {
+        const venue = "import Exchange from './base/Exchange.js';\n"
+            + "import type { Dict } from './base/Exchange.js';\n"
+            + 'export default class venue extends Exchange {\n'
+            + '    check (trade: any, unified: any, params: Dict, statuses: Dict, status: string, flag: boolean): any {\n'
+            + "        if (flag && (!this.safeBool (trade, 'is_buy', false))) {\n"
+            + '            return true;\n'
+            + '        }\n'
+            + "        const result = this.safeDict (trade, 'result', {});\n"
+            + "        const full = this.safeBool (result, 'full', false);\n"
+            + "        const margin = this.safeBool (unified, 0, false);\n"
+            + '        if (full && margin) {\n'
+            + "            const bf = this.safeBool (params, 'builderFee', this.safeBool (this.options, 'builderFee', true));\n"
+            + '            return bf;\n'
+            + '        }\n'
+            + '        return this.safeBool (statuses, status, true);\n'
+            + '    }\n'
+            + '}\n';
+        const out = run({ 'ts/src/base/Exchange.ts': exchangeBase, 'ts/src/venue.ts': venue }, 'ts/src/venue.ts');
+        expect(out).not.toContain('is_true(');
+        expect(out).not.toMatch(/\bsafe_bool\(/);
+        expect(out).toContain('(!self.safe_bool_k_opt(');
+        expect(out).toContain('let mut full: bool = self.safe_bool_k_opt(result, "full", &[Value::Bool(false)]).unwrap_or(false);');
+        expect(out).toContain('let mut margin: bool = self.safe_bool_opt(unified, Value::Int(0), &[Value::Bool(false)]).unwrap_or(false);');
+        expect(out).toContain('Value::Bool(self.safe_bool_k_opt(self.options, "builderFee", &[]).unwrap_or(true))');
+        expect(out).toContain('return Value::Bool(self.safe_bool_opt(');
+    });
+
+    test('pro handleMessage shadow and borrowed Dict safeBool locals stay native bool without is_true', () => {
+        const proSrc = "import Exchange from '../base/Exchange.js';\n"
+            + "import type { Dict } from '../base/Exchange.js';\n"
+            + 'class Client { resolve (a: any, b: any) {} }\n'
+            + 'export default class proVenue extends Exchange {\n'
+            + '    handleMessage (client: Client, message: Dict) {\n'
+            + "        const data = this.safeDict (message, 'data', {});\n"
+            + "        const canceled = this.safeBool (data, 'cancel', false);\n"
+            + '        if (canceled) {\n'
+            + '            client.resolve (data, "c");\n'
+            + '        }\n'
+            + "        const ack = this.safeBool (message, 'ack', false);\n"
+            + '        if (!ack) {\n'
+            + '            client.resolve (data, "a");\n'
+            + '        }\n'
+            + '    }\n'
+            + '}\n';
+        const out = run({ 'ts/src/base/Exchange.ts': exchangeBase, 'ts/src/pro/proVenue.ts': proSrc }, 'ts/src/pro/proVenue.ts');
+        expect(out).not.toContain('is_true(');
+        expect(out).toContain('let mut canceled: bool = self.safe_bool_k_opt(');
+        expect(out).toContain('let mut ack: bool =');
+        expect(out).toContain('if !ack {');
+    });
+
+    test('test-tier any-typed exchange.safeBool calls emit safe_bool_k_opt', () => {
+        const testSrc = "import Exchange from '../base/Exchange.js';\n"
+            + 'export default class Runner {\n'
+            + '    pick (exchange: any, defaultMarket: any) {\n'
+            + "        const isSpot = exchange.safeBool (defaultMarket, 'spot', false);\n"
+            + "        if (exchange.safeBool (exchange.has, 'fetchTickers', false) !== true) {\n"
+            + '            return isSpot;\n'
+            + '        }\n'
+            + '        return isSpot;\n'
+            + '    }\n'
+            + '}\n';
+        const out = run({ 'ts/src/base/Exchange.ts': exchangeBase, 'ts/src/test/tests.ts': testSrc }, 'ts/src/test/tests.ts');
+        expect(out).not.toContain('exchange.safeBool(');
+        expect(out).not.toContain('exchange.safe_bool(');
+        expect(out).toContain('Value::Bool(exchange.safe_bool_k_opt(');
+        expect(out).toContain('"fetchTickers"');
+    });
+
     test('negative: tests.safeMethods.ts preserves direct exchange.safeBool calls to test ExchangeBase::safe_bool', () => {
         const safeMethodsSrc = "import Exchange from '../../base/Exchange.js';\n"
             + 'function testSafeBool (exchange: Exchange, inputDict: any) {\n'
