@@ -60279,6 +60279,7 @@ function h142g06IsPointerFreeTestList (go: any, node: any, depth = 0): boolean {
 
 goChainFirst('goNativeParameterType', function (param: any) {
     if ((param?.kind !== SyntaxKind.Parameter) || (param.initializer !== undefined) || (param.dotDotDotToken !== undefined) || (param.questionToken !== undefined)
+        || (param.type?.kind !== SyntaxKind.BooleanKeyword)
         || (param.name?.kind !== SyntaxKind.Identifier) || !h131g07IsTestSource(this, param)) { return undefined; }
     const fn: any = param.parent;
     if (fn?.body === undefined) { return undefined; }
