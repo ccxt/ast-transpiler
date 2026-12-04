@@ -87,7 +87,7 @@ describe('H140-R07: test-tier concrete Vec / Side / Dict native emission', () =>
         expect(on).toContain('Value::from(self.onlySpecificTests.clone())');
         expect(on).toContain('let mut props: Vec<Value> = exchange.has.as_map().into_iter().flat_map(indexmap::IndexMap::keys).cloned().map(Value::from).collect();');
         expect(on).toContain('props.push(Value::Str("loadMarkets"');
-        expect(on).toContain('if let Value::Dict(__d) = &mut self.checkedPublicTests { std::sync::Arc::make_mut(__d).insert(ccxt::runtime::stringify_param(&name), Value::Bool(true)); }');
+        expect(on).toContain('if let Value::Dict(__d) = &mut self.checkedPublicTests { std::sync::Arc::make_mut(__d).insert(name.to_string(), Value::Bool(true)); }');
         expect(on).not.toContain('append_to_array(');
         expect(on).not.toContain('object_keys(');
         expect(on).not.toContain('add_element_to_object(');

@@ -22,7 +22,7 @@ describe ('rust: a dict field written under a literal-key read of a local is a n
     afterAll (() => fs.rmSync (dir, { 'recursive': true, 'force': true }));
     const body = (name: string) => out.split ('fn ').find ((part) => part.startsWith (`${name}(`)) ?? '';
     test ('a literal-key read of a local as the key: native insert with the helper key conversion', () => {
-        expect (body ('a')).toContain ('.insert(crate::runtime::stringify_param(&');
+        expect (body ('a')).toContain ('.insert((');
         expect (body ('a')).not.toContain ('add_element_to_object');
     });
     test ('negative: a variable-key read keeps the helper', () => {

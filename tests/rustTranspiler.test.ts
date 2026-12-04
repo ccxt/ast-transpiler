@@ -2600,7 +2600,7 @@ describe('rust error constructor message arguments', () => {
     test('a class picked at runtime constructs by name through create_error', () => {
         const ts = "function f(table: any, k: any, msg: any) {\n    const e = new table[k] (msg);\n    throw new table[k] (msg);\n}";
         const output = transpiler.transpileRust(ts).content;
-        expect(output).toContain('panic!("{}", crate::exchange_errors::create_error(&crate::runtime::stringify_param(&(get_value(&table, &k))), &crate::runtime::stringify_param(&(msg))));');
+        expect(output).toContain('panic!("{}", crate::exchange_errors::create_error(&(get_value(&table, &k)).to_string(), (msg).to_string()));');
         expect(output).toContain('Value::from(crate::exchange_errors::create_error(');
         expect(output).not.toContain('::new(');
     });
@@ -2678,7 +2678,7 @@ describe('rust borrowed string literals (Cow payload)', () => {
 
 describe('rust native dict inserts', () => {
     const dynamic = (receiver: string, key: string, value: string) =>
-        `if let Value::Dict(__d) = &mut ${receiver} { std::sync::Arc::make_mut(__d).insert(crate::runtime::stringify_param(&${key}), ${value}); }`;
+        `if let Value::Dict(__d) = &mut ${receiver} { std::sync::Arc::make_mut(__d).insert(${key}.to_string(), ${value}); }`;
 
     test('string-literal write on a typed dict local inserts natively', () => {
         const ts = 'const result: { [key: string]: any } = {};\nresult["k"] = 1;';
@@ -5725,7 +5725,7 @@ describe('plain-dict sources in the base tier and pro files', () => {
     });
 
     test('base extend copies of locals / typed Dict params insert natively', () => {
-        expect(base).toContain('if let Value::Dict(__d) = &mut itemWithKey { std::sync::Arc::make_mut(__d).insert(crate::runtime::stringify_param(&keyName), key.clone()); }');
+        expect(base).toContain('if let Value::Dict(__d) = &mut itemWithKey { std::sync::Arc::make_mut(__d).insert(keyName.to_string(), key.clone()); }');
         // `extend` of a literal + a Dict-typed place declares the bearer.
         expect(base).toContain('result.insert("swap".into(), Value::Bool(false));');
     });
@@ -6369,7 +6369,7 @@ describe('typed dict bearers', () => {
     test('a proven string key place reads and writes natively', () => {
         const out = rs("        const m = {};\n        m[k] = v;\n        return m[k];", 'v: any, k: string');
         expect(out).toContain('let mut m: indexmap::IndexMap<String, Value> = ({');
-        expect(out).toContain('m.insert(crate::runtime::stringify_param(&k), v)');
+        expect(out).toContain('m.insert(k.to_string(), v)');
         expect(out).toContain('m.get(k.as_str().unwrap_or("")).cloned().unwrap_or(Value::Null)');
     });
 
@@ -7179,7 +7179,7 @@ describe('two-level dict bearers', () => {
 
     test('a proven string key place reaches the native entry insert', () => {
         const out = rs("        const d = {};\n        d['a'][k] = v;\n        return d;", 'v: any, k: string');
-        expect(out).toContain('d.entry("a".to_string()).or_default().insert(crate::runtime::stringify_param(&k), v.clone())');
+        expect(out).toContain('d.entry("a".to_string()).or_default().insert(k.to_string(), v.clone())');
     });
 
     test('a bearer with no two-level use keeps the flat map it escapes through', () => {
@@ -8054,7 +8054,7 @@ describe ('rustBearerBoxedKeyWrites', () => {
                 + '        return result;\n'
                 + '    }\n');
             expect(out).toContain('let mut result: indexmap::IndexMap<String, Value> = (');
-            expect(out).toContain('result.insert(crate::runtime::stringify_param(&(crate::value::get_value_k(&value, "id"))), Value::from(vec![value.clone()]));');
+            expect(out).toContain('result.insert((crate::value::get_value_k(&value, "id")).to_string(), Value::from(vec![value.clone()]));');
             expect(out).not.toContain('add_element_to_object(&mut result');
             expect(out).not.toContain('if let Value::Dict(__d) = &mut result');
         });
@@ -8072,7 +8072,7 @@ describe ('rustBearerBoxedKeyWrites', () => {
                 + '    }\n');
             expect(out).toContain('let mut result: indexmap::IndexMap<String, Value> = (');
             expect(out).toContain('if (matches!(&crate::value::get_value_k(&value, "id"), Value::Str(__k) if result.contains_key(__k.as_ref()))) {');
-            expect(out).toContain('result.insert(crate::runtime::stringify_param(&(crate::value::get_value_k(&value, "id"))), value.clone());');
+            expect(out).toContain('result.insert((crate::value::get_value_k(&value, "id")).to_string(), value.clone());');
             expect(out).not.toContain('in_op(&result');
             expect(out).not.toContain('add_element_to_object(&mut result');
         });
@@ -8091,7 +8091,7 @@ describe ('rustBearerBoxedKeyWrites', () => {
                 + '    }\n');
             expect(out).toContain('let mut marketIds: indexmap::IndexMap<String, Value> = (');
             // ral-90rb R2: `market['id'] !== undefined` is a read, so `market` is a read bearer (native `.get("id")`)
-            expect(out).toContain('marketIds.insert(crate::runtime::stringify_param(&(market.get("id").cloned().unwrap_or(Value::Null))), Value::Bool(true));');
+            expect(out).toContain('marketIds.insert((market.get("id").cloned().unwrap_or(Value::Null)).to_string(), Value::Bool(true));');
             expect(out).toContain('Value::Array(marketIds.keys().cloned().map(Value::from).collect())');
             expect(out).not.toContain('add_element_to_object(&mut marketIds');
         });
@@ -8102,7 +8102,7 @@ describe ('rustBearerBoxedKeyWrites', () => {
                 + '        d[0] = v;\n'
                 + '        return d;\n'
                 + '    }\n');
-            expect(out).toContain('d.insert(crate::runtime::stringify_param(&(Value::Int(0))), v);');
+            expect(out).toContain('d.insert((Value::Int(0)).to_string(), v);');
             expect(out).not.toContain('add_element_to_object(&mut d');
         });
 
@@ -8116,7 +8116,7 @@ describe ('rustBearerBoxedKeyWrites', () => {
                 + '        return Object.keys (seen);\n'
                 + '    }\n');
             expect(out).toContain('let mut seen: indexmap::IndexMap<String, Value> = (');
-            expect(out).toContain('seen.insert(crate::runtime::stringify_param(&(crate::value::get_value_k(&value, "id"))), value.clone());');
+            expect(out).toContain('seen.insert((crate::value::get_value_k(&value, "id")).to_string(), value.clone());');
             expect(out).toContain('Value::Array(seen.keys().cloned().map(Value::from).collect())');
             expect(out).not.toContain('add_element_to_object(&mut seen');
             expect(out).not.toContain('object_keys(&seen');
@@ -8128,7 +8128,7 @@ describe ('rustBearerBoxedKeyWrites', () => {
                 + '        result[key] = values;\n'
                 + '        return result;\n'
                 + '    }\n');
-            expect(out).toContain('result.insert(crate::runtime::stringify_param(&key), values);');
+            expect(out).toContain('result.insert(key.to_string(), values);');
         });
 
         test('a value that reads the receiver still binds first', () => {
@@ -8293,7 +8293,7 @@ describe ('rustNestedDictParamWrites', () => {
         });
 
         test('a checker-proven string hop key is stringified', () => {
-            expect(out).toContain('get_mut(&crate::runtime::stringify_param(&code))');
+            expect(out).toContain('get_mut(&code.to_string())');
         });
 
         test('locals are left to the final-text pass (no churn on its output)', () => {
@@ -25663,7 +25663,7 @@ describe('ral-90rd: safeValue / safeDict / safeList result locals', () => {
     test('R2 binance sign: a []-defaulted safeList local joined by a literal is a typed List with a native join', () => {
         const out = write ('ral-90rd-r2a', "    m (params: Dict, query: string) {\n        const orderidlist = this.safeList (params, 'orderidlist', []);\n        const n = orderidlist.length;\n        if (n > 0) {\n            query = query + '&' + 'orderidlist=%5B' + orderidlist.join ('%2C') + '%5D';\n        }\n        return query;\n    }\n");
         expect(out).toContain('let mut orderidlist: crate::value::List = ');
-        expect(out).toContain('orderidlist.iter().map(crate::runtime::stringify_param).collect::<Vec<String>>().join("%2C")');
+        expect(out).toContain('orderidlist.iter().map(ToString::to_string).collect::<Vec<String>>().join("%2C")');
         expect(out).not.toContain('join(&orderidlist');
     });
     test('R2 negative: a no-default safeList local under a null test keeps the helper join', () => {

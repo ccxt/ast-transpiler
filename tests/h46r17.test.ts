@@ -36,7 +36,7 @@ describe ('rust base-exchange parameter', () => {
         expect (output).toContain ('self.markets = (*sourceExchange).markets.as_ref().map(std::sync::Arc::clone)');
         expect (output).toContain ('self.symbols = std::sync::Arc::clone(&(*sourceExchange).symbols)');
         expect (output).toContain ('Value::clone(&(*sourceExchange).id)');
-        expect (output).toContain ('(*sourceExchange).options.get(&crate::runtime::stringify_param(&helper)).cloned().unwrap_or(Value::Null)');
+        expect (output).toContain ('(*sourceExchange).options.get(&helper.to_string()).cloned().unwrap_or(Value::Null)');
         const body = output.slice (output.indexOf ('setMarketsFromExchange'), output.indexOf ('keepBoxed'));
         expect (body).not.toContain ('get_value');
     });

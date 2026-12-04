@@ -1228,7 +1228,7 @@ export class RustTranspiler extends BaseTranspiler {
         const rowRead: any = this.rustStripWrappers(keyNode);
         const plainRead = receiver.isField && isElementAccessExpression(rowRead) && isStringLiteral(rowRead.argumentExpression) && isIdentifier(this.rustStripWrappers(rowRead.expression));
         if ((!plainRead && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) || (receiver.isField ? key.includes('self') : new RegExp(`\\b${receiver.text}\\b`).test(key))) { return undefined; }
-        return `crate::runtime::stringify_param(&${key})`;
+        return this.rustH143R04KeyToString(key);
     }
     // `x[k1][k2] = v` on a `Dict` parameter: the `get_value_mut` hops go native (`get_mut`) and the outer write is a native `insert`. A missing/non-dict hop is a no-op either way (JS ...
     nestedDictWrite(baseExpr, keyNodes: any[], keyTexts: string[], valueText: string, fallbackText: string): string | undefined {
@@ -1264,7 +1264,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (isStringLiteral(keyNode)) { const keyLiteral = keyText.match(/^Value::Str\((.+)\.(?:to_string|into)\(\)\)$/); return keyLiteral === null ? undefined : keyLiteral[1]; }
         const key = keyText.trim();
         if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || key === 'self' || !this.rustKeyIsProvenString(keyNode) || new RegExp(`\\b${receiver.text}\\b`).test(key)) { return undefined; }
-        return this.rustStringLocalIdentifierIsTyped(keyNode) ? `${key}.as_str()` : `&crate::runtime::stringify_param(&${key})`;
+        return this.rustStringLocalIdentifierIsTyped(keyNode) ? `${key}.as_str()` : `&${this.rustH143R04KeyToString(key)}`;
     }
     // Receivers that may be written natively: any local whose every path builds a plain `Value::Map` (name-independent), or a parameter the checker proves is a plain dict.
     rustNativeInsertReceiver(expr): { text: string, isField: boolean, plain: boolean, nameNode: any } | undefined {
@@ -3463,7 +3463,7 @@ export class RustTranspiler extends BaseTranspiler {
         const info = this.rustExchangeParamRead(this.unwrapParens(node.expression));
         if (info === undefined || info.kind !== 'dict') return undefined;
         const key = this.printNode(node.argumentExpression, 0).trim();
-        return `(*${info.receiver}).${info.field}.get(&crate::runtime::stringify_param(&${key})).cloned().unwrap_or(Value::Null)`;
+        return `(*${info.receiver}).${info.field}.get(&${this.rustH143R04KeyToString(key)}).cloned().unwrap_or(Value::Null)`;
     }
     /** `p.f === undefined` and `this.f = p.f` on a base-exchange parameter field: the native test / copy. */
     printExchangeParamFieldOp(node: any): string | undefined {
@@ -8716,7 +8716,7 @@ export class RustTranspiler extends BaseTranspiler {
         // ral-70f: an `Option<String>` ral-70f reader upper key boxes in `acc`; its entry key is the text `stringify_param` of that box made (`k.as_deref().unwrap_or("null").to_string()`,...
         const upper70f = upper !== undefined && isIdentifier(upper) && this.rustScalarLocalOf(upper)?.kind === 'ostr' && this.rust70fReaderLocal(this.rustDeclaredNode(upper), true);
         const upperBox = upper70f ? this.printNode(upper, 0).trim() : (upper !== undefined ? super.printIdentifier(upper) : '');
-        const upperKey = upper70f ? `${super.printIdentifier(upper)}.as_deref().unwrap_or("null").to_string()` : `crate::runtime::stringify_param(&${upperBox})`;
+        const upperKey = upper70f ? `${super.printIdentifier(upper)}.as_deref().unwrap_or("null").to_string()` : this.rustH143R04KeyToString(upperBox);
         const insert = upper !== undefined && acc === `get_value_mut(&mut self.${field}, &${upperBox})`
             ? `if let Value::Dict(__bf03d0) = &mut self.${field} { let __bf03e1 = std::sync::Arc::make_mut(__bf03d0).entry(${upperKey}).or_insert(Value::Null); `
                 + `if let Value::Dict(__r05d) = __bf03e1 { std::sync::Arc::make_mut(__r05d).insert(${keyText}, ${value}); } }`
@@ -8735,7 +8735,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (acc !== `get_value_mut(&mut self.${field}, &${this.printNode(upper, 0).trim()})` || this.rustValueBorrowsSelf(isBinaryExpression(left.parent) ? left.parent.right : undefined)) return undefined;
         const last: Node = this.rustSkipWrappers(left.argumentExpression);
         const lastText = isStringLiteral(last) ? `${JSON.stringify(String(last.text))}.to_string()`
-            : isIdentifier(last) && this.rustScalarLocalOf(last) === undefined && this.rustPlainValueBinding(last) ? `crate::runtime::stringify_param(&${super.printIdentifier(last)})` : undefined;
+            : isIdentifier(last) && this.rustScalarLocalOf(last) === undefined && this.rustPlainValueBinding(last) ? `${super.printIdentifier(last)}.to_string()` : undefined;
         if (lastText === undefined) return undefined;
         const insert = `if let Value::Dict(__bf03d0) = &mut self.${field} { let __bf03e1 = std::sync::Arc::make_mut(__bf03d0).entry(${super.printIdentifier(upper)}.as_deref().unwrap_or("null").to_string()).or_insert(Value::Null); `
             + `if let Value::Dict(__r05d) = __bf03e1 { std::sync::Arc::make_mut(__r05d).insert(${lastText}, ${value}); } }`;
@@ -8756,7 +8756,7 @@ export class RustTranspiler extends BaseTranspiler {
         const lkind = isIdentifier(last) ? this.rustScalarLocalOf(last)?.kind : undefined;
         const lname = isIdentifier(last) ? super.printIdentifier(last) : '';
         const lastText = isStringLiteral(last) ? `${JSON.stringify(String(last.text))}.to_string()`
-            : this.rustScalarUseForms.get(last) !== 'nkey' ? (lkind === undefined && isIdentifier(last) && this.rustPlainValueBinding(last) ? `crate::runtime::stringify_param(&${this.unCamelCaseIfNeeded(this.ReservedKeywordsReplacements[last.text] ?? last.text)})` : undefined)
+            : this.rustScalarUseForms.get(last) !== 'nkey' ? (lkind === undefined && isIdentifier(last) && this.rustPlainValueBinding(last) ? `${this.unCamelCaseIfNeeded(this.ReservedKeywordsReplacements[last.text] ?? last.text)}.to_string()` : undefined)
                 : lkind === 'str' ? `${lname}.to_string()` : lkind === 'ostr' ? `${lname}.as_deref().unwrap_or("null").to_string()` : undefined;
         if (lastText === undefined) return undefined;
         // borrow safety of the insert (the key's type is decided on the AST by rustNestedFieldUpperKeyUse): a value whose expression borrows `self` (rustValueBorrowsSelf, from the node) i...
@@ -15151,7 +15151,7 @@ export class RustTranspiler extends BaseTranspiler {
         const dynamicClass = this.rustDynamicErrorClass(node);
         if (dynamicClass !== undefined) {
             const args = node.arguments.map(a => this.printNode(a, identation)).join(', ');
-            const built = `crate::exchange_errors::create_error(&crate::runtime::stringify_param(&(${dynamicClass})), &crate::runtime::stringify_param(&(${args})))`;
+            const built = `crate::exchange_errors::create_error(&(${dynamicClass}).to_string(), (${args}).to_string())`;
             return node.parent?.kind === SyntaxKind.ThrowStatement ? built : `Value::from(${built})`;
         }
         // Classes the ccxt post-pass routes to the same constructors — their message argument is audited too; every other `X::new(..)` prints as before.
@@ -16866,7 +16866,7 @@ export class RustTranspiler extends BaseTranspiler {
     rustDictCloneGrowth(line: string): number {
         // a dynamic `throw new E[k](m)` prints `(read)::new(m)`; the ccxt create_error rewrite wraps both operands
         const thrown = /^\s*panic!\("\{\}", .*::new\(/.test(line)
-            ? 'crate::exchange_errors::create_error(&crate::runtime::stringify_param(&('.length + ')), &crate::runtime::stringify_param(&('.length + ')))'.length - '::new('.length - 1 : 0;
+            ? 'crate::exchange_errors::create_error(&('.length + ').to_string(), ('.length + ').to_string())'.length - '::new('.length - 1 : 0;
         const masked = line.replace(/"(?:[^"\\]|\\.)*"/g, (m) => '"' + ' '.repeat(Math.max(0, m.length - 2)) + '"');
         let n = 0;
         // eslint-disable-next-line no-useless-escape
@@ -18085,7 +18085,7 @@ export class RustTranspiler extends BaseTranspiler {
         const declaration: Declaration | undefined = this.rustDeclarationOfIdentifier(access.expression);
         if (declaration === undefined || this.rustBorrowedLocalKind(declaration) !== 'list' || this.rustOptContainerLocals.has(declaration)) return undefined;
         const literal = this.rustNativeStringLiteralArg(node.arguments[0]);
-        return `Value::Str(${this.printNode(access.expression, 0).trim()}.iter().map(crate::runtime::stringify_param).collect::<Vec<String>>().join("${literal}").into())`;
+        return `Value::Str(${this.printNode(access.expression, 0).trim()}.iter().map(ToString::to_string).collect::<Vec<String>>().join("${literal}").into())`;
     }
     printJoinCall(node, identation, name = undefined, parsedArg = undefined) {
         return this.printBorrowedListJoin(node) ?? this.printOptListJoin(node) ?? this.printLentListJoin(node) ?? this.printStrVecParamJoin(node) ?? this.printVecJoin(node) ?? this.printNativeStringJoin(node, name)
@@ -19340,7 +19340,7 @@ export class RustTranspiler extends BaseTranspiler {
         } else if (!isVariableDeclaration(declaration) || declaration.initializer === undefined || declaration.initializer.kind === SyntaxKind.NewExpression) { return undefined; }
         if (this.placeKeyNative(key) || this.rustScalarLocalOf(key) !== undefined || this.rustStringLocalIdentifierIsTyped(key)) return undefined;
         if (isVariableDeclaration(declaration) && (this.rustNilLocalKind(declaration) !== undefined || this.rustStringMethodLocalInit(declaration) !== undefined)) return undefined;
-        return `crate::runtime::stringify_param(&${text})`;
+        return `${text}.to_string()`;
     }
     // ── typed dict bearers ──────────────────────────────────────────────────── A local that builds one object literal, is only read/written by literal keys and moves at most once is...
     private rustDictBearerDecisions = new WeakMap<any, boolean>();
@@ -20298,7 +20298,7 @@ export class RustTranspiler extends BaseTranspiler {
         return undefined;
     }
     // A write key of any boxed type: `add_element_to_object` stores a non-`Str` key through `stringify_simple`, which `stringify_param` is, so the same call is the whole key conversio...
-    stringifiedWriteKeyArg(key: any, text: string): string | undefined { if (!this.keyTextIsValuePlace(key, text)) return undefined; return `crate::runtime::stringify_param(&(${text}))`; }
+    stringifiedWriteKeyArg(key: any, text: string): string | undefined { if (!this.keyTextIsValuePlace(key, text)) return undefined; return this.rustH143R04KeyToString(text); }
     // The printed text of a key place that is a `Value` and safe to evaluate in a key position: no nested statement, assignment or await.
     keyTextIsValuePlace(key: any, text: string): boolean {
         if (text === '' || text.includes(';') || /(?:^|[^=!<>])=\s/.test(text) || /\bawait\b/.test(text)) { return false; }
@@ -38961,7 +38961,7 @@ export class RustTranspiler extends BaseTranspiler {
                 return `"${this.escapeRustStringLiteral(String(stripped.text))}".to_string()`;
             }
             const trimmed = kText.trim();
-            if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(trimmed)) return `ccxt::runtime::stringify_param(&${trimmed})`;
+            if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(trimmed)) return `${trimmed}.to_string()`;
             return undefined;
         };
         const rawVal = rhs.trim();
@@ -40084,6 +40084,11 @@ export class RustTranspiler extends BaseTranspiler {
         if (isTwo) return `${call}.map_or(Value::Null, Value::Bool)`;
         const dflt = this.unwrapParens(args[2]).kind === SyntaxKind.TrueKeyword ? 'true' : 'false';
         return `Value::Bool(${call}.unwrap_or(${dflt}))`;
+    }
+    // ---- H143-R04: Display/ToString key lowering ----
+    rustH143R04KeyToString(expr: string): string {
+        const t = expr.trim();
+        return /^[A-Za-z_][A-Za-z0-9_]*$/.test(t) ? `${t}.to_string()` : `(${t}).to_string()`;
     }
 }
 (RustTranspiler as any).RUST_BY_REF_GENERATED_READERS = new RegExp((RustTranspiler as any).RUST_BY_REF_GENERATED_READERS.source + '|^safeStringList$');
