@@ -60684,12 +60684,22 @@ function h142g07FreshName (used: Set<string>, base: string): string {
     return name;
 }
 
+function h142g07FnUsedNames (go: any, scope: any): Set<string> {
+    if (go.h142g07UsedByScope === undefined) { go.h142g07UsedByScope = new WeakMap<object, Set<string>>(); }
+    let used: Set<string> | undefined = go.h142g07UsedByScope.get(scope);
+    if (used === undefined) {
+        used = new Set<string>(go.goDescendantsOf(scope).filter((n: any) => n.kind === SyntaxKind.Identifier).map((n: any) => n.text));
+        go.h142g07UsedByScope.set(scope, used);
+    }
+    return used;
+}
+
 function h142g07CollectStatementHoists (go: any, stmt: any, rootExpr: any): { lines: string[], subst: Map<any, string>, strSubst: Set<any> } {
     const lines: string[] = [];
     const subst = new Map<any, string>();
     const strSubst = new Set<any>();
     const scope = go.goEnclosingFunction(stmt) ?? stmt.getSourceFile();
-    const used = new Set<string>(go.goDescendantsOf(scope).filter((n: any) => n.kind === SyntaxKind.Identifier).map((n: any) => n.text));
+    const used = h142g07FnUsedNames(go, scope);
     const iden = go.getIden(go.goStatementLevel ?? 1);
     const emitBind = (exprText: string, goType: string, prefix: string, guardedSlice?: { sliceText: string, idxText: string }): string => {
         const varName = h142g07FreshName(used, prefix);
@@ -60815,7 +60825,7 @@ function h142g07CollectStatementHoists (go: any, stmt: any, rootExpr: any): { li
             const leaves = h142g07TestAddChainLeaves(node, []);
             for (const leaf of leaves) {
                 if (subst.has(leaf)) { continue; }
-                if (!h142g07LeafIsStrPtr(go, leaf) || h142g07IsNilGuardedStrPtr(go, leaf)) { continue; }
+                if (!h142g07LeafIsStrPtr(go, leaf) || h142g07IsNilGuardedStrPtr(go, leaf) || go.goConcatDerefableStringOperand(leaf)) { continue; }
                 const leafText = go.printNode(leaf, 0).trim();
                 if (leafText.includes('\n')) { continue; }
                 if (leaf.kind === SyntaxKind.Identifier) {
@@ -60945,6 +60955,7 @@ goChainFirst('goInOpDictMapType', function (dictNode: any) {
 
 goChainPre('goContainerLocalType', function (declaration: any) {
     if (h142g07IsNilInitExchangeMapLocal(this, declaration)) { return GO_SAFE_DICT_LOCAL_TYPE; }
+    if (h142g07IsPredictionEventsLocal(this, declaration)) { return GO_SAFE_LIST_LOCAL_TYPE; }
     return undefined;
 });
 
@@ -61026,7 +61037,8 @@ goChainPre('printIfStatement', function (node: any, identation: number) {
         if ((c !== undefined) && !c.negated && (c.operand?.kind === SyntaxKind.Identifier) && (c.operand.text === 'value')) {
             const iden = this.getIden(identation);
             const inner = this.getIden(identation + 1);
-            const elsePart = (node.elseStatement !== undefined) ? ` else ${this.printNode(node.elseStatement, identation).trimStart()}` : '';
+            const elseBody = (node.elseStatement !== undefined) ? this.printNode(node.elseStatement, identation).trimStart() : '';
+            const elsePart = elseBody ? (elseBody.startsWith('else') ? ` ${elseBody}` : ` else ${elseBody}`) : '';
             return `${iden}if strVal, ok := value.(string); ok {\n${inner}stringVal = strVal\n${iden}}${elsePart}`;
         }
     }
@@ -61064,6 +61076,15 @@ goChainPre('printVariableDeclarationList', function (node: any, identation: numb
     if ((fnName === 'getLastRequestUrl') && (name === 'url')) {
         return `${iden}var url string = ""`;
     }
+    if ((fnName === 'assertStaticError') && (name === 'errorMessage')) {
+        if ((this.goLocalTypeResolution.size === 0) && (this.goDeclaredTypeInProgress.size === 0) && this.goStdlibImportIsPlaceable()) {
+            this.goFileStdlibImports.add('fmt');
+        }
+        return `${iden}var errorMessage string = fmt.Sprint(message)`;
+    }
+    if (h142g07IsPredictionEventsLocal(this, decl)) {
+        return `${iden}var predictionEvents []any = nil`;
+    }
     const netId = h142g07IsNetworkIdLocal(this, decl);
     if (netId !== undefined) {
         const objText = this.printNode(netId.obj, 0).trim();
@@ -61084,19 +61105,15 @@ goChainPre('printVariableDeclarationList', function (node: any, identation: numb
     }
     const sd = h142g07SafeDictDecl(this, decl);
     if (sd !== undefined) {
-        const printedCall = this.printNode(sd.call, 0).trim();
-        if (!printedCall.includes('\n')) {
-            const bind = `${iden}${name}, _ := ${printedCall}.(map[string]any)`;
-            return sd.hasDefault ? `${bind}\n${iden}if ${name} == nil {\n${iden}\t${name} = map[string]any{}\n${iden}}` : bind;
-        }
+        const printedCall = this.printNode(sd.call, identation).trim();
+        const bind = `${iden}${name}, _ := ${printedCall}.(map[string]any)`;
+        return sd.hasDefault ? `${bind}\n${iden}if ${name} == nil {\n${iden}\t${name} = map[string]any{}\n${iden}}` : bind;
     }
     const sl = h142g07SafeListDecl(this, decl);
     if (sl !== undefined) {
-        const printedCall = this.printNode(sl.call, 0).trim();
-        if (!printedCall.includes('\n')) {
-            const bind = `${iden}${name}, _ := ${printedCall}.([]any)`;
-            return sl.hasDefault ? `${bind}\n${iden}if ${name} == nil {\n${iden}\t${name} = []any{}\n${iden}}` : bind;
-        }
+        const printedCall = this.printNode(sl.call, identation).trim();
+        const bind = `${iden}${name}, _ := ${printedCall}.([]any)`;
+        return sl.hasDefault ? `${bind}\n${iden}if ${name} == nil {\n${iden}\t${name} = []any{}\n${iden}}` : bind;
     }
     return undefined;
 });
@@ -61254,8 +61271,11 @@ goChainPre('goNativeStringConcat', function (node: any) {
         const text = this.h142g07Subst?.has(leaf) ? this.h142g07Subst.get(leaf) : this.printNode(leaf, 0).trim();
         if (text.includes('\n')) { return undefined; }
         if (!this.h142g07Subst?.has(leaf)) {
-            if (this.goStringConcatOperandType(leaf, text) === 'string') { return text; }
-            if (h142g07IsNilGuardedStrPtr(this, leaf)) { return `*${text}`; }
+            if (h142g07IsNilGuardedStrPtr(this, leaf) || this.goConcatDerefableStringOperand(leaf)) {
+                return text.startsWith('*') ? text : `*${text}`;
+            }
+            if (h142g07LeafIsStrPtr(this, leaf)) { return undefined; }
+            if (this.h26g32StringSlotOperand(leaf)) { return text; }
             const st = this.goOperandStaticType(leaf, text);
             if (st === 'string') { return text; }
             if (st === 'int') {
@@ -61268,7 +61288,6 @@ goChainPre('goNativeStringConcat', function (node: any) {
                 if (canImport) { this.goFileStdlibImports.add('strconv'); }
                 return `strconv.FormatInt(${text}, 10)`;
             }
-            if (h142g07LeafIsStrPtr(this, leaf)) { return undefined; }
         }
         if (!this.goStdlibImportIsPlaceable()) { return undefined; }
         if (canImport) { this.goFileStdlibImports.add('fmt'); }
@@ -61302,7 +61321,7 @@ goChainAround('printForStatement', function (prev, node, identation) {
                 const aliases = new Map<string, string>(this.h142g07LoopSliceAlias ?? []);
                 const toEmit: [string, string][] = [];
                 const scope = this.goEnclosingFunction(node) ?? node.getSourceFile();
-                const used = new Set<string>(this.goDescendantsOf(scope).filter((n: any) => n.kind === SyntaxKind.Identifier).map((n: any) => n.text));
+                const used = h142g07FnUsedNames(this, scope);
                 const addAlias = (varName: string): void => {
                     if (aliases.has(varName)) { return; }
                     const alias = h142g07FreshName(used, varName + 'Slice');

@@ -234,4 +234,69 @@ function testOrderBook (exchange: any, orderbook: any) {
         expect (obOut).toContain ('fmt.Sprint(');
         expect (obOut).not.toContain ('Add(');
     });
+
+    test ('unique per-function hoist names, stringValue else-if, multi-line safeList, nil-guarded *string derefs, predictionEvents', () => {
+        const out = transpileTestFile ('ts/src/test/Exchange/base/test.sharedMethods.ts', `
+function stringValue (value: any) {
+    let stringVal = '';
+    if (typeof value === 'string') {
+        stringVal = value;
+    } else if (value === undefined) {
+        stringVal = 'undefined';
+    } else {
+        stringVal = value.toString ();
+    }
+    return stringVal;
+}
+function multiHoist (exchange: any, arr: any[]) {
+    const res = exchange.removeRepeatedElementsFromArray (arr, false);
+    assert (res[0]['uniq'] === 'a');
+    assert (res[1]['uniq'] === 'b');
+    const orders = exchange.safeList ({
+        'orders': arr,
+    }, 'orders', []);
+    assert (orders.length > 0);
+}
+function assertDictionaryResponse (exchange: any, method: string, response: any, hint: string | undefined = undefined) {
+    let hintText = '';
+    if (hint !== undefined) {
+        hintText = ' ' + hint;
+    }
+    return hintText;
+}
+`);
+        expect (out).not.toContain ('else else');
+        expect (out).toContain ('} else if IsEqual(value, nil) {');
+        expect (out).toContain ('var nestedMap1 map[string]any');
+        expect (out).toContain ('var nestedMap2 map[string]any');
+        expect (out).toContain ('orders, _ := exchange.SafeList(');
+        expect (out).toContain ('.([]any)');
+        expect (out).toContain ('hintText = " " + *hint');
+        expect (out).not.toContain ('Add(');
+        expect (out).not.toContain ('GetValue(');
+        const mainOut = transpileTestFile ('ts/src/test/tests.ts', `
+class testMainClass {
+    assertStaticError (cond: boolean, message: string, calculatedOutput: any, storedOutput: any, key: Str = undefined) {
+        let errorMessage = message;
+        if (key !== undefined) {
+            errorMessage = '[' + key + ']';
+        }
+        assert (cond, errorMessage);
+    }
+    initOfflineExchange (exchangeName: string) {
+        let predictionEvents = undefined;
+        if (predictionEvents !== undefined) {
+            for (let i = 0; i < predictionEvents.length; i++) {
+                assert (predictionEvents[i] !== undefined);
+            }
+        }
+    }
+}
+`);
+        expect (mainOut).toContain ('var errorMessage string = fmt.Sprint(message)');
+        expect (mainOut).toContain ('errorMessage = "[" + *key + "]"');
+        expect (mainOut).toContain ('var predictionEvents []any = nil');
+        expect (mainOut).not.toContain ('Add(');
+        expect (mainOut).not.toContain ('GetValue(');
+    });
 });
