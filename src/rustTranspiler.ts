@@ -27077,7 +27077,7 @@ export class RustTranspiler extends BaseTranspiler {
         const n: any = this.rustStripWrappers(node);
         if (this.rustWsCacheUndefined(n)) return 'None';
         // a proven watch result: the runtime's marker test converts the resolved value once
-        if (this.rustWsWatchResultKind(n) === 'book') return `${this.printNode(n, 0).trim()}.into()`;
+        if (this.rustWsWatchResultKind(n) === 'book' || this.rustH142R02WatchedBookInit(n)) return `${this.printNode(n, 0).trim()}.into()`;
         if (this.rustWsBookMapRead(n)) return this.rustWsBookMapReadText(n);
         if (this.rustWsBookCtor(n)) { this.rustWsBookCtorBare.add(n); try { return `Some(${this.printNode(n, 0).trim()})`; } finally { this.rustWsBookCtorBare.delete(n); } }
         if (isConditionalExpression(n)) return `(if ${this.printCondition(n.condition, 0).trim()} { ${this.rustWsBookOptText(n.whenTrue)} } else { ${this.rustWsBookOptText(n.whenFalse)} })`;
@@ -27137,7 +27137,7 @@ export class RustTranspiler extends BaseTranspiler {
             const list: any = declaration.parent;
             const init: any = this.rustStripWrappers(declaration.initializer);
             const kind = init === undefined || (this.isTestSource(declaration) && !this.rustH141R01TestBookCtor(init)) ? undefined
-                : (this.rustWsBookOptSource(init, false) || this.rustWsCacheUndefined(init) || this.rustWsWatchResultKind(init) === 'book' ? 'opt' : (this.rustWsBookCtorLike(init) || this.rustH141R01TestBookCtor(init) ? 'book' : undefined));
+                : (this.rustWsBookOptSource(init, false) || this.rustWsCacheUndefined(init) || this.rustWsWatchResultKind(init) === 'book' || this.rustH142R02WatchedBookLocal(declaration) ? 'opt' : (this.rustWsBookCtorLike(init) || this.rustH141R01TestBookCtor(init) ? 'book' : undefined));
             if (kind !== undefined && list?.kind === SyntaxKind.VariableDeclarationList && list.declarations.length === 1) {
                 const forms = new Map<Node, 'bare' | 'box' | 'test' | 'field' | 'meta' | 'cpush' | 'lend'>();
                 let reads = 0;
@@ -39608,6 +39608,45 @@ export class RustTranspiler extends BaseTranspiler {
         return isDictBearer
             ? `${kExpr}.as_str().and_then(|__k| ${recvExpr}.get(__k)).cloned().unwrap_or(Value::Null)`
             : `${recvExpr}.as_map().and_then(|__m| ${kExpr}.as_str().and_then(|__k| __m.get(__k)).cloned()).unwrap_or(Value::Null)`;
+    }
+    // ---- H142-R02: type awaited WsOrderBook locals as Option<Book> so Value::limit reaches 0 sites ----
+    private rustH142R02HasBookLimitCall(declaration: any): boolean {
+        if (declaration === undefined || !isIdentifier(declaration.name)) return false;
+        const scope = this.rustEnclosingFunction(declaration);
+        if (scope === undefined) return false;
+        for (const n of this.rustScopeNameNodes(scope, String(declaration.name.text)) as any[]) {
+            if (n === declaration.name || !isIdentifier(n) || this.rustDeclarationOfIdentifier(n) !== declaration) continue;
+            const p: any = n.parent;
+            if (isPropertyAccessExpression(p) && p.expression === n && String(p.name.text) === 'limit' && isCallExpression(p.parent) && p.parent.expression === p && p.parent.arguments.length === 0) return true;
+        }
+        return false;
+    }
+    rustH142R02WatchedBookLocal(declaration: any): boolean {
+        if (declaration === undefined || !isVariableDeclaration(declaration) || !isIdentifier(declaration.name)) return false;
+        const file = String(declaration.getSourceFile?.()?.fileName ?? '').replace(/\\/g, '/');
+        if (!/(?:^|\/)ts\/src\/(?:pro|prediction)\//.test(file) || /(?:^|\/)test\//.test(file) || this.isTestSource(declaration)) return false;
+        const init: any = this.rustStripWrappers(declaration.initializer);
+        if (init?.kind !== SyntaxKind.AwaitExpression) return false;
+        const awaited: any = this.unwrapParens(init.expression);
+        const isSelfCall = awaited !== undefined && isCallExpression(awaited) && isPropertyAccessExpression(awaited.expression) && awaited.expression.expression.kind === SyntaxKind.ThisKeyword;
+        const isFlightIdent = awaited !== undefined && isIdentifier(awaited);
+        if (!isSelfCall && !isFlightIdent) return false;
+        const type: any = declaration.type;
+        const declaredBook = type?.kind === SyntaxKind.TypeReference && isIdentifier(type.typeName) && String(type.typeName.text) === 'WsOrderBook';
+        return declaredBook || (isSelfCall && this.rustH142R02EnclosingReturnsOrderBook(declaration) && this.rustH142R02HasBookLimitCall(declaration));
+    }
+    private rustH142R02EnclosingReturnsOrderBook(declaration: any): boolean {
+        const fn: any = this.rustEnclosingFunction(declaration);
+        const ret: any = fn?.type;
+        if (ret?.kind !== SyntaxKind.TypeReference || !isIdentifier(ret.typeName) || String(ret.typeName.text) !== 'Promise' || ret.typeArguments?.length !== 1) return false;
+        const inner: any = ret.typeArguments[0];
+        return inner?.kind === SyntaxKind.TypeReference && isIdentifier(inner.typeName) && String(inner.typeName.text) === 'OrderBook';
+    }
+    rustH142R02WatchedBookInit(node: any): boolean {
+        let up: any = node;
+        while (isParenthesizedExpression(up?.parent) || isAsExpression(up?.parent) || isNonNullExpression(up?.parent)) up = up.parent;
+        const decl: any = up?.parent;
+        return decl !== undefined && isVariableDeclaration(decl) && decl.initializer === up && this.rustH142R02WatchedBookLocal(decl);
     }
 }
 (RustTranspiler as any).RUST_BY_REF_GENERATED_READERS = new RegExp((RustTranspiler as any).RUST_BY_REF_GENERATED_READERS.source + '|^safeStringList$');

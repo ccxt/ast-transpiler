@@ -4774,5 +4774,9 @@ export declare class RustTranspiler extends BaseTranspiler {
     private rustH141R07IsNumericExpr;
     printH141R07TestCacheRow(link: any, outerNode: any): string | undefined;
     printH141R07TestElementAccess(acc: string, receiver: any, key: any, link: any, outerNode: any): string | undefined;
+    private rustH142R02HasBookLimitCall;
+    rustH142R02WatchedBookLocal(declaration: any): boolean;
+    private rustH142R02EnclosingReturnsOrderBook;
+    rustH142R02WatchedBookInit(node: any): boolean;
 }
 export {};
