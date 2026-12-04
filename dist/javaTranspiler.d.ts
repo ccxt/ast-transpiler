@@ -832,5 +832,10 @@ export declare class JavaTranspiler extends BaseTranspiler {
     h142J02IsImmutableStringList(listDecl: any): string[] | undefined;
     h142J02ArgumentMatchesSlot(arg: any, slot: 'String' | 'Long' | 'Map'): boolean;
     h142J02PrintTestClosedListDynamicCall(node: any, identation: any): string | undefined;
+    h142J05IsUnshadowedTestCallRange(node: any, name: string, minArgs: number, maxArgs: number): boolean;
+    h142J05IsStringOrNullishArg(arg: any): boolean;
+    h142J05TestCryptoAlgoIdentifier(node: any, idValue: string): string | undefined;
+    h142J05TestTypedLocalType(init: any): string | undefined;
+    h142J05TestHelperCall(node: any, identation: any): string | undefined;
 }
 export {};

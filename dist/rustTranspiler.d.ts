@@ -4778,5 +4778,26 @@ export declare class RustTranspiler extends BaseTranspiler {
     rustH142R02WatchedBookLocal(declaration: any): boolean;
     private rustH142R02EnclosingReturnsOrderBook;
     rustH142R02WatchedBookInit(node: any): boolean;
+    rustH142R04CryptoReceiver(node: any): string;
+    rustH142R04StrArg(arg: any, identation: number): string;
+    rustH142R04OptStrArg(arg: any, identation: number): string;
+    rustH142R04BoolArg(arg: any, identation: number): string;
+    rustH142R04EncodeArg(arg: any, identation: number): string;
+    rustH142R04DictRefArg(arg: any, identation: number): string;
+    rustH142R04OptDictRefArg(arg: any, identation: number): string;
+    printRustH142R04CryptoCall(node: any, identation: number): string | undefined;
+    private rustH142R05IsShadowed;
+    private rustH142R05HelperArg;
+    private rustH142R05ToJsonValueExpr;
+    printH142R05TestHelperCall(node: any): string | undefined;
+    private static readonly H142R06_BOOL_FREE_FNS;
+    private static readonly H142R06_BOOL_METHODS;
+    private rustH142R06IsNativeBoolAssignTarget;
+    rustH142R06TestValueLogical(node: any): boolean;
+    printH142R06TestValueNot(node: any): string | undefined;
+    printH142R06TestAssertCall(node: any, identation: number): string | undefined;
+    private rustH142R06IsNegated;
+    private rustH142R06TextIsNativeBool;
+    printH142R06TestCondition(node: any, printedExpr: string): string | undefined;
 }
 export {};
