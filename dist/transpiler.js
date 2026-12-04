@@ -87657,6 +87657,12 @@ goChainPre("printCustomBinaryExpressionIfAny", function(node, identation) {
     const rType = r?.kind === SyntaxKind5.Identifier ? this.goDeclaredTypeOfIdentifier(r) : void 0;
     const lIsNil = goIsNilNode(l);
     const rIsNil = goIsNilNode(r);
+    if (l?.kind === SyntaxKind5.Identifier && rIsNil && h142g04ConcreteParamSpec(this, this.goValueDecl(l))?.type === "any") {
+      return `${this.printNode(l, 0).trim()} ${isEq ? "==" : "!="} nil`;
+    }
+    if (r?.kind === SyntaxKind5.Identifier && lIsNil && h142g04ConcreteParamSpec(this, this.goValueDecl(r))?.type === "any") {
+      return `nil ${isEq ? "==" : "!="} ${this.printNode(r, 0).trim()}`;
+    }
     if (!lIsNil && !rIsNil && (lType === "*string" && rType !== "*string" && r?.kind !== SyntaxKind5.StringLiteral || rType === "*string" && lType !== "*string" && l?.kind !== SyntaxKind5.StringLiteral)) {
       const lText = this.printNode(node.left, identation).trim();
       const rText = this.printNode(node.right, identation).trim();
@@ -87672,10 +87678,59 @@ goChainPre("printCustomBinaryExpressionIfAny", function(node, identation) {
   }
   return void 0;
 });
+goChainAround("printIfStatement", function(prev, node, identation) {
+  if (h131g07IsTestSource(this, node) && node?.elseStatement === void 0 && node?.parent?.kind !== SyntaxKind5.IfStatement) {
+    const cond = goUnwrapTypeExpr(node.expression);
+    if (cond?.kind === SyntaxKind5.BinaryExpression && cond.operatorToken?.kind === SyntaxKind5.AmpersandAmpersandToken) {
+      const rhs = goUnwrapTypeExpr(cond.right);
+      if (rhs?.kind === SyntaxKind5.BinaryExpression && rhs.operatorToken?.kind === SyntaxKind5.InKeyword) {
+        const keyNode = goUnwrapTypeExpr(rhs.left);
+        const mapNode = goUnwrapTypeExpr(rhs.right);
+        const isMarketsOrCurrencies = mapNode?.kind === SyntaxKind5.PropertyAccessExpression && mapNode.expression?.kind === SyntaxKind5.Identifier && mapNode.expression.text === "exchange" && (mapNode.name?.text === "markets" || mapNode.name?.text === "currencies");
+        if (keyNode?.kind === SyntaxKind5.Identifier && this.goDeclaredTypeOfIdentifier(keyNode) === "*string" && isMarketsOrCurrencies && node.thenStatement?.kind === SyntaxKind5.Block) {
+          const hasNilGuard = (n) => {
+            const u = goUnwrapTypeExpr(n);
+            if (this.goNilComparisonOf(u, keyNode, SyntaxKind5.ExclamationEqualsToken, SyntaxKind5.ExclamationEqualsEqualsToken)) {
+              return true;
+            }
+            if (u?.kind === SyntaxKind5.BinaryExpression && u.operatorToken?.kind === SyntaxKind5.AmpersandAmpersandToken) {
+              return hasNilGuard(u.left) || hasNilGuard(u.right);
+            }
+            return false;
+          };
+          if (hasNilGuard(cond.left)) {
+            const iden = this.getIden(identation);
+            const inner = this.getIden(identation + 1);
+            const outerCond = this.printNode(cond.left, 0).trim();
+            const mapText = this.printNode(mapNode, 0).trim();
+            const keyText = this.printNode(keyNode, 0).trim();
+            const body = this.printBlock(node.thenStatement, identation + 1);
+            const sep = body.startsWith(" ") ? "" : " ";
+            return `${iden}if ${outerCond} {
+${inner}if _, ok := ${mapText}[*${keyText}]; ok${sep}${body}
+${iden}}`;
+          }
+        }
+      }
+    }
+  }
+  return prev.call(this, node, identation);
+});
 goChainAround("printCondition", function(prev, node, identation) {
   const parent = node?.parent;
   if (parent?.kind === SyntaxKind5.IfStatement && parent.expression === node && h131g07IsTestSource(this, node)) {
     const u = goUnwrapTypeExpr(node);
+    if (u?.kind === SyntaxKind5.BinaryExpression && u.operatorToken?.kind === SyntaxKind5.InKeyword) {
+      const k = goUnwrapTypeExpr(u.left);
+      const m = goUnwrapTypeExpr(u.right);
+      if (k?.kind === SyntaxKind5.ElementAccessExpression && k.expression?.kind === SyntaxKind5.Identifier && this.goDeclaredTypeOfIdentifier(k.expression) === "[]string" && m?.kind === SyntaxKind5.PropertyAccessExpression && m.expression?.kind === SyntaxKind5.Identifier && m.expression.text === "exchange" && (m.name?.text === "currencies" || m.name?.text === "markets")) {
+        const mapText = this.printNode(m, 0).trim();
+        const keyText = this.printNode(k, 0).trim();
+        if (!mapText.includes("\n") && !keyText.includes("\n")) {
+          return `${this.getIden(identation)}_, ok := ${mapText}[${keyText}]; ok`;
+        }
+      }
+    }
     const fn = this.goEnclosingFunction(node);
     if (fn?.kind === SyntaxKind5.FunctionDeclaration && fn.name?.text === "assertFeeStructure" && u?.kind === SyntaxKind5.CallExpression && u.arguments?.length === 1 && u.expression?.kind === SyntaxKind5.PropertyAccessExpression && u.expression.expression?.kind === SyntaxKind5.Identifier && u.expression.expression.text === "Number" && u.expression.name?.text === "isInteger" && goUnwrapTypeExpr(u.arguments[0])?.kind === SyntaxKind5.Identifier) {
       const keyText = this.printNode(u.arguments[0], 0).trim();
