@@ -52,6 +52,7 @@ describe('H142-G05: Go test concrete slice/string/map typing (IsArray, IsString,
         expect(out).toContain('len(bids)');
         expect(out).toContain('len(res1)');
         expect(out).not.toContain('GetArrayLength(');
+        expect(out).not.toContain('DerefScalar(');
     });
 
     test('positive: testMainClass.skippedMethods, getExchangeCode, !IsString else-if, and SafeDict InOp lower natively', () => {
