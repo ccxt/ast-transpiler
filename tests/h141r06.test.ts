@@ -48,7 +48,7 @@ describe('H141-R06: test-tier concrete equality emission without is_equal', () =
         expect(on).toContain('.as_f64() == Some(1.0)');
         expect(on).toContain('.as_f64() == Some(0.123)');
         expect(on).toContain('.as_bool() == Some(true)');
-        expect(on).toContain('.as_bool() != Some(true)');
+        expect(on).toContain('safe_bool_k_opt(exchange.has, "spot", &[Value::Bool(false)]).unwrap_or(false) != true');
         expect(on).toContain('.as_str() == Some("3")');
         expect(on).toContain('exchange.orders == Value::Null');
         expect(on).not.toContain('is_equal(');

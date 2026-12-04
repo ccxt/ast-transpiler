@@ -268,7 +268,7 @@ function assertInteger (exchange: any, skippedProperties: object, method: string
 }
 `);
         expect (out).toContain ('if _, isInt := key.(int); isInt {');
-        expect (out).toContain ('var isInteger bool = IsInt(value)');
+        expect (out).toContain ('var isInteger bool = reflect.ValueOf(value).CanInt() || reflect.ValueOf(value).CanUint()');
     });
 
     test ('safeDict element .toString() in tests lowers to *exchange.SafeString without ToString', () => {

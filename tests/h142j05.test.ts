@@ -122,8 +122,8 @@ describe('java test-tier native BaseTest wrapper elimination (H142-J05)', () => 
         expect(cryptoOut).toContain('java.util.Map<String, Object> sig1 = io.github.ccxt.base.Crypto.Ecdsa("1a", key, "secp256k1", "sha256");');
         expect(cryptoOut).toContain('java.util.Map<String, Object> sig2 = io.github.ccxt.base.Crypto.Ecdsa(key, key, "secp256k1", null);');
         expect(cryptoOut).toContain('String r1 = io.github.ccxt.base.Crypto.Rsa("hello", key, "sha256");');
-        expect(cryptoOut).toContain('jwt(new java.util.HashMap<String, Object>() {{');
-        expect(cryptoOut).toContain('key.getBytes(java.nio.charset.StandardCharsets.UTF_8), "sha256", true)');
+        expect(cryptoOut).toContain('String j1 = io.github.ccxt.base.Crypto.Jwt(new java.util.HashMap<String, Object>() {{');
+        expect(cryptoOut).toContain('key.getBytes(java.nio.charset.StandardCharsets.UTF_8), "sha256", true, null);');
         expect(cryptoOut).toContain('java.util.Objects.equals(io.github.ccxt.base.Crypto.Crc32("hello", true), 907060870L)');
         expect(cryptoOut).toContain('byte[] encRaw = String.valueOf(raw).getBytes(java.nio.charset.StandardCharsets.UTF_8);');
     });

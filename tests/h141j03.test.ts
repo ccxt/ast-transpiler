@@ -93,7 +93,7 @@ describe('java test-tier native isNullValue, jsonStringify, and base-test equals
     test('test-tier isNullValue and jsonStringify emit Objects.equals(..., null) and Functions.json(...) with typed locals', () => {
         expect(mainOut).toContain('boolean missing = java.util.Objects.equals(a, null);');
         expect(mainOut).toContain('String serialized = io.github.ccxt.base.Functions.json(a);');
-        expect(mainOut).toContain('Object roundtrip = jsonParse(io.github.ccxt.base.Functions.json(b));');
+        expect(mainOut).toContain('Object roundtrip = io.github.ccxt.base.JsonHelper.deserialize(io.github.ccxt.base.Functions.json(b));');
         expect(mainOut).toContain('if (java.util.Objects.equals(a, null) && !java.util.Objects.equals(b, null))');
         expect(mainOut).toContain('Object clean = ((java.util.Objects.equals(a, null))) ? null : a;');
         expect(mainOut).toContain('io.github.ccxt.base.Functions.json(clean)');
