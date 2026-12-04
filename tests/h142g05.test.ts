@@ -178,12 +178,13 @@ describe('H142-G05: Go test concrete slice/string/map typing (IsArray, IsString,
             }
         `);
         expect(out).toContain('var symbolForMarket *string');
-        expect(out).toContain('symbolForMarket = SafeStringPtr(symbol)');
+        expect(out).toContain('if symStr, ok := symbol.(string); ok');
         expect(out).toContain('exchange.Markets[*symbolForMarket]');
+        expect(out).not.toContain('SafeStringPtr(');
         expect(out).not.toContain('InOp(');
     });
 
-    test('positive: testOrderBook keeps bids/asks polymorphic with reflect Len', () => {
+    test('positive: testOrderBook types bidsLength as int with reflect Len and no EvalTruthy on Array.isArray', () => {
         const out = transpileFile('ts/src/test/Exchange/base/test.orderBook.ts', `
             class Exchange {
                 safeList (o: any, k: any, d?: any): any { return d; }
@@ -191,12 +192,66 @@ describe('H142-G05: Go test concrete slice/string/map typing (IsArray, IsString,
             function testOrderBook (exchange: Exchange, orderbook: any) {
                 const bids = exchange.safeList (orderbook, 'bids', []);
                 const bidsLength = bids.length;
+                const isArr = Array.isArray (bids);
+                if (Array.isArray (bids)) {
+                    return isArr ? bidsLength : 0;
+                }
                 return bidsLength;
             }
         `);
         expect(out).toContain('var bids any = exchange.SafeList(orderbook, "bids", []any{})');
-        expect(out).toContain('reflect.ValueOf(bids).Len()');
+        expect(out).toContain('var bidsLength int = reflect.ValueOf(bids).Len()');
+        expect(out).toContain('var isArr bool = (bids != nil && reflect.TypeOf(bids).Kind() == reflect.Slice)');
+        expect(out).not.toContain('EvalTruthy(');
         expect(out).not.toContain('GetArrayLength(');
+    });
+
+    test('positive: string param typeof, int loop key in map, typeof string || boolean, sanitizeDataInput, and H141 compound if-in', () => {
+        const out = transpileFile('ts/src/test/tests.ts', `
+            type Dict = Record<string, any>;
+            class testMainClass {
+                isEmptyOutputValue (value: any) {
+                    if ((typeof value === 'string') || (typeof value === 'boolean')) {
+                        return false;
+                    }
+                    return true;
+                }
+                sanitizeDataInput (input: any) {
+                    if (input === undefined) {
+                        return undefined;
+                    }
+                    const out: any[] = [];
+                    for (let i = 0; i < input.length; i++) {
+                        out.push (input[i]);
+                    }
+                    return out;
+                }
+                checkSkips (skippedProperties: Dict) {
+                    for (let i = 0; i < 3; i++) {
+                        if (i in skippedProperties) {
+                            continue;
+                        }
+                    }
+                    return 0;
+                }
+            }
+            function testOHLCV (exchange: any, skippedProperties: Dict, method: any, entry: any, symbol: string, now: any) {
+                assert (typeof symbol === 'string');
+                if (!('side' in skippedProperties) && !('sideSequence' in skippedProperties)) {
+                    return 1;
+                }
+                return 0;
+            }
+        `);
+        expect(out).toContain('if _, isStr := value.(string); isStr || (IsBool(value))');
+        expect(out).toContain('reflect.ValueOf(input).Len()');
+        expect(out).not.toContain('symbol.(string)');
+        expect(out).not.toContain('i.(string)');
+        expect(out).not.toContain('EvalTruthy(false)');
+        expect(out).not.toContain('hasIn :=');
+        expect(out).not.toContain('IsString(');
+        expect(out).not.toContain('GetArrayLength(');
+        expect(out).not.toContain('InOp(');
     });
 
     test('negative: non-test exchange sources are unaffected by H142-G05 test rules', () => {

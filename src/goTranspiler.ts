@@ -60112,7 +60112,18 @@ const H142G05_REFLECT_LEN_LOCALS: { [fn: string]: Set<string> } = {
     'isVacantValue': new Set([ 'value' ]),
     'assertNewAndStoredOutputInner': new Set([ 'storedOutput', 'newOutput' ]),
     'assertStaticIsolatedPositions': new Set([ 'output' ]),
+    'sanitizeDataInput': new Set([ 'input' ]),
 };
+
+function h142g05IsArrayIsArrayCall (node: any): boolean {
+    const call: any = goUnwrapTypeExpr(node);
+    return (call?.kind === SyntaxKind.CallExpression)
+        && (call.expression?.kind === SyntaxKind.PropertyAccessExpression)
+        && (call.expression.expression?.kind === SyntaxKind.Identifier)
+        && (call.expression.expression.text === 'Array')
+        && (call.expression.name?.text === 'isArray')
+        && (call.arguments?.length === 1);
+}
 
 function h142g05HasSelfOrDesc (go: any, root: any, pred: (n: any) => boolean): boolean {
     return (root !== undefined) && (pred(root) || go.hasNodeWhere(root, pred));
@@ -60352,10 +60363,12 @@ function h142g05CollectTestHoists (go: any, root: any, identation: number, allow
         const typeofCmp = h142g05IsTypeofStringCmp(n);
         if (typeofCmp !== undefined) {
             const opNode: any = goUnwrapTypeExpr(typeofCmp.operand);
-            if ((opNode?.kind === SyntaxKind.Identifier) && (go.goDeclaredTypeOfIdentifier(opNode) === '*string')) { return; }
             if (conditional && !allowConditional && !h142g05IsPureTestExpr(opNode)) { return; }
             const opText = go.printNode(opNode, 0).trim();
             if (opText.includes('\n')) { return; }
+            const opType = ((opNode?.kind === SyntaxKind.Identifier) ? go.goDeclaredTypeOfIdentifier(opNode) : undefined)
+                ?? go.goPrintedTypeOfExpression(opNode, opText);
+            if ((opType === 'string') || (opType === '*string')) { return; }
             const okName = h142g05AllocName(go, typeofCmp.node, 'isStr');
             lines.push(`${ind}_, ${okName} := ${opText}.(string)`);
             typeofSub.set(typeofCmp.node, typeofCmp.negated ? `!${okName}` : okName);
@@ -60374,8 +60387,9 @@ function h142g05CollectTestHoists (go: any, root: any, identation: number, allow
                     ?? ((dict?.kind === SyntaxKind.Identifier) ? go.goSafeDictMapLocalType(dict) : undefined)
                     ?? go.goInOpDictMapType(dict, dictText);
                 const keyType = go.goPrintedTypeOfExpression(key, keyText)
-                    ?? ((key?.kind === SyntaxKind.Identifier) ? go.goDeclaredTypeOfIdentifier(key) : undefined);
-                if ((dictType === 'map[string]any') && ((keyType === 'int') || (keyType === 'int64'))) { return; }
+                    ?? ((key?.kind === SyntaxKind.Identifier) ? go.goDeclaredTypeOfIdentifier(key) : undefined)
+                    ?? go.goOperandNumericKind(key, keyText);
+                if ((keyType === 'int') || (keyType === 'int64')) { return; }
                 if (skipH141InOp && (dictType === 'map[string]any') && (keyType === 'string')
                     && /^[A-Za-z_][\w.]*$/.test(dictText)
                     && (/^"[^"\\\n]*"$/.test(keyText) || /^[A-Za-z_]\w*$/.test(keyText))) { return; }
@@ -60471,19 +60485,23 @@ goChainFirst('goNativeParameterType', function (param: any) {
 });
 
 goChainFirst('goOperandNumericKind', function (node: any, printedText: string) {
-    if ((typeof printedText === 'string') && printedText.startsWith('reflect.ValueOf(') && printedText.endsWith(').Len()')) {
+    const trimmed = (typeof printedText === 'string') ? this.goUnwrapPrintedParens(printedText) : '';
+    if (trimmed.startsWith('reflect.ValueOf(') && trimmed.endsWith(').Len()')) {
         return 'int';
     }
     return undefined;
 });
 
 goChainRewrite('goTypeOfInitializer', function (known: any, initializer: any, printedText?: string) {
-    if ((typeof printedText === 'string') && printedText.startsWith('reflect.ValueOf(') && printedText.endsWith(').Len()')) {
+    const trimmed = (typeof printedText === 'string') ? this.goUnwrapPrintedParens(printedText) : '';
+    if (trimmed.startsWith('reflect.ValueOf(') && trimmed.endsWith(').Len()')) {
         return 'int';
     }
     if (!h131g07IsTestSource(this, initializer)) { return known; }
+    if (h142g05IsArrayIsArrayCall(initializer)) { return 'bool'; }
     if (h142g05IsThisSkippedMethods(initializer)) { return 'map[string]any'; }
     if (h142g05IsTypeofStringCmp(initializer) !== undefined) { return 'bool'; }
+    if ((initializer?.kind === SyntaxKind.BinaryExpression) && (initializer.operatorToken?.kind === SyntaxKind.InKeyword)) { return 'bool'; }
     const decl: any = initializer?.parent;
     if ((decl?.kind === SyntaxKind.VariableDeclaration) && (decl.initializer === initializer)) {
         if (h142g05SafeDictInOpLocal(this, decl) !== undefined) { return 'map[string]any'; }
@@ -60572,10 +60590,25 @@ goChainPre('printVariableDeclarationList', function (node: any, identation: numb
     if (sfm !== undefined) {
         const symText = this.printNode(sfm.symbolExpr, 0).trim();
         const safeText = this.printNode(sfm.safeCall, 0).trim();
+        const symType = this.goDeclaredTypeOfIdentifier(sfm.symbolExpr);
+        if (symType === '*string') {
+            return [
+                `${iden}var ${name} *string`,
+                `${iden}if ${symText} != nil {`,
+                `${iden}\t${name} = ${symText}`,
+                `${iden}} else {`,
+                `${iden}\t${name} = ${safeText}`,
+                `${iden}}`,
+            ].join('\n');
+        }
+        const strVar = h142g05AllocName(this, decl, 'symStr');
+        const ptrVar = h142g05AllocName(this, decl, 'symPtr');
         return [
             `${iden}var ${name} *string`,
-            `${iden}if ${symText} != nil {`,
-            `${iden}\t${name} = SafeStringPtr(${symText})`,
+            `${iden}if ${strVar}, ok := ${symText}.(string); ok {`,
+            `${iden}\t${name} = &${strVar}`,
+            `${iden}} else if ${ptrVar}, ok := ${symText}.(*string); ok && ${ptrVar} != nil {`,
+            `${iden}\t${name} = ${ptrVar}`,
             `${iden}} else {`,
             `${iden}\t${name} = ${safeText}`,
             `${iden}}`,
@@ -60628,8 +60661,9 @@ goChainPre('printCustomBinaryExpressionIfAny', function (node: any, identation: 
             ?? ((dict?.kind === SyntaxKind.Identifier) ? this.goSafeDictMapLocalType(dict) : undefined)
             ?? this.goInOpDictMapType(dict, dictText);
         const keyType = this.goPrintedTypeOfExpression(key, keyText)
-            ?? ((key?.kind === SyntaxKind.Identifier) ? this.goDeclaredTypeOfIdentifier(key) : undefined);
-        if ((dictType === 'map[string]any') && ((keyType === 'int') || (keyType === 'int64'))) {
+            ?? ((key?.kind === SyntaxKind.Identifier) ? this.goDeclaredTypeOfIdentifier(key) : undefined)
+            ?? this.goOperandNumericKind(key, keyText);
+        if ((keyType === 'int') || (keyType === 'int64')) {
             return 'false';
         }
     }
@@ -60681,9 +60715,6 @@ goChainPre('printInlineArrayLength', function (expression: any, printedText: str
         if ((fnName === 'assertTimestampOrder') && (inner.text === 'items')) {
             return `len(${printedText})`;
         }
-        if ((fnName === 'sanitizeDataInput') && (inner.text === 'input') && (this._h142g05SanitizeArr !== undefined)) {
-            return `len(${this._h142g05SanitizeArr})`;
-        }
         const declType = this.goDeclaredTypeOfIdentifier(inner);
         if ((declType === '[]any') || (declType === '[]string') || (declType === '[]map[string]any')) {
             return `len(${printedText})`;
@@ -60696,8 +60727,12 @@ goChainPre('printInlineArrayLength', function (expression: any, printedText: str
     return undefined;
 });
 
-goChainPre('printArrayIsArrayCall', function (node: any, identation: any, parsedArg: any) {
-    if (!h131g07IsTestSource(this, node) || (typeof parsedArg !== 'string') || parsedArg.includes('\n')) { return undefined; }
+goChainAround('printArrayIsArrayCall', function (prev, node: any, identation: any, parsedArg: any) {
+    const shipped = prev.call(this, node, identation, parsedArg);
+    if (!h131g07IsTestSource(this, node) || (typeof shipped !== 'string') || !shipped.startsWith('IsArray(')
+        || (typeof parsedArg !== 'string') || parsedArg.includes('\n')) {
+        return shipped;
+    }
     const arg: any = goUnwrapTypeExpr(node?.arguments?.[0]);
     if (arg?.kind === SyntaxKind.Identifier) {
         const declType = this.goDeclaredTypeOfIdentifier(arg);
@@ -60711,7 +60746,7 @@ goChainPre('printArrayIsArrayCall', function (node: any, identation: any, parsed
         const expr = `${parsedArg} != nil && reflect.TypeOf(${parsedArg}).Kind() == reflect.Slice`;
         return this.goIsControlClauseCondition(node) ? expr : `(${expr})`;
     }
-    return undefined;
+    return shipped;
 });
 
 goChainPre('handleTypeOfInsideBinaryExpression', function (node: any) {
@@ -60792,11 +60827,16 @@ goChainPre('goTypeofStringIfInitClause', function (node: any) {
     if (found.length !== 1) { return undefined; }
     const cmp = found[0];
     const opNode: any = goUnwrapTypeExpr(cmp.operand);
-    if ((opNode?.kind === SyntaxKind.Identifier) && (this.goDeclaredTypeOfIdentifier(opNode) === '*string')) { return undefined; }
-    if (h142g05HasSelfOrDesc(this, node, (n: any) => ((n.kind === SyntaxKind.TypeOfExpression) && (n !== cmp.node.left))
-        || ((n.kind === SyntaxKind.BinaryExpression) && (n.operatorToken?.kind === SyntaxKind.InKeyword)))) { return undefined; }
+    if (h142g05HasSelfOrDesc(this, node, (n: any) => {
+        const other = h142g05IsTypeofStringCmp(n);
+        return ((other !== undefined) && (other.node !== cmp.node))
+            || ((n.kind === SyntaxKind.BinaryExpression) && (n.operatorToken?.kind === SyntaxKind.InKeyword));
+    })) { return undefined; }
     const opText = this.printNode(opNode, 0).trim();
     if (opText.includes('\n')) { return undefined; }
+    const opType = ((opNode?.kind === SyntaxKind.Identifier) ? this.goDeclaredTypeOfIdentifier(opNode) : undefined)
+        ?? this.goPrintedTypeOfExpression(opNode, opText);
+    if ((opType === 'string') || (opType === '*string')) { return undefined; }
     const okName = h142g05AllocName(this, cmp.node, 'isStr');
     const sentinel = this.GO_TYPEOF_STRING_SENTINEL;
     this._h142g05TypeofSub = new Map([[ cmp.node, sentinel ]]);
@@ -60853,7 +60893,7 @@ goChainAround('printIfStatement', function (prev, node: any, identation: number)
     if (!isElseIf && (node?.parent?.kind === SyntaxKind.Block) && (this.goInOpSubstitution === undefined) && (this._h142g05TypeofSub === undefined)) {
         const hasIn = h142g05HasSelfOrDesc(this, node.expression, (n: any) => (n.kind === SyntaxKind.BinaryExpression) && (n.operatorToken?.kind === SyntaxKind.InKeyword));
         if (hasIn && (this.goInOpIfInitClause(node.expression) === undefined)) {
-            const hoists = h142g05CollectTestHoists(this, node.expression, identation, false, false);
+            const hoists = h142g05CollectTestHoists(this, node.expression, identation, false, true);
             if (hoists.lines.length > 0) {
                 const printed = h142g05WithSubs(this, hoists, () => prev.call(this, node, identation));
                 if (typeof printed === 'string') {
@@ -60863,32 +60903,6 @@ goChainAround('printIfStatement', function (prev, node: any, identation: number)
         }
     }
     return prev.call(this, node, identation);
-});
-
-goChainAround('printBlock', function (prev, node: any, identation: number, chainBlock = false) {
-    if (!h131g07IsTestSource(this, node) || (h142g05EnclosingFnName(this, node) !== 'sanitizeDataInput')
-        || !Array.isArray(node?.statements) || !node.statements.some((st: any) => st.kind === SyntaxKind.ForStatement)) {
-        return prev.call(this, node, identation, chainBlock);
-    }
-    const stmts: any[] = Array.from(node.statements);
-    const ind = this.getIden(identation + 1);
-    const printed: string[] = [];
-    for (const st of stmts) {
-        if ((st.kind === SyntaxKind.ForStatement) && (this._h142g05SanitizeArr === undefined)) {
-            const arrName = h142g05AllocName(this, st, 'inputArr');
-            this._h142g05SanitizeArr = arrName;
-            let body = '';
-            try {
-                body = this.printNode(st, identation + 1);
-            } finally {
-                this._h142g05SanitizeArr = undefined;
-            }
-            printed.push(`${ind}${arrName}, _ := input.([]any)\n${body}`);
-            continue;
-        }
-        printed.push(this.printNode(st, identation + 1));
-    }
-    return this.getBlockOpen(identation) + printed.join('\n') + this.getBlockClose(identation, chainBlock);
 });
 
 goChainAround('printExpressionStatement', function (prev, node: any, identation: number) {
