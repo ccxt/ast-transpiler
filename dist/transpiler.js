@@ -13,7 +13,7 @@ import {
   tsUtils_exports,
   typeParts,
   typeTarget
-} from "./chunk-KPY3GE55.js";
+} from "./chunk-6FGPFSEW.js";
 
 // src/dirname.cjs
 var require_dirname = __commonJS({
@@ -119342,6 +119342,9 @@ ${this.getIden(identation + 1)}let mut ${this.printNode(p.name, 0)}: Value = get
     const dynamicCall = this.printDynamicSelfCall(node, identation);
     if (dynamicCall !== void 0)
       return dynamicCall;
+    const cryptoMethodCall = this.printRustEcdsaCall(node, identation) ?? this.printRustH142R04CryptoCall(node, identation);
+    if (cryptoMethodCall !== void 0)
+      return cryptoMethodCall;
     const selfCall = this.printSelfCallShape(node, identation);
     if (selfCall !== void 0)
       return selfCall;
@@ -150282,6 +150285,168 @@ ${pad}})`;
     }
     return isDictBearer ? `${kExpr}.as_str().and_then(|__k| ${recvExpr}.get(__k)).cloned().unwrap_or(Value::Null)` : `${recvExpr}.as_map().and_then(|__m| ${kExpr}.as_str().and_then(|__k| __m.get(__k)).cloned()).unwrap_or(Value::Null)`;
   }
+  // ---- H142-R04: concrete Exchange crypto methods (totp, rsa, crc32, eddsa, jwt, ecdsa) ----
+  rustH142R04CryptoReceiver(node) {
+    return findAncestor(node, isClassDeclaration4) !== void 0 ? "self" : "exchange";
+  }
+  rustH142R04StrArg(arg, identation) {
+    if (arg === void 0)
+      return '""';
+    const u = this.unwrapParens(arg);
+    if (isStringLiteralLikeNode4(u) && !(u.text in this.StringLiteralReplacements)) {
+      return this.quotedStringLiteral(u.text);
+    }
+    if (isIdentifier4(u) && _RustTranspiler.RUST_NAME_VALUE_IMPORTS.has(String(u.text)) && (this.rustIsImportedValueName(u) || this.rustDeclarationOfIdentifier(u) === void 0)) {
+      return this.quotedStringLiteral(String(u.text));
+    }
+    if (isIdentifier4(u)) {
+      const local = this.rustScalarLocalOf(u);
+      if (local?.kind === "str")
+        return `&${super.printIdentifier(u)}`;
+      if (local?.kind === "ostr")
+        return `${super.printIdentifier(u)}.as_deref().unwrap_or("")`;
+    }
+    const printed = this.printNode(arg, identation).trim();
+    const litMatch = /^Value::Str\(("(?:[^"\\]|\\.)*")\.into\(\)\)$/.exec(printed);
+    if (litMatch)
+      return litMatch[1];
+    const mapBoxSuffix = ".map(Value::from).unwrap_or(Value::Null)";
+    if (printed.endsWith(mapBoxSuffix)) {
+      return `${printed.slice(0, -mapBoxSuffix.length)}.as_deref().unwrap_or("")`;
+    }
+    if (printed.startsWith("Value::from(") && printed.endsWith(")") && this.rustBalancedText(printed.slice("Value::from(".length, -1))) {
+      const inner = printed.slice("Value::from(".length, -1).trim();
+      const sliceToStr = /^\((&[\s\S]+)\)\.to_string\(\)$/.exec(inner);
+      if (sliceToStr)
+        return sliceToStr[1];
+      if (inner.endsWith(".as_deref()"))
+        return `${inner}.unwrap_or("")`;
+      if (inner.startsWith("&") || inner.endsWith(".as_str()"))
+        return inner;
+      if (inner.endsWith(".clone()"))
+        return `&${inner.slice(0, -".clone()".length)}`;
+      return `&${inner}`;
+    }
+    return `${printed}.as_str().unwrap_or("")`;
+  }
+  rustH142R04OptStrArg(arg, identation) {
+    if (arg === void 0)
+      return "None";
+    const u = this.unwrapParens(arg);
+    if (this.literalKindOfNode(u) === "null")
+      return "None";
+    if (isStringLiteralLikeNode4(u) && !(u.text in this.StringLiteralReplacements)) {
+      return `Some(${this.quotedStringLiteral(u.text)})`;
+    }
+    if (isIdentifier4(u) && _RustTranspiler.RUST_NAME_VALUE_IMPORTS.has(String(u.text)) && (this.rustIsImportedValueName(u) || this.rustDeclarationOfIdentifier(u) === void 0)) {
+      return `Some(${this.quotedStringLiteral(String(u.text))})`;
+    }
+    if (isIdentifier4(u)) {
+      const local = this.rustScalarLocalOf(u);
+      if (local?.kind === "str")
+        return `Some(${super.printIdentifier(u)}.as_str())`;
+      if (local?.kind === "ostr")
+        return `${super.printIdentifier(u)}.as_deref()`;
+    }
+    const printed = this.printNode(arg, identation).trim();
+    if (printed === "Value::Null")
+      return "None";
+    const litMatch = /^Value::Str\(("(?:[^"\\]|\\.)*")\.into\(\)\)$/.exec(printed);
+    if (litMatch)
+      return `Some(${litMatch[1]})`;
+    return `${printed}.as_str()`;
+  }
+  rustH142R04BoolArg(arg, identation) {
+    if (arg === void 0)
+      return "false";
+    const u = this.unwrapParens(arg);
+    if (u.kind === SyntaxKind7.TrueKeyword)
+      return "true";
+    if (u.kind === SyntaxKind7.FalseKeyword)
+      return "false";
+    const printed = this.printNode(arg, identation).trim();
+    if (printed === "Value::Bool(true)")
+      return "true";
+    if (printed === "Value::Bool(false)")
+      return "false";
+    if (printed.startsWith("Value::Bool(") && printed.endsWith(")") && this.rustBalancedText(printed.slice("Value::Bool(".length, -1))) {
+      return printed.slice("Value::Bool(".length, -1).trim();
+    }
+    return `matches!(${printed}, Value::Bool(true))`;
+  }
+  rustH142R04EncodeArg(arg, identation) {
+    if (arg === void 0)
+      return "&crate::value::NULL";
+    const printed = this.printNode(arg, identation).trim();
+    if (printed.startsWith("&") || printed.includes("("))
+      return printed;
+    return `&${printed}`;
+  }
+  rustH142R04DictRefArg(arg, identation) {
+    if (arg === void 0)
+      return "&indexmap::IndexMap::new()";
+    const u = this.unwrapParens(arg);
+    if (isObjectLiteralExpression4(u))
+      return `&(${this.rustObjectLiteralBlock(u, identation)})`;
+    const printed = this.printNode(arg, identation).trim();
+    if (printed.startsWith("&"))
+      return printed;
+    if (printed.startsWith("Value::Map(") && printed.endsWith(")") && this.rustBalancedText(printed.slice("Value::Map(".length, -1))) {
+      return `&(${printed.slice("Value::Map(".length, -1)})`;
+    }
+    return `&${printed}`;
+  }
+  rustH142R04OptDictRefArg(arg, identation) {
+    if (arg === void 0)
+      return "None";
+    const u = this.unwrapParens(arg);
+    if (this.literalKindOfNode(u) === "null")
+      return "None";
+    if (isObjectLiteralExpression4(u))
+      return `Some(&(${this.rustObjectLiteralBlock(u, identation)}))`;
+    const printed = this.printNode(arg, identation).trim();
+    if (printed === "Value::Null")
+      return "None";
+    if (printed.startsWith("&"))
+      return `Some(${printed})`;
+    if (printed.startsWith("Value::Map(") && printed.endsWith(")") && this.rustBalancedText(printed.slice("Value::Map(".length, -1))) {
+      return `Some(&(${printed.slice("Value::Map(".length, -1)}))`;
+    }
+    return `${printed}.as_map()`;
+  }
+  printRustH142R04CryptoCall(node, identation) {
+    const callee = node.expression;
+    if (isPropertyAccessExpression4(callee) && this.rustScalarReceiver(callee.expression) && String(callee.name.text) === "crc32" && this.rustCalleeIsRuntimeBase(node)) {
+      const recv2 = callee.expression.kind === SyntaxKind7.ThisKeyword ? "self" : this.printNode(callee.expression, identation).trim();
+      return `${recv2}.crc32(${this.rustH142R04StrArg(node.arguments[0], identation)}, ${this.rustH142R04BoolArg(node.arguments[1], identation)})`;
+    }
+    if (!isIdentifier4(callee))
+      return void 0;
+    const name = String(callee.text);
+    if (name !== "totp" && name !== "rsa" && name !== "crc32" && name !== "eddsa" && name !== "jwt" && name !== "ecdsa")
+      return void 0;
+    if (!this.rustBaseFunctionCall(node, name))
+      return void 0;
+    const recv = this.rustH142R04CryptoReceiver(node);
+    if (name === "crc32") {
+      const call = `${recv}.crc32(${this.rustH142R04StrArg(node.arguments[0], identation)}, ${this.rustH142R04BoolArg(node.arguments[1], identation)})`;
+      return this.rustBaseTypedBare.has(node) ? call : `Value::Int(${call})`;
+    }
+    if (name === "totp") {
+      return `${recv}.totp(${this.rustH142R04StrArg(node.arguments[0], identation)})`;
+    }
+    if (name === "rsa") {
+      return `${recv}.rsa(${this.rustH142R04StrArg(node.arguments[0], identation)}, ${this.rustH142R04StrArg(node.arguments[1], identation)}, ${this.rustH142R04StrArg(node.arguments[2], identation)})`;
+    }
+    if (name === "eddsa") {
+      const req = node.arguments[0] === void 0 ? "crate::value::Bytes::default()" : this.printNode(node.arguments[0], identation).trim();
+      return `${recv}.eddsa(${req}, ${this.rustH142R04EncodeArg(node.arguments[1], identation)}, ${this.rustH142R04StrArg(node.arguments[2], identation)})`;
+    }
+    if (name === "jwt") {
+      return `${recv}.jwt(${this.rustH142R04DictRefArg(node.arguments[0], identation)}, ${this.rustH142R04EncodeArg(node.arguments[1], identation)}, ${this.rustH142R04StrArg(node.arguments[2], identation)}, ${this.rustH142R04BoolArg(node.arguments[3], identation)}, ${this.rustH142R04OptDictRefArg(node.arguments[4], identation)})`;
+    }
+    return `${recv}.ecdsa(${this.rustH142R04StrArg(node.arguments[0], identation)}, ${this.rustH142R04StrArg(node.arguments[1], identation)}, ${this.rustH142R04StrArg(node.arguments[2], identation)}, ${this.rustH142R04OptStrArg(node.arguments[3], identation)})`;
+  }
 };
 // node kinds the printer types that the core per-file prefetch leaves to single round trips
 _RustTranspiler.RUST_PREFETCH_TYPE_KINDS = /* @__PURE__ */ new Set([
@@ -150506,8 +150671,8 @@ _RustTranspiler.RUST_STR_RUNTIME_METHODS = /* @__PURE__ */ new Set([
   "extendedStarknetSign"
 ]);
 _RustTranspiler.RUST_STR_RUNTIME_APPEND_VETO = /* @__PURE__ */ new Set(["implodeParams", "intToBase16"]);
-// The runtime's free signers with a TS `string` return (`base/functions/crypto.ts`, `rsa.ts`).
-_RustTranspiler.RUST_STR_RUNTIME_FREE = /* @__PURE__ */ new Set(["eddsa", "jwt", "rsa", "hash"]);
+// The runtime's free signers with a TS `string` return (`base/functions/crypto.ts`, `rsa.ts`, `totp.ts`).
+_RustTranspiler.RUST_STR_RUNTIME_FREE = /* @__PURE__ */ new Set(["eddsa", "jwt", "rsa", "hash", "totp"]);
 // ── typed returns of base methods (rustBaseTypedReturnKind / printRustBaseTypedReturnCall) ── Generated base methods (and their overrides) print the native return their TS declar...
 _RustTranspiler.RUST_BASE_TYPED_METHODS = {
   parseToInt: ["number", "oint"],
@@ -151063,10 +151228,10 @@ _RustTranspiler.RUST_OPT_OUTCOME_VENUE_RETURNS = { "fetchOutcome": "PredictionOu
 _RustTranspiler.RUST_MARKET_FLAG_KEYS = /* @__PURE__ */ new Set(["spot", "margin", "swap", "future", "option", "index", "stock", "prediction", "contract", "linear", "inverse", "quanto"]);
 // Hand-written runtime methods (`exchange_stubs.rs`, `exchange.rs`, the ws `Client`/`Future` handles) take a fixed number of positional `Value`s plus `optional_args: &[Value]`; th...
 _RustTranspiler.RUST_RUNTIME_VARIADIC_ARITY = new Map([
-  [0, "sum is_json_encoded_object uuid uuid16 uuid22 safe_market create_safe_dictionary create_safe_list parse_precision network_id_to_code fetch_balance fetch_positions fetch_ledger fetch_last_prices fetch_withdrawals fetch_transactions fetch_trading_fees sign_in load_markets fetch_tickers fetch_status fetch_orders fetch_open_orders fetch_order_books client spawn order_book indexed_order_book counted_order_book safe_order_tracker market_symbols future call resolve reject check_required_credentials send lock_id unlock_id lock_last_nonce unlock_last_nonce extend_exchange_options on_error on_close crc32 load_order_book load_accounts market_ids decode_proto_msg get_market_from_symbols "],
-  [1, "remove_repeated_elements_from_array string_to_base64 base16_to_binary base58_to_binary base64_to_binary binary_to_base58 binary_to_base16 binary_to_base64 binary_to_string binary_length number_to_be parse_date is_binary_message string_to_binary urlencode_base64 urlencode_nested strip sort eth_get_address_from_private_key int_to_base16 packb yymmdd yyyymmdd ymd ymdhms rawencode safe_order2 urlencode network_code_to_id handle_market_type_and_params handle_sub_type_and_params handle_margin_mode_and_params binary_concat totp extend deep_extend keysort parse_number create_orders fetch_ticker fetch fetch_trading_fee fetch_trades fetch_order_book delay un_watch fetch_rest_order_book_safe find_timeframe exception_message is_linear is_inverse filter_by_since_limit filter_by_symbol_since_limit filter_by_symbols_since_limit parse_balance_custom parse_orders parse_trades parse_ohlc_vs parse_position_risk safe_liquidation "],
+  [0, "sum is_json_encoded_object uuid uuid16 uuid22 safe_market create_safe_dictionary create_safe_list parse_precision network_id_to_code fetch_balance fetch_positions fetch_ledger fetch_last_prices fetch_withdrawals fetch_transactions fetch_trading_fees sign_in load_markets fetch_tickers fetch_status fetch_orders fetch_open_orders fetch_order_books client spawn order_book indexed_order_book counted_order_book safe_order_tracker market_symbols future call resolve reject check_required_credentials send lock_id unlock_id lock_last_nonce unlock_last_nonce extend_exchange_options on_error on_close load_order_book load_accounts market_ids decode_proto_msg get_market_from_symbols "],
+  [1, "remove_repeated_elements_from_array string_to_base64 base16_to_binary base58_to_binary base64_to_binary binary_to_base58 binary_to_base16 binary_to_base64 binary_to_string binary_length number_to_be parse_date is_binary_message string_to_binary urlencode_base64 urlencode_nested strip sort eth_get_address_from_private_key int_to_base16 packb yymmdd yyyymmdd ymd ymdhms rawencode safe_order2 urlencode network_code_to_id handle_market_type_and_params handle_sub_type_and_params handle_margin_mode_and_params binary_concat extend deep_extend keysort parse_number create_orders fetch_ticker fetch fetch_trading_fee fetch_trades fetch_order_book delay un_watch fetch_rest_order_book_safe find_timeframe exception_message is_linear is_inverse filter_by_since_limit filter_by_symbol_since_limit filter_by_symbols_since_limit parse_balance_custom parse_orders parse_trades parse_ohlc_vs parse_position_risk safe_liquidation "],
   [2, "safe_value safe_value_n safe_string safe_string_n safe_string_upper safe_string_lower safe_string_lower_n safe_string_upper_n safe_integer safe_integer_n safe_float safe_timestamp safe_timestamp_n safe_float_n safe_bool safe_bool_n safe_dict safe_list safe_list_n safe_dict_n safe_integer_omit_zero safe_number_omit_zero safe_number safe_number_n hash omit sort_by group_by array_slice watch watch_multiple handle_user_data_stream_subscribe handle_option handle_param_string filter_by_array filter_by_array_positions filter_by_array_tickers filter_by_array_adl_ranks currency_to_precision parse_order_book safe_symbol "],
-  [3, "safe_value2 safe_string2 safe_string_upper2 safe_string_lower2 safe_integer2 safe_timestamp2 safe_integer_product safe_integer_product_n safe_float2 safe_bool2 safe_dict2 safe_list2 safe_number2 handle_request_network handle_option_and_params handle_option_string_and_params handle_option_bool_and_params handle_option_integer_and_params hmac ecdsa eddsa jwt rsa sort_by2 filter_by decimal_to_precision clean_unsubscription handle_param_string2 "],
+  [3, "safe_value2 safe_string2 safe_string_upper2 safe_string_lower2 safe_integer2 safe_timestamp2 safe_integer_product safe_integer_product_n safe_float2 safe_bool2 safe_dict2 safe_list2 safe_number2 handle_request_network handle_option_and_params handle_option_string_and_params handle_option_bool_and_params handle_option_integer_and_params hmac sort_by2 filter_by decimal_to_precision clean_unsubscription handle_param_string2 "],
   [4, "safe_integer_product2 handle_option_and_params2 handle_option_string_and_params2 handle_option_bool_and_params2 handle_option_integer_and_params2 create_order "]
 ].flatMap(([arity, names]) => names.trim().split(/\s+/).map((n) => [n, arity])));
 // The test crate's `ExchangeOps` trait declares these two with fixed signatures and adds two variadic base methods.

@@ -4774,5 +4774,13 @@ export declare class RustTranspiler extends BaseTranspiler {
     private rustH141R07IsNumericExpr;
     printH141R07TestCacheRow(link: any, outerNode: any): string | undefined;
     printH141R07TestElementAccess(acc: string, receiver: any, key: any, link: any, outerNode: any): string | undefined;
+    rustH142R04CryptoReceiver(node: any): string;
+    rustH142R04StrArg(arg: any, identation: number): string;
+    rustH142R04OptStrArg(arg: any, identation: number): string;
+    rustH142R04BoolArg(arg: any, identation: number): string;
+    rustH142R04EncodeArg(arg: any, identation: number): string;
+    rustH142R04DictRefArg(arg: any, identation: number): string;
+    rustH142R04OptDictRefArg(arg: any, identation: number): string;
+    printRustH142R04CryptoCall(node: any, identation: number): string | undefined;
 }
 export {};
