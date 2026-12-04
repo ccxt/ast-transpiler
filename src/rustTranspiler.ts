@@ -26595,64 +26595,64 @@ export class RustTranspiler extends BaseTranspiler {
         if (at < 0 || this.rustWsHasWsRelatives(file, at)) { this.rustWsResolveTables.set(cls, null); return null; }
         this.rustWsResolveTableBuilding.add(cls);
         try {
-        const futureHash = (recv: any) => {
-            const declaration: any = isIdentifier(recv) ? this.rustDeclarationOfIdentifier(recv) : undefined;
-            const init: any = declaration !== undefined && isVariableDeclaration(declaration) ? this.rustStripWrappers(declaration.initializer) : undefined;
-            // a parameter / plain client local is the client itself, not a future handle
-            if (init === undefined) return undefined;
-            if (isCallExpression(init) && isPropertyAccessExpression(init.expression) && (init.expression.name.text === 'future' || init.expression.name.text === 'reusableFuture')) return init.arguments[0] ?? null;
-            if (isElementAccessExpression(init) && isPropertyAccessExpression(init.expression) && init.expression.name.text === 'futures') return init.argumentExpression;
-            if (isCallExpression(init) && isPropertyAccessExpression(init.expression) && init.expression.name.text === 'safeValue' && isPropertyAccessExpression(this.rustStripWrappers(init.arguments[0])) && this.rustStripWrappers(init.arguments[0]).name.text === 'futures') return init.arguments[1] ?? null;
-            return undefined;
-        };
-        // a resolve with no value (or `undefined`) settles the await with Null, which the Option conversion maps to None
-        const nothing = (x: any) => x === undefined || this.rustStripWrappers(x)?.kind === SyntaxKind.UndefinedKeyword || (isIdentifier(this.rustStripWrappers(x)) && this.rustStripWrappers(x).text === 'undefined');
-        const kindOf = (x: any) => (nothing(x) ? 'none' : (this.rustWsResolvedKind(x) ?? 'other'));
-        // ral-80a: a boolean literal settles a scalar, never a list (no element at any tuple slot)
-        const boolean = (x: Node | undefined): boolean => { const v: Node | undefined = x === undefined ? undefined : this.rustStripWrappers(x); return v !== undefined && (v.kind === SyntaxKind.TrueKeyword || v.kind === SyntaxKind.FalseKeyword); };
-        const add = (hash: any, x: any, kind?: string, site?: any, scalar = false, settleCall?: any) => {
-            // ral-ye: a fixed-kind resolve (cleanUnsubscription's `true`) reads its hash per caller too
-            const sites = site !== undefined ? this.rustWsHelperCallSites(cls, site, [ hash, x ]) : undefined;
-            if (sites === undefined) {
-                table!.push({ pats: hash === null ? [[ null ]] : this.rustWsHashPatterns(hash, 0, new Set()), rpats: hash === null ? [[ null ]] : this.rustWsRefinedHashPatterns(hash), kind: kind ?? kindOf(x), value: kind === undefined ? x : undefined, plainMap: kind === undefined && this.rustWsPlainMapResolve(x), scalar: scalar || (kind === undefined && boolean(x)), call: settleCall });
-                if (kind === undefined && this.rustWsNonListSettle(x, 0)) this.rustWsNonListRows.add(table![table!.length - 1]);
-                return;
-            }
-            // a helper's parameter stands for each caller's argument: one entry per call site
-            for (const env of sites) {
-                const save = this.rustWsHashEnv;
-                this.rustWsHashEnv = env;
-                try {
-                    const bound = (e: any) => { const d: any = e !== undefined && isIdentifier(this.rustStripWrappers(e)) ? this.rustDeclarationOfIdentifier(this.rustStripWrappers(e)) : undefined; return d !== undefined && env.has(d) ? env.get(d)!.arg : e; };
-                    table!.push({ pats: hash === null ? [[ null ]] : this.rustWsHashPatterns(hash, 0, new Set()), rpats: hash === null ? [[ null ]] : this.rustWsRefinedHashPatterns(hash), kind: kind ?? kindOf(bound(x)), value: kind === undefined ? this.rustWsSiteTupleValue(bound(x)) : undefined, plainMap: kind === undefined && this.rustWsPlainMapResolve(bound(x)), scalar: scalar || (kind === undefined && boolean(bound(x))), call: settleCall });
-                    if (kind === undefined && this.rustWsNonListSettle(bound(x), 0)) this.rustWsNonListRows.add(table![table!.length - 1]);
-                } finally {
-                    this.rustWsHashEnv = save;
+            const futureHash = (recv: any) => {
+                const declaration: any = isIdentifier(recv) ? this.rustDeclarationOfIdentifier(recv) : undefined;
+                const init: any = declaration !== undefined && isVariableDeclaration(declaration) ? this.rustStripWrappers(declaration.initializer) : undefined;
+                // a parameter / plain client local is the client itself, not a future handle
+                if (init === undefined) return undefined;
+                if (isCallExpression(init) && isPropertyAccessExpression(init.expression) && (init.expression.name.text === 'future' || init.expression.name.text === 'reusableFuture')) return init.arguments[0] ?? null;
+                if (isElementAccessExpression(init) && isPropertyAccessExpression(init.expression) && init.expression.name.text === 'futures') return init.argumentExpression;
+                if (isCallExpression(init) && isPropertyAccessExpression(init.expression) && init.expression.name.text === 'safeValue' && isPropertyAccessExpression(this.rustStripWrappers(init.arguments[0])) && this.rustStripWrappers(init.arguments[0]).name.text === 'futures') return init.arguments[1] ?? null;
+                return undefined;
+            };
+            // a resolve with no value (or `undefined`) settles the await with Null, which the Option conversion maps to None
+            const nothing = (x: any) => x === undefined || this.rustStripWrappers(x)?.kind === SyntaxKind.UndefinedKeyword || (isIdentifier(this.rustStripWrappers(x)) && this.rustStripWrappers(x).text === 'undefined');
+            const kindOf = (x: any) => (nothing(x) ? 'none' : (this.rustWsResolvedKind(x) ?? 'other'));
+            // ral-80a: a boolean literal settles a scalar, never a list (no element at any tuple slot)
+            const boolean = (x: Node | undefined): boolean => { const v: Node | undefined = x === undefined ? undefined : this.rustStripWrappers(x); return v !== undefined && (v.kind === SyntaxKind.TrueKeyword || v.kind === SyntaxKind.FalseKeyword); };
+            const add = (hash: any, x: any, kind?: string, site?: any, scalar = false, settleCall?: any) => {
+                // ral-ye: a fixed-kind resolve (cleanUnsubscription's `true`) reads its hash per caller too
+                const sites = site !== undefined ? this.rustWsHelperCallSites(cls, site, [ hash, x ]) : undefined;
+                if (sites === undefined) {
+                    table!.push({ pats: hash === null ? [[ null ]] : this.rustWsHashPatterns(hash, 0, new Set()), rpats: hash === null ? [[ null ]] : this.rustWsRefinedHashPatterns(hash), kind: kind ?? kindOf(x), value: kind === undefined ? x : undefined, plainMap: kind === undefined && this.rustWsPlainMapResolve(x), scalar: scalar || (kind === undefined && boolean(x)), call: settleCall });
+                    if (kind === undefined && this.rustWsNonListSettle(x, 0)) this.rustWsNonListRows.add(table![table!.length - 1]);
+                    return;
                 }
-            }
-        };
-        this.rustWalkScope(cls, (n: any) => {
-            if (!isCallExpression(n) || !isPropertyAccessExpression(n.expression)) return;
-            const name = String(n.expression.name.text);
-            const recv: any = this.rustStripWrappers(n.expression.expression);
-            if (recv.kind === SyntaxKind.ThisKeyword) {
-                if (name === 'cleanUnsubscription') add(n.arguments[2] ?? null, undefined, 'other', n, this.rustWsBaseCleanUnsubscription(n));
-                else if (name === 'loadOrderBook') add(n.arguments[1] ?? null, undefined, 'book');
-                else if (name === 'spawn' || name === 'delay') {
-                    const target: any = this.rustStripWrappers(n.arguments[name === 'delay' ? 1 : 0]);
-                    if (isPropertyAccessExpression(target) && target.expression.kind === SyntaxKind.ThisKeyword && target.name.text === 'loadOrderBook') add(n.arguments[name === 'delay' ? 3 : 2] ?? null, undefined, 'book');
-                    else if (target !== undefined && !(isPropertyAccessExpression(target) && target.expression.kind === SyntaxKind.ThisKeyword)) add(null, undefined, 'other');
+                // a helper's parameter stands for each caller's argument: one entry per call site
+                for (const env of sites) {
+                    const save = this.rustWsHashEnv;
+                    this.rustWsHashEnv = env;
+                    try {
+                        const bound = (e: any) => { const d: any = e !== undefined && isIdentifier(this.rustStripWrappers(e)) ? this.rustDeclarationOfIdentifier(this.rustStripWrappers(e)) : undefined; return d !== undefined && env.has(d) ? env.get(d)!.arg : e; };
+                        table!.push({ pats: hash === null ? [[ null ]] : this.rustWsHashPatterns(hash, 0, new Set()), rpats: hash === null ? [[ null ]] : this.rustWsRefinedHashPatterns(hash), kind: kind ?? kindOf(bound(x)), value: kind === undefined ? this.rustWsSiteTupleValue(bound(x)) : undefined, plainMap: kind === undefined && this.rustWsPlainMapResolve(bound(x)), scalar: scalar || (kind === undefined && boolean(bound(x))), call: settleCall });
+                        if (kind === undefined && this.rustWsNonListSettle(bound(x), 0)) this.rustWsNonListRows.add(table![table!.length - 1]);
+                    } finally {
+                        this.rustWsHashEnv = save;
+                    }
                 }
-                return;
-            }
-            if (name !== 'resolve') return;
-            const fh = futureHash(recv);
-            if (fh === undefined) add(n.arguments[1] ?? null, n.arguments[0], undefined, n, false, this.rustWsSettleCall(n) ? n : undefined);
-            // ral-we: a future handle's hash built from a helper parameter reads each caller's argument
-            else add(fh, n.arguments[0], undefined, n);
-        });
-        this.rustWsResolveTables.set(cls, table);
-        return table;
+            };
+            this.rustWalkScope(cls, (n: any) => {
+                if (!isCallExpression(n) || !isPropertyAccessExpression(n.expression)) return;
+                const name = String(n.expression.name.text);
+                const recv: any = this.rustStripWrappers(n.expression.expression);
+                if (recv.kind === SyntaxKind.ThisKeyword) {
+                    if (name === 'cleanUnsubscription') add(n.arguments[2] ?? null, undefined, 'other', n, this.rustWsBaseCleanUnsubscription(n));
+                    else if (name === 'loadOrderBook') add(n.arguments[1] ?? null, undefined, 'book');
+                    else if (name === 'spawn' || name === 'delay') {
+                        const target: any = this.rustStripWrappers(n.arguments[name === 'delay' ? 1 : 0]);
+                        if (isPropertyAccessExpression(target) && target.expression.kind === SyntaxKind.ThisKeyword && target.name.text === 'loadOrderBook') add(n.arguments[name === 'delay' ? 3 : 2] ?? null, undefined, 'book');
+                        else if (target !== undefined && !(isPropertyAccessExpression(target) && target.expression.kind === SyntaxKind.ThisKeyword)) add(null, undefined, 'other');
+                    }
+                    return;
+                }
+                if (name !== 'resolve') return;
+                const fh = futureHash(recv);
+                if (fh === undefined) add(n.arguments[1] ?? null, n.arguments[0], undefined, n, false, this.rustWsSettleCall(n) ? n : undefined);
+                // ral-we: a future handle's hash built from a helper parameter reads each caller's argument
+                else add(fh, n.arguments[0], undefined, n);
+            });
+            this.rustWsResolveTables.set(cls, table);
+            return table;
         } finally {
             this.rustWsResolveTableBuilding.delete(cls);
         }
@@ -38417,7 +38417,7 @@ export class RustTranspiler extends BaseTranspiler {
             return `${recv}.${method}(self.milliseconds())`;
         }
         const printed = this.printNode(right, 0).trim();
-        const bare = printed.replace(/^\u0004/, '');
+        const bare = printed.startsWith('\u0004') ? printed.slice(1) : printed;
         if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(bare) && bare !== 'self' && bare !== 'true' && bare !== 'false') {
             return `${recv}.${method}(&${bare})`;
         }

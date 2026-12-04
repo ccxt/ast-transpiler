@@ -155647,7 +155647,7 @@ ${pad}})`;
       return `${recv}.${method}(self.milliseconds())`;
     }
     const printed = this.printNode(right, 0).trim();
-    const bare2 = printed.replace(/^\u0004/, "");
+    const bare2 = printed.startsWith("") ? printed.slice(1) : printed;
     if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(bare2) && bare2 !== "self" && bare2 !== "true" && bare2 !== "false") {
       return `${recv}.${method}(&${bare2})`;
     }

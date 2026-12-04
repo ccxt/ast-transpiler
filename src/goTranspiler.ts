@@ -52996,10 +52996,10 @@ function goH105G02MapAllowsNativeListRead (go: any, fn: any, readNode: any, recv
     const declInit: any = (decl.kind === SyntaxKind.VariableDeclaration) ? goUnwrapTypeNonNull(decl.initializer) : undefined;
     const isEndpointSafeDictHop = (decl.kind === SyntaxKind.VariableDeclaration) && goIsThisCall(declInit, 'safeDict')
         && (declInit.arguments?.[0]?.kind === SyntaxKind.Identifier) && ((): boolean => {
-            const srcDecl: any = go.goAnyBoxLocalDeclaration(declInit.arguments[0]);
-            if (srcDecl?.kind === SyntaxKind.BindingElement) { return true; }
-            return (srcDecl?.kind === SyntaxKind.VariableDeclaration) && (goUnwrapTypeNonNull(srcDecl.initializer)?.kind === SyntaxKind.AwaitExpression);
-        })();
+        const srcDecl: any = go.goAnyBoxLocalDeclaration(declInit.arguments[0]);
+        if (srcDecl?.kind === SyntaxKind.BindingElement) { return true; }
+        return (srcDecl?.kind === SyntaxKind.VariableDeclaration) && (goUnwrapTypeNonNull(srcDecl.initializer)?.kind === SyntaxKind.AwaitExpression);
+    })();
     const checkUses = (targetDecl: any, targetName: string): boolean => go.goScopeIdents(fn, targetName).every((id: any) => {
         if ((id === targetDecl.name) || goNameOfOtherBinding(go, id, targetDecl)) { return true; }
         const p: any = id.parent;
