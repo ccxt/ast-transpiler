@@ -52,6 +52,22 @@ describe ('H143-C04 native C# toArray lowering', () => {
         expect (out).not.toContain ('this.toArray(');
     });
 
+    test ('this.toArray(this.markets) lowers to Values list directly', () => {
+        const ts =
+            'class ex {\n' +
+            '    markets: any;\n' +
+            '    toArray (x: any): any[] { return []; }\n' +
+            '    f () {\n' +
+            '        const xs = this.toArray (this.markets);\n' +
+            '        return xs;\n' +
+            '    }\n' +
+            '}\n';
+        const t = new Transpiler (config);
+        const out = t.transpileCSharp (ts).content;
+        expect (out).toContain ('(this.markets == null ? null : new List<object>(this.markets.Values))');
+        expect (out).not.toContain ('this.toArray(');
+    });
+
     test ('this.toArray(cache) keeps toArray when operand is ArrayCache or untyped object', () => {
         const ts =
             'class ex {\n' +

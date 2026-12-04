@@ -9162,14 +9162,18 @@ export class CSharpTranspiler extends BaseTranspiler {
         }
         return undefined;
     }
-    // ---- H143-C04: native toArray lowering for exchange-receiver dicts and concrete List<object> ----
-    // Lower `exchange.toArray(d)` on a declared dict and `this.toArray(xs)` on a declared non-cache List<object>.
+    // ---- H143-C04: native toArray lowering for exchange-receiver dicts, this.markets, and concrete List<object> ----
+    // Lower `exchange.toArray(d)` on a declared dict, `this.toArray(this.markets)`, and `this.toArray(xs)` on a declared non-cache List<object>.
     csharpH143C04ToArray(node): string | undefined {
         const callee = node?.expression;
         if ((callee?.kind !== SyntaxKind.PropertyAccessExpression) || (callee.name?.text !== 'toArray') || (node.arguments?.length !== 1)) {
             return undefined;
         }
         const arg = this.csharpUnparenthesized(node.arguments[0]);
+        if ((callee.expression?.kind === SyntaxKind.ThisKeyword) && isPropertyAccessExpression(arg)
+                && (arg.expression?.kind === SyntaxKind.ThisKeyword) && (arg.name?.text === 'markets')) {
+            return '(this.markets == null ? null : new List<object>(this.markets.Values))';
+        }
         if (!isIdentifier(arg)) { return undefined; }
         const name = this.printNode(arg, 0).trim();
         if (!/^\w+$/.test(name)) { return undefined; }
