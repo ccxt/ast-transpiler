@@ -70,8 +70,11 @@ describe ('h28a01: JSON-origin proof through an internal method parameter', () =
         expect (fn ('NlOf')).toContain ('var data, _ = fee["data"].(map[string]any)\n');
         expect (fn ('NlOf')).toContain ('data == nil');
     });
-    test ('negative: one caller passes the user params bag, so no assertion is printed', () => {
-        expect (fn ('TwoOf')).not.toContain ('fee["data"].(');
+    test ('a typed map parameter reads by comma-ok even when another caller passes params', () => {
+        // a typed map receiver reads by assertion whatever its origin (h32-R01)
+        expect (fn ('TwoOf')).toContain ('func (this *ex) TwoOf(fee map[string]any)');
+        expect (fn ('TwoOf')).toContain ('data, _ = fee["data"].(map[string]any)');
+        expect (fn ('TwoOf')).not.toContain ('SafeMapTyped(');
     });
     test ('negative: a parameter written through prints no assertion', () => {
         // a typed map receiver reads by assertion whatever its origin (h32-R01)

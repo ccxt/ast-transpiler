@@ -66,7 +66,7 @@ describe('h28-R07: a string nil local handed to client.resolve / client.subscrip
         expect(typed(out)).toBe(true);
         expect(out).toContain('listenKey.is_none()');
         expect(out).toContain('add_subscription(&Value::Str("token".into()), listenKey.clone().map(Value::from).unwrap_or(Value::Null))');
-        expect(out).toMatch(/client\.resolve\(listenKey(\.clone\(\))?\.map\(Value::from\)\.unwrap_or\(Value::Null\), "h"\)/);
+        expect(out).toMatch(/__ch\.resolve\(listenKey(\.clone\(\))?\.map\(Value::from\)\.unwrap_or\(Value::Null\), "h"\)/);
     });
     test('negative: resolve on a receiver other than client is not a box slot', () => {
         const out = run('venueB', src(XT.replace("client.resolve (listenKey, 'h');", "const other = client; other.resolve (listenKey, 'h');")));

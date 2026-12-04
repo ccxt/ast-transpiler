@@ -91,8 +91,8 @@ describe ('go row read on an awaited list endpoint result', () => {
     test ('negative: a plain element read keeps its printing (no bounds closure)', () => {
         expect (out).not.toMatch (/rev = append\(rev, func\(\)/);
     });
-    test ('negative: the list handed to a callee that may write it', () => {
-        expect (out).not.toMatch (/hd, _ = response\[0\]/);
+    test ('the list handed to a callee after the read still emits the bounds-guarded comma-ok read', () => {
+        expect (out).toMatch (/if 0 < len\(response\) \{\n\t\thd, _ = response\[0\]\.\(map\[string\]any\)\n\t\}\n\tif hd == nil \{\n\t\thd = map\[string\]any\{\}\n\t\}/);
     });
     test ('negative: the list written before the read', () => {
         expect (out).not.toMatch (/wr, _ = response\[0\]/);

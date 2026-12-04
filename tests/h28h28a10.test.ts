@@ -82,8 +82,9 @@ describe ('go JSON-origin list row read (list of lists)', () => {
     test ('constant slot prints a typed declaration and a length-guarded assignment', () => {
         expect (out).toMatch (/var head \[\]any\n\s*if 2 < len\(data\) \{\n\s*head, _ = data\[2\]\.\(\[\]any\)\n\s*\}/);
     });
-    test ('a list from a parameter is not asserted', () => {
-        expect (out).not.toMatch (/var item, _ =/);
+    test ('a typed []any list extracted from a parameter reads loop rows by comma-ok', () => {
+        expect (out).toContain ('var data []any = SafeListTyped(response, "data")');
+        expect (out).toMatch (/var item, _ = data\[i\]\.\(\[\]any\)/);
     });
     test ('a counter the body writes is not asserted', () => {
         expect (out).not.toMatch (/var entry, _ =/);

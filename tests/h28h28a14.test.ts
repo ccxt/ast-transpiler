@@ -147,8 +147,10 @@ describe ('h28 A14 prediction JSON loop rows', () => {
     test ('a parameter list reads natively ([]any receiver)', () => {
         expect (fn ('pred', 'param')).toContain ('rows[i].(map[string]any)');
     });
-    test ('negative: a list written in the loop gets no assertion', () => {
-        expect (fn ('pred', 'written')).not.toContain ('rows[i].(map[string]any)');
+    test ('negative: a list written in the loop emits a bounds-guarded assertion instead of unguarded loop row', () => {
+        expect (fn ('pred', 'written')).not.toContain ('var row, _ = rows[i].(map[string]any)');
+        expect (fn ('pred', 'written')).toContain ('if i >= 0 && i < len(rows) {');
+        expect (fn ('pred', 'written')).toContain ('row, _ = rows[i].(map[string]any)');
     });
     test ('a list handed out still reads natively ([]any receiver)', () => {
         expect (fn ('pred', 'escaped')).toContain ('rows[i].(map[string]any)');

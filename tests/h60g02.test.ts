@@ -86,7 +86,9 @@ describe ('Go: typeof string on a slot of a plain-valued table', () => {
 
     test ('a slot of the options networks table reads the comma-ok assertion', () => {
         const go = emit ('networks', invert ("this.safeDict (this.options, 'networks', {})"));
-        expect (go).toContain ('if _, isStr := value.(string); isStr {');
+        // Binding valueStr lets the branch write reversed[valueStr] directly without AddElementToObject
+        expect (go).toContain ('if valueStr, isStr := value.(string); isStr {');
+        expect (go).toContain ('reversed[valueStr] = key');
         expect (go).not.toContain ('IsString(');
     });
 
@@ -98,7 +100,8 @@ describe ('Go: typeof string on a slot of a plain-valued table', () => {
 
     test ('the overload-stripped copy of the base file reads the same assertion', () => {
         const go = emit ('copy', invert ("this.safeDict (this.options, 'networks', {})"), 'base', true);
-        expect (go).toContain ('if _, isStr := value.(string); isStr {');
+        expect (go).toContain ('if valueStr, isStr := value.(string); isStr {');
+        expect (go).toContain ('reversed[valueStr] = key');
         expect (go).not.toContain ('IsString(');
     });
 

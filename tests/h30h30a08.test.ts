@@ -48,7 +48,8 @@ describe ('h30a08: reads of a decoded map with an unguarded *string key', () => 
     });
     test ('a non-empty default does not print the assertion', () => {
         const out = print (fn ('const entry = this.safeDict (response, code, { \'a\': 1 });'));
-        expect (out).not.toContain ('response[*code].(');
+        // non-empty dict default lowers natively via nil-guarded comma-ok + fallback
+        expect (out).toContain ('if code != nil {\n\t\tentry, _ = response[*code].(map[string]any)\n\t}\n\tif entry == nil {\n\t\tentry = map[string]any{\n\t\t"a": 1,\n\t}\n\t}\n');
     });
     test ('a parameter receiver does not print the assertion', () => {
         const out = print ('    async f (response: Dict, code: string = undefined) {\n        const entry = this.safeDict (response, code, {});\n        return entry;\n    }\n');

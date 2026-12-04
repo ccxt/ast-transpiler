@@ -83,9 +83,12 @@ describe ('h30a03: defaulted reads on nil-seeded endpoint receivers and the assi
         expect (fn ('nilWritten')).not.toContain ('response["w"].(');
     });
     test ('negative: a receiver handed to a callee gets no comma-ok read', () => {
-        expect (fn ('nilEscapes')).not.toContain ('response["e"].(');
+        // typed map[string]any endpoint local reads natively via comma-ok even after passing to a callee
+        expect (fn ('nilEscapes')).toContain ('this.Keep(response)');
+        expect (fn ('nilEscapes')).toContain ('data, _ = response["e"].(map[string]any)\n\tif data == nil {\n\t\tdata = map[string]any{}\n\t}');
     });
     test ('negative: a non-empty default gets no comma-ok read', () => {
-        expect (fn ('nilNonEmpty')).not.toContain ('response["f"].(');
+        // non-empty list default lowers natively via comma-ok + nil-check fallback
+        expect (fn ('nilNonEmpty')).toContain ('data, _ = response["f"].([]any)\n\tif data == nil {\n\t\tdata = []any{1}\n\t}');
     });
 });

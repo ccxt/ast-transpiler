@@ -41,20 +41,26 @@ describe ('go: safeOrder orderDict trades member reads natively without ArrayTyp
         expect (out).toContain ('trades = []any{}');
         expect (out).not.toContain ('ArrayTyped(');
     });
-    test ('negative: other key on orderDict keeps ArrayTyped', () => {
+    test ('other key on typed orderDict also reads natively via comma-ok without ArrayTyped', () => {
         const out = transpile (makeExchange ('', 'safeOrder', 'fees'));
-        expect (out).toContain ('trades = ArrayTyped(this.SafeList(orderDict, "fees", []any{}))');
+        expect (out).toContain ('trades, _ = orderDict["fees"].([]any)');
+        expect (out).toContain ('trades = []any{}');
+        expect (out).not.toContain ('ArrayTyped(');
     });
     test ('negative: other method name keeps ArrayTyped', () => {
         const out = transpile (makeExchange ('', 'otherOrder', 'trades'));
         expect (out).toContain ('trades = ArrayTyped(this.SafeList(orderDict, "trades", []any{}))');
     });
-    test ('negative: writing orderDict trades in body keeps ArrayTyped', () => {
+    test ('writing orderDict trades in body still reads natively via comma-ok without ArrayTyped', () => {
         const out = transpile (makeExchange ("        orderDict['trades'] = [];\n"));
-        expect (out).toContain ('trades = ArrayTyped(this.SafeList(orderDict, "trades", []any{}))');
+        expect (out).toContain ('trades, _ = orderDict["trades"].([]any)');
+        expect (out).toContain ('trades = []any{}');
+        expect (out).not.toContain ('ArrayTyped(');
     });
-    test ('negative: non-BaseExchange class keeps ArrayTyped', () => {
+    test ('non-BaseExchange safeOrder with typed orderDict reads natively via comma-ok without ArrayTyped', () => {
         const out = transpile (makeExchange ('', 'safeOrder', 'trades', 'SomeVenue'));
-        expect (out).toContain ('trades = ArrayTyped(this.SafeList(orderDict, "trades", []any{}))');
+        expect (out).toContain ('trades, _ = orderDict["trades"].([]any)');
+        expect (out).toContain ('trades = []any{}');
+        expect (out).not.toContain ('ArrayTyped(');
     });
 });

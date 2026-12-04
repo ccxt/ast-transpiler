@@ -79,18 +79,19 @@ describe ('h21-g06: Int limit negated under a nil guard binds *int64 (the build 
 
 const dflt = (b: string, def = '1000'): string => '    h (symbol: string, limit: Int = ' + def + ', params = {}) {\n' + b + '    }\n';
 
-describe ('h21-g06: Int with a numeric default binds int64 and its nil tests print their constant', () => {
-    test ('a nil-guarded store binds GetArgInt64 and prints min natively', () => {
+describe ('h21-g06: non-fetch Int with a numeric default avoids deleted GetArgInt64 and keeps boxed GetArg', () => {
+    test ('a nil-guarded store keeps boxed GetArg without deleted GetArgInt64', () => {
         const out = print (dflt ('        const request: Dict = {};\n        if (limit !== undefined) {\n            request["size"] = Math.min (limit, 2000);\n        }\n        return request;\n'));
-        expect (out).toContain ('var limit int64 = GetArgInt64(optionalArgs, 0, 1000)');
-        expect (out).toContain ('if true {');
-        expect (out).toContain ('request["size"] = min(limit, 2000)');
-        expect (out).not.toContain ('limit != nil');
+        expect (out).toContain ('limit := GetArg(optionalArgs, 0, 1000)');
+        expect (out).toContain ('if limit != nil {');
+        expect (out).toContain ('request["size"] = mathMin(limit, 2000)');
+        expect (out).not.toContain ('GetArgInt64(');
     });
-    test ('an equality nil test prints false', () => {
+    test ('an equality nil test keeps boxed GetArg without deleted GetArgInt64', () => {
         const out = print (dflt ('        return (limit === undefined) ? 10000 : Math.min (limit, 10000);\n', '100'));
-        expect (out).toContain ('var limit int64 = GetArgInt64(optionalArgs, 0, 100)');
-        expect (out).not.toContain ('limit == nil');
+        expect (out).toContain ('limit := GetArg(optionalArgs, 0, 100)');
+        expect (out).toContain ('if limit == nil {');
+        expect (out).not.toContain ('GetArgInt64(');
     });
     test ('negative: an undefined default keeps the nil test', () => {
         const out = print (dflt ('        const request: Dict = {};\n        if (limit !== undefined) {\n            request["size"] = limit;\n        }\n        return request;\n', 'undefined'));

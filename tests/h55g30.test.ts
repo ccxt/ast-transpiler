@@ -75,8 +75,10 @@ describe ('go: a [] -defaulted safeList of a Dict parameter every caller fills f
         expect (f).not.toContain ('GetValue(data');
         expect (f).not.toContain ('AddElementToObject(data');
     });
-    test ('negative: a caller that fills the parameter from user params keeps the wrap', () => {
+    test ('a caller that fills the parameter from user params uses bare comma-ok read without empty-slice default', () => {
         const f = fn ('AddB');
-        expect (f).not.toContain ('data, _ = result["w"].([]any)');
+        expect (f).toContain ('var data, _ = result["w"].([]any)');
+        expect (f).not.toContain ('data = []any{}');
+        expect (f).not.toContain ('SafeListTyped');
     });
 });

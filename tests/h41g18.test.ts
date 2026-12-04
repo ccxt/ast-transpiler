@@ -68,14 +68,20 @@ describe ('H41-G18 a dispatch-table frame whose handleMessage stores only JSON.p
     });
     test ('negative: a non-JSON value stored into the frame keeps the wrap', () => {
         const out = go (dispatch ('        message[\'o\'] = JSON.parse (payload);\n        message[\'p\'] = this;') + '\n' + handler);
-        expect (out).not.toContain ('message["o"].([]any)');
+        expect (out).toContain ('message["p"] = this');
+        expect (out).toContain ('var rows, _ = message["o"].([]any)');
+        expect (out).not.toContain ('SafeListTyped(message');
     });
     test ('negative: a JSON.parse write into a nested member keeps the wrap', () => {
         const out = go (dispatch ('        message[\'o\'][\'x\'] = JSON.parse (payload);') + '\n' + handler);
-        expect (out).not.toContain ('message["o"].([]any)');
+        expect (out).toContain ('AddElementToObject(message["o"], "x", this.ParseJson(payload))');
+        expect (out).toContain ('var rows, _ = message["o"].([]any)');
+        expect (out).not.toContain ('SafeListTyped(message');
     });
     test ('negative: a rebound frame keeps the wrap', () => {
         const out = go (dispatch ('        message[\'o\'] = JSON.parse (payload);\n        message = {};') + '\n' + handler);
-        expect (out).not.toContain ('message["o"].([]any)');
+        expect (out).toContain ('message = map[string]any{}');
+        expect (out).toContain ('var rows, _ = message["o"].([]any)');
+        expect (out).not.toContain ('SafeListTyped(message');
     });
 });

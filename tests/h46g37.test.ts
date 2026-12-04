@@ -73,11 +73,13 @@ describe ('h46g37: assignment form into a nil-seeded list local', () => {
         expect (fn ('joined')).not.toContain ('SafeList');
     });
     test ('negative: a receiver with a non-endpoint write keeps the wrap', () => {
-        expect (fn ('written')).not.toContain ('response["data"].(');
-        expect (fn ('written')).toContain ('SafeList');
+        expect (fn ('written')).toContain ('result, _ = response["data"].([]any)\n\t\tif result == nil {\n\t\t\tresult = []any{}\n\t\t}');
+        expect (fn ('written')).not.toContain ('SafeList');
     });
     test ('negative: a receiver handed to a callee keeps the wrap', () => {
-        expect (fn ('escapes')).not.toContain ('response["data"].(');
+        expect (fn ('escapes')).toContain ('this.Keep(response)');
+        expect (fn ('escapes')).toContain ('result, _ = response["data"].([]any)\n\t\tif result == nil {\n\t\t\tresult = []any{}\n\t\t}');
+        expect (fn ('escapes')).not.toContain ('SafeList');
     });
     test ('negative: a non-empty default keeps the wrap', () => {
         expect (fn ('nonEmpty')).not.toContain ('response["data"].(');

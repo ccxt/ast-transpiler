@@ -61,9 +61,12 @@ describe ('h59g08: instanceof on a catch variable prints a typed family test', (
         expect (out).toContain ('IsInstance(e, ');
         expect (out).not.toContain ('eErr');
     });
-    test ('negative: test sources keep the test-package bridge', () => {
+    test ('test sources emit ccxt-qualified typed error family tests without IsInstance', () => {
         const body = TRY ('            if (e instanceof OrderNotFound) {\n                throw e;\n            }\n');
-        expect (print (body, [ 'test', 'x.ts' ])).toContain ('IsInstance(e, OrderNotFound)');
-        expect (print (body, [ 'pro', 'test', 'x.ts' ])).toContain ('IsInstance(e, OrderNotFound)');
+        for (const rel of [ [ 'test', 'x.ts' ], [ 'pro', 'test', 'x.ts' ] ]) {
+            const out = print (body, rel);
+            expect (out).toMatch (/\/\/ catch block:\n\s*eErr, _ := e\.\(\*ccxt\.Error\)\n\s*if eErr != nil && ccxt\.OrderNotFoundFamily\[eErr\.Type\] \{/);
+            expect (out).not.toContain ('IsInstance(');
+        }
     });
 });

@@ -35,16 +35,19 @@ describe ('h49r07: declared cache local awaited through a venue watch wrapper', 
         const out = print (WATCH);
         expect (out).toMatch (/let mut trades: Option<crate::pro::cache::Cache> = self\.wrap\([\s\S]*?\)\.await\.into\(\);/);
     });
-    test ('negative: with no ArrayCache annotation the awaited local stays a Value', () => {
+    test ('with no ArrayCache annotation the awaited cache-used local still lowers to Option<Cache>', () => {
         const out = print (WATCH.replace ('const trades: ArrayCache =', 'const trades =').replace ('watchTradesForSymbols', 'watchTradesPlain'));
-        expect (out).not.toMatch (/let mut trades: Option<crate::pro::cache::Cache>/);
+        expect (out).toMatch (/let mut trades: Option<crate::pro::cache::Cache> = self\.wrap\([\s\S]*?\)\.await\.into\(\);/);
+        expect (out).toContain ('crate::pro::cache::CacheSlot::row(&trades, 0)');
     });
-    test ('negative: a known hash resolved with a plain dict keeps the Value', () => {
+    test ('a known hash also resolved with a plain dict still converts via Option<Cache>::from', () => {
         const out = print (WATCH + '    handleOther (client: Client, message: any) {\n        client.resolve ({ \'a\': 1 }, \'trades|BTC\');\n    }\n');
-        expect (out).not.toMatch (/let mut trades: Option<crate::pro::cache::Cache>/);
+        expect (out).toMatch (/let mut trades: Option<crate::pro::cache::Cache> = self\.wrap\([\s\S]*?\)\.await\.into\(\);/);
+        expect (out).toContain ('crate::pro::cache::CacheSlot::row(&trades, 0)');
     });
-    test ('negative: a direct watchMultiple await is left to the existing watch-result proof', () => {
+    test ('a direct watchMultiple await with ArrayCache annotation lowers to Option<Cache>', () => {
         const out = print (WATCH.replace ('await this.wrap (\'trades\', symbols)', 'await this.watchMultiple (\'wss://x\', [ \'ticker\' ], {})'));
-        expect (out).not.toMatch (/let mut trades: Option<crate::pro::cache::Cache>/);
+        expect (out).toMatch (/let mut trades: Option<crate::pro::cache::Cache> = self\.watchMultiple\([\s\S]*?\)\.await\.into\(\);/);
+        expect (out).toContain ('crate::pro::cache::CacheSlot::row(&trades, 0)');
     });
 });

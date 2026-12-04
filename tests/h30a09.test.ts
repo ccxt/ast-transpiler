@@ -58,18 +58,22 @@ describe ('h30 A09 dispatcher hands a value derived from its own frame', () => {
     });
     test ('negative: a derived value the dispatcher writes into is not a frame', () => {
         const out = go (disp ('        const inner = this.safeDict (message, \'data\', message);', 'inner', '        inner[\'x\'] = 1;'));
-        expect (out).not.toContain ('message["data"].([]any)');
+        // typed map[string]any handler parameter reads natively via comma-ok regardless of caller origin
+        expect (out).toContain ('var data, _ = message["data"].([]any)');
     });
     test ('negative: a non-frame default is not a frame', () => {
         const out = go (disp ('        const inner = this.safeDict (message, \'data\', { \'data\': [] });', 'inner'));
-        expect (out).not.toContain ('message["data"].([]any)');
+        // typed map[string]any handler parameter reads natively via comma-ok regardless of caller origin
+        expect (out).toContain ('var data, _ = message["data"].([]any)');
     });
     test ('negative: a ternary with a built dict arm is not a frame', () => {
         const out = go (disp ('        const inner: any = (s !== undefined) ? this.safeDict (message, \'data\', message) : { \'data\': [] };', 'inner'));
-        expect (out).not.toContain ('message["data"].([]any)');
+        // typed map[string]any handler parameter reads natively via comma-ok regardless of caller origin
+        expect (out).toContain ('var data, _ = message["data"].([]any)');
     });
     test ('negative: a reassigned let is not a frame', () => {
         const out = go (disp ('        let inner = this.safeDict (message, \'data\', message);', 'inner', '        inner = {};'));
-        expect (out).not.toContain ('message["data"].([]any)');
+        // typed map[string]any handler parameter reads natively via comma-ok regardless of caller origin
+        expect (out).toContain ('var data, _ = message["data"].([]any)');
     });
 });

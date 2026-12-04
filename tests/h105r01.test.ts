@@ -94,13 +94,13 @@ describe ('rust: H105-R01 native Option<Dict> safeDict reads', () => {
             '}',
         ].join ('\n') + '\n';
         const out = transpile ({ 'ts/src/base/Exchange.ts': base, 'ts/src/venue.ts': venue }, 'ts/src/venue.ts');
-        expect (out).toContain ('rows.get(0).and_then(Value::as_dict)');
-        expect (out).toContain ('(if let Some(__l) = &maybe { __l.get(0).and_then(Value::as_dict) } else { None })');
-        expect (out).toContain ('self.options.get("auths").unwrap_or(&crate::value::NULL).at(accountIdx.as_str().unwrap_or("null")).at(keyIdx.as_str().unwrap_or("null")).at("signer").as_dict()');
-        expect (out).toContain ('chains.as_array().map(Vec::as_slice).unwrap_or_default().get(j as usize).and_then(Value::as_dict)');
-        expect (out).toContain ('info.as_array().map(Vec::as_slice).unwrap_or_default().get(i as usize).and_then(Value::as_dict)');
-        expect (out).toContain ('(if let Some(__d) = opt.as_map() { __d.get(mType.as_deref().unwrap_or("null")).and_then(Value::as_dict) } else { None })');
-        expect (out).toContain ('(if let Some(__d) = rowsByHash.as_map() { __d.get(symbol.as_str().unwrap_or_default()).and_then(Value::as_dict) } else { None })');
+        expect (out).toContain ('(if let Some(Value::Dict(__m)) = rows.get(0) { Some(std::sync::Arc::clone(__m)) } else { None })');
+        expect (out).toContain ('(if let Some(__l) = &maybe { if let Some(Value::Dict(__m)) = __l.get(0) { Some(std::sync::Arc::clone(__m)) } else { None } } else { None })');
+        expect (out).toContain ('(if let Value::Dict(__m) = self.options.get("auths").unwrap_or(&crate::value::NULL).at(accountIdx.as_str().unwrap_or("null")).at(keyIdx.as_str().unwrap_or("null")).at("signer") { Some(std::sync::Arc::clone(__m)) } else { None })');
+        expect (out).toContain ('(if let Value::Arr(__l) = &chains { if let Some(Value::Dict(__m)) = __l.get(j as usize) { Some(std::sync::Arc::clone(__m)) } else { None } } else { None })');
+        expect (out).toContain ('(if let Value::Arr(__l) = &info { if let Some(Value::Dict(__m)) = __l.get(i as usize) { Some(std::sync::Arc::clone(__m)) } else { None } } else { None })');
+        expect (out).toContain ('(if let Some(__d) = opt.as_map() { if let Some(Value::Dict(__m)) = __d.get(mType.as_deref().unwrap_or("null")) { Some(std::sync::Arc::clone(__m)) } else { None } } else { None })');
+        expect (out).toContain ('(if let Some(__d) = rowsByHash.as_map() { if let Some(Value::Dict(__m)) = __d.get(symbol.as_str().unwrap_or_default()) { Some(std::sync::Arc::clone(__m)) } else { None } } else { None })');
         expect (out).not.toContain ('safe_dict_o(');
         expect (out).not.toContain ('.into_opt_dict()');
     });
@@ -142,12 +142,12 @@ describe ('rust: H105-R01 native Option<Dict> safeDict reads', () => {
             '}',
         ].join ('\n') + '\n';
         const proOut = transpile ({ 'ts/src/base/Exchange.ts': base, 'ts/src/pro/pvenue.ts': pro }, 'ts/src/pro/pvenue.ts');
-        expect (proOut).toContain ('(if let Some(__n) = id { subsById.get(&__n.to_string()).and_then(Value::as_dict) } else { None })');
-        expect (proOut).toContain ('(if let Some(__k) = balanceKeys.get(i as usize).and_then(Value::as_str) { update.get(__k).and_then(Value::as_dict) } else { None })');
-        expect (proOut).toContain ('self.tickers.get(sym.as_str()).and_then(Value::as_dict)');
+        expect (proOut).toContain ('(if let Some(__n) = id { if let Some(Value::Dict(__m)) = subsById.get(&__n.to_string()) { Some(std::sync::Arc::clone(__m)) } else { None } } else { None })');
+        expect (proOut).toContain ('(if let Some(__k) = balanceKeys.get(i as usize).and_then(Value::as_str) { if let Some(Value::Dict(__m)) = update.get(__k) { Some(std::sync::Arc::clone(__m)) } else { None } } else { None })');
+        expect (proOut).toContain ('(if let Some(Value::Dict(__m)) = self.tickers.get(sym.as_str()) { Some(std::sync::Arc::clone(__m)) } else { None })');
         expect (proOut).not.toContain ('.into_opt_dict()');
         const predOut = transpile ({ 'ts/src/base/Exchange.ts': base, 'ts/src/prediction/pmarket.ts': pred }, 'ts/src/prediction/pmarket.ts');
-        expect (predOut).toContain ('(if let Some(__d) = self.outcomes_by_id.as_map() { __d.get(tokenId.as_str().unwrap_or("null")).and_then(Value::as_dict) } else { None })');
+        expect (predOut).toContain ('(if let Some(__d) = self.outcomes_by_id.as_map() { if let Some(Value::Dict(__m)) = __d.get(tokenId.as_str().unwrap_or("null")) { Some(std::sync::Arc::clone(__m)) } else { None } } else { None })');
         expect (predOut).not.toContain ('.into_opt_dict()');
     });
 
@@ -167,7 +167,8 @@ describe ('rust: H105-R01 native Option<Dict> safeDict reads', () => {
             '}',
         ].join ('\n') + '\n';
         const out = transpile ({ 'ts/src/base/Exchange.ts': base, 'ts/src/neg.ts': venue }, 'ts/src/neg.ts');
-        expect (out).not.toContain ('.and_then(Value::as_dict)');
+        expect (out).not.toContain ('Value::Dict(__m)');
+        expect (out).toContain ('self.safeDict(raw, k, &[]).into_opt_dict()');
         const proNeg = [
             "import Exchange from '../base/Exchange.js';",
             "import type { Dict, Str } from '../base/Exchange.js';",
@@ -180,6 +181,7 @@ describe ('rust: H105-R01 native Option<Dict> safeDict reads', () => {
             '}',
         ].join ('\n') + '\n';
         const proOut = transpile ({ 'ts/src/base/Exchange.ts': base, 'ts/src/pro/pneg.ts': proNeg }, 'ts/src/pro/pneg.ts');
-        expect (proOut).not.toContain ('.and_then(Value::as_dict)');
+        expect (proOut).not.toContain ('Value::Dict(__m)');
+        expect (proOut).toContain ('self.safeDict(Value::Dict(subs), k, &[]).into_opt_dict()');
     });
 });

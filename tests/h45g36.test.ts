@@ -42,15 +42,19 @@ describe ('h45g36: safeDict of a read-only literal table local', () => {
     });
     test ('negative: a table written into keeps the wrap', () => {
         const out = print (fn ('status: Str, type: Str = undefined', '', 'this.safeDict (byType, type, {})', '        byType[\'x\'] = this.keep (status);\n'));
-        expect (out).not.toContain ('byType[*typeVar].(');
+        expect (out).toContain ('var statuses map[string]any\n\tif typeVar != nil {\n\t\tstatuses, _ = byType[*typeVar].(map[string]any)\n\t}');
+        expect (out).not.toContain ('SafeMapTyped(byType');
     });
     test ('negative: a table handed to a callee keeps the wrap', () => {
         const out = print (fn ('status: Str, type: Str = undefined', '', 'this.safeDict (byType, type, {})', '        this.keep (byType);\n'));
-        expect (out).not.toContain ('byType[*typeVar].(');
+        expect (out).toContain ('var statuses map[string]any\n\tif typeVar != nil {\n\t\tstatuses, _ = byType[*typeVar].(map[string]any)\n\t}');
+        expect (out).not.toContain ('SafeMapTyped(byType');
     });
     test ('negative: a table holding a non-literal value keeps the wrap', () => {
         const body = '    f (status: Str, type: Str = undefined): Str {\n        const byType: Dict = { \'deposit\': this.keep (status) };\n'
             + '        const statuses = this.safeDict (byType, type, {});\n        return this.safeString (statuses, status, status);\n    }\n';
-        expect (print (body)).not.toContain ('byType[*typeVar].(');
+        const out = print (body);
+        expect (out).toContain ('var statuses map[string]any\n\tif typeVar != nil {\n\t\tstatuses, _ = byType[*typeVar].(map[string]any)\n\t}');
+        expect (out).not.toContain ('SafeMapTyped(byType');
     });
 });

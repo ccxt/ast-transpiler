@@ -28,7 +28,8 @@ describe('go reads of exceptions ws entries use the ExceptionsWs view', () => {
     });
     test('a local bound from an exceptions ws entry reads natively', () => {
         const out = print ("const broad = this.exceptions['ws']['broad'];\nreturn broad;");
-        expect (out).toContain ('this.ExceptionsWs["broad"]');
+        expect (out).toContain ('this.ExceptionsWsBroad');
+        expect (out).not.toMatch (/GetValue\(this\.Exceptions/);
     });
     test('another exceptions entry keeps its shape', () => {
         const out = print ("this.throwExactlyMatchedException (this.exceptions['rest']['exact'], code, msg);");

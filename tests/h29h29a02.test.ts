@@ -87,10 +87,13 @@ describe ('h29a02: defaulted safeList / safeDict reads of a typed endpoint recei
     test ('negative: a receiver handed to a callee is not read by assertion', () => {
         expect (fn ('escapes')).not.toContain ('response["e"].(');
     });
-    test ('negative: a non-empty default is not this rule', () => {
-        expect (fn ('nonEmpty')).not.toContain ('response["f"].(');
+    test ('a non-empty default also emits the comma-ok read with its default literal', () => {
+        expect (fn ('nonEmpty')).toContain ('var data []any\n\tdata, _ = response["f"].([]any)\n\tif data == nil {\n\t\tdata = []any{1}\n\t}\n');
+        expect (fn ('nonEmpty')).not.toContain ('SafeListSlice(');
     });
-    test ('negative: a Dict parameter receiver is not read by assertion', () => {
-        expect (fn ('Parse')).not.toContain ('response["p"].(');
+    test ('a typed Dict parameter receiver reads by comma-ok assertion', () => {
+        expect (fn ('Parse')).toContain ('func (this *ex) Parse(response map[string]any)');
+        expect (fn ('Parse')).toContain ('var items, _ = response["p"].([]any)');
+        expect (fn ('Parse')).not.toContain ('SafeListSlice(');
     });
 });

@@ -134,7 +134,7 @@ describe ('go: BaseExchange native dict/key reads without GetValue', () => {
         expect (out).not.toContain ('IsEqual(market');
     });
 
-    test ('negative: calculateFeeWithRate mutated market does not emit comma-ok market view', () => {
+    test ('calculateFeeWithRate mutated market lowers SafeDictMap to comma-ok with nil fallback', () => {
         const src = 'export type Dict = { [key: string]: any };\n' +
             'export class BaseExchange {\n' +
             '    markets: Dict = {};\n' +
@@ -150,7 +150,10 @@ describe ('go: BaseExchange native dict/key reads without GetValue', () => {
             'unifiedStringParams': { 'calculateFeeWithRate': [ 0, 1, 2 ] },
             'unifiedFloat64Params': { 'calculateFeeWithRate': [ 3, 4 ] },
         });
-        expect (out).not.toContain ('market, _ = markets[symbol].(map[string]any)');
+        expect (out).toContain ('market, _ = markets[symbol].(map[string]any)');
+        expect (out).toContain ('market = map[string]any{}');
+        expect (out).toContain ('market["spot"] = false');
+        expect (out).not.toContain ('SafeDictMap(');
     });
 
     test ('positive: throwBroadlyMatchedException / findBroadlyMatchedKey and ExceptionsBroad views', () => {
@@ -185,11 +188,11 @@ describe ('go: BaseExchange native dict/key reads without GetValue', () => {
         const out = transpile (src, 'ts/src/base/Exchange.ts', {
             'unifiedNullableStringParams': { 'throwBroadlyMatchedException': [ 1 ], 'findBroadlyMatchedKey': [ 1 ] },
         });
-        expect (out).toContain ('ThrowBroadlyMatchedException(broad map[string]any, string *string');
-        expect (out).toContain ('FindBroadlyMatchedKey(broad map[string]any, errorString *string) *string');
+        expect (out).toContain ('ThrowBroadlyMatchedException(broad map[string]func(...any) error, string *string');
+        expect (out).toContain ('FindBroadlyMatchedKey(broad map[string]func(...any) error, errorString *string) *string');
         expect (out).toContain ('broadKey := this.FindBroadlyMatchedKey(broad, string)');
-        expect (out).toContain ('throwDynamicException(broad[*broadKey], message)');
-        expect (out).toContain ('var b map[string]any = this.ExceptionsWsBroad');
+        expect (out).toContain ('panic(broad[*broadKey](message))');
+        expect (out).toContain ('var b map[string]func(...any) error = this.ExceptionsWsBroad');
         expect (out).toContain ('this.ThrowBroadlyMatchedException(this.ExceptionsBroad,');
         expect (out).not.toContain ('GetValue(broad, broadKey)');
     });

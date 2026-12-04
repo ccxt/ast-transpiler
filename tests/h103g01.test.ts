@@ -63,7 +63,8 @@ describe ('go base native helpers (checkConflictingProxies, setMarkets, parseOHL
             + '        }\n'
             + '    }\n'
         );
-        expect (out).toContain ('var value map[string]any = MarketTyped(marketValues[i])');
+        expect (out).toContain ('var value, _ = marketValues[i].(map[string]any)');
+        expect (out).toContain ('value = map[string]any{}');
         expect (out).toContain ('value[valueKey] != nil');
         expect (out).toContain ('valueDefined[valueKey] = value[valueKey]');
         expect (out).not.toContain ('IsEqual(value[valueKey]');

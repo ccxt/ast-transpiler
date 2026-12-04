@@ -32,13 +32,14 @@ describe ('go checkConflictingProxies proxyAgentSet prints *string', () => {
     };
     afterAll (() => fs.rmSync (path.join (__dirname, 'files', 'tmp-h27g18'), { recursive: true, force: true }));
 
-    test ('proxyAgentSet is *string with a native nil and empty test', () => {
+    test ('proxyAgentSet and proxyUrlSet are *string with native nil and empty tests', () => {
         const out = print ();
-        expect (out).toMatch (/CheckConflictingProxies\(proxyAgentSet \*string, proxyUrlSet any\)/);
+        expect (out).toMatch (/CheckConflictingProxies\(proxyAgentSet \*string, proxyUrlSet \*string\)/);
         expect (out).toContain ('(proxyAgentSet != nil) && (proxyAgentSet == nil || *proxyAgentSet != "")');
+        expect (out).toContain ('(proxyUrlSet != nil) && (proxyUrlSet == nil || *proxyUrlSet != "")');
         expect (out).not.toContain ('IsEqual(proxyAgentSet');
     });
-    test ('the untabled twin and the second parameter stay any', () => {
+    test ('the untabled twin stays any', () => {
         const out = print ();
         expect (out).toMatch (/OtherConflictingProxies\(proxyAgentSet any, proxyUrlSet any\)/);
         expect (out).toContain ('(proxyUrlSet != nil) && (proxyUrlSet != "")');

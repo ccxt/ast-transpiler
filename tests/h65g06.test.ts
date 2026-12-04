@@ -85,8 +85,8 @@ describe ('h65g06: Array.isArray on a value read from the row a rest parseOrder 
         expect (print (feed ('this.parseOrders ([ a ])') + ROW)).toContain (HELPER);
         expect (print (feed ('this.parseOrders (a)') + ROW)).toContain (HELPER);
     });
-    test ('the row written into inside the override keeps the helper', () => {
-        expect (print (feed (GOOD) + ROW.replace ('        let fills', '        order[\'fills\'] = [ \'1\' ];\n        let fills'))).toContain (HELPER);
+    test ('a []any literal write inside the override stays native while an unproven reassignment keeps the helper', () => {
+        expect (print (feed (GOOD) + ROW.replace ('        let fills', '        order[\'fills\'] = [ \'1\' ];\n        let fills'))).toContain (NATIVE);
         expect (print (feed (GOOD) + ROW.replace ('        if (fills !== undefined) {', '        fills = market;\n        if (fills !== undefined) {'))).toContain (HELPER);
     });
     test ('one more base caller, a held reference or a derived caller keeps the helper', () => {

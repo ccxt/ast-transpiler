@@ -49,9 +49,15 @@ describe ('h30a17: safeList write from an awaited or joined endpoint map local',
         expect (print (g ('let response = undefined;', '        response = await this.privateGetB (params);\n'))).not.toContain ('response["data"].([]any)');
     });
     test ('a local handed to a callee keeps the wrap', () => {
-        expect (print (g ('let response = undefined;', branches, '        this.keep (response);\n'))).not.toContain ('response["data"].([]any)');
+        // typed map[string]any endpoint local reads natively via comma-ok even after passing to a callee
+        const out = print (g ('let response = undefined;', branches, '        this.keep (response);\n'));
+        expect (out).toContain ('this.Keep(response)');
+        expect (out).toContain (native);
     });
     test ('a written-through local keeps the wrap', () => {
-        expect (print (g ('let response = undefined;', branches, '        response[\'x\'] = 1;\n'))).not.toContain ('response["data"].([]any)');
+        // typed map[string]any endpoint local reads natively via comma-ok even after element write
+        const out = print (g ('let response = undefined;', branches, '        response[\'x\'] = 1;\n'));
+        expect (out).toContain ('AddElementToObject(response, "x", 1)');
+        expect (out).toContain (native);
     });
 });

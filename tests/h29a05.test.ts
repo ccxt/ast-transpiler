@@ -60,8 +60,11 @@ describe ('h29a05: defaulted reads of a decoded map with a Go string key', () =>
         const out = print (fn ('response: Dict', '', D));
         expect (out).not.toContain ('response[code].(');
     });
-    test ('a non-empty default does not print the assertion', () => {
+    test ('a non-empty default also emits the comma-ok read with its default literal', () => {
         const out = print (fn ('', 'privateGetA', "const entry = this.safeDict (response, code, { 'a': 1 });"));
-        expect (out).not.toContain ('response[code].(');
+        expect (out).toContain ('entry, _ = response[code].(map[string]any)');
+        expect (out).toContain ('if entry == nil {\n\t\t\tentry = map[string]any{');
+        expect (out).toContain ('"a": 1,');
+        expect (out).not.toContain ('SafeDictMap(');
     });
 });

@@ -71,9 +71,10 @@ describe ('h28a03: a let / branch local joining awaited map endpoints is JSON or
         const out = print (listFn ('let response = undefined;', '        response = await this.privateGetB (params);\n'));
         expect (out).not.toContain ('response["rows"].([]any)');
     });
-    test ('list read: a local handed to a callee keeps the wrap', () => {
+    test ('list read: a typed map local handed to a callee still reads by comma-ok', () => {
         const out = print (listFn ('let response = undefined;', branches, '        this.keep (response);\n'));
-        expect (out).not.toContain (listNative);
+        expect (out).toContain ('var rows, _ = response["rows"].([]any)');
+        expect (out).not.toContain ('SafeListTyped(response');
     });
 });
 

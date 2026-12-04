@@ -35,10 +35,11 @@ describe('h27a05: typed-map reads of a JSON document with a string or nil-guarde
         expect (out).toContain ('SafeMapTyped(data, k)');
         expect (out).not.toContain ('data[k].(map[string]any)');
     });
-    test('a container written through keeps the wrap', () => {
+    test('a typed map container written through still reads by comma-ok', () => {
         const body = DICT.replace ('KEY', 'code').replace ("const ids", "data['y'] = 1;\nconst ids");
         const out = print ('async handle ()', body);
-        expect (out).not.toContain ('data[code].(map[string]any)');
+        expect (out).toContain ('entry, _ = data[code].(map[string]any)');
+        expect (out).not.toContain ('SafeMapTyped(data, code)');
     });
     test('a container that is a parameter (not a decoded response) keeps the wrap', () => {
         const out = print ('async handle (data: Dict)', "const ids = Object.keys (data);\nconst out = [];\nfor (let i = 0; i < ids.length; i++) {\n    const code: Str = ids[i];\n    const entry = this.safeDict (data, code);\n    out.push (this.safeString (entry, 'x'));\n}\nreturn out;");

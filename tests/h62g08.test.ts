@@ -33,10 +33,12 @@ describe ('h62g08 ohlcv cache local length', () => {
     const FILL = 'if (stored === undefined) {\n    stored = new ArrayCacheByTimestamp (10);\n    this.ohlcvs[symbol][timeframe] = stored;\n}\n';
     const USE = 'const length = stored.length;\nconst previous = this.safeValue (stored, length - 1);\nstored.append ([ previous, length ]);';
 
-    test ('negative: a local filled by a create-if-absent guard keeps its box and the helper', () => {
+    test ('a local filled by a create-if-absent guard types WsArrayCache and reads len(stored.ToArray())', () => {
         const out = print (KEYS + READ + FILL + USE);
-        expect (out).toContain ('GetArrayLength(stored)');
-        expect (out).not.toContain ('stored.ToArray()');
+        expect (out).toContain ('var stored WsArrayCache');
+        expect (out).toContain ('stored, _ = this.Ohlcvs[symbol][timeframe].(WsArrayCache)');
+        expect (out).toContain ('var length int = len(stored.ToArray())');
+        expect (out).not.toContain ('GetArrayLength(stored)');
     });
 
     test ('an exiting nil test before the loop: length and element reads keep the typed local (fails on the base printer)', () => {

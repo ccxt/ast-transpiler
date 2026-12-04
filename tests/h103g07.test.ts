@@ -284,7 +284,7 @@ export class LimitlessDemo extends Base {
         expect (out).not.toContain ('GetArrayLength(');
     });
 
-    test ('negative: defaulted safeList on user params stays boxed', () => {
+    test ('defaulted safeList on typed params lowers to comma-ok slice read', () => {
         const src = PRELUDE + `
 export class ParamNeg extends Base {
     f (params: Dict = {}): Dict {
@@ -295,7 +295,9 @@ export class ParamNeg extends Base {
 }
 `;
         const out = transpilePrediction (src);
-        expect (out).not.toContain ('xs, _ = params["bids"].([]any)');
+        expect (out).toContain ('var xs, _ = params["bids"].([]any)');
+        expect (out).toContain ('"n": len(xs)');
+        expect (out).not.toContain ('SafeListTyped(');
     });
 
     test ('negative: ternary safeList with non-bool condition stays boxed', () => {

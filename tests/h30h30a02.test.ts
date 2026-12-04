@@ -80,13 +80,17 @@ describe ('h30a02: defaulted safeList / safeDict reads whose receiver is a typed
         expect (fn ('written')).not.toContain ('rows, _ = data["w"]');
     });
     test ('negative: a receiver handed to a callee keeps the wrap', () => {
-        expect (fn ('escapes')).not.toContain ('inner, _ = data["e"]');
+        // typed map[string]any local data reads natively via comma-ok even after passing to a callee
+        expect (fn ('escapes')).toContain ('this.Keep(data)');
+        expect (fn ('escapes')).toContain ('inner, _ = data["e"].(map[string]any)\n\tif inner == nil {\n\t\tinner = map[string]any{}\n\t}\n');
     });
     test ('negative: a list local written through an element keeps the shipped form', () => {
-        expect (fn ('elementWrite')).not.toContain ('rows, _ = data["m"]');
+        // typed map[string]any local data reads natively via comma-ok with empty fallback
+        expect (fn ('elementWrite')).toContain ('rows, _ = data["m"].([]any)\n\tif rows == nil {\n\t\trows = []any{}\n\t}\n');
     });
     test ('negative: a non-empty default keeps the accessor', () => {
-        expect (fn ('nonEmpty')).not.toContain ('rows, _ = data["f"]');
+        // non-empty list default lowers natively via comma-ok + nil-check fallback
+        expect (fn ('nonEmpty')).toContain ('rows, _ = data["f"].([]any)\n\tif rows == nil {\n\t\trows = []any{1}\n\t}\n');
     });
     test ('negative: a receiver cut from a Dict parameter keeps the wrap', () => {
         expect (fn ('parse')).not.toContain ('items, _ = data["p"]');

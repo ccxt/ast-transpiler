@@ -97,7 +97,9 @@ describe ('go nested loop rows of a JSON-origin list carry the JSON-origin proof
         expect (out).toMatch (/var wcoins \[\]any = SafeListTyped\(acct, "coins"\)/);
     });
     test ('a loop row of a parameter list keeps the wrap', () => {
-        expect (out).not.toMatch (/pcoins, _ = prow\["coins"\]/);
+        // parameter response keeps SafeListTyped, while typed map row prow reads natively via comma-ok
+        expect (out).toMatch (/var paccounts \[\]any = SafeListTyped\(response, "accounts"\)/);
+        expect (out).toMatch (/var pcoins, _ = prow\["coins"\]\.\(\[\]any\)/);
     });
     test ('a row read by index out of a JSON-origin list proves the nested list too', () => {
         expect (out).toMatch (/fcoins, _ = first\["coins"\]\.\(\[\]any\)/);

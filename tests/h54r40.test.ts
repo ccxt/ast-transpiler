@@ -32,10 +32,13 @@ describe ('rust Promise.all over list locals: slots take the operand lists', () 
         expect (a).not.toMatch (/let mut r[ab]: [^\n]*into_list/);
         expect (a).toMatch (/let mut rb: (crate::value::List = pb|Value = Value::Arr\(pb\))/);
     });
-    test ('negatives: an operand read again, and untyped operands, keep promise_all', () => {
+    test ('an operand read again and untyped operands lower through Vec<Value> without promise_all', () => {
         const b = output.slice (output.indexOf ('fn methodB'), output.indexOf ('fn methodC'));
         const c = output.slice (output.indexOf ('fn methodC'));
-        expect (b).toContain ('promise_all(');
-        expect (c).toContain ('promise_all(');
+        expect (b).toContain ('let rarbVariable: Vec<Value> = vec![Value::from(&pa), Value::Arr(pb)];');
+        expect (b).not.toContain ('promise_all(');
+        expect (c).toContain ('let rarbVariable: Vec<Value> = vec![pa, pb];');
+        expect (c).toContain ('let mut ra: Value = rarbVariable.get(0).cloned().unwrap_or(Value::Null);');
+        expect (c).not.toContain ('promise_all(');
     });
 });

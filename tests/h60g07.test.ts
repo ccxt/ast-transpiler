@@ -96,9 +96,11 @@ describe ('h60g07: `key in box` on an any box', () => {
         const out = print ('    parseIt (row: any, string: any) {\n        if (\'x\' in row) {\n            return string;\n        }\n        return 2;\n    }\n');
         expect (out).toContain ('InOp(row, "x")');
     });
-    test ('a test source keeps the helper', () => {
+    test ('a test source emits native comma-ok map membership without InOp', () => {
         const out = print (LITERAL, 'test');
-        expect (out).toContain ('InOp(trade, "fee")');
-        expect (out).not.toContain ('.(map[string]any)');
+        expect (out).toContain ('if inDict, ok := trade.(map[string]any); ok {');
+        expect (out).toContain ('_, hasIn = inDict["fee"]');
+        expect (out).toContain ('if hasIn {');
+        expect (out).not.toContain ('InOp(');
     });
 });

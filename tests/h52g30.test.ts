@@ -49,7 +49,9 @@ describe ('go sync venue structure-list parameter read only in a bounded loop pr
 
     test ('positive: the bounded-loop structure-list parameter prints []any and its reads go native', () => {
         expect (out).toMatch (/func \(this \*venue\) FilterTransactionsByKind\(transactions \[\]any, kind string\)/);
-        expect (out).toMatch (/SafeMapTyped\(transactions\[i\], "info"\)/);
+        expect (out).toContain ('if m1, ok1 := transactions[i].(map[string]any); ok1 {');
+        expect (out).toContain ('info, _ = m1["info"].(map[string]any)');
+        expect (out).not.toContain ('SafeMapTyped(');
         expect (out).toMatch (/result = append\(result, transactions\[i\]\)/);
         expect (out).not.toMatch (/GetValue\(transactions, i\)/);
     });

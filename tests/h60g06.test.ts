@@ -84,8 +84,11 @@ describe ('h60g06: toString on a guarded tuple slot and on a typed catch variabl
         expect (out).not.toContain ('ToString(');
         expect (out).not.toContain ('max.(*int64)');
     });
-    test ('negative: test sources keep the helper', () => {
+    test ('test sources emit ccxt-qualified catch narrowing and eErr.Error() without ToString', () => {
         const out = print (TRY ('            if (e instanceof OperationFailed) {\n                this.log (e.toString ());\n            }\n'), [ 'test', 'x.ts' ]);
-        expect (out).not.toContain ('eErr.Error()');
+        expect (out).toContain ('eErr, _ := e.(*ccxt.Error)');
+        expect (out).toContain ('ccxt.OperationFailedFamily[eErr.Type]');
+        expect (out).toContain ('eErr.Error()');
+        expect (out).not.toContain ('ToString(e)');
     });
 });

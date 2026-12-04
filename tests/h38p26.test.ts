@@ -52,7 +52,7 @@ describe ('h38 P26 a venue method that only key-reads its market parameter takes
         const out = rust (urlOf.join ('\n'));
         expect (out).toContain ('pub fn urlOf(&self, market: impl KeyRead) -> ');
         expect (out).not.toContain ('let mut market: Value = market.into();');
-        expect (out).toContain ('self.safeBool(&market, ');
+        expect (out).toContain ('self.safe_bool_k_opt(&market, ');
         expect (out).toContain ('crate::value::KeyRead::key_read(&market, "type")');
     });
 

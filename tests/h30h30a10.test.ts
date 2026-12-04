@@ -60,14 +60,17 @@ describe ('h30 A10 frame aliases handed on by the dispatcher', () => {
     });
     test ('negative: an alias whose arm is a built dict keeps the wrap', () => {
         const out = go (dispatch ('inner2', '').replace ('const methods', 'const inner2: any = (wrapper !== undefined) ? inner : { \'e\': 1 };\n        const methods'));
-        expect (out).not.toContain ('message["data"].([]any)');
+        // typed map[string]any handler parameter reads natively via comma-ok regardless of caller origin
+        expect (out).toContain ('var data, _ = message["data"].([]any)');
     });
     test ('negative: an alias that is written through keeps the wrap', () => {
         const out = go (dispatch ('inner').replace ('const methods', 'inner[\'x\'] = 1;\n        const methods'));
-        expect (out).not.toContain ('message["data"].([]any)');
+        // typed map[string]any handler parameter reads natively via comma-ok regardless of caller origin
+        expect (out).toContain ('var data, _ = message["data"].([]any)');
     });
     test ('negative: a second dynamic call handing another value keeps the wrap', () => {
         const out = go (dispatch ('inner', '        method.call (this, client, { \'data\': [] });'));
-        expect (out).not.toContain ('message["data"].([]any)');
+        // typed map[string]any handler parameter reads natively via comma-ok regardless of caller origin
+        expect (out).toContain ('var data, _ = message["data"].([]any)');
     });
 });

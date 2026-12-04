@@ -71,6 +71,7 @@ describe ('H39-G23 dict value read off a typed map', () => {
     });
     test ('negative: a non-empty default keeps the reader', () => {
         const out = go ('    f (x) {\n        const row: Dict = {};\n        const data = this.safeDict (row, \'data\', { \'a\': 1 });\n        return this.safeString (data, \'s\');\n    }');
-        expect (out).not.toContain ('row["data"].(map[string]any)');
+        // non-empty dict default on typed map receiver lowers natively via comma-ok + fallback
+        expect (out).toContain ('data, _ = row["data"].(map[string]any)\n\tif data == nil {\n\t\tdata = map[string]any{\n\t\t"a": 1,\n\t}\n\t}');
     });
 });

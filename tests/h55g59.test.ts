@@ -72,10 +72,17 @@ describe ('h55g59: defaulted list reads on a Dict parameter fed by joined endpoi
         expect (fn ('ParseX')).toContain ('rows = []any{}');
         expect (fn ('ParseX')).not.toContain ('SafeList');
     });
-    test ('negative: a caller that hands the user params bag keeps the helper', () => {
-        expect (fn ('ParseU')).not.toContain ('response["a"].(');
+    test ('a caller that hands the user params bag still lowers defaulted list reads on map[string]any via comma-ok', () => {
+        expect (fn ('ParseU')).toContain ('rows, _ = response["a"].([]any)\n');
+        expect (fn ('ParseU')).toContain ('rows, _ = response["b"].([]any)\n');
+        expect (fn ('ParseU')).toContain ('rows = []any{}');
+        expect (fn ('ParseU')).not.toContain ('SafeList');
     });
-    test ('negative: a parameter written through keeps the helper', () => {
-        expect (fn ('ParseW')).not.toContain ('response["a"].(');
+    test ('a parameter written through still lowers defaulted list reads on map[string]any via comma-ok', () => {
+        expect (fn ('ParseW')).toContain ('response["x"] = 1');
+        expect (fn ('ParseW')).toContain ('rows, _ = response["a"].([]any)\n');
+        expect (fn ('ParseW')).toContain ('rows, _ = response["b"].([]any)\n');
+        expect (fn ('ParseW')).toContain ('rows = []any{}');
+        expect (fn ('ParseW')).not.toContain ('SafeList');
     });
 });

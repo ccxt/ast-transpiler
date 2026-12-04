@@ -88,10 +88,14 @@ describe ('go safeList on a dict read natively out of a JSON-origin list prints 
     });
 
     test ('negative: a list written through keeps the wrap', () => {
-        expect (out).toMatch (/SafeListTyped\(firstW, "itemsW"\)/);
+        // written accounts list keeps SafeMapTyped for element extraction; typed map firstW reads itemsW via comma-ok
+        expect (out).toMatch (/var firstW map\[string\]any = SafeMapTyped\(accounts, 0\)/);
+        expect (out).toMatch (/var itemsW, _ = firstW\["itemsW"\]\.\(\[\]any\)/);
     });
 
     test ('negative: a row of a parameter list keeps the wrap', () => {
-        expect (out).toMatch (/SafeListTyped\(firstP, "itemsP"\)/);
+        // typed []any param rows uses bounds-checked comma-ok read for firstP and native comma-ok for itemsP
+        expect (out).toMatch (/if 0 < len\(rows\) \{\n\s*firstP, _ = rows\[0\]\.\(map\[string\]any\)/);
+        expect (out).toMatch (/var itemsP, _ = firstP\["itemsP"\]\.\(\[\]any\)/);
     });
 });

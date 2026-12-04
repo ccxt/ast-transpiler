@@ -89,8 +89,11 @@ describe ('go featuresMapper featuresObj: a no-default safeDict map local reboun
         const out = print (HEAD + TAIL.replace ('        if (featuresObj === undefined) {\n            return undefined;\n        }\n', ''), GO);
         expect (out).not.toContain ('var featuresObj, _ =');
     });
-    test ('negative: a self-narrowing read of a local written through elsewhere keeps the reader when the local is not narrowed', () => {
+    test ('a narrowed safeDict local written after nil guard lowers its nested safeDict via comma-ok', () => {
         const out = print ('        const d = this.safeDict (initialFeatures, marketType);\n        if (d === undefined) {\n            return undefined;\n        }\n        d[\'k\'] = 1;\n        const e = this.safeDict (d, \'x\');\n        return e;\n', GO);
-        expect (out).not.toContain ('d["x"].(map[string]any)');
+        expect (out).toContain ('var d, _ = initialFeatures[marketType].(map[string]any)');
+        expect (out).toContain ('d["k"] = 1');
+        expect (out).toContain ('e, _ = d["x"].(map[string]any)');
+        expect (out).not.toContain ('SafeDictMap(');
     });
 });

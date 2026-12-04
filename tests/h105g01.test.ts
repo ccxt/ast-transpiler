@@ -121,7 +121,8 @@ describe ('H105-G01 Go MapTyped & SafeDict2Typed native lowering', () => {
             + '    }\n'
         );
         expect (out).toContain ('func (this *Venue) RfqConversionMarket(fromCode string, toCode string) map[string]any');
-        expect (out).toContain ('var market, _ = this.Markets[symbol].(map[string]any)');
+        expect (out).toContain ('var market map[string]any');
+        expect (out).toContain ('market, _ = this.Markets[symbol].(map[string]any)');
         expect (out).toContain ('var market map[string]any = this.RfqConversionMarket(*fromCode, *toCode)');
         expect (out).not.toContain ('MapTyped(');
     });

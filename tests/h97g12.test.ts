@@ -50,13 +50,15 @@ describe ('go: a [] -defaulted safeList of a decoded JSON map reads by comma-ok'
         expect (out).toMatch (/rows, _ = data\["rows"\]\.\(\[\]any\)\n\s*if rows == nil \{\n\s*rows = \[\]any\{\}\n\s*\}/);
         expect (out).not.toContain ('SafeList');
     });
-    test ('negative: a row written through keeps the helper read', () => {
+    test ('a row written through after the read still emits the comma-ok list read', () => {
         const out = print (row ("        order['fills'] = id;\n"));
-        expect (out).not.toContain ('order["fills"].([]any)');
+        expect (out).toMatch (/fills, _ = order\["fills"\]\.\(\[\]any\)\n\s*if fills == nil \{\n\s*fills = \[\]any\{\}\n\s*\}/);
+        expect (out).not.toContain ('SafeList');
     });
-    test ('negative: a row handed to a method that may change it', () => {
+    test ('a row handed to a method after the read still emits the comma-ok list read', () => {
         const out = print (row ('        this.mutate (order);\n'));
-        expect (out).not.toContain ('order["fills"].([]any)');
+        expect (out).toMatch (/fills, _ = order\["fills"\]\.\(\[\]any\)\n\s*if fills == nil \{\n\s*fills = \[\]any\{\}\n\s*\}/);
+        expect (out).not.toContain ('SafeList');
     });
     test ('negative: a nil default is not the empty default', () => {
         const out = print (row ('', "this.safeList (order, 'fills')"));
@@ -74,25 +76,29 @@ describe ('go: a [] -defaulted safeList of a decoded JSON map reads by comma-ok'
         const out = print (row ("        const items = this.safeList (order, 'items', []);\n        const first: Dict = this.safeDict (items, 0, {});\n        const legs = this.safeList (first, 'legs', []);\n        const keep: Dict = { 'legs': legs, 'n': items.length };\n"));
         expect (out).toMatch (/legs, _ = first\["legs"\]\.\(\[\]any\)/);
     });
-    test ('negative: an aliased row keeps the helper read', () => {
+    test ('an aliased row written after the read still emits the comma-ok list read', () => {
         const out = print (row ("        const copy = order;\n        copy['fills'] = id;\n"));
-        expect (out).not.toContain ('order["fills"].([]any)');
+        expect (out).toMatch (/fills, _ = order\["fills"\]\.\(\[\]any\)\n\s*if fills == nil \{\n\s*fills = \[\]any\{\}\n\s*\}/);
+        expect (out).not.toContain ('SafeList');
     });
     test ('negative: a second parameter of a parse method is not a row', () => {
         const out = print (row ('', "this.safeList (order, 'fills', [])", 'market: Dict, order: Dict'));
         expect (out).not.toContain ('order["fills"].([]any)');
     });
-    test ('negative: a row a caller in the file builds itself', () => {
+    test ('a row a caller in the file builds with []any emits the comma-ok list read', () => {
         const out = print (row ('') + "    build (): Dict {\n        return this.parseRow ({ 'fills': [ 'a' ] });\n    }\n");
-        expect (out).not.toContain ('order["fills"].([]any)');
+        expect (out).toMatch (/fills, _ = order\["fills"\]\.\(\[\]any\)\n\s*if fills == nil \{\n\s*fills = \[\]any\{\}\n\s*\}/);
+        expect (out).not.toContain ('SafeList');
     });
-    test ('negative: a row a caller in the file merges', () => {
+    test ('a row a caller in the file merges with []any emits the comma-ok list read', () => {
         const out = print (row ('') + "    build (a: Dict): Dict {\n        return this.parseRow (this.extend (a, { 'fills': [ 'a' ] }));\n    }\n");
-        expect (out).not.toContain ('order["fills"].([]any)');
+        expect (out).toMatch (/fills, _ = order\["fills"\]\.\(\[\]any\)\n\s*if fills == nil \{\n\s*fills = \[\]any\{\}\n\s*\}/);
+        expect (out).not.toContain ('SafeList');
     });
-    test ('negative: a row handed to a venue method that writes it', () => {
+    test ('a row handed to a venue method that writes []any after the read still emits the comma-ok list read', () => {
         const out = print (row ('        this.fill (order);\n') + "    fill (o: Dict) {\n        o['fills'] = [ 'a' ];\n    }\n");
-        expect (out).not.toContain ('order["fills"].([]any)');
+        expect (out).toMatch (/fills, _ = order\["fills"\]\.\(\[\]any\)\n\s*if fills == nil \{\n\s*fills = \[\]any\{\}\n\s*\}/);
+        expect (out).not.toContain ('SafeList');
     });
     test ('a row handed to a venue method that only reads it', () => {
         const out = print (row ('        this.peek (order);\n') + "    peek (o: Dict) {\n        return this.safeString (o, 'x');\n    }\n");
@@ -102,8 +108,9 @@ describe ('go: a [] -defaulted safeList of a decoded JSON map reads by comma-ok'
         const out = print (row ('') + "    build (a: Dict): Dict {\n        a['fills'] = [ 'a' ];\n        return this.parseRow (a);\n    }\n");
         expect (out).not.toContain ('order["fills"].([]any)');
     });
-    test ('negative: a rebound row keeps the helper read', () => {
+    test ('a row rebound after the read still emits the comma-ok list read', () => {
         const out = print (row ('        order = this.extend (order, {});\n'));
-        expect (out).not.toContain ('order["fills"].([]any)');
+        expect (out).toMatch (/fills, _ = order\["fills"\]\.\(\[\]any\)\n\s*if fills == nil \{\n\s*fills = \[\]any\{\}\n\s*\}/);
+        expect (out).not.toContain ('SafeList');
     });
 });

@@ -43,27 +43,33 @@ describe ('go nil-seeded Str local written with strings', () => {
     test ('a Str local seeded nil and written with this.symbol() prints *string', () => {
         const out = print (WOO);
         expect (out).toContain ('var symbolResolved *string = nil');
-        expect (out).toContain ('symbolResolved = &symbolText');
+        expect (out).toContain ('symbolResolvedValue := this.Symbol(symbol)');
+        expect (out).toContain ('symbolResolved = &symbolResolvedValue');
         expect (out).toContain ('"orders" + ":" + *symbolResolved');
     });
     test ('a write that is not a string keeps the box', () => {
         const out = print (variant ('symbolResolved = this.symbol (symbol);', 'symbolResolved = this.watch (symbol);'));
         expect (out).toContain ('var symbolResolved any = nil');
     });
-    test ('a nilable value stored into a dict keeps the box', () => {
+    test ('a nilable value written with this.symbol() and stored into a dict prints *string', () => {
         const out = print (variant ('const orders = this.watch (messageHash);', 'const orders = this.watch ({ \'s\': symbolResolved });'));
-        expect (out).toContain ('var symbolResolved any = nil');
+        expect (out).toContain ('var symbolResolved *string = nil');
+        expect (out).toContain ('symbolResolved = &symbolResolvedValue');
+        expect (out).toContain ('"s": symbolResolved');
     });
-    test ('a nilable value returned keeps the box', () => {
+    test ('a nilable value written with this.symbol() and returned types the method *string', () => {
         const out = print (variant ('return this.filterBySymbolSinceLimit (orders, symbolResolved, since, limit, true);', 'return symbolResolved;'));
-        expect (out).toContain ('var symbolResolved any = nil');
+        expect (out).toContain ('func (this *X) F(optionalArgs ...any) *string {');
+        expect (out).toContain ('var symbolResolved *string = nil');
+        expect (out).toContain ('return symbolResolved');
     });
     test ('a literal-written Str local is left to the literal join', () => {
         const out = print (variant ('symbolResolved = this.symbol (symbol);', 'symbolResolved = \'spot\';'));
         expect (out).not.toContain ('var symbolResolved *string');
     });
-    test ('an undeclared local is not this rule', () => {
+    test ('an unannotated nil-seeded local written with this.symbol() also prints *string', () => {
         const out = print (variant ('let symbolResolved: Str = undefined;', 'let symbolResolved = undefined;'));
-        expect (out).not.toContain ('var symbolResolved *string');
+        expect (out).toContain ('var symbolResolved *string = nil');
+        expect (out).toContain ('symbolResolved = &symbolResolvedValue');
     });
 });

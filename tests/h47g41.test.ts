@@ -57,6 +57,8 @@ describe ('h47g41: assigned defaulted safeDict of a decoded map prints the comma
     test ('an assigned local not printed as a map keeps the wrap', () => {
         const out = print ('    async f (params = {}) {\n        const response = await this.privateGetA (params);\n'
             + '        let data = undefined;\n        data = this.safeDict (response, \'data\', {});\n        return data;\n    }\n');
-        expect (out).not.toContain ('response["data"].(map[string]any)');
+        expect (out).toContain ('var data map[string]any = nil');
+        expect (out).toContain ('\tdata, _ = response["data"].(map[string]any)\n\tif data == nil {\n\t\tdata = map[string]any{}\n\t}\n');
+        expect (out).not.toContain ('SafeDictMap(');
     });
 });

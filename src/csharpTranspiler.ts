@@ -443,8 +443,13 @@ function csharpIsExchangeSourceFile(file: any): boolean {
     return hit;
 }
 // the source files the whole-program censuses walk: declaration files and node_modules declare no generated method
+// (keep the in-memory __dummy-file.ts even when ast-transpiler itself is installed under node_modules)
 function csharpCensusSourceFiles(program): any[] {
-    return program.getSourceFileNames().map((name) => program.getSourceFile(name)) .filter((file) => (file !== undefined) && !file.isDeclarationFile && !String(file.fileName).includes('node_modules'));
+    return program.getSourceFileNames().map((name) => program.getSourceFile(name)).filter((file) => {
+        if ((file === undefined) || file.isDeclarationFile) { return false; }
+        const fileName = String(file.fileName).replace(/\\/g, '/');
+        return fileName.endsWith('/__dummy-file.ts') || !fileName.includes('node_modules');
+    });
 }
 function csharpMultiMapAdd(table: Map<string, any[]>, key: string, value: any) { const row = table.get(key); if (row === undefined) { table.set(key, [ value ]); } else { row.push(value); } }
 // Base-tier members whose declared array is a dictionary at run time in an override the base program cannot see (btcturk.parseOHLCVs reads its `any` parameter with string keys): t...

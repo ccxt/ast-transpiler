@@ -38,8 +38,8 @@ describe ('rust pro row of a typed list local', () => {
     test ('positive: a row with no default reads the same map (the empty map for a non-map element)', () => {
         expect (output).toContain ('let mut entry: crate::value::Dict = (if let Some(Value::Dict(__m)) = data.get(i as usize) { std::sync::Arc::clone(__m) } else { Default::default() })');
     });
-    test ('negative: a boxed receiver keeps the reader', () => {
-        expect (output).not.toMatch (/let (mut )?boxed: crate::value::Dict = \(if let Some/);
+    test ('a boxed receiver reads element map natively via as_array().map(Vec::as_slice)', () => {
+        expect (output).toContain ('let mut boxed: crate::value::Dict = (if let Some(Value::Dict(__m)) = message.as_array().map(Vec::as_slice).unwrap_or_default().get(i as usize) { std::sync::Arc::clone(__m) } else { Default::default() })');
     });
     test ('negative: a non-empty default keeps the reader', () => {
         expect (output).not.toMatch (/let (mut )?other: crate::value::Dict = \(if let Some/);

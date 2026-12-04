@@ -45,11 +45,12 @@ describe('h61g08: the length of a box inside its own Array.isArray guard', () =>
         expect(out).toContain('var size int = len(dataList)');
         expect(out).not.toContain('GetArrayLength(');
     });
-    test('negative: a negated guard keeps the discarded assertion and the helper', () => {
+    test('a negated early-return guard narrows data to dataArr and emits len(dataArr)', () => {
         const out = print(method('        if (!Array.isArray (data)) {\n            return 1;\n        }\n        n = data.length;\n'));
-        expect(out).toContain('if _, isArr := data.([]any); !isArr {');
-        expect(out).toContain('GetArrayLength(data)');
-        expect(out).not.toContain('dataList');
+        expect(out).toContain('dataArr, isArr := data.([]any)');
+        expect(out).toContain('if !isArr {');
+        expect(out).toContain('n = len(dataArr)');
+        expect(out).not.toContain('GetArrayLength(');
     });
     test('negative: a box rewritten inside the block keeps the helper', () => {
         const out = print('    async m (a: any) {\n        const response = await this.publicGetA (a);\n        let data = this.safeValue (response, \'data\', {});\n        let n = 0;\n        if (Array.isArray (data)) {\n            data = this.safeValue (data, 0);\n            n = data.length;\n        }\n        return n;\n    }\n');

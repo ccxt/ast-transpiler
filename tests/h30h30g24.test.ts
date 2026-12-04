@@ -74,7 +74,11 @@ describe ('go ArrayCache hashmap row entry reads (h30g24)', () => {
     });
 
     test ('negative: a plain dict member named hashmap (not an ArrayCache) keeps the defaulted reader', () => {
-        expect (out).not.toMatch (/rows\[/);
+        // typed map[string]any rows reads natively under a *string nil check with {} fallback
+        const d = out.substring (out.indexOf ('HandleD('));
+        expect (d).toMatch (/var rows, _ = other\["hashmap"\]\.\(map\[string\]any\)/);
+        expect (d).toMatch (/if cachedId != nil \{\n\s*cachedOrder, _ = rows\[\*cachedId\]\.\(map\[string\]any\)/);
+        expect (d).toMatch (/if cachedOrder == nil \{\n\s*cachedOrder = map\[string\]any\{\}/);
     });
 
     test ('negative: a let entry local (reassigned from another reader) is not converted', () => {

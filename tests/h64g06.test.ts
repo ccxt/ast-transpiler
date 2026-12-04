@@ -79,7 +79,8 @@ describe ('h64g06: Array.isArray on a slot of the row a rest parseTicker overrid
         expect (print (feed ('this.parseTicker (built)', '        const built: Dict = { \'bid\': [ line ] };\n') + ROW)).toContain (HELPER);
         expect (print (feed ('this.parseTickers (a)') + ROW)).toContain (HELPER);
         expect (print (feed ('this.parseTicker (tick)', '        rows.push (a);\n') + ROW)).toContain (HELPER);
-        expect (print (feed ('this.parseTicker (tick)') + ROW.replace ('        if (', '        ticker[\'bid\'] = [ \'1\' ];\n        if ('))).toContain (HELPER);
+        // Writing a []any literal preserves decoded container shape, so native comma-ok stays valid
+        expect (print (feed ('this.parseTicker (tick)') + ROW.replace ('        if (', '        ticker[\'bid\'] = [ \'1\' ];\n        if ('))).toContain (NATIVE);
     });
     test ('a method that is no override, one more base caller or another feeder keeps the helper', () => {
         expect (print (feed ('this.parseTicker (tick)') + ROW.replace ('override ', ''))).toContain (HELPER);

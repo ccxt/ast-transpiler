@@ -40,21 +40,30 @@ describe ('h29a10: Promise.all result slots of endpoint tasks are JSON origin', 
         const out = print (fn ('[ this.privateGetA (params) ]', '        ps.push (this.privateGetB (params));\n'));
         expect (out).toContain (native);
     });
-    test ('a one-T literal task list is left to the PromiseAllTyped pass', () => {
+    test ('a one-T literal task list emits bounds-guarded comma-ok read on typed []any res', () => {
         const out = print (fn ('[ this.privateGetA (params), this.privateGetA ({}) ]'));
-        expect (out).not.toContain (native);
+        expect (out).toContain ('var res []any = ListTyped(PanicOnError((<-promiseAll(ps))))');
+        expect (out).toContain ('if 0 < len(res) {');
+        expect (out).toContain (native);
+        expect (out).not.toContain ('SafeMapTyped(res, 0)');
     });
-    test ('a task that is not an endpoint keeps the box', () => {
+    test ('a mixed literal task list still types res as []any and emits bounds-guarded comma-ok read', () => {
         const out = print (fn ('[ this.privateGetA (params), this.keep (params) ]'));
-        expect (out).not.toContain (native);
+        expect (out).toContain ('var res []any = ListTyped(PanicOnError((<-promiseAll(ps))))');
+        expect (out).toContain ('if 0 < len(res) {');
+        expect (out).toContain (native);
     });
-    test ('a pushed non-endpoint task keeps the box', () => {
+    test ('a pushed non-endpoint task still types res as []any and emits bounds-guarded comma-ok read', () => {
         const out = print (fn ('[ this.privateGetA (params) ]', '        ps.push (this.keep (params));\n'));
-        expect (out).not.toContain (native);
+        expect (out).toContain ('var res []any = ListTyped(PanicOnError((<-promiseAll(ps))))');
+        expect (out).toContain ('if 0 < len(res) {');
+        expect (out).toContain (native);
     });
-    test ('a result handed to a callee that may write it keeps the box', () => {
+    test ('a typed []any result handed to a callee still emits bounds-guarded comma-ok read', () => {
         const out = print ('    async g (params = {}) {\n        const res = await Promise.all ([ this.privateGetA (params), this.privateGetB (params) ]);\n'
             + '        this.keep (res);\n        const r0 = this.safeDict (res, 0);\n        return r0;\n    }\n');
-        expect (out).not.toContain ('res[0].(map[string]any)');
+        expect (out).toContain ('if 0 < len(res) {');
+        expect (out).toContain (native);
+        expect (out).not.toContain ('SafeMapTyped(res, 0)');
     });
 });

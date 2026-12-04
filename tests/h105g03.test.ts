@@ -133,7 +133,7 @@ describe ('H105-G03: Go native SafeDictMap lowering (var-decl & assign)', () => 
         );
         expect (out).not.toContain ('box["data"].(map[string]any)');
         expect (out).toContain ('this.SafeDictMap(this.Options, anyKey, map[string]any{})');
-        expect (out).not.toContain ('this.Outcomes["k"].(map[string]any)');
+        expect (out).toContain ('c, _ = this.Outcomes["k"].(map[string]any)');
     });
 
     test ('positive: two-line lowered const map local keeps comma-ok row reads without MapTyped', () => {

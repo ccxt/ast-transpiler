@@ -73,9 +73,10 @@ describe('go Dict local read from a JSON list or a typed map local reads the map
         expect(out).toContain('\trequest, requestParams := this.Prepare(status, params)\n\tvar newRequest map[string]any = this.OmitDict(request, []any{"settle"})\n');
         expect(out).not.toContain('MapTyped(this.Omit(request');
     });
-    test('negative: a map local that is not a pair slot keeps the printed conversion', () => {
+    test('a typed map local from this.extend also lowers omit to OmitDict', () => {
         const out = venue(prepare + fetchWs("        const request = this.extend ({}, params);\n        const requestParams = params;\n"));
-        expect(out).not.toContain('this.OmitDict(request');
+        expect(out).toContain('var request map[string]any = this.Extend(map[string]any{}, params)');
+        expect(out).toContain('var newRequest map[string]any = this.OmitDict(request, []any{"settle"})');
     });
     test('negative: slot 0 of a [Str, Dict] pair is a *string, its Omit stays boxed', () => {
         const out = venue(prepare.replace('[Dict, Dict]', '[Str, Dict]').replace('[ request, params ]', '[ status, params ]') + fetchWs(bound));

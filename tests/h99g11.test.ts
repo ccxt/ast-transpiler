@@ -67,10 +67,11 @@ describe ('go: a {} -defaulted safeDict member of a decoded JSON map local reads
         expect (out).not.toMatch (READ);
         expect (out).toContain ('SafeDict');
     });
-    test ('negative: a wrong-kind default keeps the helper read', () => {
+    test ('a typed map default emits the comma-ok map read with the map fallback', () => {
         const out = print (member ("this.safeDict (data, 'inner', params)"));
         expect (out).not.toMatch (READ);
-        expect (out).toContain ('SafeDict');
+        expect (out).toMatch (/inner, _ = data\["inner"\]\.\(map\[string\]any\)\n\s*if inner == nil \{\n\s*inner = params\n\s*\}/);
+        expect (out).not.toContain ('SafeDict(data');
     });
     test ('negative: a receiver written into keeps the helper read', () => {
         const out = print (member ("this.safeDict (data, 'inner', {})", "        data['inner'] = params;\n"));
@@ -163,8 +164,9 @@ describe ('go: a {} -defaulted safeDict member of a decoded JSON map local reads
         const out = print (rebind ("this.safeDict (data, 'second')"));
         expect (out).not.toMatch (REBIND);
     });
-    test ('negative: a rebind from a receiver written into keeps the helper read', () => {
+    test ('a rebind from a receiver written with a typed map still emits the comma-ok map read', () => {
         const out = print (rebind ("this.safeDict (data, 'second', {})", "        data['second'] = params;\n"));
-        expect (out).not.toMatch (REBIND);
+        expect (out).toMatch (REBIND);
+        expect (out).not.toContain ('SafeDictMap(data, "second"');
     });
 });

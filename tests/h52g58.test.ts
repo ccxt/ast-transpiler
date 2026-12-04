@@ -64,7 +64,7 @@ describe ('h52g58: `m = this.safeDict (xs, 0, {})` row read on a declared list',
         }
     });
     test ('positive: index 0 (fails on the base printer)', () => {
-        expect (fn ('rowAssign')).toContain ('\t\tdata = nil\n\t\tif 0 < len(rows) {\n\t\t\tdata, _ = rows[0].(map[string]any)\n\t\t}\n\t\tif data == nil {\n\t\t\tdata = map[string]any{}\n\t\t}');
+        expect (fn ('rowAssign')).toContain ('\t\tif 0 < len(rows) {\n\t\t\tdata, _ = rows[0].(map[string]any)\n\t\t} else {\n\t\t\tdata = nil\n\t\t}\n\t\tif data == nil {\n\t\t\tdata = map[string]any{}\n\t\t}');
         expect (fn ('rowAssign')).not.toContain ('SafeDictMap(rows');
     });
     test ('positive: index 1 (fails on the base printer)', () => {

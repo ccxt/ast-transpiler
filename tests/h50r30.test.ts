@@ -33,7 +33,9 @@ describe ('h50r30: prediction base Dict[] row writes', () => {
         const b = out['pred'].slice (out['pred'].indexOf ('fn indexAny'));
         expect (b).toContain ('add_element_to_object(&mut oc');
     });
-    test ('negative: the general base keeps the helper', () => {
-        expect (out['base']).toContain ('add_element_to_object(&mut oc');
+    test ('negative: the general base keeps Value row with guarded Dict insert', () => {
+        expect (out['base']).toContain ('let mut oc: Value = outcomesList.get(j as usize)');
+        expect (out['base']).toContain ('if let Value::Dict(__d) = &mut oc { std::sync::Arc::make_mut(__d).insert("outcomeId".into()');
+        expect (out['base']).not.toContain ('add_element_to_object(&mut oc');
     });
 });

@@ -38,8 +38,10 @@ describe ('rust keyed safeDict on a plain map local with a typed string paramete
         const a = part ('fetchDepositAddress', 'fetchDeposits');
         expect (a).toContain ('if let Some(Value::Dict(__m)) = byCode.get(code.as_str().unwrap_or_default()) { std::sync::Arc::clone(__m) } else { Default::default() }');
     });
-    test ('negatives: a written parameter and an untyped receiver keep the helper', () => {
-        expect (part ('fetchDeposits', 'methodN')).not.toContain ('if let Some(Value::Dict(__m))');
+    test ('written parameter uses to_string().as_str() lookup natively; untyped receiver keeps the helper', () => {
+        const deposits = part ('fetchDeposits', 'methodN');
+        expect (deposits).toContain ('if let Some(Value::Dict(__m)) = byCode.get(code.to_string().as_str()) { std::sync::Arc::clone(__m) } else { Default::default() }');
+        expect (deposits).not.toContain ('safeDict(');
         expect (part ('methodN')).not.toContain ('if let Some(Value::Dict(__m))');
     });
 });

@@ -30,9 +30,11 @@ describe('h49r51: deepExtend ending in a proven map', () => {
         expect (body).toContain ('Arc::make_mut(&mut market).insert("subType"');
         expect (body).not.toContain ('add_element_to_object(&mut market');
     });
-    test('negative: an any last operand keeps the helper', () => {
+    test('negative: an any last operand stays Value and uses guarded Dict insert instead of untagged Dict local', () => {
         const body = out.slice (out.indexOf ('fn buildAnyLast'), out.indexOf ('fn buildTagged'));
-        expect (body).toContain ('add_element_to_object(&mut other');
+        expect (body).toContain ('let mut other: Value = self.deepExtend(');
+        expect (body).toContain ('if let Value::Dict(__d) = &mut other { std::sync::Arc::make_mut(__d).insert("subType".into()');
+        expect (body).not.toContain ('add_element_to_object(&mut other');
     });
     test('negative: an operand read from a tagged store keeps the helper', () => {
         const body = out.slice (out.indexOf ('fn buildTagged'));

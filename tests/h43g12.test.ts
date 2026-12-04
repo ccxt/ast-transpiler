@@ -43,9 +43,14 @@ describe ('h43g12: `as List` member list read of an endpoint-arm response local'
         expect (print (fn ('response = this.keep (params);'))).not.toContain ('response["data"].([]any)');
     });
     test ('negative: a write through the local keeps the helper', () => {
-        expect (print (fn ('response = await this.privateGetB (params);', '[]', '        response[\'data\'] = [];\n'))).not.toContain ('response["data"].([]any)');
+        const out = print (fn ('response = await this.privateGetB (params);', '[]', '        response[\'data\'] = [];\n'));
+        expect (out).toContain ('AddElementToObject(response, "data", []any{})');
+        expect (out).toContain ('var rows, _ = response["data"].([]any)');
+        expect (out).not.toContain ('SafeListTyped(response, "data")');
     });
     test ('negative: a non-empty default keeps the helper', () => {
-        expect (print (fn ('response = await this.privateGetB (params);', '[ 1 ]'))).not.toContain ('response["data"].([]any)');
+        const out = print (fn ('response = await this.privateGetB (params);', '[ 1 ]'));
+        expect (out).toContain ('rows, _ = response["data"].([]any)\n\tif rows == nil {\n\t\trows = []any{1}\n\t}');
+        expect (out).not.toContain ('SafeList');
     });
 });

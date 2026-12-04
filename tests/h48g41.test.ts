@@ -53,7 +53,9 @@ describe ('h48g41: assigned defaulted safeDict of a decoded map prints the comma
     });
     test ('an assigned local written through keeps the wrap', () => {
         const out = print (fn ('privateGetA', '', '        bal[\'t\'] = 1;\n'));
-        expect (out).not.toContain ('response["data"].(map[string]any)');
+        expect (out).toContain (native);
+        expect (out).toContain ('AddElementToObject(bal, "t", 1)');
+        expect (out).not.toContain ('SafeDictMap(');
     });
     test ('a let receiver rebound in its arm (alpaca fetchOHLCV) keeps the wrap', () => {
         const out = print ('    async f (params = {}) {\n        let bal: Dict = undefined;\n        if (this.keep (params)) {\n'

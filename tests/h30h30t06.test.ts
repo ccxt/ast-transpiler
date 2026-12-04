@@ -54,7 +54,8 @@ describe ('h30 T06 Dict-annotated self-default frame reads', () => {
     });
     test ('negative: the local is nil-tested', () => {
         const out = go (dispatch + '\n' + handler ('        const book: Dict = this.safeDict (message, \'depth\', message);\n        if (book === undefined) {\n            return undefined;\n        }\n        return this.parseAny (book, \'x\');'));
-        expect (out).not.toContain ('message["depth"].(map[string]any)');
+        // direct map[string]any nil check (`if book == nil`) before passing to ParseAny avoids typed-nil trap
+        expect (out).toContain ('book, _ = message["depth"].(map[string]any)\n\tif book == nil {\n\t\tbook = message\n\t}\n\tif book == nil {\n\t\treturn nil\n\t}');
     });
     test ('negative: the handler is also called with a built dict', () => {
         const out = go (dispatch + '\n' + handler ('        const book: Dict = this.safeDict (message, \'depth\', message);\n        return this.parseAny (book, \'x\');')

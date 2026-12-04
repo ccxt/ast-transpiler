@@ -66,7 +66,7 @@ describe ('go call argument concat with one *string call leaf', () => {
         expect (body ('pushed')).toMatch (/Add\(/);
     });
     test ('positive: a leading comment stays above the if, the nil branch passes nil', () => {
-        expect (body ('commented')).toMatch (/\/\/ keep this comment\n\s*if argPiece := this\.MarketId\(symbol\); argPiece != nil \{\n\s*this\.CleanUnsubscription\(client, "c:" \+ \*argPiece, nil\)\n\s*\} else \{\n\s*this\.CleanUnsubscription\(client, nil, nil\)/);
+        expect (body ('commented')).toMatch (/\/\/ keep this comment\n\s*if argPiece := this\.MarketId\(symbol\); argPiece != nil \{\n\s*this\.CleanUnsubscription\(client, "c:" \+ \*argPiece, nil, false\)\n\s*\} else \{\n\s*this\.CleanUnsubscription\(client, nil, nil, false\)/);
     });
     test ('negative: an any-typed call leaf keeps the helper', () => {
         expect (body ('anyCall')).toMatch (/Add\(/);

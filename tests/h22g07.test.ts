@@ -41,9 +41,10 @@ describe('go map read with a guard-proven *string key', () => {
         const out = print ("const balance = this.safeDict (this.balance, accountType, {});\nlet code = this.safeCurrencyCode (this.safeString (message, 'a'));\nif (code !== undefined) {\n    code = this.safeString (message, 'b');\n    const previousValue = this.safeValue (balance[code], 'free');\n    message['x'] = previousValue;\n}");
         expect (out).not.toContain ('balance[*code], "free")');
     });
-    test('a push receiver (`m[k].push`) on a proven key reads natively', () => {
+    test('a push receiver (`m[k].push`) on a proven key reads natively via bucket map', () => {
         const out = print ("const groups: Dict = {};\nconst rows = this.safeValue (message, 'r');\nfor (let i = 0; i < rows.length; i++) {\nconst code = this.safeString (rows[i], 'a');\nif (code !== undefined) {\n    if (!(code in groups)) { groups[code] = []; }\n    groups[code].push (message);\n}\n}");
-        expect (out).toMatch (/, _ = groups\[\*code\]\.\(\[\]any\)\n/);
+        expect (out).toContain ('var groups map[string][]any = map[string][]any{}');
+        expect (out).toContain ('groups[*code] = append(groups[*code], message)');
         expect (out).not.toContain ('if code == nil');
     });
     test('a push receiver on an unproven key keeps the guarded read', () => {

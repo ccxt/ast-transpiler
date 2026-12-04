@@ -95,13 +95,16 @@ describe ('h30a19: self-default read the printer leaves any', () => {
         expect (fn ('compared')).not.toContain ('var data map[string]any');
     });
     test ('negative: a fallback other than the receiver', () => {
-        expect (fn ('otherDefault')).not.toContain ('].(map[string]any)');
+        // typed map[string]any fallback params now lowers natively via comma-ok + fallback
+        expect (fn ('otherDefault')).toContain ('data, _ = response["data"].(map[string]any)\n\tif data == nil {\n\t\tdata = params\n\t}');
         expect (fn ('otherDefault')).not.toContain ('responseReply');
     });
     test ('negative: a receiver that escapes as a value', () => {
         expect (fn ('escapes')).not.toContain ('response["data"].(map[string]any)');
     });
     test ('negative: a receiver also written with a non-endpoint value', () => {
-        expect (fn ('rebound')).not.toContain ('response["data"].(map[string]any)');
+        // rebound response stays map[string]any on both writes, so self-default lowers natively via comma-ok
+        expect (fn ('rebound')).toContain ('response, _ = params["r"].(map[string]any)');
+        expect (fn ('rebound')).toContain ('data, _ = response["data"].(map[string]any)\n\tif data == nil {\n\t\tdata = response\n\t}');
     });
 });

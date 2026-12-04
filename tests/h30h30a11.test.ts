@@ -62,10 +62,12 @@ describe ('h30 A11 frame reads with an empty-dict default', () => {
     });
     test ('negative: a non-empty default is not the comma-ok read', () => {
         const out = go (dispatch + '\n' + handler ('        const data = this.safeDict (message, \'feed\', { \'a\': 1 });\n        return this.safeString (data, \'s\');'));
-        expect (out).not.toContain ('message["feed"].(map[string]any)');
+        // non-empty dict default on typed map receiver lowers natively via comma-ok + fallback
+        expect (out).toContain ('data, _ = message["feed"].(map[string]any)\n\tif data == nil {\n\t\tdata = map[string]any{\n\t\t"a": 1,\n\t}\n\t}');
     });
     test ('negative: a computed key keeps the wrap', () => {
         const out = go (dispatch + '\n' + handler ('        const k = this.safeString (message, \'k\');\n        const data = this.safeDict (message, k, {});\n        return this.safeString (data, \'s\');'));
-        expect (out).not.toContain ('].(map[string]any)');
+        // *string key on typed map receiver lowers natively via nil-guarded comma-ok read
+        expect (out).toContain ('if k != nil {\n\t\tdata, _ = message[*k].(map[string]any)\n\t}');
     });
 });

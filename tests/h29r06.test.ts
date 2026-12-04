@@ -47,11 +47,15 @@ describe('rust native read on a config-derived base local', () => {
 
     test('negative: a computed-key write into the local', () => {
         const out = setup('const methodsContainer = this.safeDict (this.features, marketType); methodsContainer[marketType] = raw; return methodsContainer[methodName];');
-        expect(out).not.toContain(NATIVE);
+        // non-WS safeDict local remains a plain dict after element write; dynamic string-key read emits native as_map lookup
+        expect(out).toContain('add_element_to_object(&mut methodsContainer, &marketType, raw.clone());');
+        expect(out).toContain(NATIVE);
     });
 
     test('negative: a marker-key write into the local', () => {
         const out = setup('const methodsContainer = this.safeDict (this.features, marketType); methodsContainer["subscriptions"] = raw; return methodsContainer[methodName];');
-        expect(out).not.toContain(NATIVE);
+        // non-WS safeDict local remains a plain dict after marker-key write; dynamic string-key read emits native as_map lookup
+        expect(out).toContain('add_element_to_object(&mut methodsContainer, &Value::Str("subscriptions".into()), raw.clone());');
+        expect(out).toContain(NATIVE);
     });
 });

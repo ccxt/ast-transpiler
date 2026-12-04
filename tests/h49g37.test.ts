@@ -68,10 +68,14 @@ describe ('h49g37: a no-default literal-key cut of a ws frame is decoded JSON', 
     });
     test ('negative: a cut by a variable key keeps the wrap', () => {
         const out = go (frameHandler ('this.safeDict (message, this.safeString (message, \'k\'))'));
-        expect (out).not.toContain ('data["asks"].([]any)');
+        expect (out).toContain ('if k1 := this.SafeString(message, "k"); k1 != nil {\n\t\tdata, _ = message[*k1].(map[string]any)\n\t}');
+        expect (out).toContain ('asks, _ = data["asks"].([]any)');
+        expect (out).not.toContain ('SafeListSlice(data, "asks"');
     });
     test ('negative: a cut of a non-frame parameter keeps the wrap', () => {
         const out = go ('    helper (client: Client, message: Dict) {\n        const data = this.safeDict (message, \'data\');\n        const asks = this.safeList (data, \'asks\', []);\n        return asks.length;\n    }');
-        expect (out).not.toContain ('data["asks"].([]any)');
+        expect (out).toContain ('SafeMapTyped(message, "data")');
+        expect (out).toContain ('asks, _ = data["asks"].([]any)');
+        expect (out).not.toContain ('SafeListSlice(data, "asks"');
     });
 });

@@ -117,8 +117,9 @@ describe('rust ws handler client handle param', () => {
         expect(header('handleWrites')).toContain('client: &mut crate::pro::ws_client::ClientHandle');
         expect(body('handleWrites', 'handleCalled')).toContain('client.add_subscription(');
     });
-    test('a handler with a direct call site keeps the boxed client', () => {
-        expect(header('handleCalled')).not.toContain('ClientHandle');
+    test('a handler with a direct call site propagates the typed ClientHandle', () => {
+        expect(header('handleCalled')).toContain('client: &crate::pro::ws_client::ClientHandle');
+        expect(out.slice(out.indexOf('fn handleMessage('))).toContain('self.handleCalled(client,');
     });
     test('an async handler keeps the boxed client', () => {
         expect(header('handleAsync')).not.toContain('ClientHandle');
@@ -127,8 +128,8 @@ describe('rust ws handler client handle param', () => {
         expect(header('handleMessage')).toContain('client: &crate::pro::ws_client::ClientHandle');
         expect(out.slice(out.indexOf('fn handleMessage('))).toContain('client.as_value()');
     });
-    test('a routed frame-shape handler keeps the boxed client', () => {
-        expect(header('handleTextMessage')).not.toContain('ClientHandle');
+    test('a routed frame-shape handler override takes the typed ClientHandle', () => {
+        expect(header('handleTextMessage')).toContain('client: &crate::pro::ws_client::ClientHandle');
     });
     test('the dispatch arm builds the handle from the boxed client (Null when missing)', () => {
         expect(rustDispatch.wsArg('client', 0)).toBe('&crate::pro::ws_client::ClientHandle::from_value(args.get(0).unwrap_or(&crate::Value::Null))');

@@ -207,7 +207,7 @@ describe('hx12 H131-G03: concrete optional int-default parameters for non-interf
         expect(out).toContain('CustomParseBidAsk(bidask any, optionalArgs ...any)');
     });
 
-    test('negative: unified IExchange fetchTrades with numeric limit default keeps optionalArgs and GetArgInt64', () => {
+    test('unified IExchange fetchTrades with numeric limit default emits concrete typed params without GetArgInt64', () => {
         const out = transpile(`
             type Dict = { [key: string]: any };
             type Int = number | undefined;
@@ -221,7 +221,9 @@ describe('hx12 H131-G03: concrete optional int-default parameters for non-interf
                 }
             }
         `);
-        expect(out).toContain('FetchTrades(symbol any, optionalArgs ...any)');
-        expect(out).toContain('var limit int64 = GetArgInt64(optionalArgs, 1, 1000)');
+        expect(out).toContain('FetchTrades(symbol any, since *int64, limitArg *int64, params map[string]any)');
+        expect(out).toContain('var limit int64 = 1000');
+        expect(out).toContain('request["size"] = min(limit, 2000)');
+        expect(out).not.toContain('GetArgInt64(');
     });
 });

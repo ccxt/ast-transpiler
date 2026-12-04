@@ -136,7 +136,7 @@ function f (values: any) {
         expect(out).not.toContain('ToString(');
     });
 
-    test('concrete slice receives and exchange.symbols eliminate IsArray; dynamic any keeps IsArray', () => {
+    test('concrete slice receives and exchange.symbols eliminate IsArray; dynamic any uses native reflect.Slice check', () => {
         const out = transpileTestFile('ts/src/test/Exchange/test.fetchOrders.ts', `
 async function testFetchOrders (exchange: any, symbol: string, dynamicVal: any) {
     const orders = await exchange.fetchOrders (symbol);
@@ -147,10 +147,11 @@ async function testFetchOrders (exchange: any, symbol: string, dynamicVal: any) 
 `);
         expect(out).toContain('Assert((orders != nil))');
         expect(out).toContain('Assert((exchange.Symbols != nil))');
-        expect(out).toContain('Assert(IsArray(dynamicVal))');
+        expect(out).toContain('Assert((dynamicVal != nil && reflect.TypeOf(dynamicVal).Kind() == reflect.Slice))');
+        expect(out).not.toContain('IsArray(');
     });
 
-    test('testOHLCV string symbol folds IsString; dynamic any keeps IsString', () => {
+    test('testOHLCV string symbol folds IsString; dynamic any uses native comma-ok string check', () => {
         const out = transpileTestFile('ts/src/test/Exchange/base/test.ohlcv.ts', `
 function testOHLCV (exchange: any, skippedProperties: any, method: any, entry: any, symbol: any, now: any) {
     assert ((symbol === undefined) || (typeof symbol === 'string'));
@@ -158,8 +159,9 @@ function testOHLCV (exchange: any, skippedProperties: any, method: any, entry: a
 }
 `);
         expect(out).toContain('symbol string');
-        expect(out).not.toContain('IsString(symbol)');
-        expect(out).toContain('IsString(entry)');
+        expect(out).not.toContain('IsString(');
+        expect(out).toContain('_, isStr := entry.(string)');
+        expect(out).toContain('Assert(isStr)');
     });
 
     test('test.extend / element reads not feeding typed string slots avoid SafeStringPtr', () => {

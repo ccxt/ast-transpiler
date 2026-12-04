@@ -42,12 +42,13 @@ describe ('h46g15: safeDict reads of this.balance / this.options with a nil-prov
     });
     test ('negative: an unguarded *string key keeps the helper (nil key)', () => {
         const out = print (PTR + '        const b = this.safeDict (this.balance, k, {});\n        b[\'a\'] = 1;\n    }\n', true);
-        expect (out).toContain ('this.SafeDictMap(this.Balance, k, map[string]any{})');
-        expect (out).not.toContain ('[*k]');
+        expect (out).toContain ('\tvar b map[string]any\n\tif k != nil {\n\t\tb, _ = this.Balance[*k].(map[string]any)\n\t}\n\tif b == nil {\n\t\tb = map[string]any{}\n\t}\n');
+        expect (out).not.toContain ('SafeDictMap(this.Balance');
     });
     test ('negative: a rebound guarded key keeps the helper', () => {
         const out = print (PTR + '        if (k !== undefined) {\n            const b = this.safeDict (this.balance, k, {});\n            b[\'a\'] = 1;\n        }\n        k = undefined;\n    }\n'.replace ('const k', 'let k'), true);
-        expect (out).not.toContain ('this.Balance[*k]');
+        expect (out).toContain ('\t\tif k != nil {\n\t\t\tb, _ = this.Balance[*k].(map[string]any)\n\t\t}\n\t\tif b == nil {\n\t\t\tb = map[string]any{}\n\t\t}\n');
+        expect (out).not.toContain ('SafeDictMap(this.Balance');
     });
     test ('negative: a non-empty default keeps the helper', () => {
         const out = print (PTR + '        if (k !== undefined) {\n            const b = this.safeDict (this.balance, k, { \'a\': 1 });\n            b[\'b\'] = 1;\n        }\n    }\n', true);

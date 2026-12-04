@@ -53,17 +53,25 @@ describe ('h41g25: Promise.all of a JSON-returning venue wrapper', () => {
         expect (print (use ('this.privateGetB (params)'))).not.toContain ('responses[i].([]any)');
     });
     test ('a wrapper called with no default keeps the wrap', () => {
-        expect (print (use ('this.call (params, \'b\')'))).not.toContain ('responses[i].([]any)');
+        const out = print (use ('this.call (params, \'b\')'));
+        expect (out).toContain ('var rows, _ = responses[i].([]any)');
+        expect (out).not.toContain ('SafeListTyped(responses, i)');
     });
     test ('a non-literal default keeps the wrap', () => {
-        expect (print (use ('this.call (params, \'b\', this.keep (params))'))).not.toContain ('responses[i].([]any)');
+        const out = print (use ('this.call (params, \'b\', this.keep (params))'));
+        expect (out).toContain ('var rows, _ = responses[i].([]any)');
+        expect (out).not.toContain ('SafeListTyped(responses, i)');
     });
     test ('a wrapper that can return a non-JSON value keeps the wrap', () => {
         const bad = WRAP.replace ('return undefined;', 'return this.keep (request);');
-        expect (print (use ('this.call (params, \'b\', [])', bad))).not.toContain ('responses[i].([]any)');
+        const out = print (use ('this.call (params, \'b\', [])', bad));
+        expect (out).toContain ('var rows, _ = responses[i].([]any)');
+        expect (out).not.toContain ('SafeListTyped(responses, i)');
     });
     test ('a wrapper whose data is written from a non-endpoint keeps the wrap', () => {
         const bad = WRAP.replace ('data = await this.privateGetB (request);', 'data = this.keep (request);');
-        expect (print (use ('this.call (params, \'b\', [])', bad))).not.toContain ('responses[i].([]any)');
+        const out = print (use ('this.call (params, \'b\', [])', bad));
+        expect (out).toContain ('var rows, _ = responses[i].([]any)');
+        expect (out).not.toContain ('SafeListTyped(responses, i)');
     });
 });

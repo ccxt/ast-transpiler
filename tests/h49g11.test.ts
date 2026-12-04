@@ -78,9 +78,13 @@ describe ('h49g11: commented list read on a joined endpoint local', () => {
         expect (fn ('joinedOtherKind')).not.toContain ('response["data"].(');
     });
     test ('negative: the joined local passed to a method keeps the wrap', () => {
-        expect (fn ('joinedPassed')).not.toContain ('response["data"].(');
+        expect (fn ('joinedPassed')).toContain ('//     { "data": [ { "id": "1" } ] }');
+        expect (fn ('joinedPassed')).toContain ('trades, _ = response["data"].([]any)\n\t\tif trades == nil {\n\t\t\ttrades = []any{}\n\t\t}');
+        expect (fn ('joinedPassed')).not.toContain ('SafeList');
     });
     test ('negative: a non-empty default keeps the wrap', () => {
-        expect (fn ('joinedNonEmpty')).toMatch (/SafeList[A-Za-z]*\(response, "data", \[\]any\{1\}\)/);
+        expect (fn ('joinedNonEmpty')).toContain ('// sample');
+        expect (fn ('joinedNonEmpty')).toContain ('trades, _ = response["data"].([]any)\n\t\tif trades == nil {\n\t\t\ttrades = []any{1}\n\t\t}');
+        expect (fn ('joinedNonEmpty')).not.toContain ('SafeList');
     });
 });

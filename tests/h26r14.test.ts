@@ -56,7 +56,7 @@ describe('h26-R14: a nil local written only from record parsers holds Option<Dic
         const out = run('venueA', src(POS));
         expect(out).toMatch(/let mut order: Option<crate::value::Dict> = None/);
         expect(out).toMatch(/order = Some\(self\.parseOrder\(/);
-        expect(out).toContain('client.resolve(order.map_or(Value::Null, Value::Dict)');
+        expect(out).toContain('__ch.resolve(order.map_or(Value::Null, Value::Dict)');
     });
     test('negative: a write that is not a record parser keeps the box', () => {
         const out = run('venueB', src(POS.replace('this.parseOrder (result)', 'this.hold (result)')));

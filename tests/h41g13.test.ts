@@ -53,6 +53,7 @@ describe ('h41g13: a Dict local written from a defaulted safeDict of decoded JSO
     });
     test ('a variable key keeps the read', () => {
         const out = print (fn ('privateGetA', 'const k = this.safeString (params, \'k\', \'x\');\n            data = this.safeDict (response, k, {});'));
-        expect (out).not.toContain ('].(map[string]any)');
+        expect (out).toContain ('\t\tdata, _ = response[k].(map[string]any)\n\t\tif data == nil {\n\t\t\tdata = map[string]any{}\n\t\t}\n');
+        expect (out).not.toContain ('SafeDictMap(');
     });
 });

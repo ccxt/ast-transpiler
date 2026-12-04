@@ -66,16 +66,22 @@ describe ('h53 G45 handler reached from the list frame table and the object fram
         expect (out).not.toContain ('SafeListTyped(message, "data")');
         expect (out).toContain ('message["data"].([]any)');
     });
-    test ('a built item keeps the box', () => {
+    test ('a built item lowers safeList on map[string]any handler message via comma-ok', () => {
         const out = go ('toobit', venue ('{ \'e\': \'trade\' }'));
-        expect (out).toContain ('SafeListTyped(message, "data")');
+        expect (out).toContain ('var item map[string]any = map[string]any{');
+        expect (out).toContain ('var data, _ = message["data"].([]any)');
+        expect (out).not.toContain ('SafeListTyped(message, "data")');
     });
-    test ('a written list frame keeps the box', () => {
+    test ('a written list frame keeps list mutation and lowers safeList on map[string]any handler message via comma-ok', () => {
         const out = go ('toobit', venue ('message[i]', '        message[0] = {};'));
-        expect (out).toContain ('SafeListTyped(message, "data")');
+        expect (out).toContain ('AddElementToObject(message, 0, map[string]any{})');
+        expect (out).toContain ('var data, _ = message["data"].([]any)');
+        expect (out).not.toContain ('SafeListTyped(message, "data")');
     });
-    test ('the whole list handed to the handler keeps the box', () => {
+    test ('the whole list handed to the handler still lowers safeList on map[string]any handler message via comma-ok', () => {
         const out = go ('toobit', venue ('message[i]').replace ('method.call (this, client, item);', 'method.call (this, client, message);'));
-        expect (out).toContain ('SafeListTyped(message, "data")');
+        expect (out).toContain ('method.Call(this, client, message)');
+        expect (out).toContain ('var data, _ = message["data"].([]any)');
+        expect (out).not.toContain ('SafeListTyped(message, "data")');
     });
 });

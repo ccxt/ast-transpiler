@@ -52,7 +52,7 @@ function unannotatedSafeString (exchange: Exchange, entry: any, key: any) {
         expect (out).toContain ('exchange.FetchTicker(symbol)');
         expect (out).toContain ('var symbol *string = exchange.SafeString(ticker, "symbol")');
         expect (out).toContain ('exchange.FeatureValue(*symbol, "fetchOHLCV")');
-        expect (out).toContain ('var actualSymbol any = exchange.SafeString(entry, key)');
+        expect (out).toContain ('var actualSymbol *string = exchange.SafeString(entry, key)');
         expect (out).not.toContain ('StringArg(');
     });
 });

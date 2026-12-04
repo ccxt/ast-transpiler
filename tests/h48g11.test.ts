@@ -77,12 +77,16 @@ describe ('h48g11: list read on a safeDict hop of a joined endpoint local', () =
         expect (fn ('joinedOtherKind')).not.toContain ('data["list"].(');
     });
     test ('negative: the joined local passed to a method keeps the wrap', () => {
-        expect (fn ('joinedPassed')).not.toContain ('data["list"].(');
+        expect (fn ('joinedPassed')).toContain ('trades, _ = data["list"].([]any)\n\t\tif trades == nil {\n\t\t\ttrades = []any{}\n\t\t}');
+        expect (fn ('joinedPassed')).not.toContain ('SafeList(');
     });
     test ('negative: a written hop keeps the wrap', () => {
-        expect (fn ('joinedHopWritten')).not.toContain ('data["list"].(');
+        expect (fn ('joinedHopWritten')).toContain ('data["x"] = 1');
+        expect (fn ('joinedHopWritten')).toContain ('trades, _ = data["list"].([]any)\n\t\tif trades == nil {\n\t\t\ttrades = []any{}\n\t\t}');
+        expect (fn ('joinedHopWritten')).not.toContain ('SafeList(');
     });
     test ('negative: a non-empty default keeps the wrap', () => {
-        expect (fn ('joinedNonEmpty')).not.toContain ('data["list"].(');
+        expect (fn ('joinedNonEmpty')).toContain ('trades, _ = data["list"].([]any)\n\t\tif trades == nil {\n\t\t\ttrades = []any{1}\n\t\t}');
+        expect (fn ('joinedNonEmpty')).not.toContain ('SafeList(');
     });
 });

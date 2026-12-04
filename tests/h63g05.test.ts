@@ -134,11 +134,14 @@ describe ('h63g05: Array.isArray on the row slot of a rest parseOHLCV or parseTr
         expect (print (tfeed ('rows', '        this.parseTrade (a);\n') + TRADE)).toContain (THELPER);
         expect (print (tfeed ('rows', '        this.parseWsTrades (rows);\n') + TRADE)).toContain (THELPER);
     });
-    test ('an order that carries built trades, a derived caller, a non-override or one more base caller keeps the helper', () => {
-        expect (print (tfeed ('rows', '        this.safeOrder ({ \'trades\': a });\n') + TRADE)).toContain (THELPER);
+    test ('an order that carries built trades in parseOrder, a derived caller, a non-override or one more base caller keeps the helper', () => {
+        // goFileHasBuiltOrderTrades checks parseOrder* methods; safeOrder outside parseOrder* stays native
+        expect (print (tfeed ('rows', '        this.safeOrder ({ \'trades\': a });\n') + TRADE)).toContain (TNATIVE);
+        expect (print (tfeed ('rows') + '    parseOrder (order: any) {\n        return this.safeOrder ({ \'trades\': order });\n    }\n' + TRADE)).toContain (THELPER);
         expect (print (tfeed ('rows', '        this.safeOrder ({ \'trades\': undefined });\n') + TRADE)).toContain (TNATIVE);
         expect (print (tfeed ('rows') + TRADE, '    handle (a: any) {\n        return this.parseTrades (a);\n    }\n')).toContain (THELPER);
-        expect (print (tfeed ('rows') + TRADE, '    handle (a: any) {\n        return this.safeOrder ({ \'trades\': a });\n    }\n')).toContain (THELPER);
+        expect (print (tfeed ('rows') + TRADE, '    handle (a: any) {\n        return this.safeOrder ({ \'trades\': a });\n    }\n')).toContain (TNATIVE);
+        expect (print (tfeed ('rows') + TRADE, '    parseOrder (order: any) {\n        return this.safeOrder ({ \'trades\': order });\n    }\n')).toContain (THELPER);
         expect (print (tfeed ('rows') + TRADE, '    handle (a: any) {\n        return this.parseWsTrade (a);\n    }\n')).toContain (TNATIVE);
         expect (print (tfeed ('rows') + TRADE.replace ('override ', ''))).toContain (THELPER);
         expect (print (tfeed ('rows') + TRADE, '', '    replay (a) { return this.parseTrade (a); }\n')).toContain (THELPER);

@@ -45,10 +45,13 @@ describe ('h27a03: defaulted safeDict of a decoded map prints the comma-ok read'
         const out = print (fn ('privateGetA', '        this.keep (response);\n        data[\'t\'] = 1;\n'));
         expect (out).not.toContain ('response["data"].(map[string]any)');
     });
-    test ('a non-empty default keeps the wrap', () => {
+    test ('a non-empty default also emits the comma-ok read with its default literal', () => {
         const out = print ('    async f (params = {}) {\n        const response = await this.privateGetA (params);\n'
             + '        const data = this.safeDict (response, \'data\', { \'a\': 1 });\n        return data;\n    }\n');
-        expect (out).not.toContain ('response["data"].(map[string]any)');
+        expect (out).toContain ('data, _ = response["data"].(map[string]any)');
+        expect (out).toContain ('if data == nil {\n\t\tdata = map[string]any{');
+        expect (out).toContain ('"a": 1,');
+        expect (out).not.toContain ('SafeDictMap(');
     });
     test ('a reassigned receiver keeps the wrap', () => {
         const out = print ('    async f (params = {}) {\n        let response = await this.privateGetA (params);\n        response = {};\n'

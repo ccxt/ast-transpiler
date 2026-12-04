@@ -72,13 +72,17 @@ describe ('h53g58: `m = this.safeDict (R, k)` assignment on a decoded map, comma
         expect (fn ('posNoDefault')).toContain ('\t\tdata, _ = response["data"].(map[string]any)\n');
         expect (fn ('posNoDefault')).not.toContain ('data = map[string]any{}');
     });
-    test ('negative: a written response keeps the reader', () => {
-        expect (fn ('written')).not.toContain ('response["data"].(');
+    test ('a written map[string]any response still lowers literal-key safeDict via comma-ok', () => {
+        expect (fn ('written')).toContain ('AddElementToObject(response, "x", 1)');
+        expect (fn ('written')).toContain ('data, _ = response["data"].(map[string]any)');
+        expect (fn ('written')).not.toContain ('SafeDictMap(response');
     });
     test ('negative: a variable key keeps the reader', () => {
         expect (fn ('varKey')).not.toContain ('].(map[string]any)');
     });
-    test ('negative: a non-empty default keeps the reader', () => {
-        expect (fn ('nonEmpty')).not.toContain ('response["data"].(');
+    test ('a literal non-empty default lowers safeDict via comma-ok with inline map default', () => {
+        expect (fn ('nonEmpty')).toContain ('data, _ = response["data"].(map[string]any)');
+        expect (fn ('nonEmpty')).toContain ('if data == nil {\n\t\t\tdata = map[string]any{\n\t\t\t"x": 1,\n\t\t}');
+        expect (fn ('nonEmpty')).not.toContain ('SafeDictMap(response');
     });
 });

@@ -62823,7 +62823,7 @@ function h142g07CollectParamAliases (go: any, fnNode: any): { maps: Map<string, 
                     : ((k?.kind === SyntaxKind.Identifier) ? go.goDeclaredTypeOfIdentifier(k) : undefined);
                 if (kType === 'string') {
                     sawStrKey = true;
-                } else {
+                } else if (go.goIntIndexExpression(k) || (kType === 'int') || (kType === 'int64')) {
                     sawNumKey = true;
                 }
             }
@@ -63415,8 +63415,9 @@ goChainPre('printElementAccessExpression', function (node: any) {
         }
         const sliceAlias = this.h142g07ParamSliceAlias?.get(base.text);
         if (sliceAlias !== undefined) {
+            const kType = (keyNode?.kind === SyntaxKind.Identifier) ? this.goDeclaredTypeOfIdentifier(keyNode) : undefined;
             const kText = this.printNode(keyNode, 0).trim();
-            if (!kText.includes('\n')) {
+            if (!kText.includes('\n') && (this.goIntIndexExpression(keyNode) || (kType === 'int') || (kType === 'int64'))) {
                 return `${sliceAlias}[${kText}]`;
             }
         }
@@ -65158,8 +65159,9 @@ function installH143G06(goTranspiler: any): void {
     goInstAround(goTranspiler, 'goTypeOfInitializer', function (this: any, prev, initializer, printedValue) {
         const known = prev.call(this, initializer, printedValue);
         if (known !== undefined) { return known; }
-        if (h143g06IsBinaryDigestHashCall(initializer)) { return '[]byte'; }
-        if (h143g06IsConvertToBigIntCall(initializer) && !h131g07IsTestSource(this, initializer)) { return '*string'; }
+        const trimmed = (typeof printedValue === 'string') ? printedValue.trim() : '';
+        if (h143g06IsBinaryDigestHashCall(initializer) && trimmed.startsWith('this.HashBinary(')) { return '[]byte'; }
+        if (h143g06IsConvertToBigIntCall(initializer) && !h131g07IsTestSource(this, initializer) && trimmed.startsWith('this.ConvertToBigInt(')) { return '*string'; }
         return undefined;
     });
 

@@ -51,6 +51,8 @@ describe ('H33-P43 Dict element local of a []any list', () => {
     });
     test ('the list keeps its declared []any type', () => {
         const out = go (loop ('const row: Dict = rows[i];'));
-        expect (out).toContain ('var rows []any = SafeListTyped(data, "rows")');
+        // typed map receiver `data` now lowers safeList directly to comma-ok `[]any` without SafeListTyped
+        expect (out).toContain ('var rows, _ = data["rows"].([]any)');
+        expect (out).not.toContain ('SafeListTyped(data, "rows")');
     });
 });

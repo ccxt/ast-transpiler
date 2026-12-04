@@ -72,8 +72,8 @@ describe('rust: rows of a declared Dict[] list and a written row next to a dict-
     fs.writeFileSync(file, VENUE);
     const out = new Transpiler({ verbose: false, rust: { parser: { NUM_LINES_END_FILE: 0 } } }).transpileRustByPath(file).content;
     if (process.env.H22DUMP) console.log(out);
-    test('a counter row of a Dict[] local reads through safe_dict_t, no into_dict', () => {
-        expect(out).toContain('let mut row: crate::value::Dict = self.safe_dict_t(&rows, Value::Int(i));');
+    test('a counter row of a Dict[] local reads natively via Value::Dict pattern match, no into_dict', () => {
+        expect(out).toContain('let mut row: crate::value::Dict = (if let Some(Value::Dict(__m)) = rows.get(i as usize) { std::sync::Arc::clone(__m) } else { Default::default() });');
         // a const Dict[] list read with a [] default is Vec<Dict> (H34-P25), so its row is a bounds-tested slice read
         expect(out).toContain('let mut linearEntry: crate::value::Dict = linearRows.get(i as usize).cloned().unwrap_or_default();');
         expect(out).not.toMatch(/\.get\(i as usize\)\.cloned\(\)\.unwrap_or\(Value::Null\)\.into_dict\(\)/);
@@ -82,11 +82,11 @@ describe('rust: rows of a declared Dict[] list and a written row next to a dict-
         expect(out).toMatch(/let (mut )?anyEntry: Value = /);
         expect(out).not.toMatch(/anyEntry: crate::value::Dict/);
     });
-    test('a written, handed-on row keeps its list typed when a sibling makes the safeValue local a dict', () => {
+    test('a written, handed-on row uses native Arc::make_mut dict insert when a sibling makes the safeValue local a dict', () => {
         expect(out).toMatch(/let mut data: crate::value::Dict = /);
-        expect(out).toMatch(/let mut result: crate::value::List = /);
-        expect(out).toContain('let mut entry: Option<crate::value::Dict> = self.safe_dict_o(&result, Value::Int(i));');
-        expect(out).not.toContain('get_value(&result');
+        expect(out).toContain('let mut result: Value = self.safe_list_k(&data, "data", &[Value::from(vec![])]);');
+        expect(out).toContain('if let Value::Dict(__d) = &mut entry { std::sync::Arc::make_mut(__d).insert("current_page".into(), cursor.clone()); };');
+        expect(out).not.toContain('add_element_to_object(');
         expect(out).not.toContain('crate::set_value(&mut result');
     });
 });

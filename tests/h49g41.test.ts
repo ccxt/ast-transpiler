@@ -39,9 +39,11 @@ describe ('h49g41: an endpoint map handed to extend keeps the comma-ok safeDict 
         expect (out).toContain ('response["data"].(map[string]any)');
         expect (out).not.toContain ('SafeDictMap(response');
     });
-    test ('a const endpoint receive handed to extend prints `.Raw` (any) and keeps the wrap', () => {
+    test ('a const endpoint receive handed to extend stays typed map and uses comma-ok read', () => {
         const out = print (fn ('privateGetA', '        const order = this.extend (response, data);\n        this.keep (order);\n'));
-        expect (out).not.toContain ('response["data"].(map[string]any)');
+        expect (out).toContain ('var response map[string]any = (<-this.PrivateGetA(params)).Checked()');
+        expect (out).toContain ('response["data"].(map[string]any)');
+        expect (out).not.toContain ('SafeDictMap(response');
     });
     test ('an untyped endpoint receiver handed to extend keeps the wrap', () => {
         const out = print (fn ('privateGetB', '        const order = this.extend (response, data);\n        this.keep (order);\n'));
@@ -51,9 +53,11 @@ describe ('h49g41: an endpoint map handed to extend keeps the comma-ok safeDict 
         const out = print (fn ('privateGetA', '        this.keep (this.extend (response, data));\n        this.keep (response);\n'));
         expect (out).not.toContain ('response["data"].(map[string]any)');
     });
-    test ('a receiver handed to extend inside a push (prints as r.Raw, an any) keeps the wrap', () => {
+    test ('a receiver handed to extend inside a push stays typed map and uses comma-ok read', () => {
         const out = print (fn ('privateGetA', '        const rows = [];\n        rows.push (this.extend (response, { \'k\': 1 }));\n        this.keep (rows);\n'));
-        expect (out).not.toContain ('response["data"].(map[string]any)');
+        expect (out).toContain ('var response map[string]any = (<-this.PrivateGetA(params)).Checked()');
+        expect (out).toContain ('response["data"].(map[string]any)');
+        expect (out).not.toContain ('SafeDictMap(response');
     });
     test ('a receiver written through keeps the wrap', () => {
         const out = print (fn ('privateGetA', '        response[\'x\'] = 1;\n        this.keep (this.extend (response, data));\n'));

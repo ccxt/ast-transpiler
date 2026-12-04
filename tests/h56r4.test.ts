@@ -141,7 +141,8 @@ export default class venue extends Exchange {
 `);
         const t = new Transpiler ({ verbose: false });
         const rsBase = t.transpileRustByPath (base).content;
-        expect (rsBase).toContain ('let tail: bool = get_arg(optional_args, 3, Value::Bool(false)).is_truthy()');
+        // Native optional bool extraction avoids boxing a default Value::Bool(false)
+        expect (rsBase).toContain ('let tail: bool = optional_args.get(3).and_then(Value::as_bool).unwrap_or(false);');
         expect (rsBase).toContain ('Value::Bool(!tail &&');
         expect (rsBase).not.toContain ('if Value::Bool(');
         expect (rsBase).not.toContain ('is_true(&tail)');

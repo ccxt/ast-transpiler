@@ -37,9 +37,11 @@ describe('go urls api dict locals read the urls views', () => {
         expect (out).toContain ('var apiUrls map[string]any = this.UrlsApi');
         expect (out).toContain ('var wsUrls, _ = apiUrls["ws"].(map[string]any)');
     });
-    test('another urls entry keeps SafeMapTyped', () => {
+    test('another urls entry lowers via comma-ok without UrlsApi view', () => {
         const out = print ("const t = this.safeDict (this.urls, 'test', {});\nreturn this.safeString (t, 'public');");
-        expect (out).toContain ('var t, _ = this.Urls["test"].(map[string]any)');
+        expect (out).toContain ('var t map[string]any');
+        expect (out).toContain ('t, _ = this.Urls["test"].(map[string]any)');
+        expect (out).not.toContain ('UrlsApi');
     });
     test('a non-urls container keeps SafeMapTyped', () => {
         const out = print ("const a = this.safeDict (this.options, 'api', {});\nconst w = this.safeDict (a, 'ws', {});\nreturn this.safeString (w, 'public');");

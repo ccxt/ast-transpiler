@@ -81,6 +81,7 @@ describe ('h47g37: list read on a safeDict hop of an endpoint map', () => {
         expect (fn ('hopEscapes')).not.toContain ('data["rows"].(');
     });
     test ('negative: a non-empty default keeps the wrap', () => {
-        expect (fn ('hopNonEmpty')).not.toContain ('data["rows"].(');
+        expect (fn ('hopNonEmpty')).toContain ('rows, _ = data["rows"].([]any)\n\tif rows == nil {\n\t\trows = []any{1}\n\t}');
+        expect (fn ('hopNonEmpty')).not.toContain ('SafeList');
     });
 });

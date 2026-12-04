@@ -2751,7 +2751,13 @@ function csharpIsExchangeSourceFile(file) {
   return hit;
 }
 function csharpCensusSourceFiles(program) {
-  return program.getSourceFileNames().map((name) => program.getSourceFile(name)).filter((file) => file !== void 0 && !file.isDeclarationFile && !String(file.fileName).includes("node_modules"));
+  return program.getSourceFileNames().map((name) => program.getSourceFile(name)).filter((file) => {
+    if (file === void 0 || file.isDeclarationFile) {
+      return false;
+    }
+    const fileName = String(file.fileName).replace(/\\/g, "/");
+    return fileName.endsWith("/__dummy-file.ts") || !fileName.includes("node_modules");
+  });
 }
 function csharpMultiMapAdd(table, key, value) {
   const row = table.get(key);
@@ -90492,7 +90498,7 @@ function h142g07CollectParamAliases(go, fnNode) {
         const kType = k?.kind === SyntaxKind5.StringLiteral ? "string" : k?.kind === SyntaxKind5.Identifier ? go.goDeclaredTypeOfIdentifier(k) : void 0;
         if (kType === "string") {
           sawStrKey = true;
-        } else {
+        } else if (go.goIntIndexExpression(k) || kType === "int" || kType === "int64") {
           sawNumKey = true;
         }
       }
@@ -91174,8 +91180,9 @@ goChainPre("printElementAccessExpression", function(node) {
     }
     const sliceAlias = this.h142g07ParamSliceAlias?.get(base.text);
     if (sliceAlias !== void 0) {
+      const kType = keyNode?.kind === SyntaxKind5.Identifier ? this.goDeclaredTypeOfIdentifier(keyNode) : void 0;
       const kText = this.printNode(keyNode, 0).trim();
-      if (!kText.includes("\n")) {
+      if (!kText.includes("\n") && (this.goIntIndexExpression(keyNode) || kType === "int" || kType === "int64")) {
         return `${sliceAlias}[${kText}]`;
       }
     }
@@ -93355,10 +93362,11 @@ function installH143G06(goTranspiler) {
     if (known !== void 0) {
       return known;
     }
-    if (h143g06IsBinaryDigestHashCall(initializer)) {
+    const trimmed = typeof printedValue === "string" ? printedValue.trim() : "";
+    if (h143g06IsBinaryDigestHashCall(initializer) && trimmed.startsWith("this.HashBinary(")) {
       return "[]byte";
     }
-    if (h143g06IsConvertToBigIntCall(initializer) && !h131g07IsTestSource(this, initializer)) {
+    if (h143g06IsConvertToBigIntCall(initializer) && !h131g07IsTestSource(this, initializer) && trimmed.startsWith("this.ConvertToBigInt(")) {
       return "*string";
     }
     return void 0;

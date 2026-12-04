@@ -11,7 +11,9 @@ describe('h27g22 number[][] row-list table slot', () => {
         const out = go(SRC, TABLE);
         expect(out).toContain('ConvertRows(rows [][]any');
         expect(out).toContain('i < len(rows)');
-        expect(out).toContain('GetValue(rows[i], 1)');
+        expect(out).toContain('if len(rows[i]) > 1 {');
+        expect(out).toContain('out = append(out, rows[i][1])');
+        expect(out).not.toContain('GetValue(rows[i], 1)');
         expect(out).not.toContain('GetArrayLength(rows)');
     });
     test('without the table row the parameter stays boxed', () => {

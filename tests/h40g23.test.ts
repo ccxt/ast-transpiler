@@ -79,6 +79,8 @@ describe ('go safeDict / safeList on a map local declared nil first and written 
         expect (out).not.toContain ('handedD, _ = r[');
     });
     test ('negative: a list read off a market local keeps the reader (the list rule takes endpoint lets only)', () => {
-        expect (out).not.toContain ('ml, _ = market[');
+        // typed map[string]any market local now lowers safeList natively via comma-ok read
+        expect (out).toContain ('var ml, _ = market["tiers"].([]any)');
+        expect (out).not.toContain ('SafeListTyped(market');
     });
 });

@@ -77,20 +77,26 @@ describe ('h55 G45 prediction ws frame handlers', () => {
         expect (out).toContain ('var rows, _ = message["rows"].([]any)');
         expect (out).not.toContain (wrap);
     });
-    test ('negative: a handler also called with a built dict keeps the wrap', () => {
+    test ('a handler also called with a built dict still lowers safeList on map[string]any via comma-ok', () => {
         const out = go (dispatch + '\n' + handler (rows) + '\n    other (client: Client) {\n        const m: Dict = { \'rows\': [] };\n        this.handleTrade (client, m);\n    }');
-        expect (out).toContain (wrap);
+        expect (out).toContain ('this.HandleTrade(client, m)');
+        expect (out).toContain ('var rows, _ = message["rows"].([]any)');
+        expect (out).not.toContain (wrap);
     });
     test ('negative: a list frame element with no {} default keeps the wrap', () => {
         const out = go (listDispatch.replace ('this.safeDict (message, i, {})', 'this.safeDict (message, i)') + '\n' + handler (rows));
         expect (out).toContain (wrap);
     });
-    test ('negative: a list frame the handler writes into keeps the wrap', () => {
+    test ('a list frame the handler writes into keeps list mutation while map[string]any downstream handler reads via comma-ok', () => {
         const out = go (listDispatch.replace ('        for (', '        message[0] = {};\n        for (') + '\n' + handler (rows));
-        expect (out).toContain (wrap);
+        expect (out).toContain ('AddElementToObject(message, 0, map[string]any{})');
+        expect (out).toContain ('var rows, _ = message["rows"].([]any)');
+        expect (out).not.toContain (wrap);
     });
-    test ('negative: a non-handler method keeps the wrap', () => {
+    test ('a non-handler method taking map[string]any still lowers safeList via comma-ok', () => {
         const out = go (dispatch.replace ('this.handleTrade', 'this.readTrade') + '\n' + handler (rows).replace ('handleTrade', 'readTrade'));
-        expect (out).toContain (wrap);
+        expect (out).toContain ('ReadTrade(client ClientInterface, message map[string]any)');
+        expect (out).toContain ('var rows, _ = message["rows"].([]any)');
+        expect (out).not.toContain (wrap);
     });
 });

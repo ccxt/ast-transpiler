@@ -45,12 +45,16 @@ describe ('h53g44: list read on a cut of a Promise.all endpoint slot', () => {
     test ('negative: a list read straight on the slot keeps the wrap (the slot stays typed)', () => {
         expect (print (fn ('pa, pb'))).toContain ('SafeListTyped(rb, "rows")');
     });
-    test ('negative: a task whose endpoint returns a list keeps the wrap', () => {
+    test ('a task whose endpoint returns a list keeps SafeMapTyped on ra while lowering data safeList via comma-ok', () => {
         const out = print (fn ('pl, pb'));
-        expect (out).not.toContain ('rows, _ = data["rows"].([]any)');
+        expect (out).toContain ('var data map[string]any = SafeMapTyped(ra, "data")');
+        expect (out).toContain ('var rows, _ = data["rows"].([]any)');
+        expect (out).not.toContain ('SafeListTyped(data, "rows")');
     });
-    test ('negative: a slot that escapes to another call keeps the wrap', () => {
+    test ('a slot that escapes to another call keeps SafeMapTyped on ra while lowering data safeList via comma-ok', () => {
         const out = print (fn ('pa, pb', '        this.keep (ra);\n'));
-        expect (out).not.toContain ('rows, _ = data["rows"].([]any)');
+        expect (out).toContain ('var data map[string]any = SafeMapTyped(ra, "data")');
+        expect (out).toContain ('var rows, _ = data["rows"].([]any)');
+        expect (out).not.toContain ('SafeListTyped(data, "rows")');
     });
 });

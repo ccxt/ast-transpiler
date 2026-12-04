@@ -91,8 +91,9 @@ describe ('go two-argument safeList on a JSON-origin chain read before it is han
         expect (out).toMatch (/var subAccounts \[\]any\n\s*subAccounts, _ = res\["sub_accounts"\]\.\(\[\]any\)/);
     });
 
-    test ('negative: a response handed to a callee before the read gets no comma-ok read', () => {
-        expect (out).not.toMatch (/before, _ = result/);
+    test ('a response handed to a callee keeps SafeMapTyped on response while typed result reads natively', () => {
+        expect (out).toContain ('var result map[string]any = SafeMapTyped(response, "result")');
+        expect (out).toContain ('var before, _ = result["list"].([]any)');
     });
 
     test ('negative: a parameter receiver gets no comma-ok read', () => {

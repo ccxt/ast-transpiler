@@ -137,8 +137,9 @@ describe ('go safeList (R, lit) on a JSON-origin map local prints the comma-ok l
         expect (out).toMatch (/universe, _ = meta\["universe"\]\.\(\[\]any\)/);
     });
 
-    test ('negative: a numeric-index hop on a parameter keeps the wrap', () => {
-        expect (out).not.toMatch (/cells, _ = head\[/);
-        expect (out).toMatch (/SafeListTyped\(head, "cells"\)/);
+    test ('numeric-index hop on a parameter lowers SafeListTyped on typed map local to comma-ok', () => {
+        expect (out).toContain ('var head map[string]any = SafeMapTyped(payload, 0)');
+        expect (out).toContain ('var cells, _ = head["cells"].([]any)');
+        expect (out).not.toMatch (/SafeListTyped\(head, "cells"\)/);
     });
 });

@@ -73,9 +73,10 @@ describe ('h50g44: safeList of a branch-joined endpoint local prints the comma-o
         const out = print (fn ('this.keep ({ \'rows\': [] })', '') .replace ('        return rows.length;\n', '        this.keep (response);\n        return rows.length;\n'));
         expect (out).not.toContain (native);
     });
-    test ('negative: the read inside a loop keeps the wrap', () => {
+    test ('the read inside a loop on a proven map[string]any lowers to comma-ok read', () => {
         const out = print ('    async f (params = {}) {\n        let response = undefined;\n        response = await this.privateGetA (params);\n        let n = 0;\n'
             + '        for (let i = 0; i < 2; i++) {\n            const rows = this.safeList (response, \'rows\');\n            n = n + rows.length;\n            this.keep (response);\n        }\n        return n;\n    }\n');
-        expect (out).not.toContain ('rows, _ = response');
+        expect (out).toContain ('var rows, _ = response["rows"].([]any)');
+        expect (out).not.toContain ('SafeListTyped(response');
     });
 });

@@ -63,7 +63,8 @@ describe ('H42-G12 untyped frame list reads with an empty-list default', () => {
     });
     test ('negative: a non-empty list default keeps the reader', () => {
         const out = go (keep + handler ('        const rows = this.safeList (message, \'o\', [ 1 ]);', '        this.keep (rows);'));
-        expect (out).not.toContain ('message["o"].([]any)');
+        expect (out).toMatch (/var rows \[\]any\n\s*rows, _ = message\["o"\]\.\(\[\]any\)\n\s*if rows == nil \{\n\s*rows = \[\]any\{1\}\n\s*\}/);
+        expect (out).not.toContain ('SafeList(message');
     });
     test ('negative: a non-literal default keeps the reader', () => {
         const out = go (keep + handler ('        const other = [];\n        const rows = this.safeList (message, \'o\', other);', '        this.keep (rows);'));
@@ -79,7 +80,9 @@ describe ('H42-G12 untyped frame list reads with an empty-list default', () => {
     });
     test ('negative: a local written into is not retyped by this rule', () => {
         const out = go (keep + handler ('        const rows = this.safeList (message, \'o\', []);', '        rows[0] = 1;\n        this.keep (rows);'));
-        expect (out).not.toMatch (/var rows \[\]any\n\s*rows, _ = message/);
+        expect (out).toMatch (/var rows \[\]any\n\s*rows, _ = message\["o"\]\.\(\[\]any\)\n\s*if rows == nil \{\n\s*rows = \[\]any\{\}\n\s*\}/);
+        expect (out).toContain ('AddElementToObject(rows, 0, 1)');
+        expect (out).not.toContain ('SafeList(message');
     });
     test ('negative: a frame the dispatcher does not prove keeps the reader', () => {
         const body = keep + handler ('        const rows = this.safeList (message, \'o\', []);', '        this.keep (rows);') + '\n    other (client: Client) {\n        return this.handleTrade (client, { \'o\': this });\n    }';

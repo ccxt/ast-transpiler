@@ -75,17 +75,20 @@ describe('h99g08: a proven in-range read of a const row list', () => {
         expect(out).toContain('rs[0]');
         expect(out).not.toContain('GetValue(rs');
     });
-    test('negative: a slot read outside the flag that sent it keeps the helper', () => {
+    test('negative: a slot read outside the flag that sent it keeps a bounds guard', () => {
         const out = print(slots(PUSH, '        const ids = this.safeList (rs[1], \'k\', []);\n        n = n + ids.length;\n'));
-        expect(out).toContain('GetValue(rs, 1)');
+        expect(out).toMatch(/if 1 < len\(rs\) \{\n\s*if idsDict, ok := rs\[1\]\.\(map\[string\]any\); ok \{\n\s*ids, _ = idsDict\["k"\]\.\(\[\]any\)/);
+        expect(out).not.toContain('GetValue(rs, 1)');
     });
-    test('negative: a slot past the tasks sent keeps the helper', () => {
+    test('negative: a slot past the tasks sent keeps a bounds guard', () => {
         const out = print(slots(PUSH, READ.replace('rs[1]', 'rs[2]')));
-        expect(out).toContain('GetValue(rs, 2)');
+        expect(out).toMatch(/if 2 < len\(rs\) \{\n\s*if idsDict, ok := rs\[2\]\.\(map\[string\]any\); ok \{\n\s*ids, _ = idsDict\["k"\]\.\(\[\]any\)/);
+        expect(out).not.toContain('GetValue(rs, 2)');
     });
-    test('negative: a task that is not an endpoint call keeps the helper', () => {
+    test('negative: a task that is not an endpoint call keeps GetValue(rs, 0) and a bounds guard on rs[1]', () => {
         const out = print(slots(PUSH.replace('this.publicGetA (a)', 'this.other (a)'), READ));
-        expect(out).toContain('GetValue(rs, 1)');
+        expect(out).toContain('GetValue(rs, 0)');
+        expect(out).toMatch(/if 1 < len\(rs\) \{\n\s*if idsDict, ok := rs\[1\]\.\(map\[string\]any\); ok \{\n\s*ids, _ = idsDict\["k"\]\.\(\[\]any\)/);
     });
 
     const awaited = (ret: string, loop = 'rows.length') => '    async load (a: any) {\n        const data = await this.publicGetA (a);\n        return ' + ret + ';\n    }\n'

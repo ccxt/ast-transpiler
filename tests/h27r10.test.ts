@@ -84,7 +84,7 @@ describe ('a literal written under a String key into a client.subscriptions safe
     test ('positive: safeDict row, literal value: the key local stays String and the helper write lends it', () => {
         const out = run (venue ('safeDict', 'client.subscriptions', 'true'));
         expect (out).toContain ('let mut flagKey: String = ');
-        expect (out).toContain ('add_element_to_object(&mut subscription, &Value::from(flagKey.as_str()), Value::Bool(true));');
+        expect (out).toContain ('__ch.set_subscription_field(&mut subscription, flagKey.as_str(), Value::Bool(true));');
     });
     test ('negative: a non-literal value keeps the boxed key', () => {
         const out = run (venue ('safeDict', 'client.subscriptions', 'message'));

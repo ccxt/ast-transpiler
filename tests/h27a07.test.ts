@@ -27,13 +27,13 @@ describe ('h27a07: config map reads print the comma-ok assertion', () => {
     };
     test ('fees read with a literal key', () => {
         const out = print ('    f () {\n        const fees = this.safeDict (this.fees, \'trading\', {});\n        return this.safeString (fees, \'taker\');\n    }\n');
-        expect (out).toContain ('var fees, _ = this.Fees["trading"].(map[string]any)');
+        expect (out).toContain ('var fees map[string]any\n\tfees, _ = this.Fees["trading"].(map[string]any)');
         expect (out).not.toContain ('SafeMapTyped(this.Fees');
     });
     test ('urls chain through a const local', () => {
         const out = print ('    f (sandbox: boolean) {\n        let urlKey = \'api\';\n        if (sandbox) {\n            urlKey = \'test\';\n        }\n'
             + '        const apiUrls = this.safeDict (this.urls, urlKey, {});\n        const wsUrls = this.safeDict (apiUrls, \'ws\', {});\n        return this.safeString (wsUrls, \'public\');\n    }\n');
-        expect (out).toContain ('var apiUrls, _ = this.Urls[urlKey].(map[string]any)');
+        expect (out).toContain ('var apiUrls map[string]any\n\tapiUrls, _ = this.Urls[urlKey].(map[string]any)');
         expect (out).toContain ('var wsUrls, _ = apiUrls["ws"].(map[string]any)');
     });
     test ('negative: options receiver keeps the wrap', () => {
@@ -51,9 +51,10 @@ describe ('h27a07: config map reads print the comma-ok assertion', () => {
             + '        const fees = this.safeDict (src, \'b\', {});\n        return this.safeString (fees, \'taker\');\n    }\n');
         expect (out).not.toContain ('src["b"].(map[string]any)');
     });
-    test ('negative: a nil-tested local keeps the nil answer of the map', () => {
+    test ('a nil-tested local reads by comma-ok and preserves the nil check', () => {
         const out = print ('    f () {\n        const fees = this.safeDict (this.fees, \'trading\');\n        if (fees === undefined) {\n            return undefined;\n        }\n        return this.safeString (fees, \'taker\');\n    }\n');
-        expect (out).toContain ('var fees any = this.SafeDict(this.Fees, "trading")');
-        expect (out).not.toContain ('.(map[string]any)');
+        expect (out).toContain ('var fees map[string]any\n\tfees, _ = this.Fees["trading"].(map[string]any)');
+        expect (out).toContain ('if fees == nil {\n\t\treturn nil\n\t}');
+        expect (out).not.toContain ('SafeDict(this.Fees');
     });
 });

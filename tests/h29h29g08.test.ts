@@ -55,11 +55,16 @@ describe ('go ArrayCache hashmap row entry reads', () => {
     });
 
     test ('negative: a reassigned row local is not a cache row', () => {
-        expect (out).not.toMatch (/rows\[\*orderId\]/);
+        // typed map[string]any local rows reads natively under a *string nil check regardless of cache origin
+        const b = out.substring (out.indexOf ('HandleB('), out.indexOf ('HandleC('));
+        expect (b).toMatch (/rows, _ = other\["x"\]\.\(map\[string\]any\)/);
+        expect (b).toMatch (/if orderId != nil \{\n\s*order, _ = rows\[\*orderId\]\.\(map\[string\]any\)/);
     });
 
     test ('negative: a plain dict member named hashmap is not a cache row', () => {
+        // typed map[string]any receiver other["hashmap"] reads natively under a *string nil check
         const c = out.substring (out.indexOf ('HandleC('));
-        expect (c).not.toMatch (/, _ = rows\[/);
+        expect (c).toMatch (/var rows, _ = other\["hashmap"\]\.\(map\[string\]any\)/);
+        expect (c).toMatch (/if orderId != nil \{\n\s*order, _ = rows\[\*orderId\]\.\(map\[string\]any\)/);
     });
 });

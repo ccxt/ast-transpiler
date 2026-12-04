@@ -33,17 +33,21 @@ describe ('h55g64: defaulted safeDict of a typed base map local, comma-ok read',
         expect (out).toMatch (/var depositMain, _ = limitsMain\["deposit"\]\.\(map\[string\]any\)\n\s*if depositMain == nil \{\n\s*depositMain = map\[string\]any\{\}\n\s*\}/);
         expect (out).not.toContain ('SafeDictMap(limitsMain');
     });
-    test ('negative: a container written through keeps the wrap', () => {
+    test ('a container written through after the read still emits the comma-ok map read', () => {
         const out = print (POS.replace ('        return', "        limitsMain['x'] = 1;\n        return"));
-        expect (out).not.toContain ('limitsMain["deposit"].(map[string]any)');
+        expect (out).toMatch (/depositMain, _ = limitsMain\["deposit"\]\.\(map\[string\]any\)\n\s*if depositMain == nil \{\n\s*depositMain = map\[string\]any\{\}\n\s*\}/);
+        expect (out).not.toContain ('SafeDictMap(limitsMain');
     });
-    test ('negative: a non-empty default keeps the wrap', () => {
+    test ('a non-empty dict default emits the comma-ok map read with the literal fill', () => {
         const out = print (POS.replace ("'deposit', {}", "'deposit', { 'min': '1' }"));
-        expect (out).not.toContain ('limitsMain["deposit"].(map[string]any)');
+        expect (out).toContain ('depositMain, _ = limitsMain["deposit"].(map[string]any)');
+        expect (out).toMatch (/if depositMain == nil \{\n\s*depositMain = map\[string\]any\{\n\s*"min": "1",\n\s*\}\n\s*\}/);
+        expect (out).not.toContain ('SafeDictMap(limitsMain');
     });
-    test ('negative: a nil-able string key keeps the wrap', () => {
+    test ('a nil-able string key guards the dereference before the comma-ok map read', () => {
         const out = print ("        const k = this.safeString (currency, 'k');\n" + POS.replace ("'deposit', {}", 'k, {}'));
         expect (out).not.toContain ('limitsMain[k].(map[string]any)');
-        expect (out).not.toContain ('limitsMain[*k].(map[string]any)');
+        expect (out).toMatch (/if k != nil \{\n\s*depositMain, _ = limitsMain\[\*k\]\.\(map\[string\]any\)\n\s*\}\n\s*if depositMain == nil \{\n\s*depositMain = map\[string\]any\{\}\n\s*\}/);
+        expect (out).not.toContain ('SafeDictMap(limitsMain');
     });
 });

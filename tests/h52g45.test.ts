@@ -59,8 +59,11 @@ describe ('h52 G45 ws frame of a venue that also takes list frames', () => {
         const out = go ('toobit', venue ('any'));
         expect (out).toContain ('HandleMessage(client ClientInterface, message any)');
     });
-    test ('a frame written into keeps the box', () => {
+    test ('a frame written into keeps map[string]any and lowers safeList via comma-ok', () => {
         const out = go ('gemini', venue ('Dict').replace ('const data = this.safeList (message, \'data\');', 'message[\'x\'] = 1;\n        const data = this.safeList (message, \'data\');'));
-        expect (out).not.toContain ('var data, _ = message["data"].([]any)');
+        expect (out).toContain ('HandleMessage(client ClientInterface, message map[string]any)');
+        expect (out).toContain ('message["x"] = 1');
+        expect (out).toContain ('var data, _ = message["data"].([]any)');
+        expect (out).not.toContain ('SafeListTyped(message, "data")');
     });
 });

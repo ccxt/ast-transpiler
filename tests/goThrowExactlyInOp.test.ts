@@ -19,7 +19,7 @@ describe('Go exceptions exact views and proven SafeDict return', () => {
         const go = t.transpileGo(src).content;
         expect(go).toContain('this.ThrowExactlyMatchedException(this.ExceptionsExact, a, a)');
         expect(go).toContain('this.ThrowExactlyMatchedException(this.ExceptionsWsExact, a, a)');
-        expect(go).toContain('this.ThrowBroadlyMatchedException(this.ExceptionsWs["broad"], a, a)');
+        expect(go).toContain('this.ThrowBroadlyMatchedException(this.ExceptionsWsBroad, a, a)');
     });
 
     test('provenReturnFamilies lowers return this.SafeDict(mapLocal, stringParam, {}) natively', () => {

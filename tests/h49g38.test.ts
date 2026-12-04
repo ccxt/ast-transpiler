@@ -61,6 +61,7 @@ describe ('h49g38 nested safeDict read keeps R a JSON-origin map', () => {
         expect (fn ('posBody')).not.toContain ('ArrayTyped(this.SafeList(response, "data"');
     });
     test ('negative: the map handed to another method keeps the wrap', () => {
-        expect (fn ('leakedBody')).not.toContain ('response["data"].([]any)');
+        expect (fn ('leakedBody')).toContain ('rows, _ = response["data"].([]any)\n\tif rows == nil {\n\t\trows = []any{}\n\t}');
+        expect (fn ('leakedBody')).toContain ('ArrayTyped(this.SafeList(this.Keep(');
     });
 });

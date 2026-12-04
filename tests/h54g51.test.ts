@@ -49,7 +49,7 @@ describe ('h54g51: a nil-seeded Str hash written from Go strings and read only b
         expect (out).toContain ('var subMessageHash *string = nil');
         expect (out).not.toMatch (/var \w*[mM]essageHash any = nil/);
         expect (out).toMatch (/messageHash = &messageHashStr\b/);
-        expect (out).toContain ('this.CleanUnsubscription(client, subMessageHash, messageHash)');
+        expect (out).toContain ('this.CleanUnsubscription(client, subMessageHash, messageHash, false)');
     });
     test ('nil when no arm writes: the nil pointer reaches the slot', () => {
         const out = run (fn ('        this.cleanUnsubscription (client, subMessageHash, messageHash);\n'));
@@ -71,12 +71,13 @@ describe ('h54g51: a nil-seeded Str hash written from Go strings and read only b
         expect (out).not.toContain ('var messageHash *string');
         expect (out).not.toContain ('var messageHash any = nil');
     });
-    test ('a Str seed written only from literals and stored in a dict keeps its box (no raw literal into *string)', () => {
+    test ('a Str seed written only from literals and stored in a dict uses *string via temp locals (no raw literal into *string)', () => {
         const out = run ('    p (op: Str): any {\n'
             + '        let direction: Str = undefined;\n'
             + '        if (op === \'funding\') {\n            direction = \'in\';\n        } else if (op === \'trade\') {\n            direction = undefined;\n        } else if (op === \'fee\') {\n            direction = \'out\';\n        }\n'
             + '        return this.keep ({ \'direction\': direction });\n    }\n');
-        expect (out).not.toContain ('var direction *string');
+        expect (out).toContain ('var direction *string = nil');
+        expect (out).toMatch (/directionStr\d+ := "in"\n\t\tdirection = &directionStr\d+/);
         expect (out).not.toMatch (/\*string[\s\S]*direction = "in"/);
     });
 });

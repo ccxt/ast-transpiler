@@ -43,8 +43,9 @@ describe ('h30a16: loop row of toArray over an endpoint response', () => {
         + '    }\n';
     test ('a row of toArray over a read-only endpoint response reads through the comma-ok map', () => {
         const out = print (method ('stored', 'rawMarkets', 'market'));
-        expect (out).toMatch (/var market, _ = rawMarkets\[i\]\.\(map\[string\]any\)/);
-        expect (out).toMatch (/"info": +rawMarkets\[i\]/);
+        expect (out).toMatch (/var market map\[string\]any\n\s*market, _ = rawMarkets\[i\]\.\(map\[string\]any\)/);
+        expect (out).toMatch (/var nested, _ = market\["n"\]\.\(map\[string\]any\)/);
+        expect (out).toMatch (/"info": +market,/);
         expect (out).not.toContain ('SafeMapTyped(market');
     });
     test ('negative: a list written through keeps the boxed row', () => {

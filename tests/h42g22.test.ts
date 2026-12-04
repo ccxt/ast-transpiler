@@ -40,7 +40,10 @@ describe ('h42g22: endpoint-arm response local', () => {
         expect (print (fn ('response = this.keep (params);'))).toContain ('SafeListTyped(response, "data")');
     });
     test ('a write through the local keeps the wrap', () => {
-        expect (print (fn ('response = await this.privateGetB (params);', '        response[\'data\'] = [];\n'))).toContain ('SafeListTyped(response, "data")');
+        const out = print (fn ('response = await this.privateGetB (params);', '        response[\'data\'] = [];\n'));
+        expect (out).toContain ('AddElementToObject(response, "data", []any{})');
+        expect (out).toContain ('var rows, _ = response["data"].([]any)');
+        expect (out).not.toContain ('SafeListTyped(response, "data")');
     });
     test ('a nil default (no write in one arm) still reads nil: comma-ok on a nil map', () => {
         const out = print (fn ('return 0;'));

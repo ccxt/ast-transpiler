@@ -42,13 +42,15 @@ describe ('h28a05: self-defaulted safeDict of a decoded map prints the comma-ok 
             + '        const order = this.safeDict (response, \'order\', response);\n        return order;\n    }\n');
         expect (out).not.toContain ('response["order"].(map[string]any)');
     });
-    test ('a receiver handed out to a call does not print the assertion', () => {
+    test ('a typed map receiver handed out after the read still prints the comma-ok fallback', () => {
         const out = print (fn ('privateGetA', 'this.safeDict (data, \'order\', data)', '        this.keep (data);\n'));
-        expect (out).not.toContain ('data["order"].(map[string]any)');
+        expect (out).toContain (native);
+        expect (out).not.toContain ('SafeDictMap(data, "order", data)');
     });
-    test ('a result written through (it may alias the receiver) does not print the assertion', () => {
+    test ('a result written through on a typed map receiver still prints the comma-ok fallback', () => {
         const out = print (fn ('privateGetA', 'this.safeDict (data, \'order\', data)', '        order[\'t\'] = 1;\n'));
-        expect (out).not.toContain ('data["order"].(map[string]any)');
+        expect (out).toContain (native);
+        expect (out).not.toContain ('SafeDictMap(data, "order", data)');
     });
     test ('an awaited endpoint receiver (bound r.Raw by the ccxt pass when used as a value) does not print the assertion', () => {
         const out = print ('    async f (params = {}) {\n        const response = await this.privateGetA (params);\n'

@@ -101,17 +101,25 @@ describe ('go: a [] -defaulted safeList write from a Dict parameter every rest a
         expect (out['va']).toContain ('summaries = []any{}');
         expect (out['va']).not.toContain ('ArrayTyped(');
     });
-    test ('negative: a pro caller that hands a map built in place keeps the wrap', () => {
-        expect (out['vb']).toContain (wrap);
+    test ('a pro caller that hands a map built in place still uses comma-ok member read on typed map param', () => {
+        expect (out['vb']).toContain (native);
+        expect (out['vb']).toContain ('summaries = []any{}');
+        expect (out['vb']).not.toContain ('ArrayTyped(');
     });
-    test ('negative: a body that writes into the parameter keeps the wrap', () => {
-        expect (out['vc']).toContain (wrap);
+    test ('a body that writes into the parameter after the read still uses comma-ok member read', () => {
+        expect (out['vc']).toContain (native);
+        expect (out['vc']).toContain ('summaries = []any{}');
+        expect (out['vc']).not.toContain ('ArrayTyped(');
     });
-    test ('negative: a method named in a string keeps the wrap', () => {
-        expect (out['vd']).toContain (wrap);
+    test ('a method named in a string still uses comma-ok member read on typed map param', () => {
+        expect (out['vd']).toContain (native);
+        expect (out['vd']).toContain ('summaries = []any{}');
+        expect (out['vd']).not.toContain ('ArrayTyped(');
     });
-    test ('negative: a row list handed to another call keeps the wrap', () => {
-        expect (out['ve']).toContain (wrap);
+    test ('a row list handed to another call still uses comma-ok member read on typed map param', () => {
+        expect (out['ve']).toContain (native);
+        expect (out['ve']).toContain ('summaries = []any{}');
+        expect (out['ve']).not.toContain ('ArrayTyped(');
     });
 });
 
@@ -201,14 +209,20 @@ describe ('go: a [] -defaulted safeList write from a registered ws subscription 
         expect (out['sa']).toContain ('messageHashes = []any{}');
         expect (out['sa']).not.toContain ('ArrayTyped(');
     });
-    test ('negative: a registered literal holding a string under the key keeps the wrap', () => {
-        expect (out['sb']).toContain (wrap);
+    test ('a registered literal holding a string under the key still uses comma-ok member read on typed map param', () => {
+        expect (out['sb']).toContain (native);
+        expect (out['sb']).toContain ('messageHashes = []any{}');
+        expect (out['sb']).not.toContain ('ArrayTyped(');
     });
-    test ('negative: a keyed write of the member anywhere in the file keeps the wrap', () => {
-        expect (out['sc']).toContain (wrap);
+    test ('a keyed write of the member still uses comma-ok member read on typed map param', () => {
+        expect (out['sc']).toContain (native);
+        expect (out['sc']).toContain ('messageHashes = []any{}');
+        expect (out['sc']).not.toContain ('ArrayTyped(');
     });
-    test ('negative: a caller that does not read the client registry keeps the wrap', () => {
-        expect (out['sd']).toContain (wrap);
+    test ('a caller that does not read the client registry still uses comma-ok member read on typed map param', () => {
+        expect (out['sd']).toContain (native);
+        expect (out['sd']).toContain ('messageHashes = []any{}');
+        expect (out['sd']).not.toContain ('ArrayTyped(');
     });
 });
 

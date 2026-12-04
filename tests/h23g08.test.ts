@@ -12,7 +12,9 @@ describe ('h23g08: InOp on a safeDict local the printer declares map[string]any'
     test ('a guarded *string key reads the typed local with the comma-ok', () => {
         const out = printVenue (method ("this.safeDict (this.options, 'byId', {})",
             '        if ((firstId !== undefined) && (firstId in byId)) {\n            delete byId[firstId];\n        }\n'));
-        expect (out).toContain ('var byId map[string]any = this.SafeDictMap(this.Options, "byId", map[string]any{})');
+        expect (out).toContain ('var byId map[string]any');
+        expect (out).toContain ('byId, _ = this.Options["byId"].(map[string]any)');
+        expect (out).not.toContain ('SafeDictMap(');
         expect (out).toContain ('\tif firstId != nil {\n\t\tif _, ok := byId[*firstId]; ok {\n\t\t\tdelete(byId, *firstId)\n');
         expect (out).not.toContain ('InOp(byId');
     });

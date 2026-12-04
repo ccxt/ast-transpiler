@@ -46,7 +46,8 @@ describe ('h47g19: venue-private Dict params parameter', () => {
         const READ = '    readBag (methodName: string, params: Dict) {\n        const d = this.safeDict (params, \'x\');\n        return this.keep (d);\n    }\n';
         const out = print (READ + '    async fetchB (params = {}) {\n        return this.readBag (\'fetchB\', params);\n    }\n');
         expect (out).toContain ('ReadBag(methodName string, params map[string]any)');
-        expect (out).not.toContain ('params["x"].(');
+        expect (out).toContain ('d, _ = params["x"].(map[string]any)');
+        expect (out).not.toContain ('SafeDict');
     });
     test ('negative: a parameter not declared Dict keeps the box', () => {
         const out = print (HANDLE.replace ('params: Dict', 'params') + CALLER);

@@ -55,7 +55,8 @@ describe ('go list local rebound to a [] -defaulted safeList prints []any', () =
     const body = (name: string) => out.substring (out.indexOf ('func (this *v) ' + name)).split ('\n}\n')[0];
     test ('the rebound local is []any, read natively', () => {
         const f = out.substring (out.indexOf ('reboundBody(ch chan')).split ('\n}\n')[0];
-        expect (f).toContain ('var rows []any');
+        // comma-ok declaration infers []any directly without a separate `var rows []any` line
+        expect (f).toContain ('var rows, _ = a["rows"].([]any)');
         expect (f).toContain ('rows = this.SafeListSlice(b, "rows", []any{})');
         expect (f).toContain ('len(rows)');
         expect (f).not.toContain ('GetArrayLength');

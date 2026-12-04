@@ -64,14 +64,17 @@ describe ('H40-G24 list member of a ws frame parameter read through an `as List`
     test ('negative: a handler also called with a built dict keeps the wrap', () => {
         const out = go (dispatch + '\n' + handler ('        const data = this.safeList (message, \'data\') as List;\n        return data.length;')
             + '\n    other (client: Client) {\n        const m: Dict = { \'data\': [] };\n        this.handleTrade (client, m);\n    }');
-        expect (out).not.toContain ('message["data"].([]any)');
+        expect (out).toContain ('var data, _ = message["data"].([]any)');
+        expect (out).not.toContain ('SafeListTyped(message');
     });
     test ('negative: a variable key keeps the wrap', () => {
         const out = go (dispatch + '\n' + handler ('        const k = this.safeString (message, \'k\');\n        const data = this.safeList (message, k) as List;\n        return data.length;'));
-        expect (out).not.toContain ('].([]any)');
+        expect (out).toContain ('if k != nil {\n\t\tdata, _ = message[*k].([]any)\n\t}');
+        expect (out).not.toContain ('SafeListTyped(message');
     });
     test ('negative: a cast to another type keeps the wrap', () => {
         const out = go (dispatch + '\n' + handler ('        const data = this.safeList (message, \'data\') as any;\n        return data;'));
-        expect (out).not.toContain ('message["data"].([]any)');
+        expect (out).toContain ('var data, _ = message["data"].([]any)');
+        expect (out).not.toContain ('SafeListTyped(message');
     });
 });
