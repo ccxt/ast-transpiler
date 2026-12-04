@@ -1598,6 +1598,7 @@ export class RustTranspiler extends BaseTranspiler {
         case SyntaxKind.ConditionalExpression: return parent.condition === current;
         case SyntaxKind.PrefixUnaryExpression: return parent.operator === SyntaxKind.ExclamationToken;
         case SyntaxKind.BinaryExpression: return parent.operatorToken.kind === SyntaxKind.AmpersandAmpersandToken || parent.operatorToken.kind === SyntaxKind.BarBarToken;
+        case SyntaxKind.CallExpression: return this.rustH140R07Enabled(parent) && isIdentifier(parent.expression) && String(parent.expression.text) === 'assert' && parent.arguments[0] === current;
         }
         return false;
     }
@@ -1895,7 +1896,8 @@ export class RustTranspiler extends BaseTranspiler {
         // A logical expression with a native-compare or native-bool-param operand no longer starts with a bool helper: box it.
         if ((op === SyntaxKind.AmpersandAmpersandToken || op === SyntaxKind.BarBarToken)
             && (this.hasNativeComparisonOperand(left) || this.hasNativeComparisonOperand(right) || this.rustBoolLiteralLogicalStore(node)
-                || (!this.isBooleanPosition(node) && (this.rustHasBoolParamOperand(left) || this.rustHasBoolParamOperand(right))))) {
+                || (!this.isBooleanPosition(node) && (this.rustHasBoolParamOperand(left) || this.rustHasBoolParamOperand(right)))
+                || this.rustH142R06TestValueLogical(node))) {
             return `Value::Bool(${this.printLogicalInBooleanContext(node)})`;
         }
         // Binary wrapper functions (is_equal, add, etc.) - add & to both sides
@@ -15039,6 +15041,8 @@ export class RustTranspiler extends BaseTranspiler {
         if (valueSpawn !== undefined) return valueSpawn;
         const freeFnCall = this.printFreeFnDefaultArgsCall(node, identation);
         if (freeFnCall !== undefined) return freeFnCall;
+        const testAssertCall = this.printH142R06TestAssertCall(node, identation);
+        if (testAssertCall !== undefined) return testAssertCall;
         const outOfOrder = this.printOutOfOrderCallExpressionIfAny(node, identation);
         if (outOfOrder) { return this.rustBoxNativeStrCallIfNeeded(node, outOfOrder); }
         // `parseInt`/`parseFloat` on a checker-proven string: native `str::parse` instead of the runtime helper the ccxt post-pass would emit.
@@ -17694,6 +17698,8 @@ export class RustTranspiler extends BaseTranspiler {
         const expression = this.printNode(node, 0);
         const peeled = this.peelValueBoolBox(this.stripOuterParens(expression));
         if (peeled !== undefined && this.rustConditionBoolSlot(node) && !this.printedBoolHelperCall(this.stripOuterParens(peeled))) { return `${idn}(${peeled})`; }
+        const testCondition = this.printH142R06TestCondition(node, expression);
+        if (testCondition !== undefined) return idn + testCondition;
         return `${idn}is_true(&${this.printTruthyArgument(expression)})`;
     }
     // The `&&` / `||` / `!` chain around `node` ends in a statement or ternary condition (not a value the `-> Value` post-passes box by its `is_true` operands).
@@ -17825,6 +17831,8 @@ export class RustTranspiler extends BaseTranspiler {
             // yb: `!x` over a `bool` local in a value slot (no logical around it) is the `Value::Bool` the helper form boxed
             const notBool = this.rustValueNotOfBoolLocal(node);
             if (notBool !== undefined) return idn + notBool;
+            const testNot = this.printH142R06TestValueNot(node);
+            if (testNot !== undefined) return idn + testNot;
             return idn + '!' + this.printCondition(operand, 0);
         }
         if (operator !== SyntaxKind.MinusToken) return idn + this.PrefixFixOperators[operator] + this.printNode(operand, 0);
@@ -39865,6 +39873,89 @@ export class RustTranspiler extends BaseTranspiler {
         const argText = this.printNode(arg, 0).trim();
         if (argText === '' || argText.includes('\n')) return undefined;
         return `${this.rustH141R07WrapRecv(argText)}.as_str().and_then(|__s| serde_json::from_str::<serde_json::Value>(__s).ok()).map(Value::from).unwrap_or(Value::Null)`;
+    }
+    // ---- H142-R06: native test-tier bool conditions & assert ----
+    private static readonly H142R06_BOOL_FREE_FNS = new Set([
+        'isSync', 'isWindows', 'isLinux', 'isAmd64', 'wsClientHasPendingFutures', 'isWsTestCompleted', 'wsHasQueuedMessages',
+    ]);
+    private static readonly H142R06_BOOL_METHODS = new Set([
+        'inArray', 'isJsonEncodedObject', 'isTemporaryFailure',
+    ]);
+    private rustH142R06IsNativeBoolAssignTarget(node: any): boolean {
+        const top: any = this.rustClimbLogicalWrappers(node);
+        const parent: any = top?.parent;
+        if (parent === undefined || !isBinaryExpression(parent) || parent.right !== top || parent.operatorToken.kind !== SyntaxKind.EqualsToken) return false;
+        const lhs: any = this.unwrapParens(parent.left);
+        if (!isIdentifier(lhs)) return false;
+        const decl: any = this.rustDeclaredNode(lhs);
+        return (decl !== undefined && this.rustBoolDeclaredLocals.has(decl)) || this.rustScalarLocalOf(lhs)?.kind === 'bool';
+    }
+    rustH142R06TestValueLogical(node: any): boolean {
+        return this.rustH140R07Enabled(node) && !this.isBooleanPosition(node)
+            && this.unwrapParens(this.rustClimbLogicalWrappers(node)) === node && !this.rustH142R06IsNativeBoolAssignTarget(node);
+    }
+    printH142R06TestValueNot(node: any): string | undefined {
+        if (!this.rustH140R07Enabled(node) || this.isBooleanPosition(node)
+            || this.unwrapParens(this.rustClimbLogicalWrappers(node)) !== node || this.rustH142R06IsNativeBoolAssignTarget(node)) return undefined;
+        return `Value::Bool(!${this.printCondition(node.operand, 0)})`;
+    }
+    printH142R06TestAssertCall(node: any, identation: number): string | undefined {
+        if (!this.rustH140R07Enabled(node) || !isIdentifier(node.expression) || String(node.expression.text) !== 'assert' || node.arguments.length < 1) return undefined;
+        const cond = this.printCondition(node.arguments[0], 0).trim();
+        const rest = node.arguments.slice(1).map((a: any) => this.printNode(a, identation).trim());
+        return `assert(${[ cond, ...rest ].join(', ')})`;
+    }
+    private rustH142R06IsNegated(node: any): boolean {
+        let current: any = node;
+        while (current.parent !== undefined && isParenthesizedExpression(current.parent)) current = current.parent;
+        return current.parent?.kind === SyntaxKind.PrefixUnaryExpression && current.parent.operator === SyntaxKind.ExclamationToken;
+    }
+    private rustH142R06TextIsNativeBool(text: string): boolean {
+        if (text === 'true' || text === 'false') return true;
+        if (/^!?matches!\(/.test(text)) return true;
+        if (/\.(?:is_some|is_none)\(\)$/.test(text)) return true;
+        return /^![^=]/.test(text);
+    }
+    printH142R06TestCondition(node: any, printedExpr: string): string | undefined {
+        if (!this.rustH140R07Enabled(node)) return undefined;
+        const inner: any = this.unwrapParens(node);
+        if (inner === undefined) return undefined;
+        if (inner.kind === SyntaxKind.TrueKeyword) return 'true';
+        if (inner.kind === SyntaxKind.FalseKeyword) return 'false';
+        if (inner.kind === SyntaxKind.PrefixUnaryExpression && inner.operator === SyntaxKind.ExclamationToken) {
+            return `(${this.printPrefixUnaryExpression(inner, 0)})`;
+        }
+        if (isBinaryExpression(inner)) {
+            const op = inner.operatorToken.kind;
+            if (RustTranspiler.COMPARISON_OPS.has(op)) return `(${this.printComparisonInBooleanContext(inner, 0).trim()})`;
+            if (this.isLogicalOp(op)) return `(${this.printLogicalInBooleanContext(inner)})`;
+        }
+        const trimmed = this.stripOuterParens(printedExpr.trim());
+        const peeled = this.peelValueBoolBox(trimmed);
+        if (peeled !== undefined) return `(${peeled})`;
+        if (isIdentifier(inner)) {
+            const decl: any = this.rustDeclaredNode(inner);
+            const scalarKind = this.rustScalarLocalOf(inner)?.kind;
+            if ((decl !== undefined && (this.rustBoolDeclaredLocals.has(decl)
+                || (decl.kind === SyntaxKind.BindingElement && this.rustTupleSlotKind(decl) === 'bool')))
+                || scalarKind === 'bool'
+                || (decl?.kind === SyntaxKind.Parameter && this.rustParamPrintsBool(decl))) {
+                return trimmed;
+            }
+            if (scalarKind === 'obool' || this.rustNilLocalKind(decl) === 'bool') {
+                const cond = `${trimmed} == Some(true)`;
+                return this.rustH142R06IsNegated(node) ? `(${cond})` : cond;
+            }
+        }
+        if (isCallExpression(inner)) {
+            if (isIdentifier(inner.expression) && RustTranspiler.H142R06_BOOL_FREE_FNS.has(String(inner.expression.text))) return trimmed;
+            if (isPropertyAccessExpression(inner.expression) && RustTranspiler.H142R06_BOOL_METHODS.has(String(inner.expression.name.text))) return trimmed;
+            if (this.rustCallPrintsBool(inner)) return trimmed;
+        }
+        if (this.rustH142R06TextIsNativeBool(trimmed)) return trimmed;
+        const recv = (isBinaryExpression(inner) || inner.kind === SyntaxKind.ConditionalExpression) ? `(${trimmed})` : trimmed;
+        const cond = `${recv}.as_bool() == Some(true)`;
+        return this.rustH142R06IsNegated(node) ? `(${cond})` : cond;
     }
 }
 (RustTranspiler as any).RUST_BY_REF_GENERATED_READERS = new RegExp((RustTranspiler as any).RUST_BY_REF_GENERATED_READERS.source + '|^safeStringList$');
