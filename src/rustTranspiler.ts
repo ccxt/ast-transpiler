@@ -15025,6 +15025,8 @@ export class RustTranspiler extends BaseTranspiler {
         }
         const nativeNull = this.printH141R04IsNullValueCall(node);
         if (nativeNull !== undefined) return nativeNull;
+        const nativeTestHelper = this.printH142R05TestHelperCall(node);
+        if (nativeTestHelper !== undefined) return nativeTestHelper;
         const typedCall = this.printTypedUnifiedCall(node);
         if (typedCall !== undefined) return typedCall;
         const dynamicCall = this.printDynamicSelfCall(node, identation);
@@ -39782,6 +39784,87 @@ export class RustTranspiler extends BaseTranspiler {
             return `${recv}.jwt(${this.rustH142R04DictRefArg(node.arguments[0], identation)}, ${this.rustH142R04EncodeArg(node.arguments[1], identation)}, ${this.rustH142R04StrArg(node.arguments[2], identation)}, ${this.rustH142R04BoolArg(node.arguments[3], identation)}, ${this.rustH142R04OptDictRefArg(node.arguments[4], identation)})`;
         }
         return `${recv}.ecdsa(${this.rustH142R04StrArg(node.arguments[0], identation)}, ${this.rustH142R04StrArg(node.arguments[1], identation)}, ${this.rustH142R04StrArg(node.arguments[2], identation)}, ${this.rustH142R04OptStrArg(node.arguments[3], identation)})`;
+    }
+    // ---- H142-R05: test-tier native getRootException / convertAscii / exceptionMessage / jsonStringify / jsonParse ----
+    private rustH142R05IsShadowed(ident: any): boolean {
+        const decl: any = this.rustDeclarationOfIdentifier(ident);
+        if (decl === undefined) return false;
+        if (decl.kind === SyntaxKind.Parameter || decl.kind === SyntaxKind.VariableDeclaration || decl.kind === SyntaxKind.BindingElement) return true;
+        const fn: any = this.rustEnclosingFunction(ident);
+        return decl.kind === SyntaxKind.FunctionDeclaration && fn !== undefined && findAncestor(decl, (m: any) => m === fn) !== undefined;
+    }
+    private rustH142R05HelperArg(node: any, name: string): any {
+        if (!this.rustH140R07Enabled(node) || !isCallExpression(node) || node.arguments.length !== 1) return undefined;
+        if (!isIdentifier(node.expression) || String(node.expression.text) !== name) return undefined;
+        if (this.rustH142R05IsShadowed(node.expression)) return undefined;
+        return node.arguments[0];
+    }
+    private rustH142R05ToJsonValueExpr(argNode: any): string | undefined {
+        const unwrapped: any = this.rustSkipWrappers(argNode);
+        if (unwrapped !== undefined && isIdentifier(unwrapped)) {
+            const ident = super.transformIdentifier(unwrapped, this.ReservedKeywordsReplacements[unwrapped.text] ?? unwrapped.text);
+            if (this.rustVecLocalDeclarationOf(unwrapped) !== undefined || this.rustH140R07TestVecLocalOf(unwrapped) !== undefined) {
+                return `serde_json::Value::Array(${ident}.iter().map(serde_json::Value::from).collect())`;
+            }
+            if (this.rustDictBearerDeclaration(unwrapped) !== undefined || this.rustMapParamDeclaration(unwrapped) !== undefined) {
+                return `serde_json::Value::Object(${ident}.iter().map(|(__k, __v)| (__k.clone(), serde_json::Value::from(__v))).collect())`;
+            }
+            const scalar = this.rustScalarLocalOf(unwrapped)?.kind ?? this.rustScalarIdentifierKind(unwrapped);
+            if (this.rustStringLocalIdentifierIsTyped(unwrapped) || scalar === 'ostr'
+                || scalar === 'str' || scalar === 'int' || scalar === 'num' || scalar === 'bool'
+                || this.rustI64CounterUse(unwrapped)) {
+                return `serde_json::json!(${ident})`;
+            }
+        }
+        const argText = this.printNode(argNode, 0).trim();
+        if (argText === '' || argText.includes('\n')) return undefined;
+        const refExpr = argText.startsWith('&') ? argText : `&${this.rustH141R07WrapRecv(argText)}`;
+        return `serde_json::Value::from(${refExpr})`;
+    }
+    printH142R05TestHelperCall(node: any): string | undefined {
+        if (!this.rustH140R07Enabled(node) || !isCallExpression(node) || node.arguments.length !== 1 || !isIdentifier(node.expression)) return undefined;
+        const name = String(node.expression.text);
+        if (name !== 'getRootException' && name !== 'convertAscii' && name !== 'exceptionMessage' && name !== 'jsonStringify' && name !== 'jsonParse') return undefined;
+        if (this.rustH142R05IsShadowed(node.expression)) return undefined;
+        const arg: any = node.arguments[0];
+        if (name === 'getRootException' || name === 'convertAscii') {
+            const argText = this.printNode(arg, 0).trim();
+            if (argText === '' || argText.includes('\n')) return undefined;
+            const inner: any = this.unwrapParens(arg);
+            return (isBinaryExpression(inner) || inner?.kind === SyntaxKind.ConditionalExpression) ? `(${argText})` : argText;
+        }
+        if (name === 'exceptionMessage') {
+            const unwrapped: any = this.unwrapParens(arg);
+            if (!this.rustIsCaughtErrorIdentifier(unwrapped)) return undefined;
+            return `Value::from(${super.printIdentifier(unwrapped)}.message())`;
+        }
+        if (name === 'jsonStringify') {
+            const jsonExpr = this.rustH142R05ToJsonValueExpr(arg);
+            if (jsonExpr === undefined) return undefined;
+            return `Value::Str(serde_json::to_string(&${jsonExpr}).unwrap_or_default().into())`;
+        }
+        const innerStringify = this.rustH142R05HelperArg(this.unwrapParens(arg), 'jsonStringify');
+        if (innerStringify !== undefined) {
+            const jsonExpr = this.rustH142R05ToJsonValueExpr(innerStringify);
+            if (jsonExpr !== undefined) return `Value::from(${jsonExpr})`;
+        }
+        const unwrapped: any = this.rustSkipWrappers(arg);
+        if (unwrapped !== undefined && (isStringLiteral(unwrapped) || isNoSubstitutionTemplateLiteral(unwrapped))) {
+            return `serde_json::from_str::<serde_json::Value>(${this.quotedStringLiteral(String(unwrapped.text))}).map(Value::from).unwrap_or(Value::Null)`;
+        }
+        if (unwrapped !== undefined && isIdentifier(unwrapped)) {
+            const ident = super.transformIdentifier(unwrapped, this.ReservedKeywordsReplacements[unwrapped.text] ?? unwrapped.text);
+            const scalar = this.rustScalarLocalOf(unwrapped)?.kind ?? this.rustScalarIdentifierKind(unwrapped);
+            if (scalar === 'str') {
+                return `serde_json::from_str::<serde_json::Value>(${ident}.as_str()).map(Value::from).unwrap_or(Value::Null)`;
+            }
+            if (this.rustStringLocalIdentifierIsTyped(unwrapped) || scalar === 'ostr') {
+                return `${ident}.as_deref().and_then(|__s| serde_json::from_str::<serde_json::Value>(__s).ok()).map(Value::from).unwrap_or(Value::Null)`;
+            }
+        }
+        const argText = this.printNode(arg, 0).trim();
+        if (argText === '' || argText.includes('\n')) return undefined;
+        return `${this.rustH141R07WrapRecv(argText)}.as_str().and_then(|__s| serde_json::from_str::<serde_json::Value>(__s).ok()).map(Value::from).unwrap_or(Value::Null)`;
     }
 }
 (RustTranspiler as any).RUST_BY_REF_GENERATED_READERS = new RegExp((RustTranspiler as any).RUST_BY_REF_GENERATED_READERS.source + '|^safeStringList$');
