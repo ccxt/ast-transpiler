@@ -88085,7 +88085,7 @@ function h142g07CollectStatementHoists(go, stmt, rootExpr) {
         if (innerBaseText.includes("\n")) {
           return;
         }
-        if (isExchangeUrls) {
+        if (isExchangeUrls && !h142g07IsBaseTestFile(go, innerBase)) {
           innerBaseText = emitBind(`(${innerBaseText})`, "map[string]any", "urlsMap");
         }
         const targetType = keyIsStr ? "map[string]any" : "[]any";
@@ -88761,6 +88761,13 @@ goChainAround("printForStatement", function(prev, node, identation) {
   return prev.call(this, node, identation);
 });
 goChainAround("printExpressionStatement", function(prev, node, identation) {
+  if (h142g07EnclosingNamedFn(node) === "varToString" && node?.expression?.kind === SyntaxKind5.BinaryExpression && node.expression.operatorToken?.kind === SyntaxKind5.EqualsToken && node.expression.left?.kind === SyntaxKind5.Identifier && node.expression.left.text === "newString" && h131g05IsBareCall(node.expression.right, "jsonStringify", 1) && this.goStdlibImportIsPlaceable()) {
+    this.goFileStdlibImports.add("encoding/json");
+    const iden = this.getIden(identation);
+    const argExpr = this.printNode(goUnwrapParens(node.expression.right).arguments[0], identation).trim();
+    return `${iden}newStringBytes, _ := json.Marshal(${argExpr})
+${iden}newString = string(newStringBytes)`;
+  }
   if (this.h142g07Subst === void 0 && h142g07IsRealTestFn(this, node) && node?.parent?.kind === SyntaxKind5.Block) {
     const savedLevel = this.goStatementLevel;
     this.goStatementLevel = identation;
