@@ -448,7 +448,7 @@ function csharpCensusSourceFiles(program): any[] {
 }
 function csharpMultiMapAdd(table: Map<string, any[]>, key: string, value: any) { const row = table.get(key); if (row === undefined) { table.set(key, [ value ]); } else { row.push(value); } }
 // Base-tier members whose declared array is a dictionary at run time in an override the base program cannot see (btcturk.parseOHLCVs reads its `any` parameter with string keys): t...
-const H30_T01_BOUND_LIST_CALLEES = [ 'parseTickersList', 'parseLastPricesList' ];
+const H30_T01_BOUND_LIST_CALLEES = [ 'parseTickersList', 'parseLastPricesList', 'parseTrades', 'parseFundingRates', 'arraySlice', 'parseDepositWithdrawFeeEntries', 'parseCurrencyEntries' ];
 const CSHARP_BASE_LIST_PARAM_DICT_OVERRIDES: { [name: string]: number[] } = { parseOHLCVs: [ 0 ], };
 // the unified trading tier (`class Exchange extends BaseExchange`): public typed wrappers whose callers, generated tests and user code included, pass `object`, so its parameters k...
 function csharpListParamInTradingTier (node): boolean {
@@ -1967,7 +1967,14 @@ export class CSharpTranspiler extends BaseTranspiler {
         return (type.getBaseTypes() ?? []).some((base) => checker.isArrayType(base) || this.csharpClassExtendsArray(base, depth + 1));
     }
     // A call of a base-tier method whose array parameter this rule typed from its declared type: an argument the printer does not hold as a list is converted at the call (toArray)
-    printArgsForCallExpression(node, identation) { const printed = this.csharpListParamArgs(node, identation); return this.csharpCallSiteArgs(node, printed); }
+    printArgsForCallExpression(node, identation) {
+        const printed = this.csharpListParamArgs(node, identation);
+        if (node.kind === SyntaxKind.CallExpression && node.arguments?.length > 0 && printed.length > 0) {
+            const bound = this.h30t01BoundListArg(node, this.csharpUnwrapAssertion(node.arguments[0]));
+            if (bound !== undefined) { printed[0] = bound; }
+        }
+        return this.csharpCallSiteArgs(node, printed);
+    }
     csharpListParamArgs(node, identation): string[] {
         const plain = () => Array.from((node.arguments ?? []) as any).map((a: any) => this.printNode(a, identation).trim());
         const callee: any = node.expression;
@@ -8103,14 +8110,15 @@ export class CSharpTranspiler extends BaseTranspiler {
         if (!isIdentifier(argument) || call.arguments[0] !== argument) { return undefined; }
         const ifStatement = this.h30t01GuardedIf(argument, call);
         if (ifStatement === undefined || this.h30t01BindingCall(ifStatement) !== call) { return undefined; }
-        return this.h30t01BindingName(argument.text);
+        const printed = this.printNode(argument, 0).trim();
+        return /^\w+$/.test(printed) ? this.h30t01BindingName(printed) : undefined;
     }
     h30t01IsArrayBinding(node: any, parsedArg: any): string | undefined {
         const printed = String(parsedArg ?? '').trim();
         let top: any = node;
         while (isParenthesizedExpression(top.parent)) { top = top.parent; }
         const ifStatement: any = top.parent;
-        if (!/^\w+$/.test(printed) || !isIfStatement(ifStatement) || ifStatement.expression !== top || node.arguments?.length !== 1 || !isIdentifier(node.arguments[0]) || node.arguments[0].text !== printed) return undefined;
+        if (!/^\w+$/.test(printed) || !isIfStatement(ifStatement) || ifStatement.expression !== top || node.arguments?.length !== 1 || !isIdentifier(node.arguments[0])) return undefined;
         if (this.h30t01BindingCall(ifStatement) === undefined) { return undefined; }
         return `(${printed} is IList<object> ${this.h30t01BindingName(printed)})`;
     }
