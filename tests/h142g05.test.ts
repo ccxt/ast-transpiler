@@ -47,7 +47,7 @@ describe('H142-G05: Go test concrete slice/string/map typing (IsArray, IsString,
         `);
         expect(out).toContain('trades, _ := exchange.SafeList(entry, "trades").([]any)');
         expect(out).toContain('bids, _ := exchange.SafeList(entry, "bids", []any{}).([]any)');
-        expect(out).toContain('res1, _ := exchange.RemoveRepeatedElementsFromArray(bids, false).([]any)');
+        expect(out).toContain('var res1 []any = exchange.RemoveRepeatedElementsFromArray(bids, false)');
         expect(out).toContain('len(trades)');
         expect(out).toContain('len(bids)');
         expect(out).toContain('len(res1)');
