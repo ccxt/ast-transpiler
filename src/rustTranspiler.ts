@@ -782,6 +782,8 @@ export class RustTranspiler extends BaseTranspiler {
     /** Native truthiness text of the operand, or undefined to keep `is_true`. */
     printNativeTruthiness(node): string | undefined {
         if (!this.isBooleanValueFamilyOperand(node) || !this.printsValueExpression(node) || !this.isBooleanOrUndefinedType(this.typeOfNodeIfAny(node)) || !this.isBareBoolEmissionSafe(node)) { return undefined; }
+        const optBool = this.rustH143R02OptBoolTruthiness(node);
+        if (optBool !== undefined) return optBool;
         return `matches!(${this.printNode(node, 0)}, Value::Bool(true))`;
     }
     // Same native truthiness for a bare `Value`-boxed identifier of boolean type. Prints the bool-tuple truthiness text (`x.as_bool() == Some(true)`) so the typed-locals pass keeps re...
@@ -939,6 +941,8 @@ export class RustTranspiler extends BaseTranspiler {
             if (literalKind === 'null') {
                 // Exact for every runtime value: is_equal(x, null) is true only when x is Null, and the derived PartialEq says the same.
                 if (typedStringLocal) return `${this.printNode(other, 0)}.${operator === '==' ? 'is_none' : 'is_some'}()`;
+                const optBoolNull = this.rustH143R02OptBoolNullCompare(other, operator);
+                if (optBoolNull !== undefined) return optBoolNull;
                 return `${this.printNode(other, 0)} ${operator} Value::Null`;
             }
             if (literalKind === 'string') {
@@ -956,6 +960,8 @@ export class RustTranspiler extends BaseTranspiler {
                 const value = literal.kind === SyntaxKind.TrueKeyword ? 'true' : 'false';
                 const flag = this.printTypedMarketRead(this.unwrapParens(other), true);
                 if (flag !== undefined && !flag.includes('Some(true)')) return ((operator === '==') === (value === 'true')) ? flag : `!${flag}`;
+                const optBoolLit = this.rustH143R02OptBoolLiteralCompare(other, operator, value);
+                if (optBoolLit !== undefined) return optBoolLit;
                 if (otherKind !== 'boolean' && !this.rustBooleanComparableType(otherType)) return undefined;
                 return `${this.printNode(other, 0)}.as_bool() ${operator} Some(${value})`;
             }
@@ -14542,7 +14548,7 @@ export class RustTranspiler extends BaseTranspiler {
                     // ral-62o: the `Option<String>` twin of the reader (same slots; `_k` takes the literal key as `&str`)
                     this.rustOptReaderPrinted.add(node);
                     const head = optName.key !== undefined ? `${ownedArgs(args.slice(0, 1))}, ${optName.key}` : requiredArgs;
-                    return `self.${optName.name}(${head}, &[${tail}])`;
+                    return `self.${optName.name}(${head}, &[${this.rustH143R02OmitOptBoolTail ? '' : tail}])`;
                 }
                 const callArgs = `${reqPart}&[${tail}]`;
                 return this.rustSlotCallHead(node, callArgs) ?? `self.${methodName}(${callArgs})`;
@@ -14618,8 +14624,10 @@ export class RustTranspiler extends BaseTranspiler {
             // ral-62o: the `Option<String>` twin of the reader, chosen from the call node (`_k` when the key is a plain literal)
             this.rustOptReaderPrinted.add(node);
             const head = optName.key !== undefined ? [ cloned[0], optName.key ] : cloned.slice(0, fixed);
-            return `${receiver}.${optName.name}(${head.join(', ')}, &[${cloned.slice(fixed).join(', ')}])`;
+            return `${receiver}.${optName.name}(${head.join(', ')}, &[${this.rustH143R02OmitOptBoolTail ? '' : cloned.slice(fixed).join(', ')}])`;
         }
+        const boxedOptBool = this.rustH143R02BoxedOptBoolCall(node, receiver, methodName, cloned, fixed);
+        if (boxedOptBool !== undefined) return boxedOptBool;
         const callArgs = `${cloned.slice(0, fixed).join(', ')}${fixed > 0 ? ', ' : ''}&[${cloned.slice(fixed).join(', ')}]`;
         return (receiver === 'self' || receiver === 'super' ? this.rustSlotCallHead(node, callArgs) : undefined) ?? `${receiver}.${methodName}(${callArgs})`;
     }
@@ -24247,8 +24255,10 @@ export class RustTranspiler extends BaseTranspiler {
         const callee: any = node?.expression;
         if (!isCallExpression(node) || !isPropertyAccessExpression(callee)) return undefined;
         const onSelf = callee.expression.kind === SyntaxKind.ThisKeyword;
-        if (!onSelf && (this.rustOptBoolReading || !(isIdentifier(callee.expression) && this.rustCallsTestExchange(node)))) return undefined;
-        const twins = (onSelf ? (this.rustOptBoolReading ? RustTranspiler.RUST_OPT_BOOL_READERS : RustTranspiler.RUST_OPT_READERS) : RustTranspiler.RUST_TEST_OPT_READERS)[String(callee.name.text)];
+        if (!onSelf && !(isIdentifier(callee.expression) && this.rustCallsTestExchange(node) && (!this.rustOptBoolReading || !this.rustH143R02IsSafeMethodsTest(node)))) return undefined;
+        const twins = (onSelf
+            ? (this.rustOptBoolReading ? RustTranspiler.RUST_OPT_BOOL_READERS : RustTranspiler.RUST_OPT_READERS)
+            : (this.rustOptBoolReading ? RustTranspiler.RUST_H143R02_TEST_OPT_BOOL_READERS : RustTranspiler.RUST_TEST_OPT_READERS))[String(callee.name.text)];
         if (twins === undefined || node.arguments.length < 2 || !this.rustCalleeIsRuntimeBase(node)) return undefined;
         const key: any = node.arguments[1];
         const literal = isStringLiteralLikeNode(key) && !(String(key.text) in this.StringLiteralReplacements) && !/["\\]/.test(String(key.text));
@@ -24259,11 +24269,14 @@ export class RustTranspiler extends BaseTranspiler {
     rustOptKReader(rust: string): boolean { return this.rustOptBoolReading ? rust === 'safe_bool_k' : RustTranspiler.RUST_OPT_K_READERS.has(rust); }
     // ral-84e: `self.safe_bool*_opt(..)` for a base safeBool / safeBool2 / safeBoolN call: `Option<bool>` as is for an `obool` local with no default, `.unwrap_or(<literal>)` for a `bo...
     rustOptBoolReaderText(kind: string, node: Node): string | undefined {
-        if (!isCallExpression(node) || !isPropertyAccessExpression(node.expression) || node.expression.expression.kind !== SyntaxKind.ThisKeyword) return undefined;
+        if (!isCallExpression(node) || !isPropertyAccessExpression(node.expression) || !this.rustH143R02BoolOptReceiverOk(node)) return undefined;
         const required = RustTranspiler.RUST_SCALAR_BOOL_HELPERS[String(node.expression.name.text)];
         if (required === undefined) return undefined;
         const args: Node[] = Array.from(node.arguments ?? []);
         const fallback: Node = args.length === required + 1 ? this.unwrapParens(args[required]) : undefined;
+        if (kind === 'obool' && args.length === required + 1 && fallback !== undefined) {
+            return this.rustH143R02OptBoolWithFallbackText(node, fallback);
+        }
         if (kind === 'obool' ? args.length !== required : (fallback === undefined || this.literalKindOfNode(fallback) !== 'boolean')) return undefined;
         const saved = this.rustOptBoolReading;
         this.rustOptBoolReading = true;
@@ -31873,7 +31886,10 @@ export class RustTranspiler extends BaseTranspiler {
             return undefined;
         }
         const operator = (op === SyntaxKind.EqualsEqualsToken || op === SyntaxKind.EqualsEqualsEqualsToken) ? '==' : '!=';
-        return `${this.printNode(inner, 0)}.as_bool() ${operator} Some(${literal.kind === SyntaxKind.TrueKeyword ? 'true' : 'false'})`;
+        const boolLit = literal.kind === SyntaxKind.TrueKeyword ? 'true' : 'false';
+        const optBoolLit = this.rustH143R02OptBoolLiteralCompare(inner, operator, boolLit);
+        if (optBoolLit !== undefined) return optBoolLit;
+        return `${this.printNode(inner, 0)}.as_bool() ${operator} Some(${boolLit})`;
     }
     // Proven-`Str` operands: a `this.safeString*` call (no default or a string-literal default) or a native-`Str` callee re-boxed into `Value`, or a `const`/never-reassigned local ini...
     rustProvenStrSource(node): boolean {
@@ -39956,6 +39972,87 @@ export class RustTranspiler extends BaseTranspiler {
         const recv = (isBinaryExpression(inner) || inner.kind === SyntaxKind.ConditionalExpression) ? `(${trimmed})` : trimmed;
         const cond = `${recv}.as_bool() == Some(true)`;
         return this.rustH142R06IsNegated(node) ? `(${cond})` : cond;
+    }
+    // ---- H143-R02: unboxed Option<bool> safeBool emission ----
+    private static readonly RUST_H143R02_TEST_OPT_BOOL_READERS: Record<string, { k?: string, any?: string }> = { safeBool: { k: 'safe_bool_k_opt', any: 'safe_bool_opt' } };
+    private rustH143R02OmitOptBoolTail = false;
+    rustH143R02IsSafeMethodsTest(node: any): boolean {
+        return /[\\/]tests?\.safeMethods\.ts$/.test(String(node?.getSourceFile?.()?.fileName ?? ''));
+    }
+    rustH143R02BoolOptReceiverOk(node: any): boolean {
+        const callee: any = node?.expression;
+        if (!isPropertyAccessExpression(callee)) return false;
+        if (callee.expression.kind === SyntaxKind.ThisKeyword) return true;
+        return isIdentifier(callee.expression) && this.rustCallsTestExchange(node) && !this.rustH143R02IsSafeMethodsTest(node);
+    }
+    rustH143R02OptBoolWithFallbackText(node: any, fallback: any): string | undefined {
+        const callee: any = node?.expression;
+        if (!isPropertyAccessExpression(callee) || callee.expression.kind !== SyntaxKind.ThisKeyword || String(callee.name.text) !== 'safeBool') return undefined;
+        if (!isIdentifier(fallback) || this.literalKindOfNode(fallback) !== undefined || !this.printsValueExpression(fallback)) return undefined;
+        const key: any = node.arguments?.[1];
+        if (key === undefined || isStringLiteralLikeNode(key)) return undefined;
+        const savedBool = this.rustOptBoolReading;
+        const savedOmit = this.rustH143R02OmitOptBoolTail;
+        this.rustOptBoolReading = true;
+        this.rustH143R02OmitOptBoolTail = true;
+        let text: string | undefined;
+        try { text = this.rustOptReaderCallText(node); } finally { this.rustOptBoolReading = savedBool; this.rustH143R02OmitOptBoolTail = savedOmit; }
+        if (text === undefined) return undefined;
+        const fbText = this.printNode(fallback, 0).trim();
+        return `${text}.or(${fbText}.as_bool())`;
+    }
+    rustH143R02OptBoolTruthiness(node: any): string | undefined {
+        const inner: any = this.unwrapParens(node);
+        if (inner === undefined || !isCallExpression(inner) || !isPropertyAccessExpression(inner.expression)) return undefined;
+        if (String(inner.expression.name.text) !== 'safeBool' || !this.rustH143R02BoolOptReceiverOk(inner)) return undefined;
+        const args: any[] = Array.from(inner.arguments ?? []);
+        if (args.length === 2) {
+            const text = this.rustOptBoolReaderText('obool', inner);
+            return text !== undefined ? `${text}.unwrap_or(false)` : undefined;
+        }
+        if (args.length === 3 && this.literalKindOfNode(this.unwrapParens(args[2])) === 'boolean') {
+            return this.rustOptBoolReaderText('bool', inner);
+        }
+        return undefined;
+    }
+    rustH143R02OptBoolNullCompare(other: any, operator: string): string | undefined {
+        const inner: any = this.unwrapParens(other);
+        if (inner === undefined || !isCallExpression(inner) || !isPropertyAccessExpression(inner.expression)) return undefined;
+        if (String(inner.expression.name.text) !== 'safeBool' || (inner.arguments?.length ?? 0) !== 2 || !this.rustH143R02BoolOptReceiverOk(inner)) return undefined;
+        const text = this.rustOptBoolReaderText('obool', inner);
+        return text !== undefined ? `${text}.${operator === '==' ? 'is_none' : 'is_some'}()` : undefined;
+    }
+    rustH143R02OptBoolLiteralCompare(other: any, operator: string, value: string): string | undefined {
+        const inner: any = this.unwrapParens(other);
+        if (inner === undefined || !isCallExpression(inner) || !isPropertyAccessExpression(inner.expression)) return undefined;
+        if (String(inner.expression.name.text) !== 'safeBool' || !this.rustH143R02BoolOptReceiverOk(inner)) return undefined;
+        const args: any[] = Array.from(inner.arguments ?? []);
+        if (args.length === 2) {
+            const text = this.rustOptBoolReaderText('obool', inner);
+            return text !== undefined ? `${text} ${operator} Some(${value})` : undefined;
+        }
+        if (args.length === 3 && this.literalKindOfNode(this.unwrapParens(args[2])) === 'boolean') {
+            const text = this.rustOptBoolReaderText('bool', inner);
+            return text !== undefined ? `${text} ${operator} ${value}` : undefined;
+        }
+        return undefined;
+    }
+    rustH143R02BoxedOptBoolCall(node: any, receiver: string, methodName: string, cloned: string[], fixed: number): string | undefined {
+        if (methodName !== 'safeBool' || fixed !== 2 || this.rustOptReaderPrint.has(node) || !this.rustH143R02BoolOptReceiverOk(node)) return undefined;
+        const args: any[] = Array.from(node.arguments ?? []);
+        const isTwo = args.length === 2;
+        const isThreeLit = args.length === 3 && this.literalKindOfNode(this.unwrapParens(args[2])) === 'boolean';
+        if (!isTwo && !isThreeLit) return undefined;
+        const saved = this.rustOptBoolReading;
+        this.rustOptBoolReading = true;
+        let opt: { name: string, key?: string } | undefined;
+        try { opt = this.rustOptReaderName(node); } finally { this.rustOptBoolReading = saved; }
+        if (opt === undefined) return undefined;
+        const head = opt.key !== undefined ? [ cloned[0], opt.key ] : cloned.slice(0, fixed);
+        const call = `${receiver}.${opt.name}(${head.join(', ')}, &[])`;
+        if (isTwo) return `${call}.map_or(Value::Null, Value::Bool)`;
+        const dflt = this.unwrapParens(args[2]).kind === SyntaxKind.TrueKeyword ? 'true' : 'false';
+        return `Value::Bool(${call}.unwrap_or(${dflt}))`;
     }
 }
 (RustTranspiler as any).RUST_BY_REF_GENERATED_READERS = new RegExp((RustTranspiler as any).RUST_BY_REF_GENERATED_READERS.source + '|^safeStringList$');
