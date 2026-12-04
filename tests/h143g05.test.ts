@@ -250,4 +250,24 @@ describe('H143-G05: Go untyped container/safe-reader locals', () => {
         // negative: genuinely mixed map/slice local stays any
         expect(out).toContain('var mixed any = map[string]any{}');
     });
+
+    test('negative: nullable tuple params slot stays any and is never passed to OmitDict', () => {
+        const out = transpileVenue({
+            'ts/src/nullabletuple.ts': BASE_PRELUDE + `
+                class nullabletuple extends Exchange {
+                    handleOptionIntegerAndParams (params: Dict, methodName: string, optionName: string, defaultValue?: any): any {
+                        return [ defaultValue, params ];
+                    }
+                    run (params: Dict = {}) {
+                        const fallback = 100;
+                        const [ opt, rest ] = this.handleOptionIntegerAndParams (params, 'createOrder', 'ttl', fallback);
+                        const cleaned = this.omit (rest, [ 'ttl' ]);
+                        return [ opt, cleaned ];
+                    }
+                }
+            `,
+        }, 'ts/src/nullabletuple.ts');
+        expect(out).not.toContain('this.OmitDict(rest');
+        expect(out).toContain('var cleaned any = this.Omit(rest');
+    });
 });

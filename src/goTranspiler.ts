@@ -63982,22 +63982,7 @@ function h143g05IsTupleMapSlot (go: any, ident: any): boolean {
     if (!h143g05IsIdentExpr(ident)) { return false; }
     const decl: any = go.goSymbolValueDecl(ident);
     if ((decl?.kind !== SyntaxKind.BindingElement) || (decl.parent?.kind !== SyntaxKind.ArrayBindingPattern)) { return false; }
-    const varDecl = decl.parent.parent;
-    if (varDecl?.kind !== SyntaxKind.VariableDeclaration) { return false; }
-    const init = goUnwrapTypeNonNull(varDecl.initializer);
-    if (!goIsThisCall(init)) { return false; }
-    const idx = decl.parent.elements.indexOf(decl);
-    if (idx < 0) { return false; }
-    const method = String(init.expression.name?.text ?? '');
-    const args = init.arguments ?? [];
-    if (method === 'handleTriggerPricesAndParams') { return (idx === 3) && (args.length >= 6) && h143g05ExprIsProvenMap(go, args[5]); }
-    if (method === 'handlePostOnly') { return (idx === 1) && (args.length >= 3) && h143g05ExprIsProvenMap(go, args[2]); }
-    if ((idx === 1) && (/^handle(?:Option|Param|MarketType|SubType|MarginMode|NetworkCode|WithdrawTag|Trigger|Until)/.test(method) || (GO_BASE_PAIR_TWINS[method] !== undefined))) {
-        const pIdx = ((method === 'handleMarketTypeAndParams') || (method === 'handleSubTypeAndParams')) ? 2
-            : (((method === 'handleMarginModeAndParams') || (method === 'handleWithdrawTagAndParams')) ? 1 : 0);
-        return (args.length > pIdx) && h143g05ExprIsProvenMap(go, args[pIdx]);
-    }
-    return false;
+    return go.ccxtGoTupleJoinedParams?.has(decl) === true;
 }
 
 function h143g05ExprIsProvenMap (go: any, node: any, depth = 0): boolean {
@@ -64029,11 +64014,62 @@ function h143g05ExprIsProvenSlice (go: any, node: any): boolean {
     return false;
 }
 
+function h143g05LocalHasNoMutation (go: any, decl: any): boolean {
+    const scope = go.goEnclosingFunction(decl);
+    const name = decl?.name?.text;
+    if ((scope === undefined) || (typeof name !== 'string')) { return false; }
+    for (const n of go.goScopeIdents(scope, name)) {
+        if (n === decl.name) { continue; }
+        const p = n.parent;
+        if ((p?.kind === SyntaxKind.BinaryExpression) && (p.left === n) && (p.operatorToken?.kind === SyntaxKind.EqualsToken)) { return false; }
+        if ((p?.kind === SyntaxKind.ElementAccessExpression) && (p.expression === n) && go.isGoElementAccessAssignmentTarget(p)) { return false; }
+        if ((p?.kind === SyntaxKind.PropertyAccessExpression) && (p.expression === n) && (p.name?.text === 'push')) { return false; }
+        if (isDestructuringTarget(n)) { return false; }
+    }
+    return true;
+}
+
+function h143g05IsEndpointCall (go: any, node: any): boolean {
+    const u = goUnwrapTypeNonNull(node);
+    if (!goIsThisCall(u)) { return false; }
+    if (go.goAwaitedCallIsImplicitEndpoint(u) || go.goAwaitedCallIsRequestStub(u)) { return true; }
+    const ep = ccxtGoEndpointElement(go, u);
+    return (ep === GO_SAFE_DICT_LOCAL_TYPE) || (ep === GO_SAFE_LIST_LOCAL_TYPE);
+}
+
+function h143g05IsPromiseAllOfEndpoints (go: any, awaited: any): boolean {
+    if ((awaited?.kind !== SyntaxKind.CallExpression) || (awaited.arguments?.length !== 1)) { return false; }
+    const expr = awaited.expression;
+    if ((expr?.kind !== SyntaxKind.PropertyAccessExpression) || (expr.expression?.kind !== SyntaxKind.Identifier)
+        || (expr.expression.text !== 'Promise') || (expr.name?.text !== 'all')) { return false; }
+    const arg = goUnwrapTypeNonNull(awaited.arguments[0]);
+    if (arg?.kind === SyntaxKind.ArrayLiteralExpression) {
+        return (arg.elements.length > 0) && arg.elements.every((el: any) => h143g05IsEndpointCall(go, el));
+    }
+    if (!h143g05IsIdentExpr(arg)) { return false; }
+    const decl: any = go.goSymbolValueDecl(arg);
+    if ((decl?.kind !== SyntaxKind.VariableDeclaration) || !h143g05IsEmptyArrLit(decl.initializer)) { return false; }
+    const scope = go.goEnclosingFunction(decl);
+    if (scope === undefined) { return false; }
+    let pushed = 0;
+    for (const n of go.goScopeIdents(scope, arg.text)) {
+        if (n === decl.name) { continue; }
+        const p = n.parent;
+        if ((p?.kind === SyntaxKind.PropertyAccessExpression) && (p.expression === n) && (p.name?.text === 'push')
+            && (p.parent?.kind === SyntaxKind.CallExpression) && (p.parent.expression === p) && (p.parent.arguments?.length === 1)) {
+            if (!h143g05IsEndpointCall(go, p.parent.arguments[0])) { return false; }
+            pushed += 1;
+            continue;
+        }
+        if ((p?.kind === SyntaxKind.BinaryExpression) && (p.left === n) && (p.operatorToken?.kind === SyntaxKind.EqualsToken)) { return false; }
+    }
+    return pushed > 0;
+}
+
 function h143g05NodeIsJsonOrigin (go: any, node: any, depth = 0): boolean {
     if ((node === undefined) || (depth > 5)) { return false; }
     const u = goUnwrapTypeNonNull(node);
     if (!h143g05IsIdentExpr(u)) { return false; }
-    if (go.goJsonOriginContainer(u) || go.h27a05JsonOriginContainer(u) || go.h27a11JsonContainer(u) || go.h27a09JsonOriginList(u)) { return true; }
     const symDecl: any = go.goSymbolValueDecl(u);
     if (symDecl?.kind === SyntaxKind.Parameter) {
         const fn = symDecl.parent;
@@ -64041,11 +64077,12 @@ function h143g05NodeIsJsonOrigin (go: any, node: any, depth = 0): boolean {
         const pName = String(symDecl.name?.text ?? '');
         if (pName === 'params') { return false; }
         if (/^(?:handle|parse)[A-Z]/.test(fnName) && ((pName === 'message') || (pName === 'response') || (pName === 'data') || (pName === 'order') || (pName === 'trade') || (pName === 'ticker') || (pName === 'market') || (pName === 'rawOrder') || (pName === 'entry') || (pName === 'result') || (pName === 'candles') || (pName === 'ohlcv') || (pName === 'trades') || (pName === 'orders'))) {
-            return true;
+            return h143g05LocalHasNoMutation(go, symDecl);
         }
         return false;
     }
     if (symDecl?.kind === SyntaxKind.VariableDeclaration) {
+        if (!h143g05LocalHasNoMutation(go, symDecl)) { return false; }
         const init = goUnwrapTypeNonNull(symDecl.initializer);
         if (goIsThisCall(init)) {
             const m = String(init.expression.name?.text ?? '');
@@ -64055,11 +64092,7 @@ function h143g05NodeIsJsonOrigin (go: any, node: any, depth = 0): boolean {
         }
         if (init?.kind === SyntaxKind.AwaitExpression) {
             const awaited = goUnwrapTypeNonNull(init.expression);
-            if (goIsThisCall(awaited)) {
-                if (go.goAwaitedCallIsImplicitEndpoint(awaited) || go.goAwaitedCallIsRequestStub(awaited)) { return true; }
-                const ep = ccxtGoEndpointElement(go, awaited);
-                if ((ep === GO_SAFE_DICT_LOCAL_TYPE) || (ep === GO_SAFE_LIST_LOCAL_TYPE)) { return true; }
-            }
+            if (h143g05IsEndpointCall(go, awaited) || h143g05IsPromiseAllOfEndpoints(go, awaited)) { return true; }
         }
         if ((init?.kind === SyntaxKind.ElementAccessExpression) && h143g05NodeIsJsonOrigin(go, init.expression, depth + 1)) { return true; }
     }
@@ -64678,9 +64711,9 @@ goChainOr('goLocalIsSafeToType', function (scope: any, declaration: any, varName
             return isMapLit || !this.goIsNativeAppendShape(n, parent.parent);
         }
         if ((parent?.kind === SyntaxKind.BinaryExpression) && (parent.left === n) && (parent.operatorToken?.kind === SyntaxKind.EqualsToken)) {
-            if (this.goTypeOfInitializer(parent.right, this.printNode(parent.right, 0)) === goType) { return false; }
-            if (isMapLit && h143g05ExprIsProvenMap(this, parent.right)) { return false; }
+            if (isMapLit && (h143g05IsFreshMapExpr(parent.right) || h143g05ExprIsProvenMap(this, parent.right))) { return false; }
             if (isSliceLit && h143g05ExprIsProvenSlice(this, parent.right)) { return false; }
+            if (this.goTypeOfInitializer(parent.right, '') === goType) { return false; }
             if (parent.parent?.kind === SyntaxKind.ExpressionStatement) {
                 const wSpec = isMapLit ? h143g05SafeDictSpec(this, parent.right) : h143g05SafeListSpec(this, parent.right);
                 if ((wSpec !== undefined) && (wSpec.defKind === 'empty')) {
