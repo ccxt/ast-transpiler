@@ -86,12 +86,14 @@ func GetValue(collection any, key any) any {
 	}
 	if reflectValue.Kind() == reflect.Struct {
 		stringKey := key.(string)
-		stringKeyCapitalized := Capitalize(stringKey)
 		field := reflectValue.FieldByName(stringKey)
 
-		fieldCapitalized := reflectValue.FieldByName(stringKeyCapitalized)
-		if fieldCapitalized.IsValid() {
-			return fieldCapitalized.Interface()
+		if len(stringKey) > 0 {
+			stringKeyCapitalized := strings.ToUpper(stringKey[:1]) + stringKey[1:]
+			fieldCapitalized := reflectValue.FieldByName(stringKeyCapitalized)
+			if fieldCapitalized.IsValid() {
+				return fieldCapitalized.Interface()
+			}
 		}
 
 		if field.IsValid() {
@@ -740,16 +742,6 @@ func ObjectValues(v any) []any {
 	return values
 }
 
-func JsonParse(jsonStr2 any) any {
-	jsonStr := jsonStr2.(string)
-	var result any
-	err := json.Unmarshal([]byte(jsonStr), &result)
-	if err != nil {
-		return nil
-	}
-	return result
-}
-
 func IsArray(v any) bool {
 	if v == nil {
 		return false
@@ -1230,16 +1222,6 @@ func Remove(dict any, key any) {
 	delete(castedDict, keyStr)
 }
 
-func Capitalize(s string) string {
-	if len(s) == 0 {
-		return s
-	}
-	// Convert the first letter to uppercase
-	firstLetter := strings.ToUpper(string(s[0]))
-	// Combine the uppercase first letter with the rest of the string
-	return firstLetter + s[1:]
-}
-
 // ArrayConcat concatenates two arrays in place.
 func Concat(first any, second any) any {
 	// Ensure both arguments are slices
@@ -1381,18 +1363,6 @@ func GetArgMap(args []any, index int, def map[string]any) map[string]any {
 		return res
 	}
 	goArgPanic("GetArgMap", index, val)
-	return def
-}
-
-func GetArgAnySlice(args []any, index int, def []any) []any {
-	val, ok := goArgValue(args, index)
-	if !ok {
-		return def
-	}
-	if res, isList := val.([]any); isList {
-		return res
-	}
-	goArgPanic("GetArgAnySlice", index, val)
 	return def
 }
 
@@ -1634,41 +1604,6 @@ func GetArgFloat64Ptr(args []any, index int, def *float64) *float64 {
 	}
 	goArgPanic("GetArgFloat64Ptr", index, args[index])
 	return def
-}
-
-func GetArgBoolPtr(args []any, index int, def *bool) *bool {
-	if len(args) <= index {
-		return def
-	}
-	val := args[index]
-	if (val == nil) || goArgIsEmptyList(val) {
-		return def
-	}
-	if res, isPtr := val.(*bool); isPtr {
-		if res == nil {
-			return def
-		}
-		return res
-	}
-	// A typed nil pointer is an omitted argument.
-	if val = DerefScalar(val); val == nil {
-		return def
-	} else {
-		if res, isBool := val.(bool); isBool {
-			return &res
-		}
-	}
-	goArgPanic("GetArgBoolPtr", index, args[index])
-	return def
-}
-
-func Int64PtrTyped(v any) *int64 {
-	res := GetArgInt64Ptr([]any{v}, 0, nil)
-	if res == nil {
-		return nil
-	}
-	num := *res
-	return &num
 }
 
 func MapTyped(v any) map[string]any {
