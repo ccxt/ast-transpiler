@@ -4163,10 +4163,27 @@ function ccxtGoRecvHolderName (goTranspiler, awaitNode, target: string, cache, n
 }
 
 const CCXT_GO_ASYNC_LIST_PRODUCER_PROOF = new WeakMap ();
+const CCXT_GO_ASYNC_LIST_CLASS_MEMBERS = new WeakMap<object, Map<string, any>> ();
 
 function ccxtGoAsyncListClassMember (cls, name: string) {
-    const members = (cls?.members ?? []).filter ((m) => (m.name?.kind === SyntaxKind.Identifier) && (String (m.name.text) === name));
-    return ((members.length === 1) && (members[0].kind === SyntaxKind.MethodDeclaration) && (members[0].body !== undefined)) ? members[0] : undefined;
+    if ((cls === undefined) || (cls === null) || (typeof cls !== 'object')) { return undefined; }
+    let byName = CCXT_GO_ASYNC_LIST_CLASS_MEMBERS.get (cls);
+    if (byName === undefined) {
+        byName = new Map<string, any> ();
+        const counts = new Map<string, number> ();
+        const members = cls.members ?? [];
+        for (let i = 0; i < members.length; i++) {
+            const m = members[i];
+            if (m.name?.kind === SyntaxKind.Identifier) {
+                const mName = String (m.name.text);
+                const c = (counts.get (mName) ?? 0) + 1;
+                counts.set (mName, c);
+                byName.set (mName, ((c === 1) && (m.kind === SyntaxKind.MethodDeclaration) && (m.body !== undefined)) ? m : undefined);
+            }
+        }
+        CCXT_GO_ASYNC_LIST_CLASS_MEMBERS.set (cls, byName);
+    }
+    return byName.get (name);
 }
 
 function ccxtGoAsyncListReturnIsProven (goTranspiler, producer, cls, expression) {
@@ -5610,10 +5627,15 @@ function ccxtGoTupleMethodsNamed (item: { file: string; text: string }, name: st
     if (byName === undefined) {
         byName = new Map<string, any[]> ();
         const visit = (n) => {
-            if ((n.kind === SyntaxKind.MethodDeclaration) && (n.name?.text !== undefined) && (n.body !== undefined)) {
-                const list = byName!.get (n.name.text);
-                if (list === undefined) { byName!.set (n.name.text, [ n ]); } else { list.push (n); }
+            const k = n.kind;
+            if (k === SyntaxKind.MethodDeclaration) {
+                if ((n.name?.text !== undefined) && (n.body !== undefined)) {
+                    const list = byName!.get (n.name.text);
+                    if (list === undefined) { byName!.set (n.name.text, [ n ]); } else { list.push (n); }
+                }
+                return;
             }
+            if ((k === SyntaxKind.Block) || (k === SyntaxKind.FunctionDeclaration) || (k === SyntaxKind.FunctionExpression) || (k === SyntaxKind.ArrowFunction) || (k === SyntaxKind.ImportDeclaration) || (k === SyntaxKind.TypeAliasDeclaration) || (k === SyntaxKind.InterfaceDeclaration)) { return; }
             n?.forEachChild (visit);
         };
         visit (ts.createSourceFile (item.file, item.text));
@@ -5654,18 +5676,37 @@ function ccxtGoTupleOverridesAgree (declaration, name, index, goType) {
     if (CCXT_GO_TUPLE_OVERRIDE_CACHE.has (key)) { return CCXT_GO_TUPLE_OVERRIDE_CACHE.get (key) === goType; }
     let agreed = goType;
     const root = fileName.substring (0, at) + '/ts/src';
-    const shared = goSharedTsSrcRoot (root);
-    const pattern = new RegExp ('^\\s+(?:override\\s+)?(?:async\\s+)?' + name + '\\s*\\(', 'm');
+    const shared: any = goSharedTsSrcRoot (root);
+    if (shared.tupleMethodItems === undefined) {
+        const byMethod = new Map<string, any[]> ();
+        const declRe = /^\s+(?:override\s+)?(?:async\s+)?([A-Za-z_$][\w$]*)\s*\(/gm;
+        for (const item of shared.proAndRoot) {
+            const seen = new Set<string> ();
+            declRe.lastIndex = 0;
+            let m;
+            while ((m = declRe.exec (item.text)) !== null) {
+                const mn = m[1];
+                if (!seen.has (mn)) {
+                    seen.add (mn);
+                    let list = byMethod.get (mn);
+                    if (list === undefined) { list = []; byMethod.set (mn, list); }
+                    list.push (item);
+                }
+            }
+        }
+        shared.tupleMethodItems = byMethod;
+    }
     const base = fileName.endsWith ('/base/Exchange.ts');
-    const entries = shared.proAndRoot;
+    const entries = shared.tupleMethodItems.get (name) ?? [];
     const ids = base ? new Set<string> () : ccxtGoTupleImporterIds (shared, fileName);
     for (const item of entries) {
-        if ((!base && !ids.has (item.base)) || !item.text.includes (name) || !pattern.test (item.text)) { continue; }
+        if (!base && !ids.has (item.base)) { continue; }
         for (const n of ccxtGoTupleMethodsNamed (item, name)) {
             const onlySuper = collectReturnStatements (n.body).every ((r) => (r.expression?.kind === SyntaxKind.CallExpression)
                 && (r.expression.expression?.expression?.kind === SyntaxKind.SuperKeyword));
-            if (!onlySuper && ((ccxtGoTupleAnnotationElement (n.type, index) !== goType) || ccxtGoTupleDictFromLooseParam (n, goType))) { agreed = undefined; }
+            if (!onlySuper && ((ccxtGoTupleAnnotationElement (n.type, index) !== goType) || ccxtGoTupleDictFromLooseParam (n, goType))) { agreed = undefined; break; }
         }
+        if (agreed === undefined) { break; }
     }
     CCXT_GO_TUPLE_OVERRIDE_CACHE.set (key, agreed);
     return agreed === goType;
@@ -8617,11 +8658,25 @@ function goSiblingStringLocal (argText: string, fileText: string, at: number | u
 function goSiblingLiteralStringLocal (argText: string, fileText: string, at: number | undefined): boolean { return goSiblingStringLocal (argText, fileText, at, 'lit'); }
 function goSiblingReplaceStringLocal (argText: string, fileText: string, at: number | undefined): boolean { return goSiblingStringLocal (argText, fileText, at, 'replace'); }
 
+function goCountWordBounds (text: string, word: string): number {
+    const len = word.length;
+    const n = text.length;
+    let count = 0;
+    for (let idx = text.indexOf (word, 0); idx >= 0; idx = text.indexOf (word, idx + len)) {
+        const pos = idx + len;
+        const prev = (idx > 0) ? text.charCodeAt (idx - 1) : 0;
+        const next = (pos < n) ? text.charCodeAt (pos) : 0;
+        const prevWord = (prev >= 48 && prev <= 57) || (prev >= 65 && prev <= 90) || (prev >= 97 && prev <= 122) || prev === 95 || prev === 36;
+        const nextWord = (next >= 48 && next <= 57) || (next >= 65 && next <= 90) || (next >= 97 && next <= 122) || next === 95 || next === 36;
+        if (!prevWord && !nextWord) { count++; }
+    }
+    return count;
+}
+
 function goStringPtrParamOnlyDirectCalls (go, tree, name, myClass, runnerRefs = false) {
     const cacheKey = name + '\0' + (myClass ?? '') + '\0' + (runnerRefs ? '1' : '0');
     let cache: Map<string, boolean> | undefined = tree.directCallsCache;
     if (cache === undefined) { cache = tree.directCallsCache = new Map<string, boolean> (); } else if (cache.has (cacheKey)) { return cache.get (cacheKey)!; }
-    const anyRef = new RegExp ('(?<![\\w$])' + name + '(?![\\w$])', 'g');
     const direct = new RegExp ('\\bthis\\s*\\.\\s*' + name + '\\s*\\(' + (runnerRefs ? '|\\bthis\\s*\\.\\s*(?:spawn\\s*\\(|delay\\s*\\([\\w$.\\s]*,)\\s*this\\s*\\.\\s*' + name + '\\s*[,)]' : ''), 'g');
     const declared = new RegExp ('^ {4}(?:(?:async|public|private|protected|override) )*' + name + ' \\(', 'gm');
     if (goNameInTestFixtures (tree, name)) {
@@ -8640,8 +8695,11 @@ function goStringPtrParamOnlyDirectCalls (go, tree, name, myClass, runnerRefs = 
             masked = goMaskTsStrings (text.replace (/\/\*[\s\S]*?\*\//g, '').replace (/^\s*\/\/.*$/gm, ''));
             maskedCache.set (file, masked);
         }
+        if (!masked.includes (name)) { continue; }
         const code = h26g05BlankShadowLocal (masked, name);
-        const refs = goRegexCount (code, anyRef);
+        if (!code.includes (name)) { continue; }
+        const refs = goCountWordBounds (code, name);
+        if (refs === 0) { continue; }
         const calls = goRegexCount (code, direct) + goRegexCount (code, declared);
         if (refs !== calls) {
             ok = false;
@@ -8684,33 +8742,41 @@ function goQuotedNameNeverDispatched (file: string, text: string, name: string):
 
 function goMaskTsStrings (code: string): string { return code.replace (/'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"/g, (q) => q[0] + ' '.repeat (q.length - 2) + q[0]); }
 
-const GO_FIXTURE_NAME_CACHE = new Map<any, Set<string>> ();
+const GO_FIXTURE_NAME_CACHE = new Map<string, Set<string>> ();
 function goNameInTestFixtures (tree, name: string): boolean {
-    let names = GO_FIXTURE_NAME_CACHE.get (tree);
+    let names: Set<string> | undefined = tree.fixtureNamesCache;
     if (names === undefined) {
-        names = new Set<string> ();
-        const anyFile = [ ...tree.relativeOf.entries () ][0];
-        const root = (anyFile === undefined) ? undefined : anyFile[0].substring (0, anyFile[0].length - anyFile[1].length);
-        const keyRe = /"([A-Za-z_$][\w$]*)"(?!\s*:\s*(?:true|false|null|-?\d))/g;
-        const walk = (dir: string) => {
-            let entries;
-            try { entries = fs.readdirSync (dir, { withFileTypes: true }); } catch (e) { return; }
-            for (const entry of entries) {
-                const full = path.join (dir, entry.name);
-                if (entry.isDirectory ()) { walk (full); } else if (entry.name.endsWith ('.json')) {
-                    try {
-                        const chunk = fs.readFileSync (full, 'utf8');
-                        keyRe.lastIndex = 0;
-                        let m: RegExpExecArray | null;
-                        while ((m = keyRe.exec (chunk)) !== null) { names!.add (m[1]); }
-                    } catch (e) {
-                        // unreadable fixture: nothing to add
+        const firstEntry = tree.relativeOf.entries ().next ().value;
+        const root = (firstEntry === undefined) ? undefined : firstEntry[0].substring (0, firstEntry[0].length - firstEntry[1].length);
+        if ((root !== undefined) && GO_FIXTURE_NAME_CACHE.has (root)) {
+            names = GO_FIXTURE_NAME_CACHE.get (root)!;
+        } else {
+            names = new Set<string> ();
+            const keyRe = /"([A-Za-z_$][\w$]*)"(?!\s*:\s*(?:true|false|null|-?\d))/g;
+            const walk = (dir: string) => {
+                let entries;
+                try { entries = fs.readdirSync (dir, { withFileTypes: true }); } catch (e) { return; }
+                for (const entry of entries) {
+                    const full = path.join (dir, entry.name);
+                    if (entry.isDirectory ()) { walk (full); } else if (entry.name.endsWith ('.json')) {
+                        try {
+                            const chunk = fs.readFileSync (full, 'utf8');
+                            keyRe.lastIndex = 0;
+                            let m: RegExpExecArray | null;
+                            while ((m = keyRe.exec (chunk)) !== null) { names!.add (m[1]); }
+                        } catch (e) {
+                            // unreadable fixture: nothing to add
+                        }
                     }
                 }
+            };
+            if (root !== undefined) {
+                walk (path.join (root, 'test'));
+                walk (path.join (root, 'pro', 'test'));
+                if (tree.fileText.size > 20) { GO_FIXTURE_NAME_CACHE.set (root, names); }
             }
-        };
-        if (root !== undefined) { walk (path.join (root, 'test')); walk (path.join (root, 'pro', 'test')); }
-        GO_FIXTURE_NAME_CACHE.set (tree, names);
+        }
+        tree.fixtureNamesCache = names;
     }
     return names.has (name);
 }
@@ -9562,7 +9628,9 @@ function goIsDictMethodCall (tree: any, text: string): boolean {
     const declRe = new RegExp ('^[ \\t]+(?:async\\s+)?' + name + '\\s*\\([^)]*\\)\\s*(:[^{;\\n]*)?\\{', 'gm');
     let found = 0;
     let ok = true;
-    for (const fileText of tree.fileText.values ()) {
+    const methodDecls = tree.fileMethodDecls;
+    for (const [ file, fileText ] of tree.fileText) {
+        if ((methodDecls !== undefined) && !methodDecls.get (file)?.has (name)) { continue; }
         if (!fileText.includes (name)) { continue; }
         let match;
         declRe.lastIndex = 0;
@@ -9766,15 +9834,28 @@ function goDictParamCallSitesPassMap (go: any, fn: any, index: number): boolean 
             if (goDictParamSiblingSiteProven (go, tree, name, site, index)) { continue; }
             return false;
         }
-        const text = tree.fileText.get (site.file) ?? '';
-        const declRe = new RegExp ('(?:const|let|var)\\s+' + identifier[1] + '\\s*(?::[^=]*)?=\\s*([^;\\n]+)', 'g');
-        let declaration: any;
-        let match;
-        while ((match = declRe.exec (text)) !== null) {
-            if (match.index > site.at) { break; }
-            declaration = match;
+        let identDecls: Map<string, Array<{ index: number; init: string }>> | undefined = tree.dictParamIdentDecls;
+        if (identDecls === undefined) { identDecls = tree.dictParamIdentDecls = new Map (); }
+        const dk = site.file + '\0' + identifier[1];
+        let declList = identDecls.get (dk);
+        if (declList === undefined) {
+            const text = tree.fileText.get (site.file) ?? '';
+            const declRe = new RegExp ('(?:const|let|var)\\s+' + identifier[1] + '\\s*(?::[^=]*)?=\\s*([^;\\n]+)', 'g');
+            declList = [];
+            let match;
+            while ((match = declRe.exec (text)) !== null) {
+                declList.push ({ index: match.index, init: match[1].trim () });
+            }
+            identDecls.set (dk, declList);
         }
-        const initializer = (declaration === undefined) ? '' : declaration[1].trim ();
+        let lo = 0;
+        let hi = declList.length - 1;
+        let best = -1;
+        while (lo <= hi) {
+            const mid = (lo + hi) >> 1;
+            if (declList[mid].index <= site.at) { best = mid; lo = mid + 1; } else { hi = mid - 1; }
+        }
+        const initializer = (best < 0) ? '' : declList[best].init;
         if (initializer.startsWith ('{') || /^this\s*\.\s*(extend|deepExtend|safeDict|omit)\s*\(/.test (initializer)) { continue; }
         if (((initializer !== '') && goIsDictMethodCall (tree, initializer)) || (goDictParamSiblingSiteProven (go, tree, name, site, index))) { continue; }
         return false;
@@ -9783,25 +9864,68 @@ function goDictParamCallSitesPassMap (go: any, fn: any, index: number): boolean 
 }
 
 const GO_DICT_PARAM_SIBLING_PROGRAMS = new Map<string, any> ();
-function goDictParamSiblingProgram (tree: any, name: string): any {
-    const key = name + '\u0000' + [ ...tree.relativeOf.keys () ][0];
-    if (!GO_DICT_PARAM_SIBLING_PROGRAMS.has (key)) {
-        const absOf = new Map<string, string> ();
+const GO_DICT_PARAM_SIBLING_BATCH_LIST = new Map<string, Array<{ batch: any; files: Set<string> }>> ();
+function goDictParamAbsOf (tree: any): Map<string, string> {
+    let absOf: Map<string, string> | undefined = tree.absOf;
+    if (absOf === undefined) {
+        absOf = new Map<string, string> ();
         for (const [ abs, rel ] of tree.relativeOf) { absOf.set (rel, abs); }
-        const files = [ ...new Set ((tree.callIndex.get (name) ?? []).map ((site: any) => absOf.get (site.file)).filter ((f: any) => f !== undefined)) ] as string[];
+        tree.absOf = absOf;
+    }
+    return absOf;
+}
+function goDictParamSiblingProgram (tree: any, name: string, neededAbs?: string): any {
+    const absOf = goDictParamAbsOf (tree);
+    const rootKey = String (tree.relativeOf.keys ().next ().value ?? '');
+    if (neededAbs !== undefined) {
+        const pool = GO_DICT_PARAM_SIBLING_BATCH_LIST.get (rootKey);
+        if (pool !== undefined) {
+            for (let i = 0; i < pool.length; i++) {
+                if (pool[i].files.has (neededAbs)) { return { batch: pool[i].batch, absOf }; }
+            }
+        }
+    }
+    const key = name + '\u0000' + rootKey;
+    if (!GO_DICT_PARAM_SIBLING_PROGRAMS.has (key)) {
+        const fileSet = new Set<string> ();
+        for (const site of (tree.callIndex.get (name) ?? [])) {
+            const f = absOf.get (site.file);
+            if (f !== undefined) { fileSet.add (f); }
+        }
+        const files = [ ...fileSet ];
         let batch: any;
         try { batch = (files.length > 0) ? new Transpiler ({ 'verbose': false }).createProgramBatch (files) : undefined; } catch (e) { batch = undefined; }
-        GO_DICT_PARAM_SIBLING_PROGRAMS.set (key, { batch, absOf });
+        const entry = { batch, absOf };
+        GO_DICT_PARAM_SIBLING_PROGRAMS.set (key, entry);
+        if (batch !== undefined) {
+            let pool = GO_DICT_PARAM_SIBLING_BATCH_LIST.get (rootKey);
+            if (pool === undefined) { pool = []; GO_DICT_PARAM_SIBLING_BATCH_LIST.set (rootKey, pool); }
+            pool.push ({ batch, files: fileSet });
+        }
     }
     return GO_DICT_PARAM_SIBLING_PROGRAMS.get (key);
 }
 
 function goDictParamSiblingSiteProven (go: any, tree: any, name: string, site: any, index: number): boolean {
-    const entry = goDictParamSiblingProgram (tree, name);
-    const abs = entry.absOf.get (site.file);
-    const program: any = entry.batch?.getProgram ();
-    const src: any = (abs === undefined) ? undefined : program?.getSourceFile (abs);
-    if (src === undefined) { return false; }
+    let siteCache: Map<string, boolean> | undefined = tree.dictParamSiblingSiteCache;
+    if (siteCache === undefined) { siteCache = tree.dictParamSiblingSiteCache = new Map (); }
+    const hookTag = (go.goBaseDictParamsInstalled ? '1' : '0') + (go.goH105G05VenueDictParamsInstalled ? '1' : '0');
+    const sk = hookTag + '\0' + name + '\0' + site.file + '\0' + site.at + '\0' + index;
+    const cached = siteCache.get (sk);
+    if (cached !== undefined) { return cached; }
+    const abs = goDictParamAbsOf (tree).get (site.file);
+    const curProg: any = go.context?.program;
+    let program: any = (abs !== undefined) ? curProg : undefined;
+    let src: any = (abs !== undefined) ? curProg?.getSourceFile (abs) : undefined;
+    let checker: any = (src !== undefined) ? go.context?.checker : undefined;
+    if (src === undefined) {
+        const entry = goDictParamSiblingProgram (tree, name, abs);
+        const batch = entry.batch;
+        program = batch?.getProgram ();
+        src = (abs === undefined) ? undefined : program?.getSourceFile (abs);
+        checker = batch?.['checker'];
+    }
+    if (src === undefined) { siteCache.set (sk, false); return false; }
     let call: any;
     const find = (n: any): void => {
         if ((call !== undefined) || (n.pos > site.at) || (n.end <= site.at)) { return; }
@@ -9810,18 +9934,24 @@ function goDictParamSiblingSiteProven (go: any, tree: any, name: string, site: a
     };
     find (src);
     const arg: any = call?.arguments?.[index];
-    if ((arg === undefined) || (arg.kind === SK.SpreadElement)) { return false; }
+    if ((arg === undefined) || (arg.kind === SK.SpreadElement)) { siteCache.set (sk, false); return false; }
+    if (goDictParamBalanceFieldArg (arg)) { siteCache.set (sk, true); return true; }
     const saved = go.context;
     const savedWrap = go.wrapCallMethods;
     go.wrapCallMethods = [];
-    go.setContext ({ src, 'checker': entry.batch['checker'], program });
+    go.setContext ({ src, checker, program });
+    let res = false;
     try {
-        if (h30a18MapArg (go, name, call, arg) || h54g49DeclaredMapLocalArg (go, name, arg)) { return true; }
-        return (go.goPrintedArgType (arg) === GO_BASE_DICT_PARAM_TYPE) || (h131g01IsExceptionMapMethod (name) && (go.goPrintedArgType (arg) === h131g01ExceptionMapType ())) || goDictParamAwaitedMapArg (go, arg) || goDictParamTabledSafeDictArg (go, call, arg) || goDictParamMapSlotReadArg (go, arg) || goDictParamBalanceFieldArg (arg);
-    } catch (e) { return false; } finally {
+        if (h30a18MapArg (go, name, call, arg) || h54g49DeclaredMapLocalArg (go, name, arg)) { res = true; } else {
+            const printedType = go.goPrintedArgType (arg);
+            res = (printedType === GO_BASE_DICT_PARAM_TYPE) || (h131g01IsExceptionMapMethod (name) && (printedType === h131g01ExceptionMapType ())) || goDictParamAwaitedMapArg (go, arg) || goDictParamTabledSafeDictArg (go, call, arg) || goDictParamMapSlotReadArg (go, arg);
+        }
+    } catch (e) { res = false; } finally {
         go.setContext (saved);
         go.wrapCallMethods = savedWrap;
     }
+    siteCache.set (sk, res);
+    return res;
 }
 
 function goDictParamBalanceFieldArg (arg: any): boolean {
@@ -10175,132 +10305,201 @@ function goInstallOnce (goTranspiler: any, flag: string, method?: string): boole
     return true;
 }
 /* eslint-disable prefer-rest-params */
-function goAttachOr (target: any, method: string, fn: (this: any, ...args: any[]) => boolean) {
-    const cur: any = target[method];
-    if (cur && cur.__goChainOr) { cur.__goChainOr.push (fn); return; }
-    const list: Array<(this: any, ...args: any[]) => boolean> = [ fn ];
-    const wrapped: any = function (this: any, a?: any, b?: any, c?: any, d?: any) {
-        const n = arguments.length;
-        if (n === 1) {
-            if (cur.call (this, a)) { return true; }
-            for (let i = 0; i < list.length; i++) { if (list[i].call (this, a)) { return true; } }
-            return false;
-        }
-        if (n === 2) {
-            if (cur.call (this, a, b)) { return true; }
-            for (let i = 0; i < list.length; i++) { if (list[i].call (this, a, b)) { return true; } }
-            return false;
-        }
-        if (n === 3) {
-            if (cur.call (this, a, b, c)) { return true; }
-            for (let i = 0; i < list.length; i++) { if (list[i].call (this, a, b, c)) { return true; } }
-            return false;
-        }
-        if (n === 0) {
-            if (cur.call (this)) { return true; }
-            for (let i = 0; i < list.length; i++) { if (list[i].call (this)) { return true; } }
-            return false;
-        }
-        if (cur.apply (this, arguments)) { return true; }
-        for (let i = 0; i < list.length; i++) { if (list[i].apply (this, arguments)) { return true; } }
-        return false;
-    };
-    wrapped.__goChainOr = list;
-    target[method] = wrapped;
+const GO_NEXT: any = Symbol ('GO_NEXT');
+interface GoFlatChain {
+    base: any;
+    preFns: any[];
+    preKinds: number[]; // 0 = PRE (!== undefined), 1 = NEXT (!== GO_NEXT)
+    prePostIdx: number[];
+    preArity: number[];
+    minArity: number;
+    postFns: any[];
+    postKinds: number[]; // 0 = REWRITE, 1 = REWRITE_DEFINED, 2 = OR, 3 = FIRST
+    postMiss: any[];
 }
-function goAttachFirst (target: any, method: string, fn: (this: any, ...args: any[]) => any, miss: any = undefined) {
-    const cur: any = target[method];
-    if (cur && cur.__goChainFirst && (cur.__goChainMiss === miss)) { cur.__goChainFirst.push (fn); return; }
-    const list: Array<(this: any, ...args: any[]) => any> = [ fn ];
-    const wrapped: any = function (this: any, a?: any, b?: any, c?: any, d?: any) {
-        const n = arguments.length;
-        if (n === 1) {
-            const base = cur.call (this, a);
-            if (base !== miss) { return base; }
-            for (let i = 0; i < list.length; i++) { const r = list[i].call (this, a); if (r !== miss) { return r; } }
-            return miss;
+function goRunFlatChainSlow (self: any, chain: GoFlatChain, origArgs: any[]): any {
+    const { preFns, preKinds, prePostIdx, preArity, postFns, postKinds, postMiss } = chain;
+    let curArgs = origArgs.slice ();
+    const clamps: Array<[number, any[]]> = [];
+    let hit = false;
+    let out: any;
+    let postStart = 0;
+    for (let p = 0; p < preFns.length; p++) {
+        const r = preFns[p].apply (self, curArgs);
+        if ((preKinds[p] === 0) ? (r !== undefined) : (r !== GO_NEXT)) {
+            out = r;
+            postStart = prePostIdx[p];
+            hit = true;
+            break;
         }
-        if (n === 2) {
-            const base = cur.call (this, a, b);
-            if (base !== miss) { return base; }
-            for (let i = 0; i < list.length; i++) { const r = list[i].call (this, a, b); if (r !== miss) { return r; } }
-            return miss;
+        if ((preKinds[p] === 1) && (preArity[p] < curArgs.length)) {
+            clamps.push ([ prePostIdx[p], curArgs ]);
+            curArgs = curArgs.slice (0, preArity[p]);
         }
-        if (n === 3) {
-            const base = cur.call (this, a, b, c);
-            if (base !== miss) { return base; }
-            for (let i = 0; i < list.length; i++) { const r = list[i].call (this, a, b, c); if (r !== miss) { return r; } }
-            return miss;
+    }
+    if (!hit) {
+        out = chain.base.apply (self, curArgs);
+    }
+    for (let i = postStart; i < postFns.length; i++) {
+        while ((clamps.length > 0) && (i >= clamps[clamps.length - 1][0])) { curArgs = clamps.pop ()![1]; }
+        const pk = postKinds[i];
+        if (pk === 0) {
+            out = postFns[i].call (self, out, ...curArgs);
+        } else if (pk === 1) {
+            const h = postFns[i].call (self, out, ...curArgs);
+            if (h !== undefined) { out = h; }
+        } else if (pk === 2) {
+            if (out) { out = true; } else { out = Boolean (postFns[i].apply (self, curArgs)); }
+        } else {
+            if (out === postMiss[i]) { out = postFns[i].apply (self, curArgs); }
         }
-        const base = cur.apply (this, arguments);
-        if (base !== miss) { return base; }
-        for (let i = 0; i < list.length; i++) { const r = list[i].apply (this, arguments); if (r !== miss) { return r; } }
-        return miss;
-    };
-    wrapped.__goChainFirst = list;
-    wrapped.__goChainMiss = miss;
-    target[method] = wrapped;
+    }
+    return out;
 }
-function goAttachRewrite (target: any, method: string, fn: (this: any, prev: any, ...args: any[]) => any) {
+function goEnsureFlatChain (target: any, method: string): GoFlatChain {
+    const own = Object.prototype.hasOwnProperty.call (target, method);
     const cur: any = target[method];
-    if (cur && cur.__goChainRewrite) { cur.__goChainRewrite.push (fn); return; }
-    const list: Array<(this: any, prev: any, ...args: any[]) => any> = [ fn ];
-    const wrapped: any = function (this: any, a?: any, b?: any, c?: any) {
+    if (own && cur && cur.__goFlatChain) { return cur.__goFlatChain; }
+    const chain: GoFlatChain = {
+        base: cur,
+        preFns: [],
+        preKinds: [],
+        prePostIdx: [],
+        preArity: [],
+        minArity: 7,
+        postFns: [],
+        postKinds: [],
+        postMiss: [],
+    };
+    const { preFns, preKinds, prePostIdx, postFns, postKinds, postMiss } = chain;
+    const wrapped: any = function (this: any, a?: any, b?: any, c?: any, d?: any, e?: any, f?: any, g?: any) {
         const n = arguments.length;
+        if ((n > 3) || (n > chain.minArity)) {
+            const arr = (n === 4) ? [ a, b, c, d ] : (n === 5) ? [ a, b, c, d, e ] : (n === 6) ? [ a, b, c, d, e, f ] : (n === 7) ? [ a, b, c, d, e, f, g ] : (n === 2) ? [ a, b ] : (n === 3) ? [ a, b, c ] : [ a ];
+            return goRunFlatChainSlow (this, chain, arr);
+        }
+        const preLen = preFns.length;
+        const postLen = postFns.length;
+        let out: any;
+        let postStart = 0;
+        let hit = false;
         if (n === 1) {
-            let out = cur.call (this, a);
-            for (let i = 0; i < list.length; i++) { out = list[i].call (this, out, a); }
+            for (let p = 0; p < preLen; p++) {
+                const r = preFns[p].call (this, a);
+                if ((preKinds[p] === 0) ? (r !== undefined) : (r !== GO_NEXT)) { out = r; postStart = prePostIdx[p]; hit = true; break; }
+            }
+            if (!hit) { out = cur.call (this, a); }
+            for (let i = postStart; i < postLen; i++) {
+                const pk = postKinds[i];
+                if (pk === 0) { out = postFns[i].call (this, out, a); }
+                else if (pk === 1) { const h = postFns[i].call (this, out, a); if (h !== undefined) { out = h; } }
+                else if (pk === 2) { if (out) { out = true; } else { out = Boolean (postFns[i].call (this, a)); } }
+                else if (out === postMiss[i]) { out = postFns[i].call (this, a); }
+            }
             return out;
         }
         if (n === 2) {
-            let out = cur.call (this, a, b);
-            for (let i = 0; i < list.length; i++) { out = list[i].call (this, out, a, b); }
+            for (let p = 0; p < preLen; p++) {
+                const r = preFns[p].call (this, a, b);
+                if ((preKinds[p] === 0) ? (r !== undefined) : (r !== GO_NEXT)) { out = r; postStart = prePostIdx[p]; hit = true; break; }
+            }
+            if (!hit) { out = cur.call (this, a, b); }
+            for (let i = postStart; i < postLen; i++) {
+                const pk = postKinds[i];
+                if (pk === 0) { out = postFns[i].call (this, out, a, b); }
+                else if (pk === 1) { const h = postFns[i].call (this, out, a, b); if (h !== undefined) { out = h; } }
+                else if (pk === 2) { if (out) { out = true; } else { out = Boolean (postFns[i].call (this, a, b)); } }
+                else if (out === postMiss[i]) { out = postFns[i].call (this, a, b); }
+            }
             return out;
         }
         if (n === 3) {
-            let out = cur.call (this, a, b, c);
-            for (let i = 0; i < list.length; i++) { out = list[i].call (this, out, a, b, c); }
+            for (let p = 0; p < preLen; p++) {
+                const r = preFns[p].call (this, a, b, c);
+                if ((preKinds[p] === 0) ? (r !== undefined) : (r !== GO_NEXT)) { out = r; postStart = prePostIdx[p]; hit = true; break; }
+            }
+            if (!hit) { out = cur.call (this, a, b, c); }
+            for (let i = postStart; i < postLen; i++) {
+                const pk = postKinds[i];
+                if (pk === 0) { out = postFns[i].call (this, out, a, b, c); }
+                else if (pk === 1) { const h = postFns[i].call (this, out, a, b, c); if (h !== undefined) { out = h; } }
+                else if (pk === 2) { if (out) { out = true; } else { out = Boolean (postFns[i].call (this, a, b, c)); } }
+                else if (out === postMiss[i]) { out = postFns[i].call (this, a, b, c); }
+            }
             return out;
         }
-        let out = cur.apply (this, arguments);
-        const rest = [ out ];
-        for (let j = 0; j < n; j++) { rest.push (arguments[j]); }
-        for (let i = 0; i < list.length; i++) { rest[0] = out; out = list[i].apply (this, rest); }
+        for (let p = 0; p < preLen; p++) {
+            const r = preFns[p].call (this);
+            if ((preKinds[p] === 0) ? (r !== undefined) : (r !== GO_NEXT)) { out = r; postStart = prePostIdx[p]; hit = true; break; }
+        }
+        if (!hit) { out = cur.call (this); }
+        for (let i = postStart; i < postLen; i++) {
+            const pk = postKinds[i];
+            if (pk === 0) { out = postFns[i].call (this, out); }
+            else if (pk === 1) { const h = postFns[i].call (this, out); if (h !== undefined) { out = h; } }
+            else if (pk === 2) { if (out) { out = true; } else { out = Boolean (postFns[i].call (this)); } }
+            else if (out === postMiss[i]) { out = postFns[i].call (this); }
+        }
         return out;
     };
-    wrapped.__goChainRewrite = list;
+    wrapped.__goFlatChain = chain;
     target[method] = wrapped;
+    return chain;
+}
+function goAttachOr (target: any, method: string, fn: (this: any, ...args: any[]) => boolean) {
+    const c = goEnsureFlatChain (target, method);
+    c.postFns.push (fn);
+    c.postKinds.push (2);
+    c.postMiss.push (undefined);
+}
+function goAttachFirst (target: any, method: string, fn: (this: any, ...args: any[]) => any, miss: any = undefined) {
+    const c = goEnsureFlatChain (target, method);
+    c.postFns.push (fn);
+    c.postKinds.push (3);
+    c.postMiss.push (miss);
+}
+function goAttachRewrite (target: any, method: string, fn: (this: any, prev: any, ...args: any[]) => any) {
+    const c = goEnsureFlatChain (target, method);
+    c.postFns.push (fn);
+    c.postKinds.push (0);
+    c.postMiss.push (undefined);
+}
+function goAttachRewriteDefined (target: any, method: string, fn: (this: any, prev: any, ...args: any[]) => any) {
+    const c = goEnsureFlatChain (target, method);
+    c.postFns.push (fn);
+    c.postKinds.push (1);
+    c.postMiss.push (undefined);
 }
 function goAttachPre (target: any, method: string, fn: (this: any, ...args: any[]) => any) {
-    const cur: any = target[method];
-    if (cur && cur.__goChainPre) { cur.__goChainPre.unshift (fn); return; }
-    const list: Array<(this: any, ...args: any[]) => any> = [ fn ];
-    const wrapped: any = function (this: any, a?: any, b?: any, c?: any) {
-        const n = arguments.length;
-        if (n === 1) {
-            for (let i = 0; i < list.length; i++) { const r = list[i].call (this, a); if (r !== undefined) { return r; } }
-            return cur.call (this, a);
-        }
-        if (n === 2) {
-            for (let i = 0; i < list.length; i++) { const r = list[i].call (this, a, b); if (r !== undefined) { return r; } }
-            return cur.call (this, a, b);
-        }
-        if (n === 3) {
-            for (let i = 0; i < list.length; i++) { const r = list[i].call (this, a, b, c); if (r !== undefined) { return r; } }
-            return cur.call (this, a, b, c);
-        }
-        for (let i = 0; i < list.length; i++) { const r = list[i].apply (this, arguments); if (r !== undefined) { return r; } }
-        return cur.apply (this, arguments);
-    };
-    wrapped.__goChainPre = list;
-    target[method] = wrapped;
+    const c = goEnsureFlatChain (target, method);
+    c.preFns.unshift (fn);
+    c.preKinds.unshift (0);
+    c.prePostIdx.unshift (c.postFns.length);
+    c.preArity.unshift (7);
+}
+function goAttachNext (target: any, method: string, fn: (this: any, ...args: any[]) => any, arity = fn.length) {
+    const c = goEnsureFlatChain (target, method);
+    const a = ((arity >= 1) && (arity <= 6)) ? arity : 7;
+    c.preFns.unshift (fn);
+    c.preKinds.unshift (1);
+    c.prePostIdx.unshift (c.postFns.length);
+    c.preArity.unshift (a);
+    if (a < c.minArity) { c.minArity = a; }
 }
 function goInstAround (goTranspiler: any, method: string, fn: (this: any, prev: any, ...args: any[]) => any) {
     const prev: any = goTranspiler[method];
-    goTranspiler[method] = function (this: any, a?: any, b?: any, c?: any, d?: any) {
+    goTranspiler[method] = function (this: any, a?: any, b?: any, c?: any, d?: any, e?: any) {
         const n = arguments.length;
-        return n === 2 ? fn.call (this, prev, a, b) : n === 1 ? fn.call (this, prev, a) : n === 3 ? fn.call (this, prev, a, b, c)
-            : n === 0 ? fn.call (this, prev) : n === 4 ? fn.call (this, prev, a, b, c, d) : fn.call (this, prev, ...Array.from (arguments));
+        if (n === 2) { return fn.call (this, prev, a, b); }
+        if (n === 1) { return fn.call (this, prev, a); }
+        if (n === 3) { return fn.call (this, prev, a, b, c); }
+        if (n === 0) { return fn.call (this, prev); }
+        if (n === 4) { return fn.call (this, prev, a, b, c, d); }
+        if (n === 5) { return fn.call (this, prev, a, b, c, d, e); }
+        const arr = new Array (n + 1);
+        arr[0] = prev;
+        for (let i = 0; i < n; i++) { arr[i + 1] = arguments[i]; }
+        return fn.apply (this, arr);
     };
 }
 /* eslint-enable prefer-rest-params */
@@ -11737,9 +11936,12 @@ export class GoTranspiler extends BaseTranspiler {
             const fn = raw[name];
             if (typeof fn !== 'function') { return; }
             const cache = new WeakMap<object, any>();
-            const wrapper = (a: any, ...rest: any[]) => {
-                if ((a === undefined) || (a === null) || (typeof a !== 'object') || (rest.length > 0)) { return fn.call(raw, a, ...rest); }
-                if (cache.has(a)) { return cache.get(a); }
+            const wrapper = function (a?: any, b?: any, c?: any) {
+                if ((b !== undefined) || (c !== undefined) || (a === undefined) || (a === null) || (typeof a !== 'object')) {
+                    return (c !== undefined) ? fn.call(raw, a, b, c) : ((b !== undefined) ? fn.call(raw, a, b) : fn.call(raw, a));
+                }
+                const hit = cache.get(a);
+                if ((hit !== undefined) || cache.has(a)) { return hit; }
                 const res = fn.call(raw, a);
                 cache.set(a, res);
                 return res;
@@ -12885,6 +13087,7 @@ func New${this.capitalize(this.className)}() *${(this.className)} {
     goEnclosingFunction(node) {
         if ((node === undefined) || (node === null)) { return undefined; }
         if (this.goEnclosingFnCache.has(node)) { return this.goEnclosingFnCache.get(node); }
+        const pathNodes: any[] = [ node ];
         let current = node.parent;
         while (current) {
             switch (current.kind) {
@@ -12894,12 +13097,18 @@ func New${this.capitalize(this.className)}() *${(this.className)} {
             case SyntaxKind.ArrowFunction:
             case SyntaxKind.Constructor:
             case SyntaxKind.SourceFile:
-                this.goEnclosingFnCache.set(node, current);
+                for (let i = 0; i < pathNodes.length; i++) { this.goEnclosingFnCache.set(pathNodes[i], current); }
                 return current;
             }
+            if (this.goEnclosingFnCache.has(current)) {
+                const found = this.goEnclosingFnCache.get(current);
+                for (let i = 0; i < pathNodes.length; i++) { this.goEnclosingFnCache.set(pathNodes[i], found); }
+                return found;
+            }
+            pathNodes.push(current);
             current = current.parent;
         }
-        this.goEnclosingFnCache.set(node, undefined);
+        for (let i = 0; i < pathNodes.length; i++) { this.goEnclosingFnCache.set(pathNodes[i], undefined); }
         return undefined;
     }
 
@@ -13946,12 +14155,24 @@ func New${this.capitalize(this.className)}() *${(this.className)} {
         return this.goTypedRowFieldText(node, `${base.text}.${goPath.join('.')}`, entry[1]);
     }
 
+    goTypedRowTypeMetaCache = new WeakMap<object, { table: any; props: Map<string, boolean> }>();
     goTypedRowTable(base, firstKey: string): any {
         const checker: any = this.checkerOrUndefined();
         const type: any = goCheckerNodeMemo('typedRowType', checker, base, () => { const located: any = checker?.getTypeAtLocation(base); return (located !== undefined) ? checker.getNonNullableType(located) : undefined; });
-        const name = type?.getAliasSymbol()?.name ?? type?.getSymbol()?.name;
-        const table = GO_TYPED_ROW_FIELDS[name];
-        return ((table !== undefined) && (checker.getPropertyOfType(type, firstKey) !== undefined)) ? table : undefined;
+        if ((type === undefined) || (type === null) || (typeof type !== 'object')) { return undefined; }
+        let meta = this.goTypedRowTypeMetaCache.get(type);
+        if (meta === undefined) {
+            const name = type.getAliasSymbol()?.name ?? type.getSymbol()?.name;
+            meta = { table: GO_TYPED_ROW_FIELDS[name], props: new Map<string, boolean>() };
+            this.goTypedRowTypeMetaCache.set(type, meta);
+        }
+        if (meta.table === undefined) { return undefined; }
+        let hasProp = meta.props.get(firstKey);
+        if (hasProp === undefined) {
+            hasProp = checker.getPropertyOfType(type, firstKey) !== undefined;
+            meta.props.set(firstKey, hasProp);
+        }
+        return hasProp ? meta.table : undefined;
     }
 
     goTypedRowFieldText(node, text: string, goType: string): { text: string, goType: string } | undefined {
@@ -16956,24 +17177,52 @@ ${this.getIden(identation)}PanicOnError(${varName})`;
         return found;
     }
 
+    goPredictionSrcCache = new WeakMap<object, boolean>();
+    goUnifiedDottedCache = new WeakMap<object, Map<string, [string, number[]][]>>();
     goIsPredictionFile(node): boolean {
-        const fileName = String(node?.getSourceFile?.()?.fileName ?? '').replaceAll('\\', '/');
-        return /(?:^|\/)(?:base\/PredictionExchange|prediction\/[^/]+)\.ts$/.test(fileName);
+        const src = node?.getSourceFile?.();
+        if ((src !== undefined) && (src !== null) && (typeof src === 'object')) {
+            const cached = this.goPredictionSrcCache.get(src);
+            if (cached !== undefined) { return cached; }
+            const fileName = String(src.fileName ?? '').replaceAll('\\', '/');
+            const res = /(?:^|\/)(?:base\/PredictionExchange|prediction\/[^/]+)\.ts$/.test(fileName);
+            this.goPredictionSrcCache.set(src, res);
+            return res;
+        }
+        return false;
     }
 
     goLookupUnifiedParamSlots(table: { [method: string]: number[] } | undefined, node: any, methodName: string): number[] | undefined {
         if ((table === undefined) || (typeof methodName !== 'string')) { return undefined; }
         if (Object.prototype.hasOwnProperty.call(table, methodName)) { return table[methodName]; }
+        let byMethod = this.goUnifiedDottedCache.get(table);
+        if (byMethod === undefined) {
+            byMethod = new Map<string, [string, number[]][]>();
+            const keys = Object.keys(table);
+            for (let i = 0; i < keys.length; i++) {
+                const k = keys[i];
+                const dot = k.indexOf('.');
+                if (dot > 0) {
+                    const m = k.slice(dot + 1);
+                    let bucket = byMethod.get(m);
+                    if (bucket === undefined) { bucket = []; byMethod.set(m, bucket); }
+                    bucket.push([ k.slice(0, dot), table[k] ]);
+                }
+            }
+            this.goUnifiedDottedCache.set(table, byMethod);
+        }
+        const candidates = byMethod.get(methodName);
+        if (candidates === undefined) { return undefined; }
         const cls = (node !== undefined) ? this.goEnclosingClassName(node) : undefined;
         if (typeof cls !== 'string') { return undefined; }
         const key = `${cls}.${methodName}`;
         if (Object.prototype.hasOwnProperty.call(table, key)) { return table[key]; }
-        const tree = this.goTsSrcTree(node?.getSourceFile?.());
-        const file = tree?.relativeOf.get(path.resolve(String(node?.getSourceFile?.()?.fileName ?? '')));
+        const src = node?.getSourceFile?.();
+        const tree = this.goTsSrcTree(src);
+        const file = tree?.relativeOf.get(path.resolve(String(src?.fileName ?? '')));
         if ((tree !== undefined) && (file !== undefined)) {
-            for (const k of Object.keys(table)) {
-                const dot = k.indexOf('.');
-                if ((dot > 0) && (k.slice(dot + 1) === methodName) && this.goTsSrcFileDerivesFrom(tree, file, k.slice(0, dot))) { return table[k]; }
+            for (let i = 0; i < candidates.length; i++) {
+                if (this.goTsSrcFileDerivesFrom(tree, file, candidates[i][0])) { return candidates[i][1]; }
             }
         }
         return undefined;
@@ -17104,14 +17353,23 @@ ${this.getIden(identation)}PanicOnError(${varName})`;
         const name = fn.name.text;
         const myFile = tree.relativeOf.get(path.resolve(fn.getSourceFile().fileName));
         const myClass = this.goEnclosingClassName(fn);
+        let cache: Map<string, boolean> | undefined = tree.sliceTableDeclMatchCache;
+        if (cache === undefined) { cache = tree.sliceTableDeclMatchCache = new Map<string, boolean>(); }
+        const ck = `${myFile ?? ''}\0${myClass ?? ''}\0${name}\0${annotation}`;
+        const hit = cache.get(ck);
+        if (hit !== undefined) { return hit; }
         const declarationRx = new RegExp('(?<![\\w.$])' + name + '\\s*\\(\\s*[A-Za-z_$][\\w$]*\\s*:\\s*([^,)]+)', 'g');
         let matches = true;
-        tree.fileText.forEach((text: string, file: string) => {
-            if ((file === myFile) || !matches || !text.includes(name) || !this.goTsSrcFileDerivesFrom(tree, file, myClass)) { return; }
+        for (const [ file, text ] of tree.fileText) {
+            if ((file === myFile) || !this.goTsSrcFileDerivesFrom(tree, file, myClass) || !text.includes(name)) { continue; }
             declarationRx.lastIndex = 0;
             let match;
-            while ((match = declarationRx.exec(text)) !== null) { if (match[1].replace(/\s+/g, '') !== annotation) { matches = false; return; } }
-        });
+            while ((match = declarationRx.exec(text)) !== null) {
+                if (match[1].replace(/\s+/g, '') !== annotation) { matches = false; break; }
+            }
+            if (!matches) { break; }
+        }
+        cache.set(ck, matches);
         return matches;
     }
 
@@ -17121,21 +17379,30 @@ ${this.getIden(identation)}PanicOnError(${varName})`;
         if (tree === undefined) { return true; }
         const myFile = tree.relativeOf.get(path.resolve(fn.getSourceFile().fileName));
         const myClass = this.goEnclosingClassName(fn);
+        let cache: Map<string, boolean> | undefined = tree.sliceTableCallSitesCache;
+        if (cache === undefined) { cache = tree.sliceTableCallSitesCache = new Map<string, boolean>(); }
+        const ck = `${myFile ?? ''}\0${myClass ?? ''}\0${methodName}\0${index}\0${goType}`;
+        const hit = cache.get(ck);
+        if (hit !== undefined) { return hit; }
         const callRx = new RegExp('\\.\\s*' + methodName + '\\s*\\(', 'g');
         let passes = true;
-        const baseName = (f) => String(f ?? '').replace(/\.nooverloads\.\d+\.ts$/, '.ts');
-        tree.fileText.forEach((text: string, file: string) => {
-            if ((file === myFile) || h29g22SameSourceCopy(file, myFile) || (baseName(file) === baseName(myFile)) || !passes || !text.includes(methodName) || !this.goTsSrcFileDerivesFrom(tree, file, myClass)) { return; }
+        const myBaseName = String(myFile ?? '').replace(/\.nooverloads\.\d+\.ts$/, '.ts');
+        for (const [ file, text ] of tree.fileText) {
+            if ((file === myFile) || h29g22SameSourceCopy(file, myFile) || !this.goTsSrcFileDerivesFrom(tree, file, myClass)) { continue; }
+            if (String(file ?? '').replace(/\.nooverloads\.\d+\.ts$/, '.ts') === myBaseName) { continue; }
+            if (!text.includes(methodName)) { continue; }
             callRx.lastIndex = 0;
             let match;
             while ((match = callRx.exec(text)) !== null) {
                 const args = goBalancedSliceArgs(text, match.index + match[0].length - 1);
-                if (args === undefined) { passes = false; return; }
+                if (args === undefined) { passes = false; break; }
                 const arg = args[index];
                 if (arg === undefined) { continue; }
-                if (!this.goTextSliceArgumentMatches(arg, goType, file, tree, match.index)) { passes = false; return; }
+                if (!this.goTextSliceArgumentMatches(arg, goType, file, tree, match.index)) { passes = false; break; }
             }
-        });
+            if (!passes) { break; }
+        }
+        cache.set(ck, passes);
         return passes;
     }
 
@@ -17625,9 +17892,21 @@ ${this.getIden(identation)}PanicOnError(${varName})`;
         });
     }
 
+    goEnclosingClassCache = new WeakMap<object, any>();
     goEnclosingClass(fn) {
+        if ((fn === undefined) || (fn === null)) { return undefined; }
+        if (this.goEnclosingClassCache.has(fn)) { return this.goEnclosingClassCache.get(fn); }
+        const pathNodes: any[] = [ fn ];
         let cls = fn.parent;
-        while ((cls !== undefined) && (cls.kind !== SyntaxKind.ClassDeclaration) && (cls.kind !== SyntaxKind.ClassExpression)) { cls = cls.parent; }
+        while ((cls !== undefined) && (cls.kind !== SyntaxKind.ClassDeclaration) && (cls.kind !== SyntaxKind.ClassExpression)) {
+            if (this.goEnclosingClassCache.has(cls)) {
+                cls = this.goEnclosingClassCache.get(cls);
+                break;
+            }
+            pathNodes.push(cls);
+            cls = cls.parent;
+        }
+        for (let i = 0; i < pathNodes.length; i++) { this.goEnclosingClassCache.set(pathNodes[i], cls); }
         return cls;
     }
 
@@ -17855,27 +18134,37 @@ ${this.getIden(identation)}PanicOnError(${varName})`;
         return result;
     }
 
+    goTsSrcTreeByFile = new WeakMap<object, any>();
     goTsSrcTree(file): any {
+        if ((file !== undefined) && (file !== null) && (typeof file === 'object') && this.goTsSrcTreeByFile.has(file)) {
+            return this.goTsSrcTreeByFile.get(file);
+        }
         const fileName: string = path.resolve(file.fileName);
         const marker = '/ts/src/';
         const at = fileName.lastIndexOf(marker);
-        if (at < 0) { return undefined; }
-        const root = fileName.substring(0, at + marker.length - 1);
-        if (!this.goTsSrcTreeCache.has(root)) { this.goTsSrcTreeCache.set(root, this.goTsSrcTreeBuild(root)); }
-        return this.goTsSrcTreeCache.get(root);
+        let res: any = undefined;
+        if (at >= 0) {
+            const root = fileName.substring(0, at + marker.length - 1);
+            if (!this.goTsSrcTreeCache.has(root)) { this.goTsSrcTreeCache.set(root, this.goTsSrcTreeBuild(root)); }
+            res = this.goTsSrcTreeCache.get(root);
+        }
+        if ((file !== undefined) && (file !== null) && (typeof file === 'object')) { this.goTsSrcTreeByFile.set(file, res); }
+        return res;
     }
 
     goTsSrcTreeBuild(root: string) {
         const shared: any = goSharedTsSrcRoot(root);
         shared.treeIndex ??= this.goTsSrcTreeIndex(shared);
-        return { ...shared.treeIndex };
+        return shared.treeIndex;
     }
 
     goTsSrcTreeIndex(shared: any) {
-        const callIndex = new Map<string, Array<any>>();
+        const rawCallIndex = new Map<string, Array<{ file: string; at: number }>>();
+        const eagerRefCalls = new Map<string, Array<any>>();
+        const resolvedCallIndex = new Map<string, Array<any>>();
         const fileText = new Map<string, string>();
         const fileClasses = new Map<string, string[]>();
-        const fileMethodDecls = new Map<string, Set<string>>();
+        const fileMethodDeclsCache = new Map<string, Set<string>>();
         const classBases = new Map<string, string>();
         const relativeOf = new Map<string, string>();
         const classExtRe = /\bclass\s+([A-Za-z_$][\w$]*)\s+extends\s+([A-Za-z_$][\w$]*)/g;
@@ -17892,33 +18181,78 @@ ${this.getIden(identation)}PanicOnError(${varName})`;
             const text = entry.text;
             fileText.set(relPath, text);
             relativeOf.set(full, relPath);
-            classExtRe.lastIndex = 0;
-            let match;
-            while ((match = classExtRe.exec(text)) !== null) { classBases.set(match[1], match[2]); }
-            const classes: string[] = [];
-            classAnyRe.lastIndex = 0;
-            while ((match = classAnyRe.exec(text)) !== null) { classes.push(match[1]); }
-            fileClasses.set(relPath, classes);
-            const methods = new Set<string>();
-            methodDeclRe.lastIndex = 0;
-            while ((match = methodDeclRe.exec(text)) !== null) { methods.add(match[1]); }
-            fileMethodDecls.set(relPath, methods);
-            callRe.lastIndex = 0;
-            while ((match = callRe.exec(text)) !== null) {
-                const args = goBalancedCallArgs(text, callRe.lastIndex - 1);
-                if (args === undefined) { continue; }
-                const list = callIndex.get(match[1]) ?? [];
-                list.push({ file: relPath, args, at: callRe.lastIndex - 1 });
-                callIndex.set(match[1], list);
-                const refAt = (match[1] === 'spawn') ? 0 : ((match[1] === 'delay') ? 1 : -1);
-                const ref = (refAt >= 0) ? /^this\s*\.\s*([A-Za-z_$][\w$]*)$/.exec((args[refAt] ?? '').trim()) : null;
-                if (ref !== null) {
-                    const refList = callIndex.get(ref[1]) ?? [];
-                    refList.push({ file: relPath, args: args.slice(refAt + 1), at: callRe.lastIndex - 1 });
-                    callIndex.set(ref[1], refList);
+            if (text.includes('class ')) {
+                classExtRe.lastIndex = 0;
+                let match;
+                while ((match = classExtRe.exec(text)) !== null) { classBases.set(match[1], match[2]); }
+                const classes: string[] = [];
+                classAnyRe.lastIndex = 0;
+                while ((match = classAnyRe.exec(text)) !== null) { classes.push(match[1]); }
+                fileClasses.set(relPath, classes);
+            } else {
+                fileClasses.set(relPath, []);
+            }
+            if (text.includes('this')) {
+                callRe.lastIndex = 0;
+                let match;
+                while ((match = callRe.exec(text)) !== null) {
+                    const callee = match[1];
+                    const at = callRe.lastIndex - 1;
+                    let list = rawCallIndex.get(callee);
+                    if (list === undefined) { list = []; rawCallIndex.set(callee, list); }
+                    list.push({ file: relPath, at });
+                    if ((callee === 'spawn') || (callee === 'delay')) {
+                        const args = goBalancedCallArgs(text, at);
+                        if (args !== undefined) {
+                            const refAt = (callee === 'spawn') ? 0 : 1;
+                            const ref = /^this\s*\.\s*([A-Za-z_$][\w$]*)$/.exec((args[refAt] ?? '').trim());
+                            if (ref !== null) {
+                                let refList = eagerRefCalls.get(ref[1]);
+                                if (refList === undefined) { refList = []; eagerRefCalls.set(ref[1], refList); }
+                                refList.push({ file: relPath, args: args.slice(refAt + 1), at });
+                            }
+                        }
+                    }
                 }
             }
         }
+        const callIndex = {
+            get(name: string): Array<any> | undefined {
+                if (resolvedCallIndex.has(name)) { return resolvedCallIndex.get(name); }
+                const raw = rawCallIndex.get(name);
+                const refs = eagerRefCalls.get(name);
+                if ((raw === undefined) && (refs === undefined)) { return undefined; }
+                const out: Array<any> = [];
+                if (raw !== undefined) {
+                    for (let i = 0; i < raw.length; i++) {
+                        const item = raw[i];
+                        const text = fileText.get(item.file);
+                        if (text === undefined) { continue; }
+                        const args = goBalancedCallArgs(text, item.at);
+                        if (args !== undefined) { out.push({ file: item.file, args, at: item.at }); }
+                    }
+                }
+                if (refs !== undefined) {
+                    for (let i = 0; i < refs.length; i++) { out.push(refs[i]); }
+                }
+                resolvedCallIndex.set(name, out);
+                return out;
+            },
+        };
+        const fileMethodDecls = {
+            get(file: string): Set<string> | undefined {
+                let methods = fileMethodDeclsCache.get(file);
+                if (methods !== undefined) { return methods; }
+                const text = fileText.get(file);
+                if (text === undefined) { return undefined; }
+                methods = new Set<string>();
+                methodDeclRe.lastIndex = 0;
+                let match;
+                while ((match = methodDeclRe.exec(text)) !== null) { methods.add(match[1]); }
+                fileMethodDeclsCache.set(file, methods);
+                return methods;
+            },
+        };
         return { callIndex, fileText, fileClasses, fileMethodDecls, classBases, relativeOf };
     }
 
@@ -29441,6 +29775,40 @@ function goTernaryJoinWave(fn: (this: any, ternary: any, declaration: any) => an
     });
 }
 function goChainReadHook(method: string, hook: string, picks: number[]) {
+    const pLen = picks.length;
+    if (pLen === 1) {
+        const p0 = picks[0];
+        goChainRewrite(method, function (printed: any, a?: any, b?: any, c?: any) {
+            const v0 = (p0 < 0) ? printed : ((p0 === 0) ? a : ((p0 === 1) ? b : c));
+            const h = this[hook](v0);
+            return (h !== undefined) ? h : printed;
+        });
+        return;
+    }
+    if (pLen === 2) {
+        const p0 = picks[0];
+        const p1 = picks[1];
+        goChainRewrite(method, function (printed: any, a?: any, b?: any, c?: any) {
+            const v0 = (p0 < 0) ? printed : ((p0 === 0) ? a : ((p0 === 1) ? b : c));
+            const v1 = (p1 < 0) ? printed : ((p1 === 0) ? a : ((p1 === 1) ? b : c));
+            const h = this[hook](v0, v1);
+            return (h !== undefined) ? h : printed;
+        });
+        return;
+    }
+    if (pLen === 3) {
+        const p0 = picks[0];
+        const p1 = picks[1];
+        const p2 = picks[2];
+        goChainRewrite(method, function (printed: any, a?: any, b?: any, c?: any) {
+            const v0 = (p0 < 0) ? printed : ((p0 === 0) ? a : ((p0 === 1) ? b : c));
+            const v1 = (p1 < 0) ? printed : ((p1 === 0) ? a : ((p1 === 1) ? b : c));
+            const v2 = (p2 < 0) ? printed : ((p2 === 0) ? a : ((p2 === 1) ? b : c));
+            const h = this[hook](v0, v1, v2);
+            return (h !== undefined) ? h : printed;
+        });
+        return;
+    }
     goChainRewrite(method, function (printed: any, a?: any, b?: any, c?: any) {
         const args = [ a, b, c ];
         const h = this[hook](...picks.map((i) => ((i < 0) ? printed : args[i])));
@@ -29462,7 +29830,7 @@ function goChainAround(method: string, fn: (this: any, prev: any, ...args: any[]
     GoTranspiler.prototype[method] = function (this: any, a?: any, b?: any, c?: any, d?: any, e?: any, f?: any, g?: any) { return fn.call (this, prev, a, b, c, d, e, f, g); };
 }
 function goChainRewriteDefined(method: string, fn: (this: any, printed: any, ...args: any[]) => any) {
-    goChainRewrite(method, function (printed: any, a?: any, b?: any, c?: any) { const h = fn.call(this, printed, a, b, c); return (h !== undefined) ? h : printed; });
+    goAttachRewriteDefined(GoTranspiler.prototype, method, fn);
 }
 function goSplitCallOfReceiver(go, ref): any {
     let use = ref;
@@ -29644,34 +30012,8 @@ function goWrapStatement(goTranspiler: any, method: string, wrap: (go: any, node
 function goLocalTypeUpgrade(from: string, to: string, claims: (go: any, declaration: any) => boolean) {
     goChainRewrite('getGoLocalType', function (shipped: any, declaration, parsedValue: string) { return ((shipped === from) && claims(this, declaration)) ? to : shipped; });
 }
-const GO_NEXT: any = Symbol ('GO_NEXT');
 function goChainNext(method: string, fn: (this: any, ...args: any[]) => any, arity = fn.length) {
-    const cur: any = GoTranspiler.prototype[method];
-    const fns: any[] = [ fn, ...(cur?.__goNextFns ?? []) ];
-    const ns: number[] = [ ((arity >= 1) && (arity <= 6)) ? arity : 7, ...(cur?.__goNextNs ?? []) ];
-    const prev: any = cur?.__goNextBase ?? cur;
-    const count = fns.length;
-    const last = ns[count - 1];
-    const wrapped: any = function (this: any, a?: any, b?: any, c?: any, d?: any, e?: any, f?: any, g?: any) {
-        let n = 7;
-        for (let i = 0; i < count; i++) {
-            const res = fns[i].call (this, a, b, c, d, e, f, g);
-            if (res !== GO_NEXT) { return res; }
-            const k = ns[i];
-            if (k < n) {
-                n = k;
-                if (n < 7) { g = undefined; } if (n < 6) { f = undefined; } if (n < 5) { e = undefined; }
-                if (n < 4) { d = undefined; } if (n < 3) { c = undefined; } if (n < 2) { b = undefined; }
-            }
-        }
-        n = last;
-        return n === 1 ? prev.call (this, a) : n === 2 ? prev.call (this, a, b) : n === 3 ? prev.call (this, a, b, c) : n === 4 ? prev.call (this, a, b, c, d)
-            : n === 5 ? prev.call (this, a, b, c, d, e) : n === 6 ? prev.call (this, a, b, c, d, e, f) : prev.call (this, a, b, c, d, e, f, g);
-    };
-    wrapped.__goNextFns = fns;
-    wrapped.__goNextNs = ns;
-    wrapped.__goNextBase = prev;
-    GoTranspiler.prototype[method] = wrapped;
+    goAttachNext(GoTranspiler.prototype, method, fn, arity);
 }
 
 function goCheckerNodeMemo<T>(slot: string, checker: any, node: any, compute: () => T): T {
@@ -37502,9 +37844,10 @@ goChainOr('h25g17NonNilDefaultLocal', function (node) {
 });
 goChainAround('goStringListUseReadsAs', function (prev, node): boolean { return this.h28g04WatchMultipleHashesArg(node) || prev.call(this, node); });
 function h28g07SiblingNumBound (go: any, tree: any, name: string, site: any, index: number): boolean {
-    const entry = goDictParamSiblingProgram (tree, name);
-    const abs = entry.absOf.get (site.file);
-    const program: any = entry.batch?.getProgram ();
+    const abs = goDictParamAbsOf (tree).get (site.file);
+    const entry = goDictParamSiblingProgram (tree, name, abs);
+    const batch = entry.batch;
+    const program: any = batch?.getProgram ();
     const src: any = (abs === undefined) ? undefined : program?.getSourceFile (abs);
     if (src === undefined) { return false; }
     let call: any;
@@ -37517,7 +37860,7 @@ function h28g07SiblingNumBound (go: any, tree: any, name: string, site: any, ind
     const arg: any = call?.arguments?.[index];
     if (arg?.kind !== SK.Identifier) { return false; }
     const saved = go.context;
-    go.setContext ({ src, 'checker': entry.batch['checker'], program });
+    go.setContext ({ src, 'checker': batch['checker'], program });
     try {
         const decl: any = go.goSymbolValueDecl(arg);
         if (decl?.kind !== SK.Parameter) { return false; }
@@ -43035,13 +43378,37 @@ function goIsArrayBaseParserSlot (tree: any, name: string, index: number): boole
     tree.goIsArrayBaseParserSlots ??= new Map<string, boolean> ();
     const known = tree.goIsArrayBaseParserSlots.get (name);
     if (known !== undefined) { return known; }
-    const count = (re: RegExp, text: string) => (text.match (re) ?? []).length;
+    let strippedCache: Map<string, string> | undefined = tree.goIsArrayStrippedCache;
+    if (strippedCache === undefined) { strippedCache = tree.goIsArrayStrippedCache = new Map<string, string> (); }
+    const nameLen = name.length;
     let answer = true;
-    for (const [ , text ] of tree.fileText) {
+    for (const [ file, text ] of tree.fileText) {
         const raw = String (text);
         if (!raw.includes (name)) { continue; }
-        const t = goStripCommentsAndStrings (raw);
-        if (count (new RegExp ('\\b' + name + '\\b', 'g'), t) !== count (new RegExp ('this\\.' + name + ' \\(', 'g'), t) + count (new RegExp ('^ {4}(?:override )?' + name + ' \\(', 'gm'), t)) { answer = false; break; }
+        let t = strippedCache.get (file);
+        if (t === undefined) {
+            t = goStripCommentsAndStrings (raw);
+            strippedCache.set (file, t);
+        }
+        if (!t.includes (name)) { continue; }
+        const tLen = t.length;
+        for (let idx = t.indexOf (name, 0); idx >= 0; idx = t.indexOf (name, idx + nameLen)) {
+            const pos = idx + nameLen;
+            const prev = (idx > 0) ? t.charCodeAt (idx - 1) : 0;
+            const next = (pos < tLen) ? t.charCodeAt (pos) : 0;
+            const prevW = (prev >= 48 && prev <= 57) || (prev >= 65 && prev <= 90) || (prev >= 97 && prev <= 122) || prev === 95;
+            const nextW = (next >= 48 && next <= 57) || (next >= 65 && next <= 90) || (next >= 97 && next <= 122) || next === 95;
+            if (prevW || nextW) { continue; }
+            const followedByCall = (pos + 1 < tLen) && (t.charCodeAt (pos) === 32) && (t.charCodeAt (pos + 1) === 40);
+            if (!followedByCall) { answer = false; break; }
+            const isThisCall = (idx >= 5) && (t.charCodeAt (idx - 1) === 46) && (t.charCodeAt (idx - 2) === 115) && (t.charCodeAt (idx - 3) === 105) && (t.charCodeAt (idx - 4) === 104) && (t.charCodeAt (idx - 5) === 116);
+            if (isThisCall) { continue; }
+            const isPlainDecl = (idx >= 4) && ((idx === 4) || (t.charCodeAt (idx - 5) === 10)) && t.startsWith ('    ', idx - 4);
+            if (isPlainDecl) { continue; }
+            const isOverrideDecl = (idx >= 13) && ((idx === 13) || (t.charCodeAt (idx - 14) === 10)) && t.startsWith ('    override ', idx - 13);
+            if (!isOverrideDecl) { answer = false; break; }
+        }
+        if (!answer) { break; }
     }
     const sites = tree.callIndex.get (name) ?? [];
     answer = answer && (sites.length > 0) && sites.every ((site: any) => goIsArrayDecodedTextArg (tree, site.file, String (site.args?.[0] ?? ''), site.at, 0));
@@ -43077,10 +43444,20 @@ function goIsArrayDecodedTextArg (tree: any, file: string, argText: string, at: 
             if (file.startsWith ('pro/') && (callee === 'watch')) { return true; }
             if (!declared) {
                 if (!/[a-z0-9](?:Get|Post|Put|Delete|Patch)(?:[A-Z0-9]|$)/.test (callee)) { return false; }
-                for (const [ other, otherText ] of tree.fileText) {
-                    if (String (other).startsWith ('abstract/') && String (otherText).includes ('    ' + callee + ' (')) { return true; }
+                let abstractMethods: Set<string> | undefined = tree.goIsArrayAbstractMethods;
+                if (abstractMethods === undefined) {
+                    abstractMethods = new Set<string> ();
+                    const absRe = / {4}([A-Za-z_$][\w$]*) \(/g;
+                    for (const [ other, otherText ] of tree.fileText) {
+                        if (!String (other).startsWith ('abstract/')) { continue; }
+                        const s = String (otherText);
+                        absRe.lastIndex = 0;
+                        let am;
+                        while ((am = absRe.exec (s)) !== null) { abstractMethods.add (am[1]); }
+                    }
+                    tree.goIsArrayAbstractMethods = abstractMethods;
                 }
-                return false;
+                return abstractMethods.has (callee);
             }
             if (file.startsWith ('pro/') && /^request/.test (callee)) { return true; }
         } else {
@@ -43095,14 +43472,37 @@ function goIsArrayDecodedTextArg (tree: any, file: string, argText: string, at: 
                     && ((args.length === keys) || [ '[]', '{}', 'undefined' ].includes (args[keys].trim ()) || goIsArrayDecodedTextArg (tree, file, args[keys], at, depth + 1, source));
             }
         }
-        const returns = text.match (new RegExp ('^ {4}(?:override )?(?:async )?' + callee + ' \\([^\\n]*\\): ([^\\n{]+) \\{$', 'gm')) ?? [];
-        return !source && declared && (returns.length === 1) && /\): (?:Promise<)?(?:Dict\[\]|List|any\[\])>? \{$/.test (returns[0]);
+        if (source || !declared) { return false; }
+        let retCache: Map<string, boolean> | undefined = tree.goIsArrayMethodReturnList;
+        if (retCache === undefined) { retCache = tree.goIsArrayMethodReturnList = new Map<string, boolean> (); }
+        const rk = file + '\0' + callee;
+        let retOk = retCache.get (rk);
+        if (retOk === undefined) {
+            const returns = text.match (new RegExp ('^ {4}(?:override )?(?:async )?' + callee + ' \\([^\\n]*\\): ([^\\n{]+) \\{$', 'gm')) ?? [];
+            retOk = (returns.length === 1) && /\): (?:Promise<)?(?:Dict\[\]|List|any\[\])>? \{$/.test (returns[0]);
+            retCache.set (rk, retOk);
+        }
+        return retOk;
     }
     if (!/^[A-Za-z_]\w*$/.test (arg)) { return false; }
+    let startsCache: Map<string, number[]> | undefined = tree.goIsArrayMethodStarts;
+    if (startsCache === undefined) { startsCache = tree.goIsArrayMethodStarts = new Map<string, number[]> (); }
+    let starts = startsCache.get (file);
+    if (starts === undefined) {
+        starts = [];
+        const methodRe = /\n {4}(?:override )?(?:async )?\w+ \(/g;
+        let mm;
+        while ((mm = methodRe.exec (text)) !== null) { starts.push (mm.index); }
+        startsCache.set (file, starts);
+    }
     let start = -1;
-    const methodRe = /\n {4}(?:override )?(?:async )?\w+ \(/g;
+    let lo = 0;
+    let hi = starts.length - 1;
+    while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (starts[mid] < at) { start = starts[mid]; lo = mid + 1; } else { hi = mid - 1; }
+    }
     let m;
-    while (((m = methodRe.exec (text)) !== null) && (m.index < at)) { start = m.index; }
     if (start < 0) { return false; }
     const body = text.substring (start, at);
     const header = body.substring (0, body.indexOf ('{\n') + 1);
@@ -44530,9 +44930,10 @@ function goOwnLengthLoopRead (go: any, read: any, listDecl: any): boolean {
         && (site.parent.expression === site) && (site.parent.name?.text === 'toString') && (site.parent.parent?.kind === SyntaxKind.CallExpression));
 }
 function goSiblingRequiredFloat64Arg (go: any, tree: any, name: string, site: any, index: number): boolean {
-    const entry = goDictParamSiblingProgram (tree, name);
-    const abs = entry.absOf.get (site.file);
-    const program: any = entry.batch?.getProgram ();
+    const abs = goDictParamAbsOf (tree).get (site.file);
+    const entry = goDictParamSiblingProgram (tree, name, abs);
+    const batch = entry.batch;
+    const program: any = batch?.getProgram ();
     const src: any = (abs === undefined) ? undefined : program?.getSourceFile (abs);
     if (src === undefined) { return false; }
     let call: any;
@@ -44545,7 +44946,7 @@ function goSiblingRequiredFloat64Arg (go: any, tree: any, name: string, site: an
     const arg: any = call?.arguments?.[index];
     if ((arg?.kind !== SK.Identifier) || (call.expression?.expression?.kind !== SK.ThisKeyword)) { return false; }
     const saved = go.context;
-    go.setContext ({ src, 'checker': entry.batch['checker'], program });
+    go.setContext ({ src, 'checker': batch['checker'], program });
     try {
         const decl: any = go.goSymbolValueDecl (arg);
         if ((decl?.kind !== SK.Parameter) || (decl.initializer !== undefined) || (decl.questionToken !== undefined)) { return false; }
@@ -49693,7 +50094,11 @@ function goSafeListProvenDictParam (goTranspiler: GoTranspiler, param: any): boo
         || (param.name?.kind !== SyntaxKind.Identifier) || (fn?.kind !== SyntaxKind.MethodDeclaration)
         || (fn.name?.kind !== SyntaxKind.Identifier) || (fn.body === undefined)) { return false; }
     const methodName = fn.name.text as string;
+    if ((methodName !== 'handleUnSubscription') && (methodName !== 'parseTradingBalance') && (methodName !== 'resolveData')) { return false; }
     const paramName = param.name.text as string;
+    if ((methodName === 'handleUnSubscription') && (paramName !== 'subscription')) { return false; }
+    if ((methodName === 'parseTradingBalance') && (paramName !== 'response')) { return false; }
+    if ((methodName === 'resolveData') && (paramName !== 'message')) { return false; }
     const typeText = String(param.type?.getText?.() ?? '').replace(/\s+/g, '');
     const idx = fn.parameters.indexOf(param);
     if ((methodName === 'handleUnSubscription') && (paramName === 'subscription') && (typeText === 'Dict|undefined') && clientIsInterfaceFrame(fn)) {
@@ -50673,18 +51078,68 @@ goChainPre('printCallExpression', function (node, identation) {
     return `exchange.ParseJson(${argText})`;
 });
 
-function h131g07IsTestSource (go: any, node?: any): boolean {
-    const src: any = node?.getSourceFile?.() ?? go.getSrc?.();
-    const fileName = String(src?.fileName ?? '');
-    if (/(?:^|[\\/])ts[\\/]src[\\/](?:pro[\\/])?test[\\/]/.test(fileName)) { return true; }
-    return (src?.statements ?? []).some((st: any) => (st.kind === SyntaxKind.ClassDeclaration) && (st.name?.text === 'testMainClass'));
+const H131G07_TEST_SRC_CACHE = new WeakMap<object, boolean>();
+const H131G07_TEST_SRC_RE = /(?:^|[\\/])ts[\\/]src[\\/](?:pro[\\/])?test[\\/]/;
+function h131g07IsTestSourceFile (src: any): boolean {
+    if ((src === undefined) || (src === null) || (typeof src !== 'object')) { return false; }
+    const cached = H131G07_TEST_SRC_CACHE.get(src);
+    if (cached !== undefined) { return cached; }
+    const fileName = String(src.fileName ?? '');
+    const res = H131G07_TEST_SRC_RE.test(fileName)
+        || (src.statements ?? []).some((st: any) => (st.kind === SyntaxKind.ClassDeclaration) && (st.name?.text === 'testMainClass'));
+    H131G07_TEST_SRC_CACHE.set(src, res);
+    return res;
 }
 
-function h131g07EnclosingTestMainClass (node: any): any {
-    for (let cur = node; cur !== undefined; cur = cur.parent) {
-        if ((cur.kind === SyntaxKind.ClassDeclaration) && (cur.name?.text === 'testMainClass')) { return cur; }
+function h131g07IsTestSource (go: any, node?: any): boolean {
+    if ((node !== undefined) && (node !== null) && (typeof node === 'object')) {
+        const cached = H131G07_TEST_SRC_CACHE.get(node);
+        if (cached !== undefined) { return cached; }
+        const pathNodes: any[] = [];
+        let cur: any = node;
+        while (cur !== undefined) {
+            const hit = H131G07_TEST_SRC_CACHE.get(cur);
+            if (hit !== undefined) {
+                for (let i = 0; i < pathNodes.length; i++) { H131G07_TEST_SRC_CACHE.set(pathNodes[i], hit); }
+                return hit;
+            }
+            if (cur.kind === SyntaxKind.SourceFile) {
+                const res = h131g07IsTestSourceFile(cur);
+                for (let i = 0; i < pathNodes.length; i++) { H131G07_TEST_SRC_CACHE.set(pathNodes[i], res); }
+                return res;
+            }
+            pathNodes.push(cur);
+            cur = cur.parent;
+        }
+        const fallbackSrc = node.getSourceFile?.();
+        if (fallbackSrc !== undefined) {
+            const res = h131g07IsTestSourceFile(fallbackSrc);
+            for (let i = 0; i < pathNodes.length; i++) { H131G07_TEST_SRC_CACHE.set(pathNodes[i], res); }
+            return res;
+        }
     }
-    return undefined;
+    return h131g07IsTestSourceFile(go?.getSrc?.());
+}
+
+const H131G07_ENCLOSING_TEST_MAIN_CACHE = new WeakMap<object, any>();
+function h131g07EnclosingTestMainClass (node: any): any {
+    if ((node === undefined) || (node === null) || (typeof node !== 'object')) { return undefined; }
+    if (H131G07_ENCLOSING_TEST_MAIN_CACHE.has(node)) { return H131G07_ENCLOSING_TEST_MAIN_CACHE.get(node); }
+    const pathNodes: any[] = [];
+    let found: any = undefined;
+    for (let cur = node; cur !== undefined; cur = cur.parent) {
+        if (H131G07_ENCLOSING_TEST_MAIN_CACHE.has(cur)) {
+            found = H131G07_ENCLOSING_TEST_MAIN_CACHE.get(cur);
+            break;
+        }
+        pathNodes.push(cur);
+        if ((cur.kind === SyntaxKind.ClassDeclaration) && (cur.name?.text === 'testMainClass')) {
+            found = cur;
+            break;
+        }
+    }
+    for (let i = 0; i < pathNodes.length; i++) { H131G07_ENCLOSING_TEST_MAIN_CACHE.set(pathNodes[i], found); }
+    return found;
 }
 
 function h131g07IsThisStringSliceProp (node: any): boolean {
@@ -59517,8 +59972,8 @@ function h143g06CollectOccurrences(go: any, scope: any, declaration: any): { wri
     if ((scope === undefined) || (typeof varName !== 'string')) { return undefined; }
     const writes: any[] = [];
     const reads: any[] = [];
-    for (const n of go.goDescendantsOf(scope)) {
-        if ((n.kind !== SyntaxKind.Identifier) || (n.text !== varName) || (n === declaration.name)) { continue; }
+    for (const n of go.goScopeIdents(scope, varName)) {
+        if (n === declaration.name) { continue; }
         const kind = nilJoinOccurrenceKind(n);
         if (kind === 'skip') { continue; }
         if ((kind === 'declaration') || (kind === 'reject')) { return undefined; }
@@ -59650,7 +60105,13 @@ function h143g06FreshLineTmp(go: any, stmt: any, base: string, lineIdx: number, 
 }
 
 function h143g06HasTmpClash(go: any, scope: any, base: string): boolean {
+    if (scope === undefined) { return false; }
     const spelled = new RegExp('^' + base + '\\d*$');
+    const idents = go.goScopeIndex?.(scope)?.idents;
+    if (idents !== undefined) {
+        for (const k of idents.keys()) { if (spelled.test(k)) { return true; } }
+        return false;
+    }
     return Boolean(go.hasNodeWhere?.(scope, (n: any) => (n.kind === SyntaxKind.Identifier) && spelled.test(n.text)));
 }
 
@@ -59709,16 +60170,18 @@ function installH143G06(goTranspiler: any): void {
         return undefined;
     });
 
+    const h143VarAnyRe = /^([ \t]*)var (\w+) any = ([^\n]+)$/;
     goInstAround(goTranspiler, 'printVariableDeclarationList', function (this: any, prev, node, identation) {
         const printed = prev.call(this, node, identation);
-        if ((typeof printed !== 'string') || (node?.declarations?.length !== 1) || (node.parent?.kind !== SyntaxKind.VariableStatement)) { return printed; }
+        if ((typeof printed !== 'string') || !printed.includes(' any = ') || (node?.declarations?.length !== 1) || (node.parent?.kind !== SyntaxKind.VariableStatement)) { return printed; }
+        const m = h143VarAnyRe.exec(printed);
+        if (m === null) { return printed; }
         const decl = node.declarations[0];
         if (!ts.isIdentifier(decl?.name) || (NIL_DECLARED_GUARD_NAMES.indexOf(decl.name.text) >= 0) || h131g07IsTestSource(this, decl)) { return printed; }
         const name = this.printNode(decl.name, 0);
-        const m = new RegExp('^([ \\t]*)var ' + name + ' any = ([^\\n]+)$').exec(printed);
-        if (m === null) { return printed; }
+        if (m[2] !== name) { return printed; }
         const indent = m[1];
-        const rhsText = m[2];
+        const rhsText = m[3];
         const scope = this.goEnclosingFunction?.(decl);
         if (scope === undefined) { return printed; }
 
