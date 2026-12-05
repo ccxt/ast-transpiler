@@ -253,6 +253,26 @@ export class RustTranspiler extends BaseTranspiler {
     private rustDeclOfIdentMemo = new WeakMap<object, WeakMap<Node, any>>();
     private rustCalleeDeclMemo = new WeakMap<object, WeakMap<Node, any>>();
     private rustTranspiledParamsMemo = new WeakMap<object, WeakMap<Node, any>>();
+    private rustMemoChecker: any = undefined;
+    private rustSymbolInner!: WeakMap<Node, any>;
+    private rustDeclaredInner!: WeakMap<Node, any>;
+    private rustDeclOfIdentInner!: WeakMap<Node, any>;
+    private rustCalleeDeclInner!: WeakMap<Node, any>;
+    private rustTranspiledParamsInner!: WeakMap<Node, any>;
+    private rustSyncCheckerMemos(checker: any): void {
+        if (checker === this.rustMemoChecker) return;
+        this.rustMemoChecker = checker;
+        const get = (slot: WeakMap<object, WeakMap<Node, any>>) => {
+            let m = slot.get(checker);
+            if (m === undefined) { m = new WeakMap(); slot.set(checker, m); }
+            return m;
+        };
+        this.rustSymbolInner = get(this.rustSymbolMemo);
+        this.rustDeclaredInner = get(this.rustDeclaredNodeMemo);
+        this.rustDeclOfIdentInner = get(this.rustDeclOfIdentMemo);
+        this.rustCalleeDeclInner = get(this.rustCalleeDeclMemo);
+        this.rustTranspiledParamsInner = get(this.rustTranspiledParamsMemo);
+    }
     private rustProducerSlotMemo = new WeakMap<Node, Map<string, string | null>>();
     private rustExactSlotMemo = new WeakMap<Node, Map<string, boolean>>();
     private rustTsDirCache = new Map<string, Array<{ file: string, path: string, text: string | undefined }> | null>();
@@ -269,15 +289,47 @@ export class RustTranspiler extends BaseTranspiler {
         return cached;
     }
     rustTsDirFiles(dir: string): Array<{ file: string, path: string, text: string | undefined }> { return this.rustTsDirFilesOrNull(dir) ?? []; }
+    private static readonly RUST_TS_HDR_RE = /^([ \t]+)((?:(?:override|async|public|protected|private|static)\s+)*)([A-Za-z_]\w*)\s*(<[^>]*>)?\s*\(/gm;
+    private static readonly RUST_CALL_INFO_CALL_RE = /\.([A-Za-z_]\w*)\s*\(/g;
+    private static readonly RUST_CALL_INFO_QUOTED_RE = /['"`]([A-Za-z_]\w*)(?=['"`])/g;
+    private rustTsFileHeadersCache = new Map<string, Array<{ is4: boolean, flags: number, name: string, parenIdx: number }>>();
+    rustTsFileHeaders(path: string, text: string): Array<{ is4: boolean, flags: number, name: string, parenIdx: number }> {
+        let hdrs = this.rustTsFileHeadersCache.get(path);
+        if (hdrs !== undefined) return hdrs;
+        hdrs = [];
+        const re = RustTranspiler.RUST_TS_HDR_RE;
+        re.lastIndex = 0;
+        let m: RegExpExecArray | null;
+        while ((m = re.exec(text)) !== null) {
+            const mods = m[2];
+            let flags = 0;
+            if (mods.length > 0) {
+                if (mods.includes('static')) flags |= 1;
+                if (mods.includes('private')) flags |= 2;
+                if (mods.includes('async')) flags |= 4;
+            }
+            if (m[4] !== undefined) flags |= 8;
+            hdrs.push({ is4: m[1] === '    ', flags, name: m[3], parenIdx: m.index + m[0].length - 1 });
+        }
+        this.rustTsFileHeadersCache.set(path, hdrs);
+        return hdrs;
+    }
     rustTsFileCallInfo(path: string, text: string): { declared4: Set<string>, calls: Map<string, number>, quoted: Set<string> } {
         let info = this.rustTsFileInfoCache.get(path);
         if (info !== undefined) return info;
         const declared4 = new Set<string>();
+        for (const h of this.rustTsFileHeaders(path, text)) {
+            if (h.is4 && (h.flags & 9) === 0) declared4.add(h.name);
+        }
         const calls = new Map<string, number>();
+        const callRe = RustTranspiler.RUST_CALL_INFO_CALL_RE;
+        callRe.lastIndex = 0;
+        let m: RegExpExecArray | null;
+        while ((m = callRe.exec(text)) !== null) calls.set(m[1], (calls.get(m[1]) ?? 0) + 1);
         const quoted = new Set<string>();
-        for (const m of text.matchAll(/^ {4}(?:(?:override|async|public|protected|private)\s+)*([A-Za-z_]\w*)\s*\(/gm)) declared4.add(m[1]);
-        for (const m of text.matchAll(/\.([A-Za-z_]\w*)\s*\(/g)) calls.set(m[1], (calls.get(m[1]) ?? 0) + 1);
-        for (const m of text.matchAll(/['"`]([A-Za-z_]\w*)(?=['"`])/g)) quoted.add(m[1]);
+        const qRe = RustTranspiler.RUST_CALL_INFO_QUOTED_RE;
+        qRe.lastIndex = 0;
+        while ((m = qRe.exec(text)) !== null) quoted.add(m[1]);
         info = { declared4, calls, quoted };
         this.rustTsFileInfoCache.set(path, info);
         return info;
@@ -296,11 +348,20 @@ export class RustTranspiler extends BaseTranspiler {
         let byName = this.rustOverrideGroupHeaderCache.get(root);
         if (byName === undefined) {
             byName = new Map();
-            const header = /^[ \t]+(?:(?:override|async|public|protected)\s+)*([A-Za-z_]\w*)\s*\(\s*([^)]*)/gm;
             for (const dir of [ '', '/pro', '/prediction', '/base' ]) {
-                for (const { file: f, text } of this.rustTsDirFiles(root + dir)) {
+                for (const { file: f, path: p, text } of this.rustTsDirFiles(root + dir)) {
                     if (dir === '/base' && f !== 'Exchange.ts' && f !== 'PredictionExchange.ts') continue;
-                    for (const m of (text ?? '').matchAll(header)) { let list = byName.get(m[1]); if (list === undefined) { list = []; byName.set(m[1], list); } list.push(m[2]); }
+                    const raw = text ?? '';
+                    for (const h of this.rustTsFileHeaders(p, raw)) {
+                        if ((h.flags & 11) !== 0) continue; // exclude static(1), private(2), generic(8)
+                        let s = h.parenIdx + 1;
+                        while (s < raw.length && raw.charCodeAt(s) <= 32) s++;
+                        const e = raw.indexOf(')', s);
+                        const params = e < 0 ? raw.slice(s) : raw.slice(s, e);
+                        let list = byName.get(h.name);
+                        if (list === undefined) { list = []; byName.set(h.name, list); }
+                        list.push(params);
+                    }
                 }
             }
             this.rustOverrideGroupHeaderCache.set(root, byName);
@@ -1978,7 +2039,13 @@ export class RustTranspiler extends BaseTranspiler {
         if (!isCallExpression(node) || !isPropertyAccessExpression((node as any).expression)) return undefined;
         const checker: any = this.checkerOrUndefined();
         if (checker === undefined) return undefined;
-        return this.rustCheckerNodeMemo(this.rustCalleeDeclMemo, checker, node, () => { try { return signatureDeclaration(checker.getResolvedSignature(node)); } catch (e) { return undefined; } });
+        this.rustSyncCheckerMemos(checker);
+        const hit = this.rustCalleeDeclInner.get(node);
+        if (hit !== undefined) return hit === RUST_MEMO_UNDEF ? undefined : hit;
+        let val: any;
+        try { val = signatureDeclaration(checker.getResolvedSignature(node)); } catch (e) { val = undefined; }
+        this.rustCalleeDeclInner.set(node, val === undefined ? RUST_MEMO_UNDEF : val);
+        return val;
     }
     private rustFunctionReturnsArrayLiteral(declaration: Node, stack: Set<Node>): boolean {
         if (stack.has(declaration)) return false;
@@ -2184,14 +2251,19 @@ export class RustTranspiler extends BaseTranspiler {
         return !params.some((p: any) => p.dotDotDotToken !== undefined) && String(param.type?.getText?.() ?? '').replace(/\s+/g, '') === 'Dict';
     }
     printOptionalParamsArg(node: any, text: string): string | undefined {
-        const tupleSlot: any = node?.parent;
-        if (isIdentifier(node) && isArrayLiteralExpression(tupleSlot) && tupleSlot.elements[1] === node && isReturnStatement(tupleSlot.parent) && this.rustBaseTupleParamsParam(this.rustDeclarationOfIdentifier(node)) && this.rustParamsDictSlot(this.rustDeclarationOfIdentifier(node))) return `Value::Dict(${text})`;
-        if ((this.rustDeclarationOfIdentifier(node) as any)?.kind === SyntaxKind.Parameter && isIdentifier(node) && this.rustParamsHelperSlot(node.parent, node) && this.rustParamsDictSlot(this.rustDeclarationOfIdentifier(node))) return this.rustLocalLastUse(node, this.rustDeclarationOfIdentifier(node)) ? `Value::Dict(${text})` : `Value::from(&${text})`;
-        if (!isIdentifier(node) || !this.rustOptionalParamsSlot(node.parent, node)) return undefined;
+        const parent: any = node?.parent;
+        if (parent === undefined || !isIdentifier(node)) return undefined;
+        if (isArrayLiteralExpression(parent)) {
+            if (parent.elements[1] !== node || !isReturnStatement(parent.parent)) return undefined;
+            const d: any = this.rustDeclarationOfIdentifier(node);
+            return this.rustBaseTupleParamsParam(d) && this.rustParamsDictSlot(d) ? `Value::Dict(${text})` : undefined;
+        }
+        if (!isCallExpression(parent)) return undefined;
         const declaration: any = this.rustDeclarationOfIdentifier(node);
-        if (declaration === undefined || declaration === node || declaration.name === node || !this.rustHandedDictLocal(declaration)) return undefined;
-        const slot: any = node.parent;
-        const wide = !/^(?:handle\w+|fetchPaginatedCall\w+)$/.test(String(slot.expression.name.text));
+        if (declaration === undefined || declaration === node || declaration.name === node) return undefined;
+        if (declaration.kind === SyntaxKind.Parameter && this.rustParamsHelperSlot(parent, node) && this.rustParamsDictSlot(declaration)) return this.rustLocalLastUse(node, declaration) ? `Value::Dict(${text})` : `Value::from(&${text})`;
+        if (!this.rustHandedDictLocal(declaration) || !this.rustOptionalParamsSlot(parent, node)) return undefined;
+        const wide = !/^(?:handle\w+|fetchPaginatedCall\w+)$/.test(String(parent.expression.name.text));
         return wide && this.rustLocalLastUse(node, declaration) ? `Value::Dict(${text})` : `Value::from(&${text})`;
     }
     printRustTupleSlotLocal(element, printedName: string, temp: string, index: number, nativeList: boolean, indent: string): string | undefined {
@@ -3500,7 +3572,17 @@ export class RustTranspiler extends BaseTranspiler {
         if (!isIdentifier(node)) return undefined;
         const checker: any = this.checkerOrUndefined();
         if (checker === undefined) return undefined;
-        return this.rustCheckerNodeMemo(this.rustDeclOfIdentMemo, checker, node, () => { try { return symbolValueDeclaration(checker.getSymbolAtLocation(node)); } catch (e) { return undefined; } });
+        this.rustSyncCheckerMemos(checker);
+        const hit = this.rustDeclOfIdentInner.get(node);
+        if (hit !== undefined) return hit === RUST_MEMO_UNDEF ? undefined : hit;
+        let val: any;
+        try {
+            let sym = this.rustSymbolInner.get(node);
+            if (sym === undefined) { sym = checker.getSymbolAtLocation(node); this.rustSymbolInner.set(node, sym === undefined ? RUST_MEMO_UNDEF : sym); }
+            val = sym === RUST_MEMO_UNDEF ? undefined : symbolValueDeclaration(sym);
+        } catch (e) { val = undefined; }
+        this.rustDeclOfIdentInner.set(node, val === undefined ? RUST_MEMO_UNDEF : val);
+        return val;
     }
     rustDictProducingInitializer(node: Node | undefined, seen: Set<Node>): boolean {
         if (node === undefined || node === null || seen.has(node)) return false;
@@ -5162,7 +5244,14 @@ export class RustTranspiler extends BaseTranspiler {
     rustDeclaredNode(node): Node | undefined {
         const checker: any = this.checkerOrUndefined();
         if (checker === undefined || node === undefined) return undefined;
-        return this.rustCheckerNodeMemo(this.rustDeclaredNodeMemo, checker, node, () => { const symbol = checker.getSymbolAtLocation(node); return symbol === undefined ? undefined : symbolValueDeclaration(symbol) ?? symbolDeclarations(symbol)[0]; });
+        this.rustSyncCheckerMemos(checker);
+        const hit = this.rustDeclaredInner.get(node);
+        if (hit !== undefined) return hit === RUST_MEMO_UNDEF ? undefined : hit;
+        let symbol = this.rustSymbolInner.get(node);
+        if (symbol === undefined) { symbol = checker.getSymbolAtLocation(node); this.rustSymbolInner.set(node, symbol === undefined ? RUST_MEMO_UNDEF : symbol); }
+        const val = symbol === RUST_MEMO_UNDEF ? undefined : symbolValueDeclaration(symbol) ?? symbolDeclarations(symbol)[0];
+        this.rustDeclaredInner.set(node, val === undefined ? RUST_MEMO_UNDEF : val);
+        return val;
     }
     printNativeBoolParamCondition(node): string | undefined {
         const inner: any = this.unwrapParens(node) ?? node;
@@ -5737,7 +5826,7 @@ export class RustTranspiler extends BaseTranspiler {
             && (this.rustSafeDictKeyOnlyLocal(declaration) || this.rust56nSliceBoundOnlyLocal(declaration))) kind = 'int';
         if (kind === undefined || kind === 'null') return undefined;
         if (this.rustSafeStringLocalIsTyped(declaration) || this.rustStringMethodLocalInit(declaration) !== undefined
-            || (kind === 'bool' && this.getRustBoolLocalInitializer(declaration, this.printNode(declaration.initializer, 0)) !== undefined)) return undefined;
+            || (kind === 'bool' && !this.rustH143R02IsSafeBoolInit(declaration.initializer) && this.getRustBoolLocalInitializer(declaration, this.rustNodeIsBoolExpression(declaration.initializer) ? '' : this.printNode(declaration.initializer, 0)) !== undefined)) return undefined;
         const checked = this.primitiveKindOfType(this.typeOfNodeIfAny(declaration.name));
         const expected = kind === 'ostr' || kind === 'str' ? 'string' : (kind === 'bool' || kind === 'obool' ? 'boolean' : 'number');
         const combinatorKind = this.rustArithCombinator(this.unwrapParens(declaration.initializer)) ? this.rustArithCallKind(declaration.initializer) : undefined;
@@ -7810,9 +7899,12 @@ export class RustTranspiler extends BaseTranspiler {
         let table = this.rustVenueReturnTypesByRoot.get(srcRoot);
         if (table !== undefined) return table;
         table = new Map();
-        const header = /^\s+(?:(?:override|async|public|protected|private|static)\s+)*([A-Za-z_]\w*)\s*\(([^)]*)\)\s*(?::\s*([^{;]+?))?\s*\{\s*$/gm;
-        for (const dir of [ '', '/pro', '/prediction' ]) {
-            for (const { text } of this.rustTsDirFiles(srcRoot + dir)) { for (const m of (text ?? '').matchAll(header)) { const types = table.get(m[1]) ?? new Set<string>(); types.add(String(m[3] ?? '').trim()); table.set(m[1], types); } }
+        const { types: familyTypes } = this.rustVenueFamilies(srcRoot);
+        for (const byName of familyTypes.values()) {
+            for (const [ name, rets ] of byName) {
+                let set = table.get(name);
+                if (set === undefined) { set = new Set<string>(rets); table.set(name, set); } else { for (const r of rets) set.add(r); }
+            }
         }
         this.rustVenueReturnTypesByRoot.set(srcRoot, table);
         return table;
@@ -7821,12 +7913,12 @@ export class RustTranspiler extends BaseTranspiler {
     rustVenueFamilies(srcRoot: string): { familyOf: Map<string, string>, types: Map<string, Map<string, Set<string>>> } {
         let cached = this.rustVenueFamiliesByRoot.get(srcRoot);
         if (cached !== undefined) return cached;
-        const header = /^\s+(?:(?:override|async|public|protected|private|static)\s+)*([A-Za-z_]\w*)\s*\(([^)]*)\)\s*(?::\s*([^{;]+?))?\s*\{\s*$/gm;
-        const texts = new Map<string, string>();
-        for (const dir of [ '', 'pro/', 'prediction/' ]) { for (const { file: f, text } of this.rustTsDirFiles(`${srcRoot}/${dir}`)) { if (text !== undefined) texts.set(dir + f, text); } }
+        const retTailRe = /^\s*(?::\s*([^{;]+?))?\s*\{[ \t\r]*$/;
+        const texts = new Map<string, { path: string, text: string }>();
+        for (const dir of [ '', 'pro/', 'prediction/' ]) { for (const { file: f, path: p, text } of this.rustTsDirFiles(`${srcRoot}/${dir}`)) { if (text !== undefined) texts.set(dir + f, { path: p, text }); } }
         const up = new Map<string, string>();
         const find = (x: string): string => { while (up.has(x) && up.get(x) !== x) x = up.get(x); return x; };
-        for (const [ rel, text ] of texts) {
+        for (const [ rel, { text } ] of texts) {
             const ext = /^export default class (\w+) extends (\w+)/m.exec(text);
             const imp = ext === null ? null : new RegExp(`^import ${ext[2]} from '(\\.[^']+)\\.js';`, 'm').exec(text);
             if (imp === null) continue;
@@ -7838,11 +7930,22 @@ export class RustTranspiler extends BaseTranspiler {
         }
         const familyOf = new Map<string, string>();
         const types = new Map<string, Map<string, Set<string>>>();
-        for (const [ rel, text ] of texts) {
+        for (const [ rel, { path: fp, text } ] of texts) {
             const family = find(rel);
             familyOf.set(rel, family);
             const byName = types.get(family) ?? new Map<string, Set<string>>();
-            for (const m of text.matchAll(header)) { const set = byName.get(m[1]) ?? new Set<string>(); set.add(String(m[3] ?? '').trim()); byName.set(m[1], set); }
+            for (const h of this.rustTsFileHeaders(fp, text)) {
+                if ((h.flags & 8) !== 0) continue;
+                const closeP = text.indexOf(')', h.parenIdx + 1);
+                if (closeP < 0) continue;
+                const nl = text.indexOf('\n', closeP + 1);
+                const tail = text.slice(closeP + 1, nl < 0 ? text.length : nl);
+                const rm = retTailRe.exec(tail);
+                if (rm === null) continue;
+                const set = byName.get(h.name) ?? new Set<string>();
+                set.add(String(rm[1] ?? '').trim());
+                byName.set(h.name, set);
+            }
             types.set(family, byName);
         }
         cached = { familyOf, types };
@@ -12750,7 +12853,12 @@ export class RustTranspiler extends BaseTranspiler {
     private rustSymbolOf(node: Node): TsSymbol | undefined {
         const checker: any = this.checkerOrUndefined();
         if (checker === undefined || node === undefined) return undefined;
-        return this.rustCheckerNodeMemo(this.rustSymbolMemo, checker, node, () => checker.getSymbolAtLocation(node));
+        this.rustSyncCheckerMemos(checker);
+        const hit = this.rustSymbolInner.get(node);
+        if (hit !== undefined) return hit === RUST_MEMO_UNDEF ? undefined : hit;
+        const val = checker.getSymbolAtLocation(node);
+        this.rustSymbolInner.set(node, val === undefined ? RUST_MEMO_UNDEF : val);
+        return val;
     }
     private rustIdentifierRefersToDeclaration(node: Identifier, declaration: VariableDeclaration | ParameterDeclaration): boolean {
         const symbol = this.rustSymbolOf(node);
@@ -15646,22 +15754,31 @@ export class RustTranspiler extends BaseTranspiler {
     rustTranspiledCalleeParams(node, methodName: string): any[] | undefined {
         const checker: any = this.checkerOrUndefined();
         if (checker === undefined) return undefined;
-        const decl = this.rustCheckerNodeMemo(this.rustTranspiledParamsMemo, checker, node, () => {
+        this.rustSyncCheckerMemos(checker);
+        const hit = this.rustTranspiledParamsInner.get(node);
+        let decl: any;
+        if (hit !== undefined) {
+            decl = hit === RUST_MEMO_UNDEF ? undefined : hit;
+        } else {
+            decl = undefined;
             let d: any;
-            try { d = signatureDeclaration(checker.getResolvedSignature(node)); } catch (e) { return undefined; }
+            try { d = signatureDeclaration(checker.getResolvedSignature(node)); } catch (e) { d = undefined; }
             d = d?.resolve?.() ?? d;
-            if (d === undefined || d.kind !== SyntaxKind.MethodDeclaration) return undefined;
-            if (d.body === undefined) {
-                const mName = isPropertyAccessExpression(node.expression) && isIdentifier(node.expression.name) ? String(node.expression.name.text) : methodName;
-                d = d.parent?.members?.find((m: any) => m.kind === SyntaxKind.MethodDeclaration && m.body !== undefined && m.name?.text === mName);
-                if (d === undefined) return undefined;
+            if (d !== undefined && d.kind === SyntaxKind.MethodDeclaration) {
+                if (d.body === undefined) {
+                    const mName = isPropertyAccessExpression(node.expression) && isIdentifier(node.expression.name) ? String(node.expression.name.text) : methodName;
+                    d = d.parent?.members?.find((m: any) => m.kind === SyntaxKind.MethodDeclaration && m.body !== undefined && m.name?.text === mName);
+                }
+                if (d !== undefined) {
+                    const sourceFile = d.getSourceFile?.();
+                    const file = String(sourceFile?.fileName ?? '');
+                    if (/ts[/]src[/]/.test(file) && !/ts[/]src[/](?:test|abstract|base[/]ws)[/]/.test(file)) {
+                        if (!/ts[/]src[/]base[/]/.test(file) || (() => { const marker = String(sourceFile.text ?? '').indexOf('METHODS BELOW THIS LINE ARE TRANSPILED FROM TYPESCRIPT'); return marker >= 0 && d.end >= marker; })()) decl = d;
+                    }
+                }
             }
-            const sourceFile = d.getSourceFile?.();
-            const file = String(sourceFile?.fileName ?? '');
-            if (!/ts[/]src[/]/.test(file) || /ts[/]src[/](?:test|abstract|base[/]ws)[/]/.test(file)) return undefined;
-            if (/ts[/]src[/]base[/]/.test(file)) { const marker = String(sourceFile.text ?? '').indexOf('METHODS BELOW THIS LINE ARE TRANSPILED FROM TYPESCRIPT'); if (marker < 0 || d.end < marker) return undefined; }
-            return d;
-        });
+            this.rustTranspiledParamsInner.set(node, decl === undefined ? RUST_MEMO_UNDEF : decl);
+        }
         return decl === undefined ? undefined : this.rustPrintedParams(decl);
     }
     printArgsForCallExpression(node, identation) { return this.rustPrintedArgs(node, identation).map((text, at) => (at < node.arguments.length ? this.rustOwnedArgText(node.arguments[at], text) : text)).join(', '); }
@@ -16193,15 +16310,41 @@ export class RustTranspiler extends BaseTranspiler {
         const v: any = this.unwrapParens(exp);
         return v?.kind === SyntaxKind.AwaitExpression && isCallExpression(this.unwrapParens(v.expression)) && this.rustDeclaredEndpointKind(this.unwrapParens(v.expression)) === 'dict';
     }
+    private rustDirExtendsByRoot = new Map<string, Map<string, Array<{ path: string, text: string }>>>();
+    rustDirExtends(dir: string): Map<string, Array<{ path: string, text: string }>> {
+        let map = this.rustDirExtendsByRoot.get(dir);
+        if (map !== undefined) return map;
+        map = new Map();
+        const extRe = /\bextends\s+([A-Za-z_]\w*)\b/g;
+        for (const { path: p, text } of this.rustTsDirFiles(dir)) {
+            if (text === undefined || !text.includes('extends')) continue;
+            let seen: Set<string> | undefined;
+            extRe.lastIndex = 0;
+            let em: RegExpExecArray | null;
+            while ((em = extRe.exec(text)) !== null) {
+                const base = em[1];
+                if (seen !== undefined && seen.has(base)) continue;
+                (seen ??= new Set<string>()).add(base);
+                let list = map.get(base);
+                if (list === undefined) { list = []; map.set(base, list); }
+                list.push({ path: p, text });
+            }
+        }
+        this.rustDirExtendsByRoot.set(dir, map);
+        return map;
+    }
     rustCalledFromOtherVenueFile(fn: any): boolean {
         const cls: any = findAncestor(fn, isClassDeclaration);
         if (!isIdentifier(fn?.name) || cls?.name === undefined) return false;
         const file = String(fn.getSourceFile?.()?.fileName ?? '').replace(/\\/g, '/');
         const m = file.match(/^(.*\/ts\/src)\/[^/]+\.ts$/);
         if (m === null) return false;
-        const child = new RegExp('\\bextends\\s+' + String(cls.name.text) + '\\b');
-        const call = new RegExp('\\bthis\\.' + String(fn.name.text) + '\\s*\\(');
-        return this.rustTsDirFiles(m[1]).some(({ path: p, text }) => p !== file && child.test(text ?? '') && call.test(text ?? ''));
+        const children = this.rustDirExtends(m[1]).get(String(cls.name.text));
+        if (children === undefined) return false;
+        const fnName = String(fn.name.text);
+        const needle = 'this.' + fnName;
+        const call = new RegExp('\\bthis\\.' + fnName + '\\s*\\(');
+        return children.some(({ path: p, text }) => p !== file && text.includes(needle) && call.test(text));
     }
     rustOtherVenueCall(exp: any, fn: any): boolean {
         let call: any = this.unwrapParens(exp);
@@ -16611,7 +16754,9 @@ export class RustTranspiler extends BaseTranspiler {
         const text = super.transformIdentifier(node, identifier);
         const optList = this.printOptListIdentifier(node, text) ?? this.printNilMapBox(node, text); if (optList !== undefined) return optList;
         const asLent = this.printLentAsArg(node, text); if (asLent !== undefined) return asLent;
-        const borrowedArg = this.printUntilSelfArg(node, text) ?? this.printExtendHeadArg(node, text) ?? this.printJwtLentArg(node, text) ?? this.printVenueDictArg(node, text) ?? this.printVenueDictValue(node, text) ?? this.printVenueDictLentValue(node, text) ?? this.printVenueDictReaderArg(node, text) ?? this.printVenueDictWholeArg(node, text) ?? this.printVenueDictWhole(node, text) ?? this.printVenueDictExtendArg(node, text) ?? this.printLentVenueArg(node, text) ?? this.printLentOptionalArg(node, text) ?? this.printBorrowedReaderArg(node, text) ?? this.printLentParamsArg(node, text) ?? this.printLentListArg(node, text) ?? this.printLentResponseArg(node, text) ?? this.printLentHelperArg(node, text) ?? this.printOptionalParamsArg(node, text) ?? this.printWsFieldBox(node, text) ?? this.printDictElementBox(node, text) ?? this.printHandedSlotBox(node, text); if (borrowedArg !== undefined) return borrowedArg;
+        const declForVenue: any = isIdentifier(node) ? this.rustDeclarationOfIdentifier(node) : undefined;
+        const isVenueParam = declForVenue?.kind === SyntaxKind.Parameter && declForVenue.name !== node && this.rustVenueDictParam(declForVenue);
+        const borrowedArg = this.printUntilSelfArg(node, text) ?? this.printExtendHeadArg(node, text) ?? this.printJwtLentArg(node, text) ?? this.printVenueDictArg(node, text) ?? (isVenueParam ? (this.printVenueDictValue(node, text) ?? this.printVenueDictLentValue(node, text) ?? this.printVenueDictReaderArg(node, text) ?? this.printVenueDictWholeArg(node, text) ?? this.printVenueDictWhole(node, text) ?? this.printVenueDictExtendArg(node, text)) : undefined) ?? this.printLentVenueArg(node, text) ?? this.printLentOptionalArg(node, text) ?? this.printBorrowedReaderArg(node, text) ?? this.printLentParamsArg(node, text) ?? this.printLentListArg(node, text) ?? this.printLentResponseArg(node, text) ?? this.printLentHelperArg(node, text) ?? this.printOptionalParamsArg(node, text) ?? this.printWsFieldBox(node, text) ?? this.printDictElementBox(node, text) ?? this.printHandedSlotBox(node, text); if (borrowedArg !== undefined) return borrowedArg;
         const containerBox = this.printRustContainerLocalBox(node, text);
         if (containerBox !== undefined) return containerBox;
         const lentBox = this.printRustLentListBox(node, text); if (lentBox !== undefined) return lentBox;
@@ -20854,11 +20999,12 @@ export class RustTranspiler extends BaseTranspiler {
         return init !== undefined && init.kind === SyntaxKind.NewExpression ? undefined : `&${text}`;
     }
     printBorrowedReaderArg(node: any, text: string): string | undefined {
+        const call: any = node?.parent;
+        if (call === undefined || !isCallExpression(call)) return undefined;
         const testLent = this.printTestReaderArg(node, text); if (testLent !== undefined) return testLent;
         if (this.rustBookDeltasSafeReadUse(node) && this.rustVenueStrListParam(this.rustDeclarationOfIdentifier(node))) return RustTranspiler.rustLentMark(text);
         if (this.rustStrListSafeStringUse(node) && this.rustVenueStrListParam(this.rustDeclarationOfIdentifier(node))) return RustTranspiler.rustLentMark(text);
-        const call: any = node.parent;
-        if (call !== undefined && isCallExpression(call) && this.rustParamShadowOf(node)?.kind === RUST_PARAM_SHADOWS.LIST && this.rustShadowListSafeReadUse(call, node)) return RustTranspiler.rustLentMark(text);
+        if (this.rustParamShadowOf(node)?.kind === RUST_PARAM_SHADOWS.LIST && this.rustShadowListSafeReadUse(call, node)) return RustTranspiler.rustLentMark(text);
         if (call !== undefined && isCallExpression(call) && call.arguments[0] === node && isPropertyAccessExpression(call.expression) && RustTranspiler.RUST_BORROWED_ANY_KEY_READERS.test(String(call.expression.name.text)) && this.rustGroupMapParamType(this.rustDeclarationOfIdentifier(node)) === RUST_MAPREF_TYPE) return RustTranspiler.rustLentMark(text);
         if (call !== undefined && isCallExpression(call) && call.arguments[0] === node && this.rustParamsDictSlotBoolRead(call) && this.rustParamsDictSlot(this.rustDeclarationOfIdentifier(node))) return `&${text}`;
         if (call === undefined || !isCallExpression(call) || call.arguments[0] !== node || !this.rustBorrowedAnyKeyReader(call)) return undefined;
@@ -26336,6 +26482,9 @@ export class RustTranspiler extends BaseTranspiler {
             names = new Set<string>();
             let srcRoot: string | undefined;
             for (const fileName of (program.getSourceFileNames?.() ?? []) as string[]) {
+                if (/\.d\.[cm]?ts$/i.test(fileName)) continue;
+                const atName = fileName.search(/[/\\]ts[/\\]src[/\\]base[/\\]/);
+                if (atName >= 0) { srcRoot ??= fileName.slice(0, atName) + '/ts/src'; continue; }
                 const sf: any = program.getSourceFile(fileName);
                 if (sf === undefined || sf.isDeclarationFile) continue;
                 const file = String(sf.fileName);
@@ -26354,8 +26503,13 @@ export class RustTranspiler extends BaseTranspiler {
         let names = this.rustVenueMethodNamesByRoot.get(srcRoot);
         if (names !== undefined) return names;
         names = new Set<string>();
-        const declared = /^\s+(?:(?:override|async|public|protected|private)\s+)*([A-Za-z_]\w*)\s*(?:<[^>]*>)?\s*\(/gm;
-        for (const dir of [ '', '/pro', '/prediction' ]) { for (const { text } of this.rustTsDirFiles(srcRoot + dir)) { for (const m of (text ?? '').matchAll(declared)) names.add(m[1]); } }
+        for (const dir of [ '', '/pro', '/prediction' ]) {
+            for (const { path: p, text } of this.rustTsDirFiles(srcRoot + dir)) {
+                for (const h of this.rustTsFileHeaders(p, text ?? '')) {
+                    if ((h.flags & 1) === 0) names.add(h.name);
+                }
+            }
+        }
         this.rustVenueMethodNamesByRoot.set(srcRoot, names);
         return names;
     }
@@ -26371,9 +26525,12 @@ export class RustTranspiler extends BaseTranspiler {
         let counts = this.rustVenueMethodDeclCountsByRoot.get(srcRoot);
         if (counts !== undefined) return counts;
         counts = new Map<string, number>();
-        const declared = /^ {4}(?:(?:override|async|public|protected|private|static)\s+)*([A-Za-z_]\w*)\s*(?:<[^>]*>)?\s*\(/gm;
         for (const [dir, weight] of [ [ '', 1 ], [ '/pro', 1 ], [ '/prediction', 1 ], [ '/base', 2 ] ] as [string, number][]) {
-            for (const { text } of this.rustTsDirFiles(srcRoot + dir)) { for (const m of (text ?? '').matchAll(declared)) counts.set(m[1], (counts.get(m[1]) ?? 0) + weight); }
+            for (const { path: p, text } of this.rustTsDirFiles(srcRoot + dir)) {
+                for (const h of this.rustTsFileHeaders(p, text ?? '')) {
+                    if (h.is4) counts.set(h.name, (counts.get(h.name) ?? 0) + weight);
+                }
+            }
         }
         this.rustVenueMethodDeclCountsByRoot.set(srcRoot, counts);
         return counts;
@@ -26388,35 +26545,57 @@ export class RustTranspiler extends BaseTranspiler {
         let names = this.rustAsyncNoValueByRoot.get(root);
         if (names === undefined) {
             names = new Set<string>();
-            const texts: string[] = [];
-            for (const dir of [ '', '/pro', '/prediction' ]) { for (const { text } of this.rustTsDirFiles(root + dir)) texts.push(text ?? ''); }
+            const entries: Array<{ path: string, text: string }> = [];
+            for (const dir of [ '', '/pro', '/prediction' ]) { for (const { path: p, text } of this.rustTsDirFiles(root + dir)) entries.push({ path: p, text: text ?? '' }); }
             const counts = this.rustVenueMethodDeclCounts(root);
-            const decl = /^ {4}((?:(?:override|async|public|protected|private|static)\s+)*)([A-Za-z_]\w*)\s*\(/gm;
             const verdict = new Map<string, boolean>();
             const venueCounts = new Map<string, number>();
-            for (const text of texts) {
-                for (const m of text.matchAll(decl)) {
-                    const name = m[2];
+            const voidRetRe = /^\s*(?::\s*Promise<void>\s*)?$/;
+            const retValRe = /\breturn\s+[^;\s]/;
+            for (const { path: p, text } of entries) {
+                for (const h of this.rustTsFileHeaders(p, text)) {
+                    if (!h.is4 || (h.flags & 8) !== 0) continue;
+                    const name = h.name;
                     venueCounts.set(name, (venueCounts.get(name) ?? 0) + 1);
-                    const close = this.rustIndexMatchClose(text, text.indexOf('(', m.index + m[0].length - 1), '(', ')');
+                    if (verdict.get(name) === false) continue;
+                    if ((h.flags & 4) === 0) { verdict.set(name, false); continue; }
+                    const close = this.rustIndexMatchClose(text, h.parenIdx, '(', ')');
                     const open = close < 0 ? -1 : text.indexOf('{', close);
-                    const end = open < 0 ? -1 : this.rustIndexMatchClose(text, open, '{', '}');
-                    const ok = end > 0 && /\basync\b/.test(m[1]) && /^\s*(?::\s*Promise<void>\s*)?$/.test(text.slice(close + 1, open)) && !/\breturn\s+[^;\s]/.test(text.slice(open, end));
-                    verdict.set(name, (verdict.get(name) ?? true) && ok);
+                    if (open < 0 || !voidRetRe.test(text.slice(close + 1, open))) { verdict.set(name, false); continue; }
+                    const end = this.rustIndexMatchClose(text, open, '{', '}');
+                    const ok = end > 0 && !retValRe.test(text.slice(open, end));
+                    verdict.set(name, ok);
                 }
             }
+            const candidates = new Set<string>();
             for (const [ name, ok ] of verdict) {
-                if (!ok || counts.get(name) !== venueCounts.get(name)) continue;
-                const refs = new RegExp(`(^[^\\n]*?)this\\.${name}\\b(\\s*\\()?`, 'gm');
-                let read = false;
-                for (const text of texts) {
-                    for (const r of text.matchAll(refs)) {
-                        const handle = /this\.(?:spawn \(|delay \([^,()]+,\s*)$/.test(r[1]);
-                        const statement = r[2] !== undefined && /^\s*(?:await\s+)?$/.test(r[1]);
-                        if (!handle && !statement) read = true;
+                if (ok && counts.get(name) === venueCounts.get(name)) candidates.add(name);
+            }
+            if (candidates.size > 0) {
+                const thisRefRe = candidates.size <= 300
+                    ? new RegExp('this\\.(' + Array.from(candidates).sort((a, b) => b.length - a.length).join('|') + ')\\b(\\s*\\()?', 'g')
+                    : /this\.([A-Za-z_]\w*)\b(\s*\()?/g;
+                const handleRe = /this\.(?:spawn \(|delay \([^,()]+,\s*)$/;
+                const stmtRe = /^\s*(?:await\s+)?$/;
+                for (const { text } of entries) {
+                    if (candidates.size === 0) break;
+                    const seenLine = new Map<string, number>();
+                    thisRefRe.lastIndex = 0;
+                    let r: RegExpExecArray | null;
+                    while ((r = thisRefRe.exec(text)) !== null) {
+                        const name = r[1];
+                        if (name === 'this') { thisRefRe.lastIndex = r.index + 5; continue; }
+                        if (!candidates.has(name)) continue;
+                        const lineStart = text.lastIndexOf('\n', r.index - 1) + 1;
+                        if (seenLine.get(name) === lineStart) continue;
+                        seenLine.set(name, lineStart);
+                        const prefix = text.slice(lineStart, r.index);
+                        const handle = handleRe.test(prefix);
+                        const statement = r[2] !== undefined && stmtRe.test(prefix);
+                        if (!handle && !statement) { candidates.delete(name); if (candidates.size === 0) break; }
                     }
                 }
-                if (!read) names.add(name);
+                for (const name of candidates) names.add(name);
             }
             this.rustAsyncNoValueByRoot.set(root, names);
         }
@@ -26424,8 +26603,9 @@ export class RustTranspiler extends BaseTranspiler {
     }
     rustIndexMatchClose(text: string, open: number, o: string, c: string): number {
         if (open < 0) return -1;
+        const oc = o.charCodeAt(0), cc = c.charCodeAt(0);
         let depth = 0;
-        for (let i = open; i < text.length; i++) { if (text[i] === o) depth++; else if (text[i] === c && --depth === 0) return i; }
+        for (let i = open; i < text.length; i++) { const ch = text.charCodeAt(i); if (ch === oc) depth++; else if (ch === cc && --depth === 0) return i; }
         return -1;
     }
     rustLentParamsSlot(call: any, arg: any): boolean {
@@ -30235,9 +30415,10 @@ export class RustTranspiler extends BaseTranspiler {
         return this.rustParameterIsClientHandle(owner) && this.rustWsHandlerMessageSlot(param.parent, param);
     }
     printVenueDictLentValue(node: any, text: string): string | undefined {
-        if (!isIdentifier(node) || !this.rustVenueDictLentValueUse(node)) return undefined;
+        if (!isIdentifier(node)) return undefined;
         const declaration: any = this.rustDeclarationOfIdentifier(node);
         if (declaration?.kind !== SyntaxKind.Parameter || declaration.name === node || !this.rustVenueDictParam(declaration)) return undefined;
+        if (!this.rustVenueDictLentValueUse(node)) return undefined;
         return `Value::Dict(std::sync::Arc::clone(${text}))`;
     }
     rustVenueDictReaderUse(id: any): boolean { const up: any = id?.parent; return up !== undefined && isCallExpression(up) && up.arguments[0] === id && this.rustBorrowedAnyKeyReader(up); }
@@ -30255,9 +30436,10 @@ export class RustTranspiler extends BaseTranspiler {
         return printed === 'Value' || printed === 'impl Into<crate::Value>';
     }
     printVenueDictWholeArg(node: any, text: string): string | undefined {
-        if (!isIdentifier(node) || !this.rustVenueDictWholeArgUse(node)) return undefined;
+        if (!isIdentifier(node)) return undefined;
         const declaration: any = this.rustDeclarationOfIdentifier(node);
         if (declaration?.kind !== SyntaxKind.Parameter || declaration.name === node || !this.rustVenueDictParam(declaration) || !this.rustVenueDictValueParam(declaration)) return undefined;
+        if (!this.rustVenueDictWholeArgUse(node)) return undefined;
         return `Value::from(${text})`;
     }
     rustVenueDictLentSlotUse(id: any): boolean {
@@ -30268,9 +30450,10 @@ export class RustTranspiler extends BaseTranspiler {
         return slot !== undefined && slot !== this.rustDeclarationOfIdentifier(id) && this.rustVenueDictParam(slot) && !this.rustVenueDictValueParam(slot);
     }
     printVenueDictReaderArg(node: any, text: string): string | undefined {
-        if (!isIdentifier(node) || !this.rustVenueDictReaderUse(node)) return undefined;
+        if (!isIdentifier(node)) return undefined;
         const declaration: any = this.rustDeclarationOfIdentifier(node);
         if (declaration?.kind !== SyntaxKind.Parameter || declaration.name === node || !this.rustVenueDictParam(declaration)) return undefined;
+        if (!this.rustVenueDictReaderUse(node)) return undefined;
         return `&${text}`;
     }
     printVenueDictExtendArg(node: any, text: string): string | undefined {
@@ -30282,9 +30465,9 @@ export class RustTranspiler extends BaseTranspiler {
     }
     printVenueDictValue(node: any, text: string): string | undefined {
         if (!isIdentifier(node)) return undefined;
-        if (!this.rustVenueDictValueUse(node)) return this.printVenueDictHandleEntry(node, text);
         const declaration: any = this.rustDeclarationOfIdentifier(node);
         if (declaration?.kind !== SyntaxKind.Parameter || declaration.name === node || !this.rustVenueDictParam(declaration)) return undefined;
+        if (!this.rustVenueDictValueUse(node)) return this.printVenueDictHandleEntry(node, text);
         if ((declaration === this.rustProHandlerShadowParam || (isMethodDeclaration(declaration.parent) && isIdentifier(declaration.parent.name) && this.rustWsHandlerMessageSlot(declaration.parent, declaration))) && this.rustVenueDictValueParam(declaration)) return `Value::from(${text})`;
         return `Value::Dict(${text}.clone())`;
     }
@@ -31296,20 +31479,24 @@ export class RustTranspiler extends BaseTranspiler {
         return this.h28r05CallersProven(method, name, at);
     }
     private static readonly H28R05_MAP_RETURNS = /^(?:Promise<)?(?:Dict|Dictionary<[A-Za-z]+>|Tickers|DepositAddresses|LastPrices|Currencies|AllGreeks)>?$/;
+    private h28r05ReturnsByRoot = new Map<string, Map<string, string>>();
+    h28r05ReturnMap(root: string): Map<string, string> {
+        let map = this.h28r05ReturnsByRoot.get(root);
+        if (map !== undefined) return map;
+        map = new Map();
+        const baseText = this.rustReadTsFileCached(root + '/base/Exchange.ts') ?? '';
+        const genericText = this.rustReadTsFileCached(root + '/base/functions/generic.ts') ?? '';
+        for (const m of baseText.matchAll(/^ {4}(?:async\s+)?([A-Za-z_]\w*)\s*\([^\n]*\)\s*:\s*([^{]+?)\s*\{\s*$/gm)) { if (!map.has(m[1])) map.set(m[1], m[2].replace(/\s+/g, '')); }
+        for (const m of genericText.matchAll(/^const ([A-Za-z_]\w*) = \([^\n]*\)\s*:\s*([^=]+?)\s*=>/gm)) { if (!map.has(m[1])) map.set(m[1], m[2].replace(/\s+/g, '')); }
+        this.h28r05ReturnsByRoot.set(root, map);
+        return map;
+    }
     h28r05CallersProven(method: any, name: string, at: number): boolean {
         const file = String(method.getSourceFile().fileName).replace(/\\/g, '/');
         const cut = file.search(/\/ts\/src\/base\//);
         if (cut < 0) return false;
         const root = file.slice(0, cut) + '/ts/src';
-        const api: any = (RustTranspiler.rustSignProofApi ??= new (tsSync as any).API({ cwd: process.cwd() }));
-        const baseText = readRustTsIndexSource(root + '/base/Exchange.ts') ?? '';
-        const genericText = readRustTsIndexSource(root + '/base/functions/generic.ts') ?? '';
-        const returns = (p: string): string | undefined => {
-            const m = new RegExp('^ {4}(?:async\\s+)?' + p + '\\s*\\([^\\n]*\\)\\s*:\\s*([^{]+?)\\s*\\{\\s*$', 'm').exec(baseText) ?? new RegExp('^const ' + p + ' = \\([^\\n]*\\)\\s*:\\s*([^=]+?)\\s*=>', 'm').exec(genericText);
-            return m === null ? undefined : m[1].replace(/\s+/g, '');
-        };
-        const declares = (t: string, n: string) => new RegExp('^ {4}(?:(?:override|async|public|protected|private)\\s+)*' + n + '\\s*\\(', 'm').test(t);
-        let total = 0;
+        const candidates: Array<{ p: string, text: string, textCalls: number }> = [];
         for (const dir of [ '', '/pro', '/prediction', '/base' ]) {
             for (const { file: f, path: p, text: raw } of this.rustTsDirFiles(root + dir)) {
                 if (dir === '/base' && f !== 'Exchange.ts') continue;
@@ -31319,17 +31506,33 @@ export class RustTranspiler extends BaseTranspiler {
                 const textCalls = info.calls.get(name) ?? 0;
                 if (textCalls === 0) continue;
                 if (dir !== '/base' && info.declared4.has(name)) return false;
-                const sf: any = this.rustParsedTsSourceFile(api, p, text);
-                const found: any[] = [];
-                for (const n of this.rustScopePropAccesses(sf, name) as any[]) { if (isCallExpression(n.parent) && n.parent.expression === n) found.push(n.parent); }
-                if (found.length !== textCalls) return false;
-                for (const call of found) {
-                    if (call.expression.expression.kind !== SyntaxKind.ThisKeyword) return false;
-                    const a: any = this.rustSkipWrappers(call.arguments?.[at]);
-                    if (a === undefined || !this.h28r05FreshMapIdent(a, call, 1, returns)) return false;
-                }
-                total += found.length;
+                candidates.push({ p, text, textCalls });
             }
+        }
+        if (candidates.length === 0) return false;
+        const thisCallRe = new RegExp('\\bthis\\s*\\.' + name + '\\s*\\(', 'g');
+        for (const { text, textCalls } of candidates) {
+            thisCallRe.lastIndex = 0;
+            let n = 0;
+            while (thisCallRe.exec(text) !== null) n++;
+            if (n < textCalls) return false;
+        }
+        candidates.sort((a, b) => (this.rustParsedTsFiles.has(a.p) ? 0 : 1) - (this.rustParsedTsFiles.has(b.p) ? 0 : 1) || a.text.length - b.text.length);
+        const api: any = (RustTranspiler.rustSignProofApi ??= new (tsSync as any).API({ cwd: process.cwd() }));
+        const retMap = this.h28r05ReturnMap(root);
+        const returns = (p: string): string | undefined => retMap.get(p);
+        let total = 0;
+        for (const { p, text, textCalls } of candidates) {
+            const sf: any = this.rustParsedTsSourceFile(api, p, text);
+            const found: any[] = [];
+            for (const n of this.rustScopePropAccesses(sf, name) as any[]) { if (isCallExpression(n.parent) && n.parent.expression === n) found.push(n.parent); }
+            if (found.length !== textCalls) return false;
+            for (const call of found) {
+                if (call.expression.expression.kind !== SyntaxKind.ThisKeyword) return false;
+                const a: any = this.rustSkipWrappers(call.arguments?.[at]);
+                if (a === undefined || !this.h28r05FreshMapIdent(a, call, 1, returns)) return false;
+            }
+            total += found.length;
         }
         return total > 0;
     }
@@ -31461,9 +31664,13 @@ export class RustTranspiler extends BaseTranspiler {
         const iter = kind === 'keys' ? 'keys).cloned().map(Value::from)' : 'values).cloned()';
         return `Value::Array(${text}.as_map().into_iter().flat_map(crate::value::HashMap::${iter}.collect())`;
     }
+    private h29r05ParamCache = new WeakMap<any, boolean>();
     h29r05OptionsParam(id: any): boolean {
         const param: any = this.rustDeclarationOfIdentifier(id);
         if (param === undefined || !isParameterDeclaration(param) || !isIdentifier(param.name) || param.dotDotDotToken !== undefined) return false;
+        const hitParam = this.h29r05ParamCache.get(param);
+        if (hitParam !== undefined) return hitParam;
+        this.h29r05ParamCache.set(param, false);
         const method: any = param.parent;
         if (!isMethodDeclaration(method) || method.body === undefined || !isIdentifier(method.name)) return false;
         const type: any = param.type;
@@ -31476,11 +31683,68 @@ export class RustTranspiler extends BaseTranspiler {
         if (cut < 0) return false;
         const root = file.slice(0, cut) + '/ts/src';
         const key = `${root}|${name}|${at}`;
-        return this.rustCachedBool(this.h29r05Decisions, key, () => this.h29r05CallersProven(root, name, at));
+        let hit = this.h29r05Decisions.get(key);
+        if (hit === undefined) {
+            this.h29r05Decisions.set(key, false);
+            try { hit = this.h29r05CallersProven(root, name, at); } catch (e) { hit = false; }
+            this.h29r05Decisions.set(key, hit);
+        }
+        this.h29r05ParamCache.set(param, hit);
+        return hit;
+    }
+    h29r05FileTextProven(text: string, name: string, at: number, textCalls: number): boolean {
+        if (text.includes('`')) return false;
+        const n = text.length, nLen = name.length;
+        const isW = (c: number) => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95;
+        let found = 0;
+        for (let idx = text.indexOf(name); idx >= 0; idx = text.indexOf(name, idx + nLen)) {
+            if ((idx > 0 && isW(text.charCodeAt(idx - 1))) || (idx + nLen < n && isW(text.charCodeAt(idx + nLen)))) continue;
+            const blkOpen = text.lastIndexOf('/*', idx);
+            if (blkOpen >= 0) {
+                const blkClose = text.indexOf('*/', blkOpen + 2);
+                if (blkClose < 0 || blkClose > idx) return false;
+            }
+            const ls = text.lastIndexOf('\n', idx - 1) + 1;
+            if (ls >= 2 && text.charCodeAt(ls - 2) === 92) return false;
+            const preLine = text.slice(ls, idx);
+            if (preLine.includes('//') || preLine.includes('/*') || preLine.includes("'") || preLine.includes('"')) return false;
+            if (!/\b(?:this|super)\s*\.\s*$/.test(preLine)) return false;
+            let p = idx + nLen;
+            while (p < n && (text.charCodeAt(p) === 32 || text.charCodeAt(p) === 9)) p++;
+            if (p >= n || text.charCodeAt(p) !== 40) return false;
+            let depth = 1, q = p + 1, argCount = 0, hasToken = false, argStart = q, targetArg = '';
+            while (q < n && depth > 0) {
+                const c = text.charCodeAt(q);
+                if (c === 39 || c === 34 || c === 96) return false;
+                if (c === 47 && q + 1 < n && (text.charCodeAt(q + 1) === 47 || text.charCodeAt(q + 1) === 42)) return false;
+                if (c === 40 || c === 91 || c === 123) { depth++; hasToken = true; }
+                else if (c === 41 || c === 93 || c === 125) {
+                    depth--;
+                    if (depth === 0) {
+                        if (hasToken) {
+                            if (argCount === at) targetArg = text.slice(argStart, q).trim();
+                            argCount++;
+                        }
+                        break;
+                    }
+                } else if (c === 44 && depth === 1) {
+                    if (argCount === at) targetArg = text.slice(argStart, q).trim();
+                    argCount++;
+                    argStart = q + 1;
+                    hasToken = false;
+                } else if (c > 32) {
+                    hasToken = true;
+                }
+                q++;
+            }
+            if (depth !== 0 || text.slice(p + 1, q).includes('...')) return false;
+            if (argCount > at && !/^this\.options(?:\[[A-Za-z_]\w*\])?$/.test(targetArg)) return false;
+            found++;
+        }
+        return found === textCalls;
     }
     h29r05CallersProven(root: string, name: string, at: number): boolean {
-        const api: any = (RustTranspiler.rustSignProofApi ??= new (tsSync as any).API({ cwd: process.cwd() }));
-        let total = 0;
+        const candidates: Array<{ p: string, text: string, textCalls: number }> = [];
         for (const dir of [ '', '/pro', '/prediction', '/base' ]) {
             for (const { file: f, path: p, text: raw } of this.rustTsDirFiles(root + dir)) {
                 if (dir === '/base' && f !== 'Exchange.ts') continue;
@@ -31489,17 +31753,35 @@ export class RustTranspiler extends BaseTranspiler {
                 if (info.quoted.has(name)) return false;
                 const textCalls = info.calls.get(name) ?? 0;
                 if (textCalls === 0) continue;
-                const sf: any = this.rustParsedTsSourceFile(api, p, text);
-                const found: any[] = [];
-                for (const n of this.rustScopePropAccesses(sf, name) as any[]) { if (isCallExpression(n.parent) && n.parent.expression === n) found.push(n.parent); }
-                if (found.length !== textCalls) return false;
-                for (const call of found) {
-                    if (call.expression.expression.kind !== SyntaxKind.ThisKeyword && call.expression.expression.kind !== SyntaxKind.SuperKeyword) return false;
-                    const a: any = call.arguments?.[at];
-                    if (a !== undefined && !this.h29r05OptionsValue(a, call, 3)) return false;
-                }
-                total += found.length;
+                candidates.push({ p, text, textCalls });
             }
+        }
+        if (candidates.length === 0) return false;
+        const recvCallRe = new RegExp('\\b(?:this|super)\\s*\\.' + name + '\\s*\\(', 'g');
+        for (const { text, textCalls } of candidates) {
+            recvCallRe.lastIndex = 0;
+            let n = 0;
+            while (recvCallRe.exec(text) !== null) n++;
+            if (n < textCalls) return false;
+        }
+        candidates.sort((a, b) => (this.rustParsedTsFiles.has(a.p) ? 0 : 1) - (this.rustParsedTsFiles.has(b.p) ? 0 : 1) || a.text.length - b.text.length);
+        const api: any = (RustTranspiler.rustSignProofApi ??= new (tsSync as any).API({ cwd: process.cwd() }));
+        let total = 0;
+        for (const { p, text, textCalls } of candidates) {
+            if (!this.rustParsedTsFiles.has(p) && this.h29r05FileTextProven(text, name, at, textCalls)) {
+                total += textCalls;
+                continue;
+            }
+            const sf: any = this.rustParsedTsSourceFile(api, p, text);
+            const found: any[] = [];
+            for (const n of this.rustScopePropAccesses(sf, name) as any[]) { if (isCallExpression(n.parent) && n.parent.expression === n) found.push(n.parent); }
+            if (found.length !== textCalls) return false;
+            for (const call of found) {
+                if (call.expression.expression.kind !== SyntaxKind.ThisKeyword && call.expression.expression.kind !== SyntaxKind.SuperKeyword) return false;
+                const a: any = call.arguments?.[at];
+                if (a !== undefined && !this.h29r05OptionsValue(a, call, 3)) return false;
+            }
+            total += found.length;
         }
         return total > 0;
     }
@@ -31808,6 +32090,40 @@ export class RustTranspiler extends BaseTranspiler {
         const list: any = declaration.parent;
         if (list?.kind !== SyntaxKind.VariableDeclarationList || list.declarations.length !== 1 || (list.flags & NodeFlags.Const) === 0) return false;
         if ((declaration.type !== undefined && declaration.type.getText() !== 'Dict[]') || this.rustTestTierSource(declaration)) return false;
+        const scope: any = this.rustEnclosingFunction(declaration);
+        if (scope === undefined || isSourceFile(scope)) return false;
+        const name = String(declaration.name.text);
+        const nameNodes = this.rustScopeNameNodes(scope, name) as any[];
+        let candidateRows = 0;
+        for (let i = 0; i < nameNodes.length; i++) {
+            const n = nameNodes[i];
+            if (n === declaration.name || n === declaration) continue;
+            if (!isIdentifier(n)) return false;
+            const parent: any = n.parent;
+            if (isPropertyAccessExpression(parent) && parent.expression === n && String(parent.name.text) === 'length') continue;
+            if (this.rustIdentifierIsPropertyName(n)) {
+                if (this.rustDeclarationOfIdentifier(n) !== declaration) continue;
+                return false;
+            }
+            if (this.rustDeclarationOfIdentifier(n) !== declaration) return false;
+            const cast: any = isAsExpression(parent) && parent.expression === n && isParenthesizedExpression(parent.parent) ? parent.parent.parent : undefined;
+            if (cast !== undefined && isPropertyAccessExpression(cast) && String(cast.name.text) === 'length') continue;
+            if (isCallExpression(parent)) {
+                if (parent.arguments.length < 2 || parent.arguments.length > 3 || parent.arguments[0] !== n || !isPropertyAccessExpression(parent.expression) || parent.expression.expression.kind !== SyntaxKind.ThisKeyword || String(parent.expression.name.text) !== 'safeDict') return false;
+                let row: any = parent.parent;
+                while (row !== undefined && (isParenthesizedExpression(row) || isAsExpression(row))) row = row.parent;
+                if (row === undefined || !isVariableDeclaration(row)) return false;
+                candidateRows++;
+            } else if (isElementAccessExpression(parent)) {
+                if (parent.expression !== n) return false;
+                const row: any = parent.parent;
+                if (row === undefined || !isVariableDeclaration(row) || row.initializer !== parent || row.type !== undefined || !isIdentifier(row.name)) return false;
+                candidateRows++;
+            } else {
+                return false;
+            }
+        }
+        if (candidateRows === 0) return false;
         const init: any = this.rustSkipWrappers(declaration.initializer);
         if (init?.kind === SyntaxKind.AwaitExpression) {
             const all: any = this.rustSkipWrappers(init.expression);
@@ -31817,11 +32133,8 @@ export class RustTranspiler extends BaseTranspiler {
         } else if (!this.rustP21SafeListEmpty(init)) {
             if (this.rustOptContainerLocals.has(declaration) || !this.rustP21TypedListLocal(declaration) || this.rustP21ReadsAwaitedLocal(init)) return false;
         }
-        const scope: any = this.rustEnclosingFunction(declaration);
-        if (scope === undefined || isSourceFile(scope)) return false;
-        const name = String(declaration.name.text);
         let rows = 0;
-        for (const n of this.rustScopeNameNodes(scope, name) as any[]) {
+        for (const n of nameNodes) {
             if (n === declaration.name || n === declaration) continue;
             if (!isIdentifier(n) || this.rustDeclarationOfIdentifier(n) !== declaration) { if (isIdentifier(n) && this.rustIdentifierIsPropertyName(n)) continue; return false; }
             const parent: any = n.parent;
