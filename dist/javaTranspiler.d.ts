@@ -30,6 +30,10 @@ export declare class JavaTranspiler extends BaseTranspiler {
         coreBody: string;
         wrapperBody: string;
     }>;
+    javaAsyncCoreSplitCache?: {
+        pattern: string;
+        re: RegExp;
+    };
     javaHandlerTables: Map<any, any>;
     javaHandlerCalls: Map<any, any>;
     javaHandlerReads: Set<string>;
@@ -77,7 +81,17 @@ export declare class JavaTranspiler extends BaseTranspiler {
     javaHeaderMapFields: ReadonlySet<string>;
     javaDescribeTreeCache: WeakMap<object, any>;
     javaDefaultedLocalNames: Map<any, string>;
+    javaDefaultedLocalNameTexts: Set<string>;
     javaCatchCauseBindings: Map<any, string>;
+    private javaReassignedVarNames;
+    private javaClassMemberNamesCache;
+    private javaCalleeDeclCache;
+    private javaSymbolIsClassCache;
+    private javaTypeSymNonTsCache;
+    private javaNodeSfCache;
+    private javaSfPathCache;
+    private javaSfTestTierCache;
+    private javaSfParamTierCache;
     javaReassigningMethods: string[];
     javaStrictEffectivelyFinal: boolean;
     javaIntegralDeclaredTypes: Set<string>;
@@ -92,12 +106,12 @@ export declare class JavaTranspiler extends BaseTranspiler {
     initConfig(): void;
     getBlockOpen(identation: any): string;
     getCustomClassName(node: any): string;
-    getClassModifier(node: any): string;
+    getClassModifier(): string;
     printNumericLiteral(node: any): any;
     printIdentifier(node: any): string;
     printConstructorDeclaration(node: any, identation: any): string;
     printNode(node: any, identation?: number): string;
-    printThisKeyword(node: any, identation: any): string;
+    printThisKeyword(node: any): string;
     printPropertyAccessModifiers(node: any): string;
     printModifiers(node: any): any;
     getMethodOverride(node: Node): Node;
@@ -250,7 +264,7 @@ export declare class JavaTranspiler extends BaseTranspiler {
     javaAsyncParamWrapperLines(node: any, identation: any, printLine: any): string;
     javaLocalDeclaredAs(node: any, printed: string, type: string): boolean;
     javaDeclaredListContains(right: any, left: any, objText: string, keyText: string): string | undefined;
-    handleTypeOfInsideBinaryExpression(node: any, _identation: any): string;
+    handleTypeOfInsideBinaryExpression(node: any): string;
     javaIsStringFieldFunctionTest(condition: any): boolean;
     printIfStatement(node: any, identation: any): string;
     javaEnclosingName(node: any, test: (current: any) => boolean, fallback: string): string;
@@ -272,7 +286,7 @@ export declare class JavaTranspiler extends BaseTranspiler {
     javaLocalUsesKeepContainerType(node: any): boolean;
     javaContainerNeutralIdentifierUse(node: any): boolean;
     javaLocalHasWriteAtAll(node: any): boolean;
-    javaLoopRebinds(node: any, symbol: any): boolean;
+    javaLoopRebinds(node: any, symbol: any, symName?: string): boolean;
     unwrapPrintTransparentExpression(node: any): any;
     javaLocalIsReassigned(node: any, admitsWrite?: (rhs: any) => boolean, handsBack?: boolean): boolean;
     isDictionaryType(node: any): boolean;
@@ -303,7 +317,6 @@ export declare class JavaTranspiler extends BaseTranspiler {
     isLeftSideOfAssignment(node: any): boolean;
     javaDeclarationOfIdentifier(expression: any): any;
     javaDeclaredMapReceiver(expression: any): boolean;
-    unwrapParenthesized(node: any): any;
     javaDeclaredListIndexRead(node: any): string | undefined;
     javaIdentifierPrintsDeclaredName(node: any): boolean;
     javaIdentifierKeepsDeclaredName(node: any): boolean;
@@ -368,12 +381,12 @@ export declare class JavaTranspiler extends BaseTranspiler {
     javaFreshExtendMap(initializer: any): boolean;
     javaBaseMapOverloadCall(arg: any): boolean;
     javaDestructuringHandsBackLocal(assignment: any, symbol: any): boolean;
-    javaPatternBindsSymbol(pattern: any, symbol: any): boolean;
+    javaPatternBindsSymbol(pattern: any, symbol: any, symName?: string): boolean;
     javaMapWriteFieldReceiver(expression: any): boolean;
     javaOwnerStoreFieldReceiver(expression: any): boolean;
     printArrayLiteralExpression(node: any): string;
     printArrayPushCall(_node: any, _identation: any, name?: any, parsedArg?: any): string;
-    printDeleteExpression(node: any, _identation: any): string;
+    printDeleteExpression(node: any): string;
     javaBaseDeclaredMapCacheField(expression: any): boolean;
     printObjectLiteralExpression(node: any, identation: any): string;
     printObjectLiteralBuilder(node: any, identation: any, keys?: string[]): string;
@@ -399,7 +412,7 @@ export declare class JavaTranspiler extends BaseTranspiler {
     printNativeEqualityIfProvable(node: any, leftText: string, rightText: string): string | undefined;
     javaPrimitiveOperandKind(node: any): any;
     javaPrintedIntCounter(node: any): boolean;
-    javaPrintedCallKind(node: any): "double" | "int" | "long";
+    javaPrintedCallKind(node: any): string;
     printJavaArrayDestructuring(left: any, right: any, identation: any): string;
     printJavaElementWrite(node: any, left: any, right: any): string;
     javaTypedViewReceiver(expression: any): boolean;
@@ -479,7 +492,7 @@ export declare class JavaTranspiler extends BaseTranspiler {
     javaArithmeticLocalIsSafeToType(scope: any, declaration: any, javaType: any): boolean;
     javaArithmeticLocalType(declaration: any): "Double" | "Long" | "String";
     javaPrintsIntegralNumber(node: any): boolean;
-    printPostFixUnaryExpression(node: any, identation: any): string;
+    printPostFixUnaryExpression(node: any): string;
     javaPrimitiveCounter(node: any): boolean;
     javaNativeNegation(node: any): boolean;
     javaNullGuardedNegationBox(node: any): string | undefined;
@@ -575,7 +588,7 @@ export declare class JavaTranspiler extends BaseTranspiler {
     printReverseCall(_node: any, _identation: any, name?: any): string;
     printPopCall(_node: any, _identation: any, name?: any): string;
     printAssertCall(_node: any, _identation: any, parsedArgs: any): string;
-    printDateNowCall(_node: any, _identation: any): string;
+    printDateNowCall(): string;
     printThrowStatement(node: any, identation: any): string;
     printForStatement(node: any, identation: any): string;
     javaMethodReturnsNonNullBoolean(method: any, depth: number): boolean;
@@ -626,7 +639,7 @@ export declare class JavaTranspiler extends BaseTranspiler {
     javaLiteralTupleElement(node: any, index: number): boolean;
     javaBaseThisCallDeclaration(node: any): any;
     printConditionUnboxed(node: any, identation: any): string;
-    printConditionalExpression(node: any, _identation: any): string;
+    printConditionalExpression(node: any): string;
     javaHandlerKey(node: any): string;
     javaHandlerMethod(reference: any): string;
     javaHandlerSlotType(parameter: any, position: any): "Client" | "Map<String, Object>";
@@ -648,7 +661,7 @@ export declare class JavaTranspiler extends BaseTranspiler {
     javaHandlerCallArgument(node: any, position: any): string;
     printJavaHandlerDispatch(node: any, identation: any): string;
     printJavaWsReceiverCall(node: any, identation: any): string | undefined;
-    javaCounterPlan(statements: any, _identation: number): Map<any, any> | undefined;
+    javaCounterPlan(statements: any): Map<any, any> | undefined;
     javaPrintBodyStatements(statements: any, identation: number): string[];
     printParseToIntDoubleProduct(node: any, left: any, right: any, leftText: string, rightText: string, op: any): string | undefined;
     javaProductFeedsBaseParseToInt(node: any): boolean;
@@ -766,7 +779,10 @@ export declare class JavaTranspiler extends BaseTranspiler {
     javaUnwrapTestExpr(node: any): any;
     printJavaTestTierComparison(left: any, right: any, op: any): string | undefined;
     printJavaTestTierArithmetic(node: any, left: any, right: any, leftText: string, rightText: string, op: any): string | undefined;
-    h131J05IsTestTier(node: any): boolean;
+    javaGetSourceFile(node: any): any;
+    javaSourceFilePath(node: any): string;
+    isTestTierFile(node: any): boolean;
+    javaIsShadowedLocal(node: any): boolean;
     h131J05TestSkippedPropertiesParam(node: any): boolean;
     h131J05TestExchangeMapCall(arg: any): boolean;
     h131J05TestMapReceiver(right: any): boolean;
@@ -790,7 +806,6 @@ export declare class JavaTranspiler extends BaseTranspiler {
     h140J04TestMapAsRead(node: any): string | undefined;
     h140J04TestMapListKeyRead(node: any): string | undefined;
     h140J04TestListRead(node: any): string | undefined;
-    h140J05IsTestTier(node: any): boolean;
     h140J05IsBaseTestBoolCall(node: any): boolean;
     h140J05IsExchangeSafeBoolCall(node: any): boolean;
     h140J05ExprPrintsPrimitiveBoolean(expr: any): boolean;
@@ -811,7 +826,6 @@ export declare class JavaTranspiler extends BaseTranspiler {
     h141J03IsNativeEqualsCall(node: any): boolean;
     h141J03IsJsonStringifyCall(node: any): boolean;
     h141J03TestHelperCall(node: any, identation: any): string | undefined;
-    h141J04IsTestTier(node: any): boolean;
     h141J04IsUnshadowedBareCall(node: any, names: Set<string>): boolean;
     h141J04IsIntCounterDecl(decl: any): boolean;
     h141J04BaseNumberReturn(node: any): boolean;

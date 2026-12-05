@@ -1,4 +1,4 @@
-import { rustDropUnusedMut } from '../src/rustUnusedMut';
+import { rustDropUnusedMut } from '../src/rustTranspiler';
 
 const fn = (body: string) => `fn f(&mut self) -> Value {\n${body}\n}\n`;
 
