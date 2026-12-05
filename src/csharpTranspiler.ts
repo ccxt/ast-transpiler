@@ -214,25 +214,45 @@ function csharpReadDeclaredMembers(root: string, owner: 'this' | 'client'): Map<
         if (!members.has(name)) { members.set(name, { type: type.replace(/\s+/g, ' ').trim(), initializer, routed, body }); }
     }
     const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+    const sectionDictRe = /^Dictionary<string,\s*IDictionary<string,\s*object>>$/;
+    const idictObjRe = /^IDictionary<string,\s*object>$/;
+    const setWordRe = /\bset\b/;
+    const wordCharsRe = /^[A-Z]\w*$/;
+    const sectionMembers: Array<[string, { type: string, initializer?: string, routed: boolean, body?: string }]> = [];
+    const idictReadOnlyMembers: Array<[string, { type: string, initializer?: string, routed: boolean, body?: string }]> = [];
+    for (const pair of members) {
+        const [ view, other ] = pair;
+        if (view.endsWith('Sections') && sectionDictRe.test(other.type)) { sectionMembers.push(pair); }
+        if (other.body !== undefined && idictObjRe.test(other.type) && !setWordRe.test(other.body)) { idictReadOnlyMembers.push(pair); }
+    }
     for (const [ name, declared ] of members) {
         const entry: CsharpDeclaredMember = { type: declared.type, initializer: declared.initializer, routed: declared.routed };
         const views: { [key: string]: { view: string, sections?: string } } = {};
-        for (const [ view, other ] of members) {
-            const match = new RegExp('^' + name + '([A-Z]\\w*)Sections$').exec(view);
-            if (match !== null && /^Dictionary<string,\s*IDictionary<string,\s*object>>$/.test(other.type)) { views[match[1].charAt(0).toLowerCase() + match[1].slice(1)] = { view: name + match[1], sections: view }; }
+        const nameLen = name.length;
+        for (let i = 0; i < sectionMembers.length; i++) {
+            const view = sectionMembers[i][0];
+            if (view.length > nameLen + 8 && view.startsWith(name)) {
+                const suffix = view.slice(nameLen, view.length - 8);
+                if (wordCharsRe.test(suffix)) { views[suffix.charAt(0).toLowerCase() + suffix.slice(1)] = { view: name + suffix, sections: view }; }
+            }
         }
-        for (const [ view, other ] of members) {
-            const match = new RegExp('^' + name + '([A-Z]\\w*)$').exec(view);
-            const key = (match === null) ? '' : match[1].charAt(0).toLowerCase() + match[1].slice(1);
-            if (match !== null && views[key] === undefined && /^IDictionary<string,\s*object>$/.test(other.type) && other.body !== undefined
-                && !/\bset\b/.test(other.body) && other.body.includes('this.' + name) && other.body.includes('ContainsKey("' + key + '")')) {
-                views[key] = { view };
+        for (let i = 0; i < idictReadOnlyMembers.length; i++) {
+            const [ view, other ] = idictReadOnlyMembers[i];
+            if (view.length > nameLen && view.startsWith(name)) {
+                const suffix = view.slice(nameLen);
+                if (wordCharsRe.test(suffix)) {
+                    const key = suffix.charAt(0).toLowerCase() + suffix.slice(1);
+                    if (views[key] === undefined && other.body!.includes('this.' + name) && other.body!.includes('ContainsKey("' + key + '")')) {
+                        views[key] = { view };
+                    }
+                }
             }
         }
         if (Object.keys(views).length > 0) { entry.views = views; }
         const dictView = members.get(name + 'Dict');
-        if (declared.type === 'object' && dictView !== undefined && /^IDictionary<string,\s*object>$/.test(dictView.type)) { entry.dictView = name + 'Dict'; }
-        if (new RegExp('public\\s+void\\s+Refresh' + capital(name) + 'Views\\s*\\(\\s*\\)').test(whole)) { entry.refresh = 'Refresh' + capital(name) + 'Views'; }
+        if (declared.type === 'object' && dictView !== undefined && idictObjRe.test(dictView.type)) { entry.dictView = name + 'Dict'; }
+        const refreshName = 'Refresh' + capital(name) + 'Views';
+        if (whole.indexOf(refreshName) !== -1 && new RegExp('public\\s+void\\s+' + refreshName + '\\s*\\(\\s*\\)').test(whole)) { entry.refresh = refreshName; }
         table.set(name, entry);
     }
     return table;
@@ -353,6 +373,11 @@ function csharpGetProgramIndex(program): {
     const thisSpawnCalls: any[] = [];
     const walk = (node: any) => {
         const k = node.kind;
+        if (k === SyntaxKind.Identifier || k === SyntaxKind.StringLiteral || k === SyntaxKind.NumericLiteral
+            || k === SyntaxKind.TrueKeyword || k === SyntaxKind.FalseKeyword || k === SyntaxKind.NullKeyword
+            || k === SyntaxKind.ThisKeyword || k === SyntaxKind.NoSubstitutionTemplateLiteral) {
+            return;
+        }
         if (k === SyntaxKind.MethodDeclaration) {
             methods.push(node);
         } else if (k === SyntaxKind.PropertyAccessExpression && node.name?.kind === SyntaxKind.Identifier) {
@@ -373,6 +398,8 @@ function csharpGetProgramIndex(program): {
     csharpProgramIndexCache.set(program, idx);
     return idx;
 }
+const csharpCensusSourceFilesCache = new WeakMap<any, any[]>();
+const csharpTypeNamesRelevantCache = new Map<string, string[]>();
 function csharpIsExchangeSourceFile(file: any): boolean {
     if (file === undefined) { return false; }
     let hit = csharpIsExchangeSourceCache.get(file);
@@ -384,11 +411,22 @@ function csharpIsExchangeSourceFile(file: any): boolean {
     return hit;
 }
 function csharpCensusSourceFiles(program): any[] {
-    return program.getSourceFileNames().map((name) => program.getSourceFile(name)).filter((file) => {
-        if ((file === undefined) || file.isDeclarationFile) { return false; }
+    let files = csharpCensusSourceFilesCache.get(program);
+    if (files !== undefined) { return files; }
+    const names: string[] = program.getSourceFileNames();
+    files = [];
+    for (let i = 0; i < names.length; i++) {
+        const raw = names[i];
+        const norm = String(raw).replace(/\\/g, '/');
+        if (norm.endsWith('.d.ts') || norm.endsWith('.d.mts') || norm.endsWith('.d.cts')) { continue; }
+        if (!norm.endsWith('/__dummy-file.ts') && norm.includes('node_modules')) { continue; }
+        const file = program.getSourceFile(raw);
+        if ((file === undefined) || file.isDeclarationFile) { continue; }
         const fileName = String(file.fileName).replace(/\\/g, '/');
-        return fileName.endsWith('/__dummy-file.ts') || !fileName.includes('node_modules');
-    });
+        if (fileName.endsWith('/__dummy-file.ts') || !fileName.includes('node_modules')) { files.push(file); }
+    }
+    csharpCensusSourceFilesCache.set(program, files);
+    return files;
 }
 function csharpMultiMapAdd(table: Map<string, any[]>, key: string, value: any) { const row = table.get(key); if (row === undefined) { table.set(key, [ value ]); } else { row.push(value); } }
 const H30_T01_BOUND_LIST_CALLEES = [ 'parseTickersList', 'parseLastPricesList', 'parseTrades' ];
@@ -625,6 +663,12 @@ export class CSharpTranspiler extends BaseTranspiler {
     csharpFlagGuardBound = new WeakSet<any>();
     csharpInOpDictBindings = new WeakMap<any, string>();
     csharpAnnotatedListLocals = new WeakSet<Node>();
+    csharpEnclosingFunctionCache = new WeakMap<any, any>();
+    csharpScopeIndexCache = new WeakMap<any, { identifiersByName: Map<string, any[]>, bindingNameNodes: any[] }>();
+    csharpScopeShadowedCache = new WeakMap<any, Set<string>>();
+    csharpClassVenuesCache = new WeakMap<any, string[]>();
+    csharpTypedCoreFileTierCache = new WeakMap<any, { valid: boolean, prediction: boolean }>();
+    csharpProFileEntryBySource = new WeakMap<any, any>();
     // ==== Config, Checker/Type Helpers, Overrides & Identifiers ====
     getBlockOpen(identation){ return "\n" + this.getIden(identation)  + this.BLOCK_OPENING_TOKEN + "\n"; }
     getMethodOverride(node: Node): Node {
@@ -652,22 +696,32 @@ export class CSharpTranspiler extends BaseTranspiler {
     printIdentifier(node) {
         const mapRow = this.annotatedMapRowUse(node);
         if (mapRow !== undefined) { return this.printNode(mapRow, 0); }
-        const guardAssign = this.csharpArrayGuardAssignedListName(node);
-        if (guardAssign !== undefined) { return guardAssign; }
-        const strGuardFix = this.csharpStringGuardFixIdentName(node);
-        if (strGuardFix !== undefined) { return strGuardFix; }
+        const parent = node?.parent;
+        const parentKind = parent?.kind;
+        if (parentKind === SyntaxKind.BinaryExpression) {
+            const guardAssign = this.csharpArrayGuardAssignedListName(node);
+            if (guardAssign !== undefined) { return guardAssign; }
+            const strGuardFix = this.csharpStringGuardFixIdentName(node);
+            if (strGuardFix !== undefined) { return strGuardFix; }
+        } else if (parentKind === SyntaxKind.CallExpression) {
+            const strGuardFix = this.csharpStringGuardFixIdentName(node);
+            if (strGuardFix !== undefined) { return strGuardFix; }
+        }
         if (this.csharpActiveShadows.size > 0) { const shadow = this.csharpShadowNameOf(node); if (shadow !== undefined) { return shadow; } }
         let idValue = node.text;
         if (this.ReservedKeywordsReplacements[idValue]) { idValue = this.ReservedKeywordsReplacements[idValue]; }
         if (idValue === "undefined") { return this.UNDEFINED_TOKEN; }
-        const parent = node?.parent;
-        const parentKind = parent?.kind;
         const skipTypeof = parentKind === SyntaxKind.NewExpression
             || parentKind === SyntaxKind.ThrowStatement
             || parentKind === SyntaxKind.PropertyAccessExpression
             || parentKind === SyntaxKind.ElementAccessExpression
-            || parent?.name === node
-            || parent?.left === node;
+            || (parentKind === SyntaxKind.BinaryExpression && parent.left === node)
+            || (parentKind !== SyntaxKind.CallExpression && parentKind !== SyntaxKind.BinaryExpression
+                && parentKind !== SyntaxKind.ArrayLiteralExpression && parentKind !== SyntaxKind.ReturnStatement
+                && parentKind !== SyntaxKind.ParenthesizedExpression && parentKind !== SyntaxKind.ConditionalExpression
+                && parentKind !== SyntaxKind.IfStatement && parentKind !== SyntaxKind.PrefixUnaryExpression
+                && parentKind !== SyntaxKind.PostfixUnaryExpression && parentKind !== SyntaxKind.AwaitExpression
+                && parent?.name === node);
         if (!skipTypeof) {
             const type = this.getChecker().getTypeAtLocation(node);
             const symbol = type?.getSymbol();
@@ -698,7 +752,38 @@ export class CSharpTranspiler extends BaseTranspiler {
     csharpIdentifierSymbol(node): any { if (node?.kind !== SyntaxKind.Identifier) { return undefined; } return this.checkerOrUndefined()?.getSymbolAtLocation(node); }
     csharpUnwrapAssertion(node) { let current = node; while (current?.kind === SyntaxKind.ParenthesizedExpression || current?.kind === SyntaxKind.AsExpression) { current = current.expression; } return current; }
     csharpCalleeResolves(node): boolean { const checker: any = this.checkerOrUndefined(); if (checker === undefined) { return false; } return checker.getResolvedSignature(node)?.declaration !== undefined; }
-    csharpEnclosingFunction(node) { return findAncestor(node?.parent, (n) => CSHARP_ENCLOSING_SCOPE_KINDS.has(n.kind)); }
+    csharpEnclosingFunction(node) {
+        if (node === undefined) { return undefined; }
+        const cached = this.csharpEnclosingFunctionCache.get(node);
+        if (cached !== undefined) { return (cached === null) ? undefined : cached; }
+        const found = findAncestor(node.parent, (n) => CSHARP_ENCLOSING_SCOPE_KINDS.has(n.kind));
+        this.csharpEnclosingFunctionCache.set(node, found ?? null);
+        return found;
+    }
+    csharpGetScopeIndex(scope): { identifiersByName: Map<string, any[]>, bindingNameNodes: any[] } {
+        let idx = this.csharpScopeIndexCache.get(scope);
+        if (idx !== undefined) { return idx; }
+        const identifiersByName = new Map<string, any[]>();
+        const bindingNameNodes: any[] = [];
+        const visit = (n: any) => {
+            const k = n.kind;
+            if (k === SyntaxKind.Identifier) {
+                const text = n.text;
+                let list = identifiersByName.get(text);
+                if (list === undefined) { list = []; identifiersByName.set(text, list); }
+                list.push(n);
+                return;
+            }
+            if ((k === SyntaxKind.Parameter || k === SyntaxKind.VariableDeclaration) && n.name?.kind === SyntaxKind.Identifier) {
+                bindingNameNodes.push(n.name);
+            }
+            n.forEachChild(visit);
+        };
+        scope.forEachChild(visit);
+        idx = { identifiersByName, bindingNameNodes };
+        this.csharpScopeIndexCache.set(scope, idx);
+        return idx;
+    }
     csharpNodeText(node) {
         if (node?.kind !== SyntaxKind.Identifier) { return undefined; }
         const text = (node as any).text ?? (node as any).escapedText;
@@ -874,14 +959,26 @@ export class CSharpTranspiler extends BaseTranspiler {
     }
     csharpTypedCoreTier(node): { prediction: boolean, venues: string[] } | undefined {
         if (this.csharpTypedCores === undefined) { return undefined; }
-        const fileName = String(node?.getSourceFile?.()?.fileName ?? '').replace(/\\/g, '/');
-        if (!fileName.includes('ts/src/') || /\/test\//.test(fileName) || fileName.includes('examples/')) { return undefined; }
-        const prediction = fileName.includes('ts/src/prediction/') || /ts\/src\/base\/PredictionExchange[^/]*\.ts$/.test(fileName);
-        return { prediction, venues: this.csharpTypedCoreVenues(node) };
+        const sf = node?.getSourceFile?.();
+        if (sf === undefined) { return undefined; }
+        let fileTier = this.csharpTypedCoreFileTierCache.get(sf);
+        if (fileTier === undefined) {
+            const fileName = String(sf.fileName ?? '').replace(/\\/g, '/');
+            const valid = fileName.includes('ts/src/') && !/\/test\//.test(fileName) && !fileName.includes('examples/');
+            const prediction = valid && (fileName.includes('ts/src/prediction/') || /ts\/src\/base\/PredictionExchange[^/]*\.ts$/.test(fileName));
+            fileTier = { valid, prediction };
+            this.csharpTypedCoreFileTierCache.set(sf, fileTier);
+        }
+        if (!fileTier.valid) { return undefined; }
+        return { prediction: fileTier.prediction, venues: this.csharpTypedCoreVenues(node) };
     }
     csharpTypedCoreVenues(node): string[] {
+        const rootOwner: any = findAncestor(node, (n) => isClassDeclaration(n));
+        if (rootOwner === undefined) { return []; }
+        const cached = this.csharpClassVenuesCache.get(rootOwner);
+        if (cached !== undefined) { return cached; }
         const venues: string[] = [];
-        let owner: any = findAncestor(node, (n) => isClassDeclaration(n));
+        let owner: any = rootOwner;
         const checker: any = this.checkerOrUndefined();
         const seen = new Set<any>();
         while ((owner !== undefined) && !seen.has(owner)) {
@@ -893,6 +990,7 @@ export class CSharpTranspiler extends BaseTranspiler {
             if ((parent === undefined) || (checker === undefined)) { break; }
             try { owner = checker.getTypeAtLocation(parent)?.getSymbol()?.valueDeclaration?.resolve(); } catch (e) { owner = undefined; }
         }
+        this.csharpClassVenuesCache.set(rootOwner, venues);
         return venues;
     }
     csharpTypedCoreType(node, name: string): string { const tier = this.csharpTypedCoreTier(node); if (tier === undefined) { return ''; } return this.csharpTypedCoreTypeIn(name, tier.prediction, tier.venues); }
@@ -1007,14 +1105,35 @@ export class CSharpTranspiler extends BaseTranspiler {
         return members.every((m) => ((m.flags & (TypeFlags.Undefined | TypeFlags.Null)) !== 0) || this.isStringType(m.flags));
     }
     csharpTypeNameIsShadowed(scope, csharpType: string): boolean {
-        const names = csharpType.match(/[A-Za-z_]\w*/g) ?? [];
-        const relevant = names.filter((n) => CSHARP_TYPE_NAMES.indexOf(n) >= 0);
-        if (relevant.length === 0 || scope === undefined) { return false; }
-        return this.hasNodeWhere(scope, (n: any) => {
-            const isBinding = (n.kind === SyntaxKind.Parameter) || (n.kind === SyntaxKind.VariableDeclaration);
-            if (isBinding && (n.name?.kind === SyntaxKind.Identifier)) { const printed = this.printNode(n.name, 0); if (relevant.indexOf(printed) >= 0) { return true; } }
+        if (scope === undefined) { return false; }
+        let relevant = csharpTypeNamesRelevantCache.get(csharpType);
+        if (relevant === undefined) {
+            const names = csharpType.match(/[A-Za-z_]\w*/g) ?? [];
+            relevant = names.filter((n) => CSHARP_TYPE_NAMES.indexOf(n) >= 0);
+            csharpTypeNamesRelevantCache.set(csharpType, relevant);
+        }
+        if (relevant.length === 0) { return false; }
+        if (this.csharpActiveShadows.size === 0) {
+            let shadowed = this.csharpScopeShadowedCache.get(scope);
+            if (shadowed === undefined) {
+                shadowed = new Set<string>();
+                const bindingNameNodes = this.csharpGetScopeIndex(scope).bindingNameNodes;
+                for (let i = 0; i < bindingNameNodes.length; i++) {
+                    const printed = this.printNode(bindingNameNodes[i], 0);
+                    if (CSHARP_TYPE_NAMES.indexOf(printed) >= 0) { shadowed.add(printed); }
+                }
+                this.csharpScopeShadowedCache.set(scope, shadowed);
+            }
+            if (shadowed.size === 0) { return false; }
+            for (let i = 0; i < relevant.length; i++) { if (shadowed.has(relevant[i])) { return true; } }
             return false;
-        });
+        }
+        const bindingNameNodes = this.csharpGetScopeIndex(scope).bindingNameNodes;
+        for (let i = 0; i < bindingNameNodes.length; i++) {
+            const printed = this.printNode(bindingNameNodes[i], 0);
+            if (relevant.indexOf(printed) >= 0) { return true; }
+        }
+        return false;
     }
     csharpTypeIsList(csharpType: string): boolean { return (csharpType === 'List<object>') || (csharpType === 'IList<object>'); }
     csharpTypeIsStringType(csharpType: string): boolean { return (csharpType === 'string') || (csharpType === 'string?'); }
@@ -1328,37 +1447,51 @@ export class CSharpTranspiler extends BaseTranspiler {
         return (typeof type === 'string') && /^I?Dictionary<string, object>$/.test(type.trim());
     }
     csharpProFileCallKinds(method, index: number, dict = false): string[] | undefined {
-        const fileName = String(method.getSourceFile?.()?.fileName ?? '').replace(/\\/g, '/');
-        const at = fileName.lastIndexOf('ts/src/');
-        if ((at < 0) || fileName.substring(at + 7).includes('/')) { return []; }
-        const pro = fileName.substring(0, at + 7) + 'pro/' + fileName.substring(at + 7);
-        let stat: any;
-        try { stat = fs.statSync(pro); } catch (e) { return []; }
-        let entry = csharpProFileIndexCache.get(pro);
-        if (entry === undefined || entry.mtimeMs !== stat.mtimeMs || entry.size !== stat.size) {
-            const text = fs.readFileSync(pro, 'utf8');
-            let file: any;
-            try {
-                const res = (CSharpTranspiler.csharpProParseApi ??= new (csharpTsSync as any).API({ cwd: process.cwd() })).createSourceFile(pro, text);
-                file = res?.sourceFile ?? res;
-                res?.dispose?.();
-            } catch (e) { return undefined; }
-            const overrides = new Set<string>();
-            const mentions = new Map<string, number>();
-            const calls = new Map<string, any[]>();
-            const visit = (n: any) => {
-                if (n === undefined) { return; }
-                if (isIdentifier(n)) {
-                    mentions.set(n.text, (mentions.get(n.text) ?? 0) + 1);
-                } else if (isMethodDeclaration(n) && isIdentifier(n.name)) {
-                    overrides.add(n.name.text);
-                } else if (isCallExpression(n) && isPropertyAccessExpression(n.expression) && isIdentifier(n.expression.name)) { csharpMultiMapAdd(calls, n.expression.name.text, n); }
-                n.forEachChild(visit);
-            };
-            visit(file);
-            entry = { mtimeMs: stat.mtimeMs, size: stat.size, overrides, mentions, calls };
-            csharpProFileIndexCache.set(pro, entry);
+        const sf = method.getSourceFile?.();
+        let entry = (sf !== undefined) ? this.csharpProFileEntryBySource.get(sf) : undefined;
+        if (entry === undefined) {
+            const fileName = String(sf?.fileName ?? '').replace(/\\/g, '/');
+            const at = fileName.lastIndexOf('ts/src/');
+            if ((at < 0) || fileName.substring(at + 7).includes('/')) {
+                if (sf !== undefined) { this.csharpProFileEntryBySource.set(sf, null); }
+                return [];
+            }
+            const pro = fileName.substring(0, at + 7) + 'pro/' + fileName.substring(at + 7);
+            let stat: any;
+            try { stat = fs.statSync(pro); } catch (e) { if (sf !== undefined) { this.csharpProFileEntryBySource.set(sf, null); } return []; }
+            entry = csharpProFileIndexCache.get(pro);
+            if (entry === undefined || entry.mtimeMs !== stat.mtimeMs || entry.size !== stat.size) {
+                const text = fs.readFileSync(pro, 'utf8');
+                let file: any;
+                try {
+                    const res = (CSharpTranspiler.csharpProParseApi ??= new (csharpTsSync as any).API({ cwd: process.cwd() })).createSourceFile(pro, text);
+                    file = res?.sourceFile ?? res;
+                    res?.dispose?.();
+                } catch (e) { return undefined; }
+                const overrides = new Set<string>();
+                const mentions = new Map<string, number>();
+                const calls = new Map<string, any[]>();
+                const visit = (n: any) => {
+                    if (n === undefined) { return; }
+                    const k = n.kind;
+                    if (k === SyntaxKind.Identifier) {
+                        mentions.set(n.text, (mentions.get(n.text) ?? 0) + 1);
+                        return;
+                    }
+                    if (k === SyntaxKind.MethodDeclaration && n.name?.kind === SyntaxKind.Identifier) {
+                        overrides.add(n.name.text);
+                    } else if (k === SyntaxKind.CallExpression && n.expression?.kind === SyntaxKind.PropertyAccessExpression && n.expression.name?.kind === SyntaxKind.Identifier) {
+                        csharpMultiMapAdd(calls, n.expression.name.text, n);
+                    }
+                    n.forEachChild(visit);
+                };
+                visit(file);
+                entry = { mtimeMs: stat.mtimeMs, size: stat.size, overrides, mentions, calls };
+                csharpProFileIndexCache.set(pro, entry);
+            }
+            if (sf !== undefined) { this.csharpProFileEntryBySource.set(sf, entry); }
         }
+        if (entry === null) { return []; }
         const name = method.name.text;
         const mentionCount = entry.mentions.get(name) ?? 0;
         if (mentionCount === 0) { return []; }
@@ -4476,53 +4609,67 @@ export class CSharpTranspiler extends BaseTranspiler {
     csharpMemberKeyVariable(key): string { const file: any = key.getSourceFile?.(); const next = (this.csharpMemberKeyCounters.get(file) ?? 0); this.csharpMemberKeyCounters.set(file, next + 1); return `inOpKey${next}`; }
     csharpLocalHoldsInferredCollection(declaration): boolean {
         if (this.csharpUniqueMethods === undefined) { return false; }
-        return this.csharpIsInferredCollectionCall(declaration.initializer) || this.hasNodeWhere(this.csharpEnclosingFunction(declaration), (n: any) =>
-            (n.kind === SyntaxKind.BinaryExpression) && (n.operatorToken.kind === SyntaxKind.EqualsToken) && (n.left.kind === SyntaxKind.Identifier)
-            && (n.left.text === declaration.name?.text) && this.csharpIsInferredCollectionCall(n.right));
+        if (this.csharpIsInferredCollectionCall(declaration.initializer)) { return true; }
+        const scope = this.csharpEnclosingFunction(declaration);
+        const varName = declaration.name?.text;
+        if (scope === undefined || typeof varName !== 'string') { return false; }
+        const ids = this.csharpGetScopeIndex(scope).identifiersByName.get(varName);
+        if (ids === undefined) { return false; }
+        for (let i = 0; i < ids.length; i++) {
+            const parent = ids[i].parent;
+            if (parent?.kind === SyntaxKind.BinaryExpression && parent.left === ids[i] && parent.operatorToken.kind === SyntaxKind.EqualsToken && this.csharpIsInferredCollectionCall(parent.right)) {
+                return true;
+            }
+        }
+        return false;
     }
     csharpLocalIsSafeToType(scope, declaration, varName: string, csharpType: string, safeAccessor = false): boolean {
         if (scope === undefined) { return false; }
-        return !this.hasNodeWhere(scope, (n: any) => {
-            if ((n.kind === SyntaxKind.Identifier) && (n.text === varName) && (n !== declaration.name)) {
-                const parent = n.parent;
-                if (parent?.kind === SyntaxKind.VariableDeclaration && parent.name === n) {
-                    return; // a sibling block-scoped declaration; it gets its own type
-                }
-                if ((parent?.kind === SyntaxKind.PostfixUnaryExpression) || (parent?.kind === SyntaxKind.PrefixUnaryExpression)) {
-                    const op = parent.operator;
-                    if ((op === SyntaxKind.PlusPlusToken) || (op === SyntaxKind.MinusMinusToken)) { return true; }
-                    if (safeAccessor && (op !== SyntaxKind.ExclamationToken) && (csharpType !== 'int') && (csharpType !== 'Int64') && (csharpType !== 'double') && !this.csharpGuardedNullableNegation(parent, csharpType)) return true;
-                }
-                if (parent?.kind === SyntaxKind.SpreadElement) { return true; }
-                if (parent?.kind === SyntaxKind.ArrayLiteralExpression
-                && parent.parent?.kind === SyntaxKind.BinaryExpression
-                && parent.parent.left === parent
-                && parent.parent.operatorToken.kind === SyntaxKind.EqualsToken
-                && ((csharpType !== 'bool') || (this.csharpBoolOptionSlotTarget(parent) !== n))) {
-                    return true;
-                }
-                if (parent?.kind === SyntaxKind.PropertyAccessExpression && parent.expression === n) {
-                    const method = parent.name?.text;
-                    if ((method === 'push') || (method === 'reverse') || (method === 'sort')) { return true; }
-                    if (safeAccessor && !this.csharpTypeIsList(csharpType) && ((method === 'join') || (method === 'shift') || (method === 'pop'))) { return true; }
-                }
-                if (safeAccessor) {
-                    if (parent?.kind === SyntaxKind.VariableDeclaration && parent.name?.kind === SyntaxKind.ArrayBindingPattern && !this.csharpTypeIsList(csharpType)) { return true; }
-                    if (!this.csharpTypeIsStringType(csharpType) && (this.csharpIsClassThrowArgument(n) || this.csharpIsDeleteKey(n))) { return true; }
-                }
-                if (parent?.kind === SyntaxKind.BinaryExpression && parent.left === n) {
-                    const op = parent.operatorToken.kind;
-                    if (op === SyntaxKind.EqualsToken) {
-                        const chainIsString = (csharpType === 'string') && (this.csharpPlusChainNonNullStringType(parent.right, declaration) === 'string');
-                        if (!chainIsString && !this.csharpWriteKeepsLocalType(parent.right, csharpType)) { return true; }
-                    } else if ((op >= SyntaxKind.FirstCompoundAssignment) && (op <= SyntaxKind.LastCompoundAssignment)) {
-                        if (!((csharpType === 'string') && (op === SyntaxKind.PlusEqualsToken))) { return true; }
-                    }
-                }
-                if (safeAccessor && (csharpType === 'string?') && this.csharpIsLeftPlusOperand(n) && !this.csharpGuardedStringConcatRead(n)) { return true; }
+        const ids = this.csharpGetScopeIndex(scope).identifiersByName.get(varName);
+        if (ids === undefined) { return true; }
+        const declName = declaration.name;
+        for (let i = 0; i < ids.length; i++) {
+            const n = ids[i];
+            if (n === declName) { continue; }
+            const parent = n.parent;
+            const pk = parent?.kind;
+            if (pk === SyntaxKind.VariableDeclaration && parent.name === n) {
+                continue; // a sibling block-scoped declaration; it gets its own type
             }
-            return false;
-        });
+            if ((pk === SyntaxKind.PostfixUnaryExpression) || (pk === SyntaxKind.PrefixUnaryExpression)) {
+                const op = parent.operator;
+                if ((op === SyntaxKind.PlusPlusToken) || (op === SyntaxKind.MinusMinusToken)) { return false; }
+                if (safeAccessor && (op !== SyntaxKind.ExclamationToken) && (csharpType !== 'int') && (csharpType !== 'Int64') && (csharpType !== 'double') && !this.csharpGuardedNullableNegation(parent, csharpType)) { return false; }
+            }
+            if (pk === SyntaxKind.SpreadElement) { return false; }
+            if (pk === SyntaxKind.ArrayLiteralExpression
+            && parent.parent?.kind === SyntaxKind.BinaryExpression
+            && parent.parent.left === parent
+            && parent.parent.operatorToken.kind === SyntaxKind.EqualsToken
+            && ((csharpType !== 'bool') || (this.csharpBoolOptionSlotTarget(parent) !== n))) {
+                return false;
+            }
+            if (pk === SyntaxKind.PropertyAccessExpression && parent.expression === n) {
+                const method = parent.name?.text;
+                if ((method === 'push') || (method === 'reverse') || (method === 'sort')) { return false; }
+                if (safeAccessor && !this.csharpTypeIsList(csharpType) && ((method === 'join') || (method === 'shift') || (method === 'pop'))) { return false; }
+            }
+            if (safeAccessor) {
+                if (pk === SyntaxKind.VariableDeclaration && parent.name?.kind === SyntaxKind.ArrayBindingPattern && !this.csharpTypeIsList(csharpType)) { return false; }
+                if (!this.csharpTypeIsStringType(csharpType) && (this.csharpIsClassThrowArgument(n) || this.csharpIsDeleteKey(n))) { return false; }
+            }
+            if (pk === SyntaxKind.BinaryExpression && parent.left === n) {
+                const op = parent.operatorToken.kind;
+                if (op === SyntaxKind.EqualsToken) {
+                    const chainIsString = (csharpType === 'string') && (this.csharpPlusChainNonNullStringType(parent.right, declaration) === 'string');
+                    if (!chainIsString && !this.csharpWriteKeepsLocalType(parent.right, csharpType)) { return false; }
+                } else if ((op >= SyntaxKind.FirstCompoundAssignment) && (op <= SyntaxKind.LastCompoundAssignment)) {
+                    if (!((csharpType === 'string') && (op === SyntaxKind.PlusEqualsToken))) { return false; }
+                }
+            }
+            if (safeAccessor && (csharpType === 'string?') && this.csharpIsLeftPlusOperand(n) && !this.csharpGuardedStringConcatRead(n)) { return false; }
+        }
+        return true;
     }
     csharpBoolOptionSlotTarget(pattern) {
         const assignment = pattern?.parent;
