@@ -523,6 +523,10 @@ export declare class GoTranspiler extends BaseTranspiler {
         text: string;
         goType: string;
     } | undefined;
+    goTypedRowTypeMetaCache: WeakMap<object, {
+        table: any;
+        props: Map<string, boolean>;
+    }>;
     goTypedRowTable(base: any, firstKey: string): any;
     goTypedRowFieldText(node: any, text: string, goType: string): {
         text: string;
@@ -850,6 +854,8 @@ export declare class GoTranspiler extends BaseTranspiler {
     goResolvedStringSliceSlot(node: any, index: number): boolean;
     goAnnotatedSliceParameterType(param: any): string | undefined;
     goBodyReadsElement(body: any, name: string): boolean;
+    goPredictionSrcCache: WeakMap<object, boolean>;
+    goUnifiedDottedCache: WeakMap<object, Map<string, [string, number[]][]>>;
     goIsPredictionFile(node: any): boolean;
     goLookupUnifiedParamSlots(table: {
         [method: string]: number[];
@@ -909,6 +915,7 @@ export declare class GoTranspiler extends BaseTranspiler {
     goAsyncBooleanParameterType(fn: any, param: any, index: number): string | undefined;
     goCallSitesPassBooleanLiteral(fn: any, index: number): boolean;
     goArgumentIsSyntacticBool(arg: any, checker: any): boolean;
+    goEnclosingClassCache: WeakMap<object, any>;
     goEnclosingClass(fn: any): any;
     goEnclosingClassName(fn: any): string | undefined;
     goPrintedArgType(arg: any): string | undefined;
@@ -930,13 +937,18 @@ export declare class GoTranspiler extends BaseTranspiler {
     goIdentifierRefersTo(node: any, other: any): boolean;
     goSameFileCallsResultCache: WeakMap<object, Map<string, any[]>>;
     goSameFileCallsOf(fn: any, name: string): Array<any>;
+    goTsSrcTreeByFile: WeakMap<object, any>;
     goTsSrcTree(file: any): any;
     goTsSrcTreeBuild(root: string): any;
     goTsSrcTreeIndex(shared: any): {
-        callIndex: Map<string, any[]>;
+        callIndex: {
+            get(name: string): Array<any> | undefined;
+        };
         fileText: Map<string, string>;
         fileClasses: Map<string, string[]>;
-        fileMethodDecls: Map<string, Set<string>>;
+        fileMethodDecls: {
+            get(file: string): Set<string> | undefined;
+        };
         classBases: Map<string, string>;
         relativeOf: Map<string, string>;
     };

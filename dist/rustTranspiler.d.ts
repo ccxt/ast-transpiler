@@ -92,6 +92,13 @@ export declare class RustTranspiler extends BaseTranspiler {
     private rustDeclOfIdentMemo;
     private rustCalleeDeclMemo;
     private rustTranspiledParamsMemo;
+    private rustMemoChecker;
+    private rustSymbolInner;
+    private rustDeclaredInner;
+    private rustDeclOfIdentInner;
+    private rustCalleeDeclInner;
+    private rustTranspiledParamsInner;
+    private rustSyncCheckerMemos;
     private rustProducerSlotMemo;
     private rustExactSlotMemo;
     private rustTsDirCache;
@@ -106,6 +113,16 @@ export declare class RustTranspiler extends BaseTranspiler {
         file: string;
         path: string;
         text: string | undefined;
+    }>;
+    private static readonly RUST_TS_HDR_RE;
+    private static readonly RUST_CALL_INFO_CALL_RE;
+    private static readonly RUST_CALL_INFO_QUOTED_RE;
+    private rustTsFileHeadersCache;
+    rustTsFileHeaders(path: string, text: string): Array<{
+        is4: boolean;
+        flags: number;
+        name: string;
+        parenIdx: number;
     }>;
     rustTsFileCallInfo(path: string, text: string): {
         declared4: Set<string>;
@@ -1885,6 +1902,11 @@ export declare class RustTranspiler extends BaseTranspiler {
     rustBalancedText(text: string): boolean;
     rustOwnContainerPayload(exp: any, kind: 'dict' | 'list'): string | undefined;
     rustAwaitedDictEndpointReturn(exp: any): boolean;
+    private rustDirExtendsByRoot;
+    rustDirExtends(dir: string): Map<string, Array<{
+        path: string;
+        text: string;
+    }>>;
     rustCalledFromOtherVenueFile(fn: any): boolean;
     rustOtherVenueCall(exp: any, fn: any): boolean;
     rustBaseListFilterOperand(exp: any, printed: string): boolean;
@@ -3380,6 +3402,8 @@ export declare class RustTranspiler extends BaseTranspiler {
     h28r05BaseDictParamEnum(node: any, parsedArg: string | undefined, kind: 'keys' | 'values'): string | undefined;
     h28r05ParamProven(param: any): boolean;
     private static readonly H28R05_MAP_RETURNS;
+    private h28r05ReturnsByRoot;
+    h28r05ReturnMap(root: string): Map<string, string>;
     h28r05CallersProven(method: any, name: string, at: number): boolean;
     h28r05FreshMapIdent(a: any, site: any, hops: number, returns: (p: string) => string | undefined): boolean;
     h28R07ResolveBox(n: any, kind: string): string | undefined;
@@ -3388,7 +3412,9 @@ export declare class RustTranspiler extends BaseTranspiler {
     h29r04ArrSource(init: any): boolean;
     private h29r05Decisions;
     h29r05OptionsDictEnum(node: any, parsedArg: string | undefined, kind: 'keys' | 'values'): string | undefined;
+    private h29r05ParamCache;
     h29r05OptionsParam(id: any): boolean;
+    h29r05FileTextProven(text: string, name: string, at: number, textCalls: number): boolean;
     h29r05CallersProven(root: string, name: string, at: number): boolean;
     h29r05OptionsValue(node: any, site: any, hops: number): boolean;
     private static readonly H29R06_FIELDS;
@@ -3673,4 +3699,5 @@ export declare class RustTranspiler extends BaseTranspiler {
     rustBoxedOptBoolCall(node: any, receiver: string, methodName: string, fixed: number, firstArg: string, requiredArgs: string, checkRecv: boolean): string | undefined;
     rustH143R04KeyToString(expr: string): string;
 }
+export declare function rustDropUnusedMut(text: string): string;
 export {};

@@ -81,7 +81,17 @@ export declare class JavaTranspiler extends BaseTranspiler {
     javaHeaderMapFields: ReadonlySet<string>;
     javaDescribeTreeCache: WeakMap<object, any>;
     javaDefaultedLocalNames: Map<any, string>;
+    javaDefaultedLocalNameTexts: Set<string>;
     javaCatchCauseBindings: Map<any, string>;
+    private javaReassignedVarNames;
+    private javaClassMemberNamesCache;
+    private javaCalleeDeclCache;
+    private javaSymbolIsClassCache;
+    private javaTypeSymNonTsCache;
+    private javaNodeSfCache;
+    private javaSfPathCache;
+    private javaSfTestTierCache;
+    private javaSfParamTierCache;
     javaReassigningMethods: string[];
     javaStrictEffectivelyFinal: boolean;
     javaIntegralDeclaredTypes: Set<string>;
@@ -276,7 +286,7 @@ export declare class JavaTranspiler extends BaseTranspiler {
     javaLocalUsesKeepContainerType(node: any): boolean;
     javaContainerNeutralIdentifierUse(node: any): boolean;
     javaLocalHasWriteAtAll(node: any): boolean;
-    javaLoopRebinds(node: any, symbol: any): boolean;
+    javaLoopRebinds(node: any, symbol: any, symName?: string): boolean;
     unwrapPrintTransparentExpression(node: any): any;
     javaLocalIsReassigned(node: any, admitsWrite?: (rhs: any) => boolean, handsBack?: boolean): boolean;
     isDictionaryType(node: any): boolean;
@@ -371,7 +381,7 @@ export declare class JavaTranspiler extends BaseTranspiler {
     javaFreshExtendMap(initializer: any): boolean;
     javaBaseMapOverloadCall(arg: any): boolean;
     javaDestructuringHandsBackLocal(assignment: any, symbol: any): boolean;
-    javaPatternBindsSymbol(pattern: any, symbol: any): boolean;
+    javaPatternBindsSymbol(pattern: any, symbol: any, symName?: string): boolean;
     javaMapWriteFieldReceiver(expression: any): boolean;
     javaOwnerStoreFieldReceiver(expression: any): boolean;
     printArrayLiteralExpression(node: any): string;
@@ -769,6 +779,7 @@ export declare class JavaTranspiler extends BaseTranspiler {
     javaUnwrapTestExpr(node: any): any;
     printJavaTestTierComparison(left: any, right: any, op: any): string | undefined;
     printJavaTestTierArithmetic(node: any, left: any, right: any, leftText: string, rightText: string, op: any): string | undefined;
+    javaGetSourceFile(node: any): any;
     javaSourceFilePath(node: any): string;
     isTestTierFile(node: any): boolean;
     javaIsShadowedLocal(node: any): boolean;

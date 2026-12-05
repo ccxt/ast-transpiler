@@ -114,6 +114,18 @@ export declare class CSharpTranspiler extends BaseTranspiler {
     csharpFlagGuardBound: WeakSet<any>;
     csharpInOpDictBindings: WeakMap<any, string>;
     csharpAnnotatedListLocals: WeakSet<Node>;
+    csharpEnclosingFunctionCache: WeakMap<any, any>;
+    csharpScopeIndexCache: WeakMap<any, {
+        identifiersByName: Map<string, any[]>;
+        bindingNameNodes: any[];
+    }>;
+    csharpScopeShadowedCache: WeakMap<any, Set<string>>;
+    csharpClassVenuesCache: WeakMap<any, string[]>;
+    csharpTypedCoreFileTierCache: WeakMap<any, {
+        valid: boolean;
+        prediction: boolean;
+    }>;
+    csharpProFileEntryBySource: WeakMap<any, any>;
     getBlockOpen(identation: any): string;
     getMethodOverride(node: Node): Node;
     printIdentifier(node: any): string;
@@ -122,7 +134,11 @@ export declare class CSharpTranspiler extends BaseTranspiler {
     csharpIdentifierSymbol(node: any): any;
     csharpUnwrapAssertion(node: any): any;
     csharpCalleeResolves(node: any): boolean;
-    csharpEnclosingFunction(node: any): Node;
+    csharpEnclosingFunction(node: any): any;
+    csharpGetScopeIndex(scope: any): {
+        identifiersByName: Map<string, any[]>;
+        bindingNameNodes: any[];
+    };
     csharpNodeText(node: any): string;
     csharpNodePositionKey(node: any): string;
     isOverrideMethod(node: any): boolean;
