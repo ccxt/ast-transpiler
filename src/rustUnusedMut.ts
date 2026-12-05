@@ -23,6 +23,9 @@ const isAssignAt = (text: string, q: number, end: number, allowBit: boolean): bo
 const BRACKET_ASSIGN_RE = /\]\s*(?:=(?![=>])|[-+*/%]=)/;
 const TUPLE_ASSIGN_RE = /^\s*\(.*\)\s*=(?![=>])/;
 const TOKEN_RE = /[{}]|\/\/[^\n]*|"(?:\\.|[^"\\])*"|(?<!\w)r(#{0,6})"[\s\S]*?"\1|'(?:\\.|[^'\\\n])'/g;
+const DECL_RE = /(?<![\w.])let mut ([A-Za-z_]\w*)\b(?!\s*!)/g;
+const IDENT_RE = /[A-Za-z_]\w*/g;
+const REF_MUT_RE = /ref\s+mut\b/g;
 
 /** Fallback brace matcher only if a `let mut` starts inside a string/comment. */
 function blockEndFallback(text: string, at: number): number {
@@ -102,56 +105,46 @@ function mutated(text: string, start: number, end: number, name: string, occs: n
         if (q < le && text.charCodeAt(q) === 91 && BRACKET_ASSIGN_RE.test(text.slice(ls, le))) return true;
         if (ls !== lastLine) {
             lastLine = ls;
-            if (text.indexOf('(', ls) >= 0 && text.indexOf('(', ls) < le && TUPLE_ASSIGN_RE.test(text.slice(ls, le))) return true;
+            const lp = text.indexOf('(', ls);
+            if (lp >= 0 && lp < le && TUPLE_ASSIGN_RE.test(text.slice(ls, le))) return true;
         }
     }
     return false;
 }
-
 /** `let mut x` -> `let x` for every binding the rest of its block never mutates. */
 export function rustDropUnusedMut(text: string): string {
-    const decl = /(?<![\w.])let mut ([A-Za-z_]\w*)\b(?!\s*!)/g;
     const matches: Array<{ idx: number, after: number, name: string, end: number }> = [];
     const byName = new Map<string, number[]>();
-    for (const m of text.matchAll(decl)) {
+    for (const m of text.matchAll(DECL_RE)) {
         matches.push({ idx: m.index, after: m.index + m[0].length, name: m[1], end: -1 });
         if (!byName.has(m[1])) byName.set(m[1], []);
     }
     if (matches.length === 0) return text;
-    // Single native-regex pass for brace boundaries
     const frames: number[][] = [[]];
     let mi = 0, tm: RegExpExecArray | null;
     TOKEN_RE.lastIndex = 0;
     while ((tm = TOKEN_RE.exec(text)) !== null) {
         const pos = tm.index, tok = tm[0];
         while (mi < matches.length && matches[mi].after <= pos) frames[frames.length - 1].push(mi++);
-        if (tok === '{') {
-            frames.push([]);
-        } else if (tok === '}') {
-            const closed = frames.pop()!;
-            for (const k of closed) matches[k].end = pos + 1;
+        if (tok === '{') frames.push([]);
+        else if (tok === '}') {
+            for (const k of frames.pop()!) matches[k].end = pos + 1;
             if (frames.length === 0) frames.push([]);
         } else {
             const tokEnd = pos + tok.length;
-            while (mi < matches.length && matches[mi].after < tokEnd) {
-                matches[mi].end = blockEndFallback(text, matches[mi].after);
-                mi++;
-            }
+            while (mi < matches.length && matches[mi].after < tokEnd) matches[mi].end = blockEndFallback(text, matches[mi++].after);
         }
     }
     while (mi < matches.length) matches[mi++].end = text.length;
     for (const f of frames) for (const k of f) matches[k].end = text.length;
-    // Single pass indexing all word occurrences of candidate names
-    const identRe = /[A-Za-z_]\w*/g;
+    IDENT_RE.lastIndex = 0;
     let im: RegExpExecArray | null;
-    while ((im = identRe.exec(text)) !== null) {
+    while ((im = IDENT_RE.exec(text)) !== null) {
         const list = byName.get(im[0]);
         if (list !== undefined) list.push(im.index);
     }
     const refMutS: number[] = [], refMutE: number[] = [];
-    if (text.includes('ref')) {
-        for (const m of text.matchAll(/ref\s+mut\b/g)) { refMutS.push(m.index); refMutE.push(m.index + m[0].length); }
-    }
+    if (text.includes('ref')) for (const m of text.matchAll(REF_MUT_RE)) { refMutS.push(m.index); refMutE.push(m.index + m[0].length); }
     const parts: string[] = [];
     let last = 0;
     for (const m of matches) {
