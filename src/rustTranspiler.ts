@@ -219,16 +219,16 @@ export const rustDispatch = {
         }
     },
 };
-// ==== Class Fields, Constructor & Config ====
+// ==== Class Fields, Constructor & InitConfig ====
 export class RustTranspiler extends BaseTranspiler {
     private rustScopeIndexes = new WeakMap<Node, RustScopeIndex>();
-    rustScopeIndex(scope: Node): RustScopeIndex { let index = this.rustScopeIndexes.get(scope); if (index === undefined) { index = rustBuildScopeIndex(scope); this.rustScopeIndexes.set(scope, index); } return index; }
+    scopeIndex(scope: Node): RustScopeIndex { let index = this.rustScopeIndexes.get(scope); if (index === undefined) { index = rustBuildScopeIndex(scope); this.rustScopeIndexes.set(scope, index); } return index; }
     rustWalkScope(scope: Node, visit: (n: any) => number | void): void {
-        const { nodes, end } = this.rustScopeIndex(scope);
+        const { nodes, end } = this.scopeIndex(scope);
         for (let i = 0; i < nodes.length;) { const r = visit(nodes[i]); if (r === RUST_WALK_STOP) return; i = r === RUST_WALK_SKIP ? end[i] : i + 1; }
     }
-    rustScopeNameNodes(scope: Node, name: string): Node[] { return rustScopeNameTable(this.rustScopeIndex(scope)).get(name) ?? RUST_EMPTY_NODES; }
-    rustScopePropAccesses(scope: Node, name: string): PropertyAccessExpression[] { return rustScopePropAccessTable(this.rustScopeIndex(scope)).get(name) ?? (RUST_EMPTY_NODES as any); }
+    rustScopeNameNodes(scope: Node, name: string): Node[] { return rustScopeNameTable(this.scopeIndex(scope)).get(name) ?? RUST_EMPTY_NODES; }
+    rustScopePropAccesses(scope: Node, name: string): PropertyAccessExpression[] { return rustScopePropAccessTable(this.scopeIndex(scope)).get(name) ?? (RUST_EMPTY_NODES as any); }
     private rustMethodReturnsCache = new WeakMap<Node, Node[]>();
     rustMethodReturns(method: any): Node[] {
         let list = this.rustMethodReturnsCache.get(method);
@@ -424,7 +424,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (getType?.seed === undefined || getType.original === undefined) return;
         const kinds = RustTranspiler.RUST_PREFETCH_TYPE_KINDS;
         const nodes: Node[] = [];
-        for (const n of this.rustScopeIndex(node).nodes) { if (kinds.has(n.kind) && !getType.has(n)) nodes.push(n); }
+        for (const n of this.scopeIndex(node).nodes) { if (kinds.has(n.kind) && !getType.has(n)) nodes.push(n); }
         if (nodes.length === 0) return;
         let results: unknown[];
         try {
@@ -514,7 +514,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (mapRow !== undefined) { return this.printNode(mapRow, 0); }
         const name = String(node.text);
         const slotValue = this.printMarketSlotParamValue(node); if (slotValue !== undefined) return slotValue;
-        const scalarPrecArg = this.printH131R04ScalarPrecisionArg(node); if (scalarPrecArg !== undefined) return scalarPrecArg;
+        const scalarPrecArg = this.printScalarPrecisionArg(node); if (scalarPrecArg !== undefined) return scalarPrecArg;
         const currencySlot = this.printCurrencySlotParamValue(node) ?? this.printCurrencyLocalValue(node); if (currencySlot !== undefined) return currencySlot;
         const recordBox = this.printRecordElemBox(node); if (recordBox !== undefined) return recordBox;
         const marketValue = this.printTypedMarketValueUse(node);
@@ -540,13 +540,13 @@ export class RustTranspiler extends BaseTranspiler {
             up = up.parent;
         }
         if (up === undefined || !isBinaryExpression(up) || up.parent?.kind !== SyntaxKind.ExpressionStatement || !isIdentifier(up.left)) return false;
-        const own = this.rustSymbolOf(node);
-        if (own === undefined || this.rustSymbolOf(up.left) !== own) return false;
+        const own = this.symbolOf(node);
+        if (own === undefined || this.symbolOf(up.left) !== own) return false;
         let count = 0;
-        const visit = (n: any) => { if (isIdentifier(n) && this.rustSymbolOf(n) === own) count++; n.forEachChild?.(visit); };
+        const visit = (n: any) => { if (isIdentifier(n) && this.symbolOf(n) === own) count++; n.forEachChild?.(visit); };
         const right: any = up.right;
         if (isIdentifier(right)) return false;
-        for (const n of this.rustScopeNameNodes(this.rustEnclosingFunction(node), String(node.text)) as any[]) { if (n.pos >= right.pos && n.end <= right.end && this.rustSymbolOf(n) === own) count++; }
+        for (const n of this.rustScopeNameNodes(this.enclosingFunction(node), String(node.text)) as any[]) { if (n.pos >= right.pos && n.end <= right.end && this.symbolOf(n) === own) count++; }
         return count === 1;
     }
     private static readonly RUST_HOISTING_WORDS = /\b(?:watch|watchMultiple|fetchOrderBookSnapshot|unWatch|client|spawn|delay|fetchTickers|extend|fetch|sendEvmTransaction)\b/;
@@ -570,7 +570,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (scalar !== undefined) return RustTranspiler.RUST_COPY_SCALAR_KINDS.has(scalar);
         const nil = this.rustNilLocalOfIdentifier(node)?.kind;
         if (nil === 'int' || nil === 'bool' || this.rustMarketSlotParamOf(node) !== undefined || this.rustCurrencySlotParamOf(node) !== undefined || this.rustOptArgScalarOf(node) !== undefined) return true;
-        const symbol = this.rustSymbolOf(node);
+        const symbol = this.symbolOf(node);
         if (symbol !== undefined && this.rustI64Counters.get(String(node.text)) === symbol) return true;
         const declaration: any = this.rustDeclarationOfIdentifier(node);
         if (declaration === undefined || declaration.name === node || !isIdentifier(declaration.name) || !isVariableDeclaration(declaration) && !isParameterDeclaration(declaration)) return false;
@@ -581,9 +581,9 @@ export class RustTranspiler extends BaseTranspiler {
             && !this.rustOwnedDeadBeforeWrite(node, declaration)
             && !this.rustOwnedOtherArmLastUse(node, declaration)
             && !this.rustOwnedThrownErrorArg(node, declaration)) return false;
-        const scope: any = this.rustEnclosingFunction(declaration);
-        const own = this.rustSymbolOf(node);
-        for (const n of this.rustScopeNameNodes(scope, String(declaration.name.text))) { if (n === node || n === declaration.name || this.rustSymbolOf(n) !== own) continue; if (this.rustEnclosingFunction(n) !== scope) return false; }
+        const scope: any = this.enclosingFunction(declaration);
+        const own = this.symbolOf(node);
+        for (const n of this.rustScopeNameNodes(scope, String(declaration.name.text))) { if (n === node || n === declaration.name || this.symbolOf(n) !== own) continue; if (this.enclosingFunction(n) !== scope) return false; }
         return true;
     }
     rustIsImportedValueName(node): boolean {
@@ -725,7 +725,7 @@ export class RustTranspiler extends BaseTranspiler {
     }
     printNativeTruthiness(node): string | undefined {
         if (!this.isBooleanValueFamilyOperand(node) || !this.printsValueExpression(node) || !this.isBooleanOrUndefinedType(this.typeOfNodeIfAny(node)) || !this.isBareBoolEmissionSafe(node)) { return undefined; }
-        const optBool = this.rustH143R02OptBoolTruthiness(node);
+        const optBool = this.rustOptBoolTruthiness(node);
         if (optBool !== undefined) return optBool;
         return `matches!(${this.printNode(node, 0)}, Value::Bool(true))`;
     }
@@ -869,7 +869,7 @@ export class RustTranspiler extends BaseTranspiler {
             const typedStringLocal = this.rustStringLocalIdentifierIsTyped(other);
             if (literalKind === 'null') {
                 if (typedStringLocal) return `${this.printNode(other, 0)}.${operator === '==' ? 'is_none' : 'is_some'}()`;
-                const optBoolNull = this.rustH143R02OptBoolNullCompare(other, operator);
+                const optBoolNull = this.rustOptBoolNullCompare(other, operator);
                 if (optBoolNull !== undefined) return optBoolNull;
                 return `${this.printNode(other, 0)} ${operator} Value::Null`;
             }
@@ -888,7 +888,7 @@ export class RustTranspiler extends BaseTranspiler {
                 const value = literal.kind === SyntaxKind.TrueKeyword ? 'true' : 'false';
                 const flag = this.printTypedMarketRead(this.unwrapParens(other), true);
                 if (flag !== undefined && !flag.includes('Some(true)')) return ((operator === '==') === (value === 'true')) ? flag : `!${flag}`;
-                const optBoolLit = this.rustH143R02OptBoolLiteralCompare(other, operator, value);
+                const optBoolLit = this.rustOptBoolLiteralCompare(other, operator, value);
                 if (optBoolLit !== undefined) return optBoolLit;
                 if (otherKind !== 'boolean' && !this.rustBooleanComparableType(otherType)) return undefined;
                 return `${this.printNode(other, 0)}.as_bool() ${operator} Some(${value})`;
@@ -925,7 +925,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (this.rustReadBearerKind(node.expression) === 'list' || this.rustBorrowedListUse(node.expression) || this.rustLentListUse(node.expression)) return this.printNativeLength(node, receiver);
         if (isIdentifier(node.expression) && this.rustMarketStoreOf(node.expression) !== undefined && this.rust65eByIdListLocal(this.rustMarketStoreOf(node.expression))) return this.printNativeLength(node, receiver);
         if (this.provenListValue(node.expression)) return `${receiver}.as_array().map_or(Value::Int(0), |__a| Value::Int(__a.len() as i64))`;
-        return this.arrLength(node, receiver) ?? this.rustWsCacheAliasLength(node) ?? this.printH140R07TestLength(node, receiver) ?? `get_array_length(&${receiver})`;
+        return this.arrLength(node, receiver) ?? this.rustWsCacheAliasLength(node) ?? this.printTestLength(node, receiver) ?? `get_array_length(&${receiver})`;
     }
     private rustNativeLengths = new WeakMap<any, string>();
     printNativeLength(node: any, place: string): string { this.rustNativeLengths.set(node, place); return `Value::Int(${place}.len() as i64)`; }
@@ -943,7 +943,7 @@ export class RustTranspiler extends BaseTranspiler {
         const symbol = (this.typeOfNodeIfAny(receiver) as any)?.getSymbol?.();
         return symbol !== undefined && /^(Indexed|Counted)?OrderBook$/.test(symbol.name);
     }
-    rustSliceLiteralBound(node): number | undefined {
+    sliceLiteralBound(node): number | undefined {
         if (node === undefined) return undefined;
         if (isNumericLiteral(node)) { const value = Number(node.text); return Number.isSafeInteger(value) ? value : undefined; }
         if (isPrefixUnaryExpression(node) && node.operator === SyntaxKind.MinusToken && isNumericLiteral(node.operand)) { const value = Number(node.operand.text); return Number.isSafeInteger(value) ? -value : undefined; }
@@ -962,11 +962,11 @@ export class RustTranspiler extends BaseTranspiler {
         if (node === undefined || !isCallExpression(node) || !isPropertyAccessExpression(node.expression)) { return undefined; }
         const args = node.arguments ?? [];
         if (args.length === 0 || args.length > 2 || this.primitiveKindOfType(this.typeOfNodeIfAny(node.expression.expression)) !== 'string' || typeof receiverText !== 'string' || receiverText.includes('\n')) return undefined;
-        const start = this.rustSliceLiteralBound(args[0]);
+        const start = this.sliceLiteralBound(args[0]);
         if (start === undefined) return undefined;
         let end = '__l';
         if (args[1] !== undefined && args[1].kind !== SyntaxKind.NullKeyword && args[1].kind !== SyntaxKind.UndefinedKeyword) {
-            const bound = this.rustSliceLiteralBound(args[1]);
+            const bound = this.sliceLiteralBound(args[1]);
             if (bound === undefined) return undefined;
             end = this.rustSliceClampedIndex(bound);
         }
@@ -1022,7 +1022,7 @@ export class RustTranspiler extends BaseTranspiler {
         return /^"(?:[^"\\]|\\.)*"$/.test(literal) ? literal : undefined;
     }
     printNativeBookMetaWrite(baseExpr, keyNode, keyText, valueText): string | undefined {
-        if (!isIdentifier(baseExpr) || !isStringLiteral(keyNode) || this.rustH141R02PlainOrderBookDict(baseExpr)) return undefined;
+        if (!isIdentifier(baseExpr) || !isStringLiteral(keyNode) || this.rustPlainOrderBookDict(baseExpr)) return undefined;
         const isEntry = this.rustReadsOrderbooksEntry(baseExpr);
         if (!isEntry && !RustTranspiler.RUST_ORDERBOOK_META_FIELDS.has(keyNode.text)) return undefined;
         if (this.rustDictBearerDeclaration(baseExpr) !== undefined || this.rustMapParamDeclaration(baseExpr) !== undefined) { return undefined; }
@@ -1057,12 +1057,12 @@ export class RustTranspiler extends BaseTranspiler {
         if (src === undefined || !isPropertyAccessExpression(src) || String(src.name.text) !== 'hashmap') return undefined;
         const holder: any = this.rustSkipWrappers(src.expression);
         let cacheRecv: string | undefined;
-        if (this.rustWsCacheField(holder)) {
+        if (this.wsCacheField(holder)) {
             cacheRecv = `self.${String(holder.name.text)}`;
         } else if (isIdentifier(holder)) {
             const hd: any = this.rustSingleLocalDeclaration(holder);
             const hinit: any = hd !== undefined && isVariableDeclaration(hd) ? this.rustSkipWrappers(hd.initializer) : undefined;
-            if (hinit !== undefined && this.rustWsCacheField(hinit)) cacheRecv = `self.${String(hinit.name.text)}`;
+            if (hinit !== undefined && this.wsCacheField(hinit)) cacheRecv = `self.${String(hinit.name.text)}`;
             else if (this.rustWsCacheUses.get(holder) === 'bare') cacheRecv = super.printIdentifier(holder);
         }
         if (cacheRecv === undefined || !this.rustWsStrKey(init.arguments[1]) || !this.rustWsStrKey(keyNode)) return undefined;
@@ -1094,7 +1094,7 @@ export class RustTranspiler extends BaseTranspiler {
         return isPropertyAccessExpression(store) && store.expression.kind === SyntaxKind.ThisKeyword && store.name.text === 'orderbooks';
     }
     printNativeDictInsert(baseExpr, keyNode, keyText, valueText): string | undefined {
-        const fresh = this.rustFreshDictInsertReceiver(baseExpr, keyNode) ?? this.rustFreshDictDynamicKeyReceiver(baseExpr, keyNode) ?? this.rustPlainUntaggedInsertReceiver(baseExpr, keyNode) ?? this.rustH141R02PlainOrderBookInsertReceiver(baseExpr);
+        const fresh = this.rustFreshDictInsertReceiver(baseExpr, keyNode) ?? this.rustFreshDictDynamicKeyReceiver(baseExpr, keyNode) ?? this.rustPlainUntaggedInsertReceiver(baseExpr, keyNode) ?? this.rustPlainOrderBookInsertReceiver(baseExpr);
         const receiver = fresh ?? this.rustNativeInsertReceiver(baseExpr);
         if (receiver === undefined || (fresh === undefined && !this.rustReceiverStaysDict(baseExpr, receiver))) { return undefined; }
         if (!receiver.isField && this.rustLocalInitReadsTaggedContainer(baseExpr)) { return undefined; }
@@ -1121,7 +1121,7 @@ export class RustTranspiler extends BaseTranspiler {
         const rowRead: any = this.rustSkipWrappers(keyNode);
         const plainRead = receiver.isField && isElementAccessExpression(rowRead) && isStringLiteral(rowRead.argumentExpression) && isIdentifier(this.rustSkipWrappers(rowRead.expression));
         if ((!plainRead && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) || (receiver.isField ? key.includes('self') : new RegExp(`\\b${receiver.text}\\b`).test(key))) { return undefined; }
-        return this.rustH143R04KeyToString(key);
+        return this.rustKeyToString(key);
     }
     nestedDictWrite(baseExpr, keyNodes: any[], keyTexts: string[], valueText: string, fallbackText: string): string | undefined {
         const receiver = this.rustNativeInsertReceiver(baseExpr);
@@ -1152,7 +1152,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (isStringLiteral(keyNode)) { const keyLiteral = keyText.match(/^Value::Str\((.+)\.(?:to_string|into)\(\)\)$/); return keyLiteral === null ? undefined : keyLiteral[1]; }
         const key = keyText.trim();
         if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || key === 'self' || !this.rustKeyIsProvenString(keyNode) || new RegExp(`\\b${receiver.text}\\b`).test(key)) { return undefined; }
-        return this.rustStringLocalIdentifierIsTyped(keyNode) ? `${key}.as_str()` : `&${this.rustH143R04KeyToString(key)}`;
+        return this.rustStringLocalIdentifierIsTyped(keyNode) ? `${key}.as_str()` : `&${this.rustKeyToString(key)}`;
     }
     rustNativeInsertReceiver(expr): { text: string, isField: boolean, plain: boolean, nameNode: any } | undefined {
         if (isIdentifier(expr)) { const plain = this.rustInsertIdentifierReceiver(expr); return plain === undefined ? undefined : { text: expr.text, isField: false, plain, nameNode: expr }; }
@@ -1188,15 +1188,15 @@ export class RustTranspiler extends BaseTranspiler {
     static readonly RUST_TAGGED_CONTAINER_FIELDS = new Set([ 'hashmap', 'subscriptions', 'futures' ]);
     rustInsertReceiverBuildsPlainDict(declaration: VariableDeclaration): boolean {
         const name = String((declaration.name as Identifier).text);
-        const scope = this.rustEnclosingFunction(declaration);
+        const scope = this.enclosingFunction(declaration);
         if (!this.rustPlainDictLiteral(declaration.initializer) || scope === undefined) { return false; }
-        const declarationSymbol = this.rustSymbolOf(declaration.name as Identifier);
+        const declarationSymbol = this.symbolOf(declaration.name as Identifier);
         let plain = true;
         this.rustWalkScope(scope, (n) => {
             if (!plain || !isBinaryExpression(n) || n.operatorToken.kind !== SyntaxKind.EqualsToken) { return; }
             const left: any = n.left;
             if (isIdentifier(left) && String(left.text) === name
-                && (declarationSymbol === undefined || this.rustSymbolOf(left) === declarationSymbol)) {
+                && (declarationSymbol === undefined || this.symbolOf(left) === declarationSymbol)) {
                 plain = this.rustPlainDictLiteral(n.right) || this.rustTypeIsUndefinedish(n.right);
             } else if (isArrayLiteralExpression(left) && left.elements.some((e) => isIdentifier(e) && String(e.text) === name)) { plain = this.rustHandlerTupleCall(n.right); }
         });
@@ -1208,29 +1208,29 @@ export class RustTranspiler extends BaseTranspiler {
         const field: any = init.arguments[0];
         if (!isPropertyAccessExpression(field) || field.expression.kind !== SyntaxKind.ThisKeyword || !RustTranspiler.RUST_PLAIN_DICT_FIELDS.has(field.name.text) || !this.rustPlainDictLiteral(init.arguments[2])) { return false; }
         const name = String((declaration.name as Identifier).text);
-        const declarationSymbol = this.rustSymbolOf(declaration.name as Identifier);
-        const scope = this.rustEnclosingFunction(declaration);
+        const declarationSymbol = this.symbolOf(declaration.name as Identifier);
+        const scope = this.enclosingFunction(declaration);
         let rebound = scope === undefined;
         this.rustWalkScope(scope, (n) => {
-            if (!rebound && isBinaryExpression(n) && n.operatorToken.kind === SyntaxKind.EqualsToken && isIdentifier(n.left) && String(n.left.text) === name && (declarationSymbol === undefined || this.rustSymbolOf(n.left) === declarationSymbol)) rebound = true;
+            if (!rebound && isBinaryExpression(n) && n.operatorToken.kind === SyntaxKind.EqualsToken && isIdentifier(n.left) && String(n.left.text) === name && (declarationSymbol === undefined || this.symbolOf(n.left) === declarationSymbol)) rebound = true;
         });
         return !rebound;
     }
     rustDeclaredFreshDictLocal(declaration: VariableDeclaration): boolean {
         if (declaration.type === undefined || !isIdentifier(declaration.name) || !/\/ts\/src\/[^/]+\.ts$/.test(this.provenDictFieldPath(declaration))) return false;
         const annotated = this.getCheckedTypeOf(declaration.type);
-        const scope = this.rustEnclosingFunction(declaration);
+        const scope = this.enclosingFunction(declaration);
         if (annotated === undefined || !this.isProvenMapType(annotated) || scope === undefined || isObjectLiteralExpression(this.rustSkipWrappers(declaration.initializer))
             || !this.rustFreshDictProducer(declaration.initializer)) return false;
         const name = String(declaration.name.text);
-        const declarationSymbol = this.rustSymbolOf(declaration.name);
+        const declarationSymbol = this.symbolOf(declaration.name);
         let fresh = true;
         this.rustWalkScope(scope, (n) => {
             if (!fresh) return RUST_WALK_STOP;
             if (n !== declaration && this.rustBindsName(n, name)) { fresh = false; return RUST_WALK_STOP; }
             if (isArrayLiteralExpression(n) && isBinaryExpression(n.parent) && n.parent.left === n && n.elements.some((e) => isIdentifier(e) && String(e.text) === name)) { fresh = false; return RUST_WALK_STOP; }
             if (isBinaryExpression(n) && rustIsAssignmentOperator(n.operatorToken.kind) && isIdentifier(n.left) && String(n.left.text) === name
-                && (declarationSymbol === undefined || this.rustSymbolOf(n.left) === declarationSymbol)
+                && (declarationSymbol === undefined || this.symbolOf(n.left) === declarationSymbol)
                 && (n.operatorToken.kind !== SyntaxKind.EqualsToken || !this.rustFreshDictProducer(n.right))) { fresh = false; return RUST_WALK_STOP; }
         });
         return fresh;
@@ -1252,12 +1252,12 @@ export class RustTranspiler extends BaseTranspiler {
     rustPlainUntaggedDictLocal(declaration: VariableDeclaration, visited: Set<Node> = new Set()): 'dict' | 'elem' | undefined {
         if (visited.has(declaration) || !isIdentifier(declaration.name) || declaration.initializer === undefined) return undefined;
         visited.add(declaration);
-        const scope = this.rustEnclosingFunction(declaration);
+        const scope = this.enclosingFunction(declaration);
         if (scope === undefined) return undefined;
         const isBaseTier = RustTranspiler.RUST_BASE_TIER_FILE.test(String(declaration.getSourceFile?.()?.fileName ?? ''));
         const isConst = (declaration.parent.flags & NodeFlags.Const) !== 0;
         const name = String(declaration.name.text);
-        const declSym = this.rustSymbolOf(declaration.name);
+        const declSym = this.symbolOf(declaration.name);
         const initKind = this.rustUntaggedDictSource(declaration.initializer, visited, isBaseTier, isConst);
         if (initKind === undefined) return undefined;
         let ok = true;
@@ -1267,7 +1267,7 @@ export class RustTranspiler extends BaseTranspiler {
             if (n !== declaration && this.rustBindsName(n, name)) { ok = false; return RUST_WALK_STOP; }
             if (isArrayLiteralExpression(n) && isBinaryExpression(n.parent) && n.parent.left === n && n.elements.some((e) => isIdentifier(e) && String(e.text) === name)) { ok = false; return RUST_WALK_STOP; }
             if (isBinaryExpression(n) && rustIsAssignmentOperator(n.operatorToken.kind) && isIdentifier(n.left) && String(n.left.text) === name
-                && (declSym === undefined || this.rustSymbolOf(n.left) === declSym)) {
+                && (declSym === undefined || this.symbolOf(n.left) === declSym)) {
                 if (n.operatorToken.kind !== SyntaxKind.EqualsToken) { ok = false; return RUST_WALK_STOP; }
                 const rk = this.rustUntaggedDictSource(n.right, visited, isBaseTier, false);
                 if (rk === undefined) { ok = false; return RUST_WALK_STOP; }
@@ -1373,7 +1373,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (isParameterDeclaration(declaration) && this.rustParamStaysPlainDict(declaration)) { return true; }
         const name = ident.text;
         const initializer = declaration.initializer;
-        const scope = this.rustEnclosingFunction(declaration);
+        const scope = this.enclosingFunction(declaration);
         if (initializer === undefined || isElementAccessExpression(initializer) || declaration.name?.kind !== SyntaxKind.Identifier || scope === undefined) { return false; }
         let safe = this.rustWriteDictShape(this.typeOfNodeIfAny(ident)) && this.rustWriteDictShape(this.typeOfNodeIfAny(initializer));
         this.rustWalkScope(scope, (n) => {
@@ -1387,7 +1387,7 @@ export class RustTranspiler extends BaseTranspiler {
     }
     rustFieldStaysDict(baseExpr, fieldName: string): boolean {
         if (RustTranspiler.RUST_TAGGED_HANDLE_FIELDS.has(fieldName) || (!this.rustWriteDictShape(this.typeOfNodeIfAny(baseExpr)) && !RustTranspiler.RUST_PLAIN_DICT_FIELDS.has(fieldName))) { return false; }
-        const scope = this.rustEnclosingFunction(baseExpr);
+        const scope = this.enclosingFunction(baseExpr);
         if (scope === undefined) { return false; }
         let safe = true;
         this.rustWalkScope(scope, (n) => {
@@ -1404,7 +1404,7 @@ export class RustTranspiler extends BaseTranspiler {
     rustParamStaysPlainDict(declaration: ParameterDeclaration): boolean {
         if (declaration.type === undefined || declaration.name?.kind !== SyntaxKind.Identifier) { return false; }
         const type = this.getCheckedTypeOf(declaration.type);
-        const scope = this.rustEnclosingFunction(declaration);
+        const scope = this.enclosingFunction(declaration);
         if (type === undefined || !this.isProvenMapType(type) || scope === undefined) { return false; }
         const name = String((declaration.name as Identifier).text);
         let plain = true;
@@ -1460,7 +1460,7 @@ export class RustTranspiler extends BaseTranspiler {
         case SyntaxKind.ConditionalExpression: return parent.condition === current;
         case SyntaxKind.PrefixUnaryExpression: return parent.operator === SyntaxKind.ExclamationToken;
         case SyntaxKind.BinaryExpression: return parent.operatorToken.kind === SyntaxKind.AmpersandAmpersandToken || parent.operatorToken.kind === SyntaxKind.BarBarToken;
-        case SyntaxKind.CallExpression: return this.rustH140R07Enabled(parent) && isIdentifier(parent.expression) && String(parent.expression.text) === 'assert' && parent.arguments[0] === current;
+        case SyntaxKind.CallExpression: return this.rustTestVecHelpersEnabled(parent) && isIdentifier(parent.expression) && String(parent.expression.text) === 'assert' && parent.arguments[0] === current;
         }
         return false;
     }
@@ -1502,7 +1502,7 @@ export class RustTranspiler extends BaseTranspiler {
     nativeIndexOfLiteralTestText(op, left, right): string | undefined {
         const call: any = this.orderedComparisonOperand(left);
         if (call === undefined || !isCallExpression(call) || !isPropertyAccessExpression(call.expression) || call.expression.name.text !== 'indexOf' || call.arguments?.length !== 1) { return undefined; }
-        const bound = this.rustSliceLiteralBound(this.orderedComparisonOperand(right));
+        const bound = this.sliceLiteralBound(this.orderedComparisonOperand(right));
         const yes = (op === SyntaxKind.GreaterThanEqualsToken && bound === 0) || (op === SyntaxKind.GreaterThanToken && bound === -1);
         const no = op === SyntaxKind.LessThanToken && bound === 0;
         if (!yes && !no) return undefined;
@@ -1529,12 +1529,12 @@ export class RustTranspiler extends BaseTranspiler {
         return native === undefined ? undefined : `${leftText} = ${native}`;
     }
     printNativeArithmetic(op, left, right, leftText, rightText): string | undefined {
-        if (op === SyntaxKind.PercentToken) return this.printRustNativeMod(left, right, leftText, rightText) ?? this.rustNativeArithmetic(op, left, right, leftText, rightText);
+        if (op === SyntaxKind.PercentToken) return this.printRustNativeMod(left, right, leftText, rightText) ?? this.nativeArithmetic(op, left, right, leftText, rightText);
         if (op !== SyntaxKind.PlusToken && op !== SyntaxKind.MinusToken && op !== SyntaxKind.AsteriskToken && op !== SyntaxKind.SlashToken) { return undefined; }
         let leftType, rightType;
         try { const checker = this.getChecker(); leftType = checker.getTypeAtLocation(left); rightType = checker.getTypeAtLocation(right); } catch (e) { return undefined; }
         const nativeIntResult = this.rustNativeAddSubtract(op, left, right, leftType, rightType, leftText, rightText); if (nativeIntResult !== undefined) return nativeIntResult;
-        const r16 = this.rustNativeArithmetic(op, left, right, leftText, rightText); if (r16 !== undefined) return r16;
+        const r16 = this.nativeArithmetic(op, left, right, leftText, rightText); if (r16 !== undefined) return r16;
         const r20 = this.nativeNumericAdd(op, left, right, leftText, rightText); if (r20 !== undefined) return r20;
         if (op === SyntaxKind.PlusToken && (this.isNativeStringConcatPair(leftType, rightType) || this.concatIsAnchored(left, right, leftType, rightType)
             || this.strOrNullConcatIsAnchored(left, right, leftType, rightType))) {
@@ -1573,7 +1573,7 @@ export class RustTranspiler extends BaseTranspiler {
     // ==== Call Expressions, Args, Built-ins & Operators ====
     printCustomBinaryExpressionIfAny(node, identation) {
         const exchangeFieldOp = this.printExchangeParamFieldOp(node); if (exchangeFieldOp !== undefined) return exchangeFieldOp;
-        const scalarNullOp = this.rustH131R04ScalarPrecisionNullTest(node); if (scalarNullOp !== undefined) return `Value::Bool(${scalarNullOp})`;
+        const scalarNullOp = this.rustScalarPrecisionNullTest(node); if (scalarNullOp !== undefined) return `Value::Bool(${scalarNullOp})`;
         const { left, right } = node;
         const op = node.operatorToken.kind;
         const isAssign = op === SyntaxKind.EqualsToken;
@@ -1583,7 +1583,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (isAssign && left.kind === SyntaxKind.ArrayLiteralExpression) {
             const untilWrite = this.printRustUntilPairWrite(left, right); if (untilWrite !== undefined) return untilWrite;
             const tmpName = '__destr_tmp';
-            const paVec = this.rustH140R05PromiseAllVecText(right);
+            const paVec = this.rustPromiseAllVecText(right);
             const rhs = paVec ?? this.printNode(right, 0);
             const nativeList = paVec !== undefined || this.rustNativeListSource(right);
             const head = paVec !== undefined ? `let ${tmpName}: Vec<Value> = ${paVec}` : (nativeList ? `let ${tmpName}: Vec<Value> = ${rhs}.as_array().cloned().unwrap_or_default()` : `let ${tmpName} = ${rhs}`);
@@ -1605,7 +1605,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (marketWrite !== undefined) return marketWrite;
         if (isAssign && this.rustTypedListField(left)) return `${this.printNode(left, 0)} = ${isArrayLiteralExpression(this.rustSkipWrappers(right)) && this.rustSkipWrappers(right).elements.length === 0 ? 'std::sync::Arc::new(Vec::new())' : `${this.printNode(right, 0).trim()}.into_list()`}`;
         const optContainerWrite = isAssign && isIdentifier(left) ? this.printOptContainerWrite(left, right, identation) ?? this.printOptListWrite(left, right) ?? this.printExtendReuseWrite(left, right) ?? this.printSbAliasWrite(node, left, right) ?? this.printGuardedOptDictWrite(node, left, right) : undefined;
-        if (optContainerWrite !== undefined) return (this as any).rustH105R05IntSafeDictAssign(right, optContainerWrite) ?? optContainerWrite;
+        if (optContainerWrite !== undefined) return (this as any).rustIntSafeDictAssign(right, optContainerWrite) ?? optContainerWrite;
         const nilMapWrite = isAssign && isIdentifier(left) ? this.printNilMapWrite(left, right, identation) : undefined; if (nilMapWrite !== undefined) return nilMapWrite;
         if (isAssign && this.rustHandedRewriteOf(left) !== undefined) {
             const rhs: any = this.rustSkipWrappers(right);
@@ -1614,11 +1614,11 @@ export class RustTranspiler extends BaseTranspiler {
             if (this.rustHandedSlotIdentifier(rhs) && this.rustLocalLastUse(rhs, this.rustDeclaredNode(rhs))) return `${target} = \u0004${super.transformIdentifier(rhs, this.ReservedKeywordsReplacements[rhs.text] ?? rhs.text)}`;
             const value = self ? `self.omit(\u0004${target}, ${this.printNode(rhs.arguments[1], 0).trim()}, &[])` : this.printNode(right, 0).trim();
             const assign = `${target} = ${value}.into_dict()`;
-            return (this as any).rustH105R05IntSafeDictAssign(right, assign) ?? assign;
+            return (this as any).rustIntSafeDictAssign(right, assign) ?? assign;
         }
         if (isAssign && this.rustNilSlotDictOf(left) !== undefined) {
             const assign = `${super.transformIdentifier(left, this.ReservedKeywordsReplacements[left.text] ?? left.text)} = ${this.printNode(right, 0).trim()}.into_dict()`;
-            return (this as any).rustH105R05IntSafeDictAssign(right, assign) ?? assign;
+            return (this as any).rustIntSafeDictAssign(right, assign) ?? assign;
         }
         const nilWrite = isAssign && isIdentifier(left) ? this.printRustNilLocalWrite(left, right) : undefined;
         if (nilWrite !== undefined) return nilWrite;
@@ -1629,7 +1629,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (scalarWrite !== undefined) return scalarWrite;
         const scalarBinary = this.printRustScalarBinary(node); if (scalarBinary !== undefined) return scalarBinary;
         const handleWrite = isAssign ? this.printClientHandleSubscriptionWrite(left, right) : undefined; if (handleWrite !== undefined) return handleWrite;
-        const clientFieldWrite = isAssign ? this.printH131R06ClientFieldWrite(left, right) : undefined; if (clientFieldWrite !== undefined) return clientFieldWrite;
+        const clientFieldWrite = isAssign ? this.printClientScalarFieldWrite(left, right) : undefined; if (clientFieldWrite !== undefined) return clientFieldWrite;
         if (isAssign && left.kind === SyntaxKind.ElementAccessExpression) {
             const keys: any[] = [];
             let baseExpr: any = left;
@@ -1645,7 +1645,7 @@ export class RustTranspiler extends BaseTranspiler {
             const nestedKeyWrite = keyStrs.length > 1 ? this.printNestedFieldKeyWrite(left, acc, ((owned) => owned.startsWith('\u0004') ? owned : RustTranspiler.cloneIfBareLocal(owned))(this.rustOwnedArgText(right, rhs.trim()))) : undefined; if (nestedKeyWrite !== undefined) return nestedKeyWrite;
             const untilWrite = keyStrs.length === 1 ? this.printUntilHeadKeyWrite(left, right, rhs) ?? this.printReuseDynamicKeyWrite(left, right, rhs) ?? this.print84dStoreKeyWrite(left, right, rhs) ?? this.printNilMapKeyWrite(left, right, rhs) : undefined; if (untilWrite !== undefined) return untilWrite;
             const slotNested = keyStrs.length > 1 ? this.printSlotNestedInsert(left, right, this.rustOwnedArgText(right, rhs.trim())) : undefined; if (slotNested !== undefined) return slotNested;
-            const h30r06 = keyStrs.length > 1 ? this.h30r06CacheRowFeeWrite(baseExpr, keys, right, rhs, identation) : undefined; if (h30r06 !== undefined) return h30r06;
+            const cacheRowFeeWrite = keyStrs.length > 1 ? this.rustCacheRowFeeWrite(baseExpr, keys, right, rhs, identation) : undefined; if (cacheRowFeeWrite !== undefined) return cacheRowFeeWrite;
             const rowNested = keyStrs.length > 1 ? this.printCacheRowNestedWrite(baseExpr, keyStrs, this.rustOwnedArgText(right, rhs.trim())) : undefined; if (rowNested !== undefined) return rowNested;
             const counterKey: any = keyStrs.length === 1 ? this.rustSkipWrappers(keys[0]) : undefined;
             const counterKeyText = counterKey !== undefined && this.rustI64CounterOperand(counterKey) ? `Value::Int(${String(counterKey.text)})` : undefined;
@@ -1654,9 +1654,9 @@ export class RustTranspiler extends BaseTranspiler {
                 ? `{ let __be_tmp = ${rhs.trim()}; add_element_to_object(${acc}, &${counterKeyText ?? keyStrs[keyStrs.length - 1]}, ${this.rustDictHoistHosts.has(node) ? '' : '\u0004'}__be_tmp); }` : helperCall;
             const boundedRow = keyStrs.length === 2 ? this.printBoundedListRowInsert(left, keyStrs[0], RustTranspiler.cloneIfBareLocal(rhs.trim())) : undefined; if (boundedRow !== undefined) return boundedRow;
             const guardedRow = keyStrs.length === 2 ? this.printGuardedFirstRowInsert(left, keyStrs[0], RustTranspiler.cloneIfBareLocal(rhs.trim())) : undefined; if (guardedRow !== undefined) return guardedRow;
-            const h27r05 = keyStrs.length === 2 ? this.h27r05ArrayRowInsert(left, keyStrs[0], RustTranspiler.cloneIfBareLocal(rhs.trim())) : undefined; if (h27r05 !== undefined) return h27r05;
-            const h28r04 = keyStrs.length === 2 ? this.h28r04GrowOnlyRowSlotWrite(left, keyStrs[0], RustTranspiler.cloneIfBareLocal(rhs.trim())) : undefined; if (h28r04 !== undefined) return h28r04;
-            const h29r04 = keyStrs.length === 2 ? this.h29r04BoundedArrRowWrite(left, keyStrs[0], right, rhs.trim()) : undefined; if (h29r04 !== undefined) return h29r04;
+            const arrayRowInsert = keyStrs.length === 2 ? this.rustArrayRowInsert(left, keyStrs[0], RustTranspiler.cloneIfBareLocal(rhs.trim())) : undefined; if (arrayRowInsert !== undefined) return arrayRowInsert;
+            const growOnlyRowSlotWrite = keyStrs.length === 2 ? this.rustGrowOnlyRowSlotWrite(left, keyStrs[0], RustTranspiler.cloneIfBareLocal(rhs.trim())) : undefined; if (growOnlyRowSlotWrite !== undefined) return growOnlyRowSlotWrite;
+            const boundedArrRowWrite = keyStrs.length === 2 ? this.rustBoundedArrRowWrite(left, keyStrs[0], right, rhs.trim()) : undefined; if (boundedArrRowWrite !== undefined) return boundedArrRowWrite;
             const nestedInsert = keyStrs.length === 2
                 ? (this.rustNestedBearerInsert(baseExpr, keys[0], keyStrs[0], keys[1], keyStrs[1], rhs)
                     ?? this.nestedDictWrite(baseExpr, keys, keyStrs, rhs, helperWrite))
@@ -1670,12 +1670,12 @@ export class RustTranspiler extends BaseTranspiler {
             const ownedRhs = keyStrs.length === 1 && !this.rustIsCaughtErrorIdentifier(right) && isIdentifier(this.unwrapParens(right)) && (isVariableDeclaration(this.rustDeclarationOfIdentifier(this.unwrapParens(right)) ?? right) || isParameterDeclaration(this.rustDeclarationOfIdentifier(this.unwrapParens(right)) ?? right)) ? this.rustOwnedArgText(right, rhs.trim()) : rhs;
             const nativeInsert = keyStrs.length === 1 ? (this.rustBearerDictInsert(baseExpr, keys[0], keyStrs[0], ownedRhs) ?? this.rustMapParamDictInsert(baseExpr, keys[0], keyStrs[0], ownedRhs) ?? this.printCacheHashmapWrite(baseExpr, keys[0], rhs) ?? this.printClientSubFieldWrite(baseExpr, keys[0], keyStrs[0], rhs) ?? this.printNativeBookMetaWrite(baseExpr, keys[0], keyStrs[0], rhs) ?? this.printNativeDictInsert(baseExpr, keys[0], keyStrs[0], rhs) ?? this.rustNativeDictInsert(baseExpr, keys[0], keyStrs[0], rhs)) : undefined;
             if (nativeInsert === undefined && counterKeyText !== undefined) this.rustI64CounterUse(counterKey);
-            return nativeInsert ?? this.printH140R07TestDictInsert(node, baseExpr, keys, keyStrs, right, rhs) ?? helperWrite;
+            return nativeInsert ?? this.printTestDictInsert(node, baseExpr, keys, keyStrs, right, rhs) ?? helperWrite;
         }
         if (isAssign && isIdentifier(left) && this.rustDictBearerDeclaration(left) !== undefined && this.rustBearerPlainLiteral(right)) return `${this.printNode(left, 0)} = (${this.rustObjectLiteralBlock(this.rustSkipWrappers(right), identation)})`;
         if (isAssign && isIdentifier(left) && this.rustIsCaughtErrorIdentifier(right) && this.rustPlainValueBinding(left)) return `${this.printNode(left, 0)} = Value::from(&${this.printNode(right, 0).trim()})`;
         if (isAssign && isIdentifier(left) && this.rustPlainValueBinding(left)) {
-            const caughtInst = this.rustH140R06CaughtInstanceOfValue(right);
+            const caughtInst = this.rustCaughtInstanceOfValue(right);
             if (caughtInst !== undefined) return `${this.printNode(left, 0)} = Value::Bool(${caughtInst})`;
         }
         if (isAssign && isIdentifier(left) && this.rustDictBearerDeclaration(left) !== undefined && this.rustDictProducer(right)) { return `${this.printNode(left, 0)} = ${this.printNode(right, 0)}.as_map().cloned().unwrap_or_default()`; }
@@ -1698,7 +1698,7 @@ export class RustTranspiler extends BaseTranspiler {
                 ?? this.print65bWsInKey(left, right) ?? this.bearerInOp(left, right) ?? this.printNativeInOperator(left, right)
                 ?? this.literalInOp(left, right) ?? this.provenDictFieldInOp(left, right) ?? this.rustDictInOp(left, right)
                 ?? (shadow !== undefined ? this.printShadowTypedKeyIn(shadow, left) : undefined)
-                ?? this.printH141R05TestInOp(left, right)
+                ?? this.printTestInOp(left, right)
                 ?? `Value::Bool(in_op(&${this.printNode(right, 0)}, &${this.printNode(left, 0)}))`;
         }
         if ((op === SyntaxKind.PlusEqualsToken || op === SyntaxKind.MinusEqualsToken) && left.kind !== SyntaxKind.ElementAccessExpression) {
@@ -1709,7 +1709,7 @@ export class RustTranspiler extends BaseTranspiler {
         }
         if (op === SyntaxKind.EqualsEqualsToken || op === SyntaxKind.EqualsEqualsEqualsToken ||
             op === SyntaxKind.ExclamationEqualsToken || op === SyntaxKind.ExclamationEqualsEqualsToken) {
-            const nativeEquality = this.printNativeEqualityComparison(left, right, op) ?? this.printH141R06TestEquality(left, right, op);
+            const nativeEquality = this.printNativeEqualityComparison(left, right, op) ?? this.printTestEquality(left, right, op);
             if (nativeEquality) return `Value::Bool(${nativeEquality})`;
         }
         const boolLogical = this.isBooleanPosition(node) ? undefined : this.rustScalarBoolLogicalText(node);
@@ -1717,7 +1717,7 @@ export class RustTranspiler extends BaseTranspiler {
         if ((op === SyntaxKind.AmpersandAmpersandToken || op === SyntaxKind.BarBarToken)
             && (this.hasNativeComparisonOperand(left) || this.hasNativeComparisonOperand(right) || this.rustBoolLiteralLogicalStore(node)
                 || (!this.isBooleanPosition(node) && (this.rustHasBoolParamOperand(left) || this.rustHasBoolParamOperand(right)))
-                || this.rustH142R06TestValueLogical(node))) {
+                || this.rustTestValueLogical(node))) {
             return `Value::Bool(${this.printLogicalInBooleanContext(node)})`;
         }
         if (op in this.binaryExpressionsWrappers) {
@@ -1752,14 +1752,14 @@ export class RustTranspiler extends BaseTranspiler {
         return text.split(`${box}.into_${kind}()`).join(bare).split(`${box}.into_opt_${kind}()`).join(`Some(${bare})`).split(`: ${native} = ${box}`).join(`: ${native} = ${bare}`)
             .split(`${box}.as_array().cloned().unwrap_or_default()`).join(kind === 'list' ? `${bare}.to_vec()` : `${box}.as_array().cloned().unwrap_or_default()`);
     }
-    printDateNowCall(node, identation) { return `Value::Int(${RustTranspiler.RUST_H140R06_DATE_NOW_I64})`; }
+    printDateNowCall(node, identation) { return `Value::Int(${RustTranspiler.RUST_DATE_NOW_I64_EXPR})`; }
     printPadStartCall(node, identation, name, parsedArg, parsedArg2) { return this.printNativeStringPadStart(node, name) ?? `pad_start(${this.ensureRef(name)}, ${this.ensureRef(parsedArg)}, ${this.ensureRef(parsedArg2)})`; }
     printPadEndCall(node, identation, name, parsedArg, parsedArg2) { return this.printNativeStringPadEnd(node, name) ?? `pad_end(${this.ensureRef(name)}, ${this.ensureRef(parsedArg)}, ${this.ensureRef(parsedArg2)})`; }
     printCallExpression(node, identation) {
         this.rustFormatPrints.delete(node);
         const expression = node.expression;
-        const isDictCall = this.printRustH131IsDictionaryCall(node); if (isDictCall !== undefined) return isDictCall;
-        const bookCall = this.printWsBookMapRead(node) ?? this.printWsBookCtorCall(node, identation) ?? this.printH131R07BookResetCall(node); if (bookCall !== undefined) return bookCall;
+        const isDictCall = this.printRustDictionaryCheckCall(node); if (isDictCall !== undefined) return isDictCall;
+        const bookCall = this.printWsBookMapRead(node) ?? this.printWsBookCtorCall(node, identation) ?? this.printOrderBookResetCall(node); if (bookCall !== undefined) return bookCall;
         const rowArg = this.printVenueDictRowReadArg(node); if (rowArg !== undefined) return rowArg;
         const handleEntry = this.printClientHandleSafeDictEntry(node); if (handleEntry !== undefined) return handleEntry;
         const typed67g = this.printTyped67gSafeDict(node, identation); if (typed67g !== undefined) return typed67g;
@@ -1788,7 +1788,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (expression.kind === SyntaxKind.PropertyAccessExpression) {
             const exprText = expression.getText().trim();
             if (exprText === 'console.log') {
-                const nativeLog = this.printH141R04ConsoleLog(node);
+                const nativeLog = this.printTestConsoleLog(node);
                 if (nativeLog !== undefined) return nativeLog;
                 const args = node.arguments;
                 if (args.length === 1) { const argText = this.printNode(args[0], 0).trim(); return `println_val(${argText.startsWith('&') ? argText : `&${argText}`})`; }
@@ -1796,15 +1796,15 @@ export class RustTranspiler extends BaseTranspiler {
                 return `println_val(${argParts})`;
             }
         }
-        const nativeNull = this.printH141R04IsNullValueCall(node);
+        const nativeNull = this.printIsNullValueCall(node);
         if (nativeNull !== undefined) return nativeNull;
-        const nativeTestHelper = this.printH142R05TestHelperCall(node);
+        const nativeTestHelper = this.printTestHelperCall(node);
         if (nativeTestHelper !== undefined) return nativeTestHelper;
         const typedCall = this.printTypedUnifiedCall(node);
         if (typedCall !== undefined) return typedCall;
         const dynamicCall = this.printDynamicSelfCall(node, identation);
         if (dynamicCall !== undefined) return dynamicCall;
-        const cryptoMethodCall = this.printRustEcdsaCall(node, identation) ?? this.printRustH142R04CryptoCall(node, identation);
+        const cryptoMethodCall = this.printRustEcdsaCall(node, identation) ?? this.printRustCryptoCall(node, identation);
         if (cryptoMethodCall !== undefined) return cryptoMethodCall;
         const selfCall = this.printSelfCallShape(node, identation);
         if (selfCall !== undefined) return selfCall;
@@ -1812,7 +1812,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (valueSpawn !== undefined) return valueSpawn;
         const freeFnCall = this.printFreeFnDefaultArgsCall(node, identation);
         if (freeFnCall !== undefined) return freeFnCall;
-        const testAssertCall = this.printH142R06TestAssertCall(node, identation);
+        const testAssertCall = this.printTestAssertCall(node, identation);
         if (testAssertCall !== undefined) return testAssertCall;
         const outOfOrder = this.printOutOfOrderCallExpressionIfAny(node, identation);
         if (outOfOrder) { return this.rustBoxNativeStrCallIfNeeded(node, outOfOrder); }
@@ -1969,7 +1969,7 @@ export class RustTranspiler extends BaseTranspiler {
         const handleRead = this.printClientHandleField(node, false); if (handleRead !== undefined) return handleRead;
         const stringMember = this.printStringMemberOfClassParam(node, leftExpr);
         if (stringMember !== undefined) return stringMember;
-        const testVecField = this.printH140R07TestVecFieldRead(node, leftExpr, rightSide);
+        const testVecField = this.printTestVecFieldRead(node, leftExpr, rightSide);
         if (testVecField !== undefined) return testVecField;
         return `${leftExpr}.${rightSide}`;
     }
@@ -2032,10 +2032,10 @@ export class RustTranspiler extends BaseTranspiler {
     rustCallReturnsProvenList(node: Node): boolean { if (!isCallExpression(node)) return false; return this.rustProvenListCall(node, new Set()); }
     private rustProvenListCall(node: Node, stack: Set<Node>): boolean {
         if (this.rustCallPrintsRuntimeSplit(node)) return true;
-        const declaration = this.rustCalleeDeclaration(node);
+        const declaration = this.calleeDeclaration(node);
         return declaration !== undefined && this.rustFunctionReturnsArrayLiteral(declaration, stack);
     }
-    private rustCalleeDeclaration(node: Node): Node | undefined {
+    private calleeDeclaration(node: Node): Node | undefined {
         if (!isCallExpression(node) || !isPropertyAccessExpression((node as any).expression)) return undefined;
         const checker: any = this.checkerOrUndefined();
         if (checker === undefined) return undefined;
@@ -2103,7 +2103,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (ws && !this.rustWsTupleStrSlot(element)) return undefined;
         const source: any = element.getSourceFile?.()?.fileName;
         if (typeof source === 'string' && /[\\/]test[\\/]/.test(source)) return undefined;
-        const fn: any = this.rustEnclosingFunction(declaration);
+        const fn: any = this.enclosingFunction(declaration);
         if (fn === undefined || isSourceFile(fn)) return undefined;
         const name = String(element.name.text);
         const kind = ws ? 'string' : this.rustSlotPrimitiveKind(element);
@@ -2113,7 +2113,7 @@ export class RustTranspiler extends BaseTranspiler {
         let concats = 0;
         let rust66s1 = false; // ral-66s1: a boxed hand-off inside a loop (a copy per pass, as the `Value` slot's clone)
         const safe = this.rustLocalUsesAll(element, name, true, (n: any) => {
-            if (this.rustDeclaredNode(n) !== element || this.rustEnclosingFunction(n) !== fn) return false;
+            if (this.rustDeclaredNode(n) !== element || this.enclosingFunction(n) !== fn) return false;
             if (kind === 'string' && !this.rustStringLocalUseIsNative(n) && !this.rustVenueStrArgSlot(n) && this.rustStrSlotConcatUse(n, element)) { nativeUses++; concats++; return true; }
             const ok = kind === 'string' ? this.rustStringLocalUseIsNative(n) || this.rustVenueStrArgSlot(n) || (ws && this.rustLimitArgUse(n, 'ostr'))
                 : this.rustIdentifierUseIsCondition(n) || this.rustBoolSlotTrueTest(n) || this.rustBoolSlotLogicalUse(n);
@@ -2133,7 +2133,7 @@ export class RustTranspiler extends BaseTranspiler {
         const grow = '.map(Value::from).unwrap_or(Value::Null)'.length;
         let fits = true;
         this.rustLocalUsesAll(element, String(element.name.text), true, (n: any) => {
-            if (this.rustStrSlotConcatUses.has(n) || !this.rustStrSlotBoxUse(n) || this.rustEnclosingFunction(n) !== fn) return true;
+            if (this.rustStrSlotConcatUses.has(n) || !this.rustStrSlotBoxUse(n) || this.enclosingFunction(n) !== fn) return true;
             if (this.rustVenueStrArgSlot(n)) return true;
             const statement: any = findAncestor(n.parent, (a: any) => isStatement(a));
             if (statement === undefined || isBlock(statement)) return true;
@@ -2279,7 +2279,7 @@ export class RustTranspiler extends BaseTranspiler {
     rustExactSlotKind(element: any): string | undefined {
         let decision = this.rustExactSlotDecisions.get(element);
         if (this.rustSlotJoinsSolve(element)) {
-            const scope: any = this.rustEnclosingFunction(element);
+            const scope: any = this.enclosingFunction(element);
             if (!this.rustScalarSolved.has(scope) && !this.rustScalarSolving.has(scope)) this.rustScalarSolveScope(scope);
             return this.rustScalarDecisions.get(element) ?? undefined;
         }
@@ -2312,7 +2312,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (isVariableDeclaration(parent) && parent.initializer === top && isIdentifier(parent.name)) target = parent;
         else if (isBinaryExpression(parent) && parent.right === top && parent.operatorToken.kind === SyntaxKind.EqualsToken
             && isIdentifier(parent.left) && parent.parent?.kind === SyntaxKind.ExpressionStatement) target = this.rustDeclaredNode(parent.left);
-        if (target === undefined || target === element || !isVariableDeclaration(target) || this.rustEnclosingFunction(target) !== this.rustEnclosingFunction(n)) return false;
+        if (target === undefined || target === element || !isVariableDeclaration(target) || this.enclosingFunction(target) !== this.enclosingFunction(n)) return false;
         return this.rustScalarDecisions.get(target) === kind;
     }
     private rustExactSlotKindUncached(element: any): string | undefined {
@@ -2322,7 +2322,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (pattern?.kind !== SyntaxKind.ArrayBindingPattern || owner === undefined || !isVariableDeclaration(owner) || owner.name !== pattern
             || list?.declarations?.[0] !== owner || element.dotDotDotToken !== undefined || element.initializer !== undefined || !isIdentifier(element.name)) return undefined;
         if (owner.initializer === undefined || !this.rustNativeListSource(owner.initializer) || this.rustTestTierSource(element)) return undefined;
-        const scope: any = this.rustEnclosingFunction(owner);
+        const scope: any = this.enclosingFunction(owner);
         if (scope === undefined || isSourceFile(scope) || scope.kind !== SyntaxKind.MethodDeclaration) return undefined;
         const checked = this.rustSlotPrimitiveKind(element);
         if (checked === 'string' && this.rustTupleSlotKind(element) === undefined) return this.rustStrSlotKind(element, scope);
@@ -2342,7 +2342,7 @@ export class RustTranspiler extends BaseTranspiler {
         try {
             ok = this.rustLocalUsesAll(element, String(element.name.text), true, (n: any) => {
                 if (this.rustDeclaredNode(n) !== element) return true;
-                if (this.rustEnclosingFunction(n) !== scope) return false;
+                if (this.enclosingFunction(n) !== scope) return false;
                 if (joined && this.rustCopySlotAliasTarget(n, kind, element)) { this.rustScalarUseForms.set(n, 'native'); nativeUses++; return true; }
                 const form = this.rustScalarUseForm(n, kind);
                 this.rustScalarUseForms.set(n, form);
@@ -2379,7 +2379,7 @@ export class RustTranspiler extends BaseTranspiler {
         const call: any = this.rustAwaitedCall(init);
         if (!isCallExpression(call) || !isPropertyAccessExpression(call.expression) || call.expression.expression.kind !== SyntaxKind.ThisKeyword || at < 0) return undefined;
         const name = String(call.expression.name.text);
-        let method: any = this.rustCalleeDeclaration(call);
+        let method: any = this.calleeDeclaration(call);
         if (method !== undefined && method.body === undefined) method = method.parent?.members?.find((m: any) => m.kind === SyntaxKind.MethodDeclaration && m.body !== undefined && m.name?.text === name);
         if (method === undefined || method.body === undefined || !isBlock(method.body) || !isClassDeclaration(method.parent)) return undefined;
         let cache = this.rustProducerSlotMemo.get(method);
@@ -2406,7 +2406,7 @@ export class RustTranspiler extends BaseTranspiler {
                 let k: string | undefined = slot === undefined ? undefined : this.primitiveKindOfType(this.typeOfNodeIfAny(slot));
                 if (k === undefined && declaration?.kind === SyntaxKind.BindingElement && pattern?.kind === SyntaxKind.ArrayBindingPattern && isVariableDeclaration(owner) && owner.initializer !== undefined
                     && (owner.parent.flags & NodeFlags.Const) !== 0 && declaration.initializer === undefined && declaration.dotDotDotToken === undefined
-                    && this.rustEnclosingFunction(owner) === method) {
+                    && this.enclosingFunction(owner) === method) {
                     k = this.primitiveKindOfType(this.typeOfNodeIfAny(declaration.name)) ?? this.rustProducerSlotPrimitive(owner.initializer, pattern.elements.indexOf(declaration), depth + 1);
                 }
                 if (k === undefined || (kind !== undefined && kind !== k)) { all = false; break; }
@@ -2431,7 +2431,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (call?.kind === SyntaxKind.AwaitExpression) call = this.rustSkipWrappers(call.expression);
         if (!isCallExpression(call) || !isPropertyAccessExpression(call.expression) || call.expression.expression.kind !== SyntaxKind.ThisKeyword) return false;
         const name = String(call.expression.name.text);
-        let method: any = this.rustCalleeDeclaration(call);
+        let method: any = this.calleeDeclaration(call);
         if (method !== undefined && method.body === undefined) method = method.parent?.members?.find((m: any) => m.kind === SyntaxKind.MethodDeclaration && m.body !== undefined && m.name?.text === name);
         if (method === undefined || method.body === undefined || !isBlock(method.body) || !isClassDeclaration(method.parent)) return false;
         if (want === 'int' && Object.prototype.hasOwnProperty.call(RustTranspiler.RUST_HANDWRITTEN_SLOT_KINDS, name)) return this.rustProducerSlotPrimitive(call, at) === 'number';
@@ -2466,7 +2466,7 @@ export class RustTranspiler extends BaseTranspiler {
             if (literal === 'boolean' || isBinaryExpression(node) && this.isEqualityOp(node.operatorToken.kind) || isPrefixUnaryExpression(node) && node.operator === SyntaxKind.ExclamationToken) return true;
         } else if (this.rustScalarIntLiteral(node) !== undefined) return true;
         if (node.kind === SyntaxKind.ConditionalExpression) { return this.rustExactScalarExpr(node.whenTrue, want, method, depth + 1) && this.rustExactScalarExpr(node.whenFalse, want, method, depth + 1); }
-        if (want === 'num' && isIdentifier(node) && isParameterDeclaration(this.rustDeclaredNode(node)) && this.rustEnclosingFunction(this.rustDeclaredNode(node)) === method) return true;
+        if (want === 'num' && isIdentifier(node) && isParameterDeclaration(this.rustDeclaredNode(node)) && this.enclosingFunction(this.rustDeclaredNode(node)) === method) return true;
         if (isCallExpression(node) && isPropertyAccessExpression(node.expression) && node.expression.expression.kind === SyntaxKind.ThisKeyword) {
             const name = String(node.expression.name.text);
             const producers = want === 'bool' ? RustTranspiler.RUST_EXACT_BOOL_PRODUCERS : RustTranspiler.RUST_EXACT_INT_PRODUCERS;
@@ -2477,7 +2477,7 @@ export class RustTranspiler extends BaseTranspiler {
         }
         if (!isIdentifier(node)) return false;
         const declaration: any = this.rustDeclaredNode(node);
-        if (declaration === undefined || this.rustEnclosingFunction(declaration) !== method) return false;
+        if (declaration === undefined || this.enclosingFunction(declaration) !== method) return false;
         if (declaration.kind === SyntaxKind.BindingElement) {
             const pattern: any = declaration.parent;
             const owner: any = pattern?.parent;
@@ -2511,7 +2511,7 @@ export class RustTranspiler extends BaseTranspiler {
     printNativeBookFieldRead(receiverText: string, receiverNode: Node, keyText: string, viaStore = false): string | undefined {
         if (!RustTranspiler.RUST_ORDERBOOK_READ_FIELDS.has(keyText)) return undefined;
         if (/\/test\//.test(String((receiverNode as any).getSourceFile?.().fileName ?? '')) || this.rustDictBearerDeclaration(receiverNode) !== undefined || this.rustMapParamDeclaration(receiverNode) !== undefined) return undefined;
-        if (this.rustH141R02PlainOrderBookDict(receiverNode)) return `crate::value::KeyRead::key_read(&${receiverText}, "${this.escapeRustStringLiteral(keyText)}")`;
+        if (this.rustPlainOrderBookDict(receiverNode)) return `crate::value::KeyRead::key_read(&${receiverText}, "${this.escapeRustStringLiteral(keyText)}")`;
         const type = this.typeOfNodeIfAny(receiverNode);
         const name = type === undefined ? undefined : (this.typeSymbolOf(type) as any)?.name;
         if ((name === undefined || !RustTranspiler.RUST_ORDERBOOK_CLASSES.has(name)) && !(viaStore && this.rustReadsOrderbooksStore(receiverNode))) return undefined;
@@ -2544,7 +2544,7 @@ export class RustTranspiler extends BaseTranspiler {
         const dictRead = this.rustBearerDictDynamicRead(receiverText, receiverNode, keyNode) ?? this.printNativeDynamicMapAccess(receiverText, receiverNode, keyNode) ?? this.printNativeThisFieldDynamicMapAccess(receiverText, receiverNode, keyNode)
             ?? this.rustDynamicRead(receiverText, receiverNode, keyNode) ?? this.rustFieldDynamicRead(receiverText, receiverNode, keyNode)
             ?? this.rustLocalDictRead(receiverText, receiverNode, keyNode);
-        const h29r06 = dictRead === undefined ? this.h29r06ConfigDictRead(receiverText, receiverNode, keyNode) : undefined; if (h29r06 !== undefined) return h29r06;
+        const configDictRead = dictRead === undefined ? this.rustConfigDictRead(receiverText, receiverNode, keyNode) : undefined; if (configDictRead !== undefined) return configDictRead;
         if (dictRead !== undefined) return dictRead;
         return this.printNativeDynamicListIndex(receiverText, receiverNode, keyNode) ?? this.listArithIndex(receiverText, receiverNode, keyNode)
             ?? this.printNativeStringCharIndex(receiverText, receiverNode, keyNode);
@@ -2659,7 +2659,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (declaration === undefined || !isParameterDeclaration(declaration) || declaration.type === undefined) return undefined;
         const type = this.getCheckedTypeOf(declaration.type);
         if (type === undefined || !this.isProvenMapType(type)) return undefined;
-        return this.rustLocalIsReassigned(declaration, String((declaration.name as any).text)) ? undefined : declaration;
+        return this.localIsReassigned(declaration, String((declaration.name as any).text)) ? undefined : declaration;
     }
     rustKeyIsProvenString(node: Node): boolean {
         const type = this.getCheckedTypeOf(node);
@@ -2674,7 +2674,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (parameter !== undefined) return parameter;
         if (!isIdentifier(node)) return undefined;
         const declaration: any = this.rustDeclarationOfIdentifier(node);
-        if (declaration === undefined || !isVariableDeclaration(declaration) || declaration.initializer === undefined || !this.isProvenMapExpression(node) || this.rustLocalIsReassigned(declaration, String(node.text))) return undefined;
+        if (declaration === undefined || !isVariableDeclaration(declaration) || declaration.initializer === undefined || !this.isProvenMapExpression(node) || this.localIsReassigned(declaration, String(node.text))) return undefined;
         return declaration;
     }
     rustElementReadOfKey(keyNode: Node): Node | undefined {
@@ -2810,7 +2810,7 @@ export class RustTranspiler extends BaseTranspiler {
     }
     private rustParamShadowUseCensus(fn: Node, param: ParameterDeclaration, kind: RustParamShadowKind, literalKeys = false, strList = false, infoValue = false, wholeUse = false): { reads: number } | undefined {
         const name = String((param.name as Identifier).text);
-        const paramSymbol = this.rustSymbolOf(param.name as Identifier);
+        const paramSymbol = this.symbolOf(param.name as Identifier);
         if (paramSymbol === undefined) return undefined;
         const body: any = (fn as any).body;
         const bPos = body.pos, bEnd = body.end;
@@ -2818,7 +2818,7 @@ export class RustTranspiler extends BaseTranspiler {
         for (const node of this.rustScopeNameNodes(fn, name) as any[]) {
             if (node.pos < bPos || node.end > bEnd || !isIdentifier(node) || node.text !== name || node === param.name) continue;
             const strRead = strList && this.rustStrListSafeStringUse(node);
-            if (this.rustSymbolOf(node) !== paramSymbol || !(strRead || this.rustParamUseIsRead(node, kind, literalKeys) || (strList && (this.rustStrListSliceUse(node) || this.rustStrListNumberKeyUse(node) || this.rustBookDeltasSafeReadUse(node))) || (infoValue && (this.rustVenueDictValueUse(node) || this.rustVenueDictReaderUse(node) || this.rustVenueDictLentValueUse(node) || this.rustVoidHandlerJsonOperand(node) || this.rustVenueDictLentSlotUse(node) || this.rustVenueDictLentHandleUse(node) || this.rustVenueDictLastEntryUse(node))) || (wholeUse && (this.rustVenueDictWholeArgUse(node) || this.rustVenueDictWholeUse(node))))) {
+            if (this.symbolOf(node) !== paramSymbol || !(strRead || this.rustParamUseIsRead(node, kind, literalKeys) || (strList && (this.rustStrListSliceUse(node) || this.rustStrListNumberKeyUse(node) || this.rustBookDeltasSafeReadUse(node))) || (infoValue && (this.rustVenueDictValueUse(node) || this.rustVenueDictReaderUse(node) || this.rustVenueDictLentValueUse(node) || this.rustVoidHandlerJsonOperand(node) || this.rustVenueDictLentSlotUse(node) || this.rustVenueDictLentHandleUse(node) || this.rustVenueDictLastEntryUse(node))) || (wholeUse && (this.rustVenueDictWholeArgUse(node) || this.rustVenueDictWholeUse(node))))) {
                 return undefined;
             }
             reads++;
@@ -2831,7 +2831,7 @@ export class RustTranspiler extends BaseTranspiler {
         const bPos = body.pos, bEnd = body.end;
         let enumUse = false, localKey = false;
         for (const node of this.rustScopeNameNodes(fn, name) as any[]) {
-            if (node.pos < bPos || node.end > bEnd || !isIdentifier(node) || node.text !== name || this.rustSymbolOf(node) !== paramSymbol) continue;
+            if (node.pos < bPos || node.end > bEnd || !isIdentifier(node) || node.text !== name || this.symbolOf(node) !== paramSymbol) continue;
             const up: any = node.parent;
             if (isCallExpression(up) && this.bearerEnumArg(up) !== undefined) enumUse = true;
             const key: any = isElementAccessExpression(up) && up.expression === node ? up.argumentExpression : isBinaryExpression(up) && up.right === node ? up.left : undefined;
@@ -2850,7 +2850,7 @@ export class RustTranspiler extends BaseTranspiler {
         const arg: any = this.unwrapParens(call.arguments[0]);
         const pd: any = this.rustDeclarationOfIdentifier(param);
         return isIdentifier(arg) && pd !== undefined && isParameterDeclaration(pd) && this.rustDeclarationOfIdentifier(arg) === pd
-            && !this.rustLocalIsReassigned(kd, String(key.text)) && !this.rustLocalIsReassigned(ld, String(init.expression.text));
+            && !this.localIsReassigned(kd, String(key.text)) && !this.localIsReassigned(ld, String(init.expression.text));
     }
     private rustParamUseIsRead(id: Identifier, kind: RustParamShadowKind, literalKeys = false): boolean {
         const parent: any = id.parent;
@@ -3010,8 +3010,8 @@ export class RustTranspiler extends BaseTranspiler {
         return this.rustProHandlerParamIsWritten(param, name) ? undefined : param;
     }
     rustProHandlerParamIsWritten(param: ParameterDeclaration, name: string): boolean {
-        if (this.rustLocalIsReassigned(param, name)) return true;
-        const scope = this.rustEnclosingFunction(param);
+        if (this.localIsReassigned(param, name)) return true;
+        const scope = this.enclosingFunction(param);
         if (scope === undefined || this.rustStatementMutatesLocal(scope, name)) return true;
         const merging = ['deepExtend', 'extend', 'addElementToObject', 'remove'];
         let written = false;
@@ -3031,7 +3031,7 @@ export class RustTranspiler extends BaseTranspiler {
         const saved = this.rustProHandlerShadowParam;
         this.rustProHandlerShadowParam = param;
         let hasRead = false;
-        const scope = this.rustEnclosingFunction(param);
+        const scope = this.enclosingFunction(param);
         this.rustWalkScope(scope, (n: Node) => { if (isCallExpression(n) && this.printProHandlerShadowRead(n, true) !== undefined) { hasRead = true; return RUST_WALK_STOP; } });
         this.rustProHandlerShadowParam = saved;
         if (!hasRead) return undefined;
@@ -3174,22 +3174,22 @@ export class RustTranspiler extends BaseTranspiler {
         const declaration: any = this.rustSingleLocalDeclaration(ident);
         if (declaration === undefined || !isVariableDeclaration(declaration) || !isIdentifier(declaration.name) || declaration.initializer === undefined) return undefined;
         if (this.rustReadBearerKindOfDeclaration(declaration) || this.rustDictLocalIsTyped(declaration) || this.rustNestedDictLocalIsTyped(declaration) || this.rustVecLocalIsTyped(declaration)) return undefined;
-        const scope = this.rustEnclosingFunction(declaration);
-        const symbol = this.rustSymbolOf(declaration.name);
+        const scope = this.enclosingFunction(declaration);
+        const symbol = this.symbolOf(declaration.name);
         if (scope === undefined || isSourceFile(scope) || symbol === undefined) return undefined;
         let proof = this.rustDictSource(declaration.initializer, false);
         if (proof === undefined) return undefined;
         const name = String(ident.text);
         for (const n of this.rustScopeNameNodes(scope, name) as any[]) {
             if (n === declaration) continue;
-            if (this.rustBindsName(n, name)) { if (this.rustSymbolOf(n.name) === undefined) return undefined; continue; }
-            if (n.kind !== SyntaxKind.Identifier || n === declaration.name || this.rustSymbolOf(n) !== symbol) continue;
+            if (this.rustBindsName(n, name)) { if (this.symbolOf(n.name) === undefined) return undefined; continue; }
+            if (n.kind !== SyntaxKind.Identifier || n === declaration.name || this.symbolOf(n) !== symbol) continue;
             let target: any = n;
             while (target.parent !== undefined && (isParenthesizedExpression(target.parent) || isNonNullExpression(target.parent) || isAsExpression(target.parent))) target = target.parent;
             const parent: any = target.parent;
             if (parent === undefined) continue;
             if (isBinaryExpression(parent) && parent.left === target && rustIsAssignmentOperator(parent.operatorToken.kind)) {
-                if (parent.operatorToken.kind !== SyntaxKind.EqualsToken || this.rustEnclosingFunction(n) !== scope) return undefined;
+                if (parent.operatorToken.kind !== SyntaxKind.EqualsToken || this.enclosingFunction(n) !== scope) return undefined;
                 const rhs = this.rustDictSource(parent.right, true);
                 if (rhs === undefined) return undefined;
                 if (rhs === 'dicty') proof = 'dicty';
@@ -3271,15 +3271,15 @@ export class RustTranspiler extends BaseTranspiler {
         if (!isIdentifier(inner)) return false;
         const decl: any = this.rustSingleLocalDeclaration(inner);
         if (decl === undefined || ((this.rustDictLocalProof(inner) !== 'plain') && !this.rustDictLocalIsTyped(decl))) return false;
-        const scope = this.rustEnclosingFunction(decl);
-        const sym = this.rustSymbolOf(decl.name);
+        const scope = this.enclosingFunction(decl);
+        const sym = this.symbolOf(decl.name);
         if (scope === undefined || sym === undefined) return false;
         const init = this.rustSkipWrappers(decl.initializer);
         if (!isObjectLiteralExpression(init) || (init as any).properties.length !== 0) return false;
         const name = String(inner.text);
         let sawEntryWrite = false;
         for (const n of this.rustScopeNameNodes(scope, name) as any[]) {
-            if (n.kind !== SyntaxKind.Identifier || n === decl.name || this.rustSymbolOf(n) !== sym) continue;
+            if (n.kind !== SyntaxKind.Identifier || n === decl.name || this.symbolOf(n) !== sym) continue;
             const parent = n.parent;
             if (isElementAccessExpression(parent) && parent.expression === n && isBinaryExpression(parent.parent) && parent.parent.left === parent && parent.parent.operatorToken.kind === SyntaxKind.EqualsToken) {
                 const rhs = this.rustSkipWrappers(parent.parent.right);
@@ -3304,16 +3304,16 @@ export class RustTranspiler extends BaseTranspiler {
     }
     rustDictParamProof(ident: any): boolean {
         if (!isIdentifier(ident)) return false;
-        const sym = this.rustSymbolOf(ident);
+        const sym = this.symbolOf(ident);
         const decl: any = sym?.valueDeclaration?.resolve?.();
         if (decl === undefined || !isParameterDeclaration(decl)) return false;
         const typeText = decl.type?.getText?.().trim();
         if (typeText !== 'Dict' && typeText !== 'NullableDict') return false;
-        const scope = this.rustEnclosingFunction(decl);
-        if (scope === undefined || scope !== this.rustEnclosingFunction(ident)) return false;
+        const scope = this.enclosingFunction(decl);
+        if (scope === undefined || scope !== this.enclosingFunction(ident)) return false;
         const name = String(ident.text);
         for (const n of this.rustScopeNameNodes(scope, name) as any[]) {
-            if (n.kind !== SyntaxKind.Identifier || n === decl.name || this.rustSymbolOf(n) !== sym) continue;
+            if (n.kind !== SyntaxKind.Identifier || n === decl.name || this.symbolOf(n) !== sym) continue;
             const p = n.parent;
             if (isBinaryExpression(p) && p.left === n && rustIsAssignmentOperator(p.operatorToken.kind)) return false;
         }
@@ -3321,15 +3321,15 @@ export class RustTranspiler extends BaseTranspiler {
     }
     rustProvenNotArray(ident: any, atNode: any): boolean {
         if (!isIdentifier(ident)) return false;
-        const sym = this.rustSymbolOf(ident);
-        const scope = this.rustEnclosingFunction(atNode);
+        const sym = this.symbolOf(ident);
+        const scope = this.enclosingFunction(atNode);
         if (sym === undefined || scope === undefined) return false;
         const isArrayCallOf = (e: any): boolean => {
             const u = this.rustSkipWrappers(e);
             if (!isCallExpression(u) || !isPropertyAccessExpression(u.expression) || u.arguments.length !== 1) return false;
             if (!isIdentifier(u.expression.expression) || u.expression.expression.text !== 'Array' || u.expression.name.text !== 'isArray') return false;
             const arg = this.rustSkipWrappers(u.arguments[0]);
-            return isIdentifier(arg) && arg.text === ident.text && this.rustSymbolOf(arg) === sym;
+            return isIdentifier(arg) && arg.text === ident.text && this.symbolOf(arg) === sym;
         };
         const isNotArrayConjunct = (e: any): boolean => {
             const u = this.rustSkipWrappers(e);
@@ -3352,7 +3352,7 @@ export class RustTranspiler extends BaseTranspiler {
         const name = String(ident.text);
         const writtenBetween = (fromPos: number, toPos: number): boolean => {
             for (const n of this.rustScopeNameNodes(scope, name) as any[]) {
-                if (n.kind !== SyntaxKind.Identifier || this.rustSymbolOf(n) !== sym) continue;
+                if (n.kind !== SyntaxKind.Identifier || this.symbolOf(n) !== sym) continue;
                 const pos = n.getStart();
                 if (pos < fromPos || pos >= toPos) continue;
                 const p = n.parent;
@@ -3418,7 +3418,7 @@ export class RustTranspiler extends BaseTranspiler {
             const decl: any = this.rustSingleLocalDeclaration(receiver);
             const initField = decl !== undefined && isVariableDeclaration(decl) && decl.initializer !== undefined ? this.rustDictField(decl.initializer) : undefined;
             const keyText = this.rustDictKeyText(key);
-            if (initField !== undefined && RustTranspiler.H29R06_FIELDS.has(initField) && !this.rustLocalIsReassigned(decl, String(receiver.text)) && keyText !== undefined) {
+            if (initField !== undefined && RustTranspiler.RUST_CONFIG_DICT_FIELDS.has(initField) && !this.localIsReassigned(decl, String(receiver.text)) && keyText !== undefined) {
                 read = this.rustDictRead(acc, keyText, receiver, true);
             }
         }
@@ -3458,23 +3458,23 @@ export class RustTranspiler extends BaseTranspiler {
         const init: any = this.rustSkipWrappers(declaration.initializer);
         if (init === undefined || !isElementAccessExpression(init) || !isIdentifier(init.expression)) return undefined;
         const bucket: any = this.rustSingleLocalDeclaration(init.expression);
-        const scope = bucket === undefined || !isVariableDeclaration(bucket) || (bucket.parent?.flags & NodeFlags.Const) === 0 ? undefined : this.rustEnclosingFunction(bucket);
+        const scope = bucket === undefined || !isVariableDeclaration(bucket) || (bucket.parent?.flags & NodeFlags.Const) === 0 ? undefined : this.enclosingFunction(bucket);
         if (scope === undefined || isSourceFile(scope) || !isIdentifier(bucket.name) || bucket.initializer === undefined || !isObjectLiteralExpression(this.rustSkipWrappers(bucket.initializer))) return undefined;
         const name = String(bucket.name.text);
-        const symbol = this.rustSymbolOf(bucket.name);
+        const symbol = this.symbolOf(bucket.name);
         if (symbol === undefined || (this.rustSkipWrappers(bucket.initializer) as any).properties.length !== 0) return undefined;
         const plainKey = (k: any) => k !== undefined && isStringLiteralLikeNode(k) && !String(k.text).startsWith('__');
-        const entrySymbol = this.rustSymbolOf(declaration.name);
-        const entryScope = this.rustEnclosingFunction(declaration);
+        const entrySymbol = this.symbolOf(declaration.name);
+        const entryScope = this.enclosingFunction(declaration);
         if (entrySymbol === undefined || entryScope === undefined || isSourceFile(entryScope)) return undefined;
         for (const n of this.rustScopeNameNodes(entryScope, String(receiver.text)) as any[]) {
             if (n === declaration || n === declaration.name) continue;
-            if (n.kind !== SyntaxKind.Identifier || this.rustSymbolOf(n) !== entrySymbol) return undefined;
+            if (n.kind !== SyntaxKind.Identifier || this.symbolOf(n) !== entrySymbol) return undefined;
             if (!isElementAccessExpression(n.parent) || n.parent.expression !== n || !plainKey(n.parent.argumentExpression)) return undefined;
         }
         for (const n of this.rustScopeNameNodes(scope, name) as any[]) {
             if (n === bucket || n === bucket.name) continue;
-            if (n.kind !== SyntaxKind.Identifier || this.rustSymbolOf(n) !== symbol) return undefined;
+            if (n.kind !== SyntaxKind.Identifier || this.symbolOf(n) !== symbol) return undefined;
             const parent: any = n.parent;
             if (parent === undefined) return undefined;
             if (isBinaryExpression(parent) && parent.right === n && (parent.operatorToken.kind === SyntaxKind.InKeyword || parent.operatorToken.kind === SyntaxKind.EqualsToken)) continue;
@@ -3608,7 +3608,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (name === 'extend' || name === 'deepExtend') { return this.rustDictProducingInitializer((node as any).arguments[0], seen); }
         return false;
     }
-    rustLocalIsReassigned(declaration: Declaration, name: string): boolean {
+    localIsReassigned(declaration: Declaration, name: string): boolean {
         let scope: Node | undefined = declaration;
         while (scope !== undefined && !isFunctionLike(scope) && !isSourceFile(scope)) scope = scope.parent;
         if (scope === undefined) return true;
@@ -3625,7 +3625,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (isParameterDeclaration(declaration)) {
             if (!this.rustParameterIsClientHandle(declaration) && !this.rustDictProducingInitializer(declaration.initializer, new Set())) return false;
         } else if (isVariableDeclaration(declaration)) { if (!this.rustDictProducingInitializer(declaration.initializer, new Set())) return false; } else { return false; }
-        return !this.rustLocalIsReassigned(declaration, name);
+        return !this.localIsReassigned(declaration, name);
     }
     rustWsOrderBookClassType(type: Type | undefined): boolean {
         if (type === undefined) return false;
@@ -3687,7 +3687,7 @@ export class RustTranspiler extends BaseTranspiler {
             if (strLocal === 'str') return `${name}.trim().parse::<${ty}>().map(Value::${ctor}).unwrap_or(Value::Null)`;
             return `(match ${name}.as_deref() { Some(__parse_s) => __parse_s.trim().parse::<${ty}>().map(Value::${ctor}).unwrap_or(Value::Null), None => Value::Null })`;
         }
-        const foldedNum = this.rustH140R06FoldNumericParseFloat(name, arg);
+        const foldedNum = this.rustFoldNumericParseFloat(name, arg);
         if (foldedNum !== undefined) return foldedNum;
         const type = this.getCheckedTypeOf(arg);
         if (type === undefined || !this.isStringType(type.flags)) return undefined;
@@ -3767,11 +3767,11 @@ export class RustTranspiler extends BaseTranspiler {
         const row = only?.initializer === undefined || !isIdentifier(only.name) ? undefined : (this as any).rustTypedListRowDictText(only.initializer);
         const head = row === undefined ? undefined : /^(\s*let (?:mut )?\w+: crate::value::Dict = )self\.safeDict\((?:&\w+|Value::Arr\(\w+(?:\.clone\(\))?\)), Value::Int\(\w+\), &\[/.exec(text);
         if (head !== null && head !== undefined) return head[1] + row;
-        const h105 = only?.initializer === undefined || !isIdentifier(only.name) ? undefined : (this as any).rustH105R05IntSafeDictDecl(only.initializer, text);
-        if (h105 !== undefined) {
-            const td = /^\s*let (?:mut )?\w+: (crate::value::Dict|Option<crate::value::Dict>|indexmap::IndexMap<String, Value>) = /.exec(h105);
+        const intSafeDictDecl = only?.initializer === undefined || !isIdentifier(only.name) ? undefined : (this as any).rustIntSafeDictDecl(only.initializer, text);
+        if (intSafeDictDecl !== undefined) {
+            const td = /^\s*let (?:mut )?\w+: (crate::value::Dict|Option<crate::value::Dict>|indexmap::IndexMap<String, Value>) = /.exec(intSafeDictDecl);
             if (td !== null) (this as any).rustPrintedDictKind.set(only, td[1].startsWith('Option') ? 'opt' : 'dict');
-            return h105;
+            return intSafeDictDecl;
         }
         if (only !== undefined && isIdentifier(only.name)) {
             const t = /^\s*let (?:mut )?\w+: (crate::value::List|Option<crate::value::List>) = /.exec(text);
@@ -3780,8 +3780,8 @@ export class RustTranspiler extends BaseTranspiler {
             const td = /^\s*let (?:mut )?\w+: (crate::value::Dict|Option<crate::value::Dict>|indexmap::IndexMap<String, Value>) = /.exec(text);
             if (td !== null) (this as any).rustPrintedDictKind.set(only, td[1].startsWith('Option') ? 'opt' : 'dict');
             const c = /^\s*let (?:mut )?\w+: (Option<crate::pro::cache::Cache>|crate::pro::cache::Cache) = /.exec(text);
-            if (c !== null) (this as any).rustH105R05PrintedCacheKind.set(only, c[1].startsWith('Option') ? 'opt' : 'cache');
-            if (/^\s*let (?:mut )?\w+: Value = (?!Value::(?:Str|Int|Float|Bool|Map|Array|List)\(|Value::from\(vec!\[|vec!\[)/.test(text)) (this as any).rustH105R05PrintedValueLocals.add(only);
+            if (c !== null) (this as any).rustPrintedCacheKind.set(only, c[1].startsWith('Option') ? 'opt' : 'cache');
+            if (/^\s*let (?:mut )?\w+: Value = (?!Value::(?:Str|Int|Float|Bool|Map|Array|List)\(|Value::from\(vec!\[|vec!\[)/.test(text)) (this as any).rustPrintedValueLocals.add(only);
         }
         if (only !== undefined && isIdentifier(only.name) && /^\s*let (?:mut )?\w+: Vec<Value> = /.test(text)) (this as any).rustPrintedVecLocals.add(only);
         return only?.initializer === undefined ? text : this.rustNativeListTake(only.initializer, this.rustOwnContainerUnwrap(only.initializer, text));
@@ -3799,7 +3799,7 @@ export class RustTranspiler extends BaseTranspiler {
             const syntheticName = parsedElements.join('') + 'Variable';
             const allDicts = this.printPromiseAllDictLocals(declaration, parsedElements, indent); if (allDicts !== undefined) return allDicts;
             const allLists = this.printPromiseAllListLocals(declaration, parsedElements, indent); if (allLists !== undefined) return allLists;
-            const paVec = this.rustH140R05PromiseAllVecText(declaration.initializer);
+            const paVec = this.rustPromiseAllVecText(declaration.initializer);
             const nativeList = paVec !== undefined || this.rustNativeListSource(declaration.initializer);
             const wsTuple = !nativeList && this.rustWsTupleListProof(declaration);
             const head = paVec !== undefined
@@ -3823,7 +3823,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (recordElem !== undefined) return recordElem;
         const sideLocal = node.declarations.length === 1 ? this.printBookSideLocal(declaration, indent, varName) : undefined;
         if (sideLocal !== undefined) return sideLocal;
-        const testVecLocal = node.declarations.length === 1 ? this.printH140R07TestVecLocal(declaration, indent, varName) : undefined;
+        const testVecLocal = node.declarations.length === 1 ? this.printTestVecLocal(declaration, indent, varName) : undefined;
         if (testVecLocal !== undefined) return testVecLocal;
         if (node.declarations.length === 1 && this.rustOwnedBucketListBind(declaration)) { return `${indent}let mut ${varName}: crate::value::List = ${this.printNode(declaration.initializer, 0).trim()}.into_list()`; }
         const clientCurrent = node.declarations.length === 1 ? this.rustClientCurrentFlag(declaration) : undefined;
@@ -3851,7 +3851,7 @@ export class RustTranspiler extends BaseTranspiler {
         }
         if (node.declarations.length === 1 && this.rustBytesLocal(declaration)) return `${indent}let mut ${varName}: ${this.rustTestTierSource(declaration) ? 'ccxt' : 'crate'}::value::Bytes = ${this.rustBytesBareText(this.unwrapParens(declaration.initializer), identation)}`;
         if (node.declarations.length === 1 && this.rustTestSafePositionDictLocal(declaration)) return `${indent}let mut ${varName}: ccxt::value::Dict = std::sync::Arc::new(${this.rustObjectLiteralBlock(this.rustSkipWrappers(declaration.initializer), identation)})`;
-        if (node.declarations.length === 1 && this.rustH140R06CaughtErrorAliasDecl(declaration)) return `${indent}let ${varName}: ccxt::error::CaughtError = ${this.printNode(declaration.initializer, identation).trim()}`;
+        if (node.declarations.length === 1 && this.rustCaughtErrorAliasDecl(declaration)) return `${indent}let ${varName}: ccxt::error::CaughtError = ${this.printNode(declaration.initializer, identation).trim()}`;
         const scalarDecl = node.declarations.length === 1 ? this.printRustScalarLocalDeclaration(declaration, varName, indent) ?? this.printHandlerTableLocalDeclaration(declaration, varName, indent) ?? this.printWsUrlLocalDeclaration(declaration, varName, indent) ?? this.printWsFlightLocalDeclaration(declaration, varName, indent) ?? this.printWsCacheLocalDeclaration(declaration, varName, indent) : undefined;
         if (scalarDecl !== undefined) return scalarDecl;
         const parsedValue = this.printNode(declaration.initializer, identation).trim();
@@ -3866,12 +3866,12 @@ export class RustTranspiler extends BaseTranspiler {
         if (typedMarket !== undefined) return typedMarket;
         const aliasKeys = node.declarations.length === 1 && this.rustClientHandleKeysAlias(this.unwrapParens(this.unwrapParens(declaration.initializer)?.arguments?.[0])) !== undefined ? this.printClientHandleKeys(declaration.initializer) : undefined;
         if (aliasKeys !== undefined) return `${indent}let mut ${varName}: Vec<Value> = ${aliasKeys}`;
-        const paList = node.declarations.length === 1 ? this.rustH140R05PromiseAllListText(declaration.initializer) : undefined;
-        const paVec = node.declarations.length === 1 ? this.rustH140R05PromiseAllVecText(declaration.initializer) : undefined;
+        const paList = node.declarations.length === 1 ? this.rustPromiseAllListText(declaration.initializer) : undefined;
+        const paVec = node.declarations.length === 1 ? this.rustPromiseAllVecText(declaration.initializer) : undefined;
         const readBearer = node.declarations.length === 1 ? this.rustReadBearerKindOfDeclaration(declaration) : false;
         if (readBearer === 'list') {
             const handleKeys = this.printClientHandleKeys(declaration.initializer); if (handleKeys !== undefined) return `${indent}let mut ${varName}: Vec<Value> = ${handleKeys}`;
-            const testKeys = this.printH140R07ObjectKeysVec(this.rustSkipWrappers(declaration.initializer)); if (testKeys !== undefined) return `${indent}let mut ${varName}: Vec<Value> = ${testKeys}`;
+            const testKeys = this.printTestObjectKeysVec(this.rustSkipWrappers(declaration.initializer)); if (testKeys !== undefined) return `${indent}let mut ${varName}: Vec<Value> = ${testKeys}`;
             if (this.rustAlwaysListProducer(this.rustSkipWrappers(declaration.initializer)) || this.rustDefaultedListRead(this.rustSkipWrappers(declaration.initializer))) return `${indent}let mut ${varName}: crate::value::List = ${paList ?? `${this.rustWsFieldGetText(this.rustSkipWrappers(declaration.initializer), false) ?? parsedValue}.into_list()`}`;
             if (this.rust90rMoveBearer(declaration)) return `${indent}let mut ${varName}: crate::value::List = ${paList ?? `${parsedValue}.into_list()`}`;
             if (paVec !== undefined) return `${indent}let mut ${varName}: Vec<Value> = ${paVec}`;
@@ -3896,8 +3896,8 @@ export class RustTranspiler extends BaseTranspiler {
         if (node.declarations.length === 1 && this.rustBorrowedDictLocal(declaration) && this.rustEcdsaCall(this.rustSkipWrappers(declaration.initializer))) { this.rustPrintedBorrowed.add(declaration); return `${indent}let mut ${varName}: crate::value::Dict = ${this.rustBytesBareText(this.rustSkipWrappers(declaration.initializer), identation)}`; }
         if (node.declarations.length === 1 && this.rustBorrowedDictLocal(declaration) && this.rustNnAliasDecls.has(declaration)) { this.rustPrintedBorrowed.add(declaration); return `${indent}let mut ${varName}: crate::value::${this.rustBorrowedLocalKind(declaration) === 'list' ? 'List' : 'Dict'} = ${this.rustNnAliasSourceText(this.rustSkipWrappers(declaration.initializer), declaration)}.into_${this.rustBorrowedLocalKind(declaration) === 'list' ? 'list' : 'dict'}()`; }
         if (node.declarations.length === 1 && this.rustBorrowedDictLocal(declaration) && this.rustParamsAliasDecl(declaration) && this.rustParamsDictSlot(this.rustDeclarationOfIdentifier(this.rustSkipWrappers(declaration.initializer)))) { this.rustPrintedBorrowed.add(declaration); return `${indent}let mut ${varName}: crate::value::Dict = ${parsedValue.trim().replace(/\.clone\(\)$/, '')}${this.rustParamReadAfter(declaration) ? '.clone()' : ''}`; }
-        if (node.declarations.length === 1 && this.rustBorrowedDictLocal(declaration)) { this.rustPrintedBorrowed.add(declaration); const read = this.rustWsFieldGetText(this.rustSkipWrappers(declaration.initializer), false) ?? (this.rustSbDictAliasDecl(declaration) ? `Value::from(&${parsedValue.trim()})` : this.rustParamsAliasDecl(declaration) ? `${parsedValue.trim().replace(/\.clone\(\)$/, '')}${this.rustParamReadAfter(declaration) ? '.clone()' : ''}` : parsedValue); return this.rustBorrowedLocalKind(declaration) === 'list' ? `${indent}let mut ${varName}: crate::value::List = ${paList ?? `${read}.into_list()`}` : (this.printOptMapDefaultTernary(this.rustSkipWrappers(declaration.initializer), true) !== undefined ? `${indent}let mut ${varName}: crate::value::Dict = ${this.printOptMapDefaultTernary(this.rustSkipWrappers(declaration.initializer), true)}` : `${indent}let mut ${varName}: crate::value::Dict = ${(read === parsedValue ? this.rustDictLiteralArc(declaration.initializer, read) ?? this.rustOdictDefaultText(declaration.initializer) : undefined) ?? (this as any).rustP21RowReadText(declaration) ?? this.rustDictRowReaderText(declaration, read) ?? (this as any).rustP22KeyedDictRead(declaration.initializer, false) ?? this.rustDictTwinText(declaration.initializer, read, false) ?? (this as any).rustH105R06KeyedDictRead(declaration, read) ?? (this as any).rustH105DictInit(declaration, read) ?? this.rustH105R04BorrowedDictInit(declaration, read, identation) ?? `${read}.into_dict()`}`); }
-        if (node.declarations.length === 1 && this.rustHandedDictLocal(declaration)) { const arms = this.printDictTernaryArms(declaration.initializer, identation); return `${indent}let mut ${varName}: crate::value::Dict = ${arms ?? this.rustDictTwinText(declaration.initializer, parsedValue, false) ?? (this as any).rustP22KeyedDictRead(declaration.initializer, false) ?? (this as any).rustH105R06KeyedDictRead(declaration, parsedValue) ?? (this.rustBaseTypedReturnKindAll(this.rustSkipWrappers(declaration.initializer)) === 'dict' ? this.rustBaseTypedBareText(this.rustSkipWrappers(declaration.initializer)) : undefined) ?? (this.rustSuperOwnDictCall(this.rustSkipWrappers(declaration.initializer)) ? parsedValue.trim() : undefined) ?? (this as any).rustH105DictInit(declaration, parsedValue) ?? this.rustH105R04HandedDictInit(declaration, parsedValue, identation) ?? parsedValue + '.into_dict()'}`; }
+        if (node.declarations.length === 1 && this.rustBorrowedDictLocal(declaration)) { this.rustPrintedBorrowed.add(declaration); const read = this.rustWsFieldGetText(this.rustSkipWrappers(declaration.initializer), false) ?? (this.rustSbDictAliasDecl(declaration) ? `Value::from(&${parsedValue.trim()})` : this.rustParamsAliasDecl(declaration) ? `${parsedValue.trim().replace(/\.clone\(\)$/, '')}${this.rustParamReadAfter(declaration) ? '.clone()' : ''}` : parsedValue); return this.rustBorrowedLocalKind(declaration) === 'list' ? `${indent}let mut ${varName}: crate::value::List = ${paList ?? `${read}.into_list()`}` : (this.printOptMapDefaultTernary(this.rustSkipWrappers(declaration.initializer), true) !== undefined ? `${indent}let mut ${varName}: crate::value::Dict = ${this.printOptMapDefaultTernary(this.rustSkipWrappers(declaration.initializer), true)}` : `${indent}let mut ${varName}: crate::value::Dict = ${(read === parsedValue ? this.rustDictLiteralArc(declaration.initializer, read) ?? this.rustOdictDefaultText(declaration.initializer) : undefined) ?? (this as any).rustP21RowReadText(declaration) ?? this.rustDictRowReaderText(declaration, read) ?? (this as any).rustP22KeyedDictRead(declaration.initializer, false) ?? this.rustDictTwinText(declaration.initializer, read, false) ?? (this as any).rustKeyedDictRead(declaration, read) ?? (this as any).rustOptDictInit(declaration, read) ?? this.rustBorrowedDictInit(declaration, read, identation) ?? `${read}.into_dict()`}`); }
+        if (node.declarations.length === 1 && this.rustHandedDictLocal(declaration)) { const arms = this.printDictTernaryArms(declaration.initializer, identation); return `${indent}let mut ${varName}: crate::value::Dict = ${arms ?? this.rustDictTwinText(declaration.initializer, parsedValue, false) ?? (this as any).rustP22KeyedDictRead(declaration.initializer, false) ?? (this as any).rustKeyedDictRead(declaration, parsedValue) ?? (this.rustBaseTypedReturnKindAll(this.rustSkipWrappers(declaration.initializer)) === 'dict' ? this.rustBaseTypedBareText(this.rustSkipWrappers(declaration.initializer)) : undefined) ?? (this.rustSuperOwnDictCall(this.rustSkipWrappers(declaration.initializer)) ? parsedValue.trim() : undefined) ?? (this as any).rustOptDictInit(declaration, parsedValue) ?? this.rustHandedDictInit(declaration, parsedValue, identation) ?? parsedValue + '.into_dict()'}`; }
         if (node.declarations.length === 1 && this.rustMarketFlagBoolLocal(declaration)) {
             this.rustBoolDeclaredLocals.add(declaration);
             return `${indent}let mut ${varName}: bool = ${this.unwrapParens(declaration.initializer).kind === SyntaxKind.TrueKeyword ? 'true' : 'false'}`;
@@ -3979,8 +3979,8 @@ export class RustTranspiler extends BaseTranspiler {
         }
         const owner: any = this.rustDeclarationOfIdentifier(receiver);
         if (owner === undefined || !(isVariableDeclaration(owner) || isParameterDeclaration(owner)) || !isIdentifier(owner.name)) return undefined;
-        const scope = this.rustEnclosingFunction(declaration);
-        if (scope === undefined || this.rustEnclosingFunction(owner) !== scope) return undefined;
+        const scope = this.enclosingFunction(declaration);
+        if (scope === undefined || this.enclosingFunction(owner) !== scope) return undefined;
         const readOnly = (n: any): boolean => {
             const up: any = n.parent;
             if (isBinaryExpression(up) && up.left === n && up.operatorToken.kind >= SyntaxKind.FirstAssignment && up.operatorToken.kind <= SyntaxKind.LastAssignment) return false;
@@ -4086,7 +4086,7 @@ export class RustTranspiler extends BaseTranspiler {
         let names = this.rustNilCandidateNames.get(src);
         if (names === undefined) {
             names = new Set<string>();
-            for (const n of this.rustScopeIndex(src).nodes as any[]) {
+            for (const n of this.scopeIndex(src).nodes as any[]) {
                 if (isVariableDeclaration(n) && isIdentifier(n.name) && (n.initializer === undefined || this.literalKindOfNode(n.initializer) === 'null')) names.add(String(n.name.text));
             }
             this.rustNilCandidateNames.set(src, names);
@@ -4107,13 +4107,13 @@ export class RustTranspiler extends BaseTranspiler {
             const declared = this.primitiveKindOfType(this.typeOfNodeIfAny(declaration.name));
             if (declared === 'string') kind = 'str'; else if (declared === 'boolean') kind = 'bool'; else if (declared === 'number') kind = 'int'; else return undefined;
         }
-        const scope = this.rustEnclosingFunction(declaration);
+        const scope = this.enclosingFunction(declaration);
         if (scope === undefined || isSourceFile(scope) || this.rustNativeStrReturnKind(scope) === 'str') return undefined;
         let writes = 0;
         const join = (k: string): boolean => { if (kind !== undefined && kind !== k) return false; kind = k; return true; };
         const ok = this.rustBlockLocalUsesAll(declaration, String(declaration.name.text), (n) => {
             if (this.rustIdentifierIsPropertyName(n)) return n.parent?.kind !== SyntaxKind.ShorthandPropertyAssignment;
-            if (this.rustEnclosingFunction(n) !== scope) return false;
+            if (this.enclosingFunction(n) !== scope) return false;
             const parent: any = n.parent;
             if (this.rustNilSlotWrite(n)) {
                 if (this.primitiveKindOfType(this.typeOfNodeIfAny(n)) !== 'boolean') return false;
@@ -4263,8 +4263,8 @@ export class RustTranspiler extends BaseTranspiler {
         if (kind === 'bool' && this.rustNilNegatedBoolWrite(n)) return 'cond';
         if (kind === 'bool' && this.rustClimbLogicalWrappers(n) !== n && this.rustConditionBoolSlot(n)) return 'cond';
         if (kind === 'str' && this.rustPreciseLentOperand(n)) return 'lend';
-        const h28r07 = this.h28R07ResolveBox(n, kind); if (h28r07 !== undefined) return h28r07;
-        const h28r07s = this.h28R07SubscriptionBox(n, kind); if (h28r07s !== undefined) return h28r07s;
+        const resolveBox = this.rustClientResolveBox(n, kind); if (resolveBox !== undefined) return resolveBox;
+        const subscriptionBox = this.rustClientSubscriptionBox(n, kind); if (subscriptionBox !== undefined) return subscriptionBox;
         if (isCallExpression(parent) && parent.expression !== n && parent.arguments.some((a) => a === n)) {
             if (kind === 'int' && this.rust68bNilIntTypedArg(parent, n)) return 'targ';
             return this.rustNilBoxCallOk(parent, parent.arguments.indexOf(n)) ? 'box' : undefined;
@@ -4349,7 +4349,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (!isIdentifier(declaration.name) || list?.kind !== SyntaxKind.VariableDeclarationList || list.declarations.length !== 1
             || (list.flags & NodeFlags.Const) !== 0 || list.parent?.kind !== SyntaxKind.VariableStatement) return undefined;
         if (this.rustNilLocalKind(declaration) !== undefined) return undefined;
-        const scope: any = this.rustEnclosingFunction(declaration);
+        const scope: any = this.enclosingFunction(declaration);
         if (scope === undefined || isSourceFile(scope)) return undefined;
         const name = String(declaration.name.text);
         if (this.rustNativeStrReturnKind(scope) === 'str' && !this.rustScopeNameNodes(scope, name).some((n: any) => this.rust61xNilStrReturnLocal(n, scope) && this.rustDeclaredNode(n) === declaration)) return undefined;
@@ -4380,7 +4380,7 @@ export class RustTranspiler extends BaseTranspiler {
             if (write === undefined && this.rust67bBoolLogicalWrite(rhs)) { joined = this.rustScalarJoinKinds(joined, 'bool', true); if (joined === undefined) return undefined; continue; }
             if (write === undefined && this.rustScalarSeeding && this.rustNilStrPartner(rhs, declaration, scope)) write = 'ostr';
             if (write === undefined) write = this.rust64pSelfMinTernaryKind(rhs, declaration);
-            if (write === undefined) write = this.rustH84SelfMinMaxKind(rhs, declaration);
+            if (write === undefined) write = this.rustSelfMinMaxKind(rhs, declaration);
             joined = this.rustScalarJoinKinds(joined, write, write === 'bool' && this.rustPreciseCompareCall(rhs));
             if (joined === undefined) return undefined;
         }
@@ -4395,7 +4395,7 @@ export class RustTranspiler extends BaseTranspiler {
         let native = 0;
         const ok = this.rustBlockLocalUsesAll(declaration, name, (n) => {
             if (this.rustIdentifierIsPropertyName(n)) return n.parent?.kind !== SyntaxKind.ShorthandPropertyAssignment;
-            if (this.rustEnclosingFunction(n) !== scope) return false;
+            if (this.enclosingFunction(n) !== scope) return false;
             if (kind === 'ostr' && isBinaryExpression(n.parent) && n.parent.operatorToken.kind === SyntaxKind.PlusToken && !this.rustNilOptStrConcatUse(n)) return false;
             const optConcat = kind === 'ostr' && this.rustNilOptStrConcatUse(n);
             const ownLength = kind === 'ostr' && isPropertyAccessExpression(n.parent) && n.parent.expression === n && isIdentifier(n.parent.name) && n.parent.name.text === 'length';
@@ -4444,7 +4444,7 @@ export class RustTranspiler extends BaseTranspiler {
         const declaration: any = isIdentifier(left) ? this.rustDeclaredNode(left) : undefined;
         return declaration !== undefined && this.rustDeclaredNode(n) === declaration && this.rust64pSelfMinTernaryKind(tern, declaration) === 'oint';
     }
-    rustH84SelfMinMaxKind(rhs: any, declaration: any): string | undefined {
+    rustSelfMinMaxKind(rhs: any, declaration: any): string | undefined {
         const call: any = this.unwrapParens(rhs);
         if (call === undefined || !isCallExpression(call) || !isPropertyAccessExpression(call.expression) || !isIdentifier(call.expression.expression) || call.expression.expression.text !== 'Math') return undefined;
         const fn = String(call.expression.name.text);
@@ -4459,14 +4459,14 @@ export class RustTranspiler extends BaseTranspiler {
         if (o === 'num' || o === 'onum') return 'onum';
         return undefined;
     }
-    rustH84SelfMinMaxOperand(n: any, kind: string): boolean {
+    rustSelfMinMaxOperand(n: any, kind: string): boolean {
         const call: any = n.parent;
         if (!isIdentifier(n) || call === undefined || !isCallExpression(call) || call.expression === n) return false;
         const write: any = this.rustSkipWrappersUp(call.parent);
         if (write === undefined || !isBinaryExpression(write) || write.operatorToken.kind !== SyntaxKind.EqualsToken || write.parent?.kind !== SyntaxKind.ExpressionStatement || this.unwrapParens(write.right) !== call) return false;
         const left: any = this.unwrapParens(write.left);
         const declaration: any = isIdentifier(left) ? this.rustDeclaredNode(left) : undefined;
-        return declaration !== undefined && this.rustDeclaredNode(n) === declaration && this.rustH84SelfMinMaxKind(call, declaration) === kind;
+        return declaration !== undefined && this.rustDeclaredNode(n) === declaration && this.rustSelfMinMaxKind(call, declaration) === kind;
     }
     rust64pConstArithKind(node: any): string | undefined {
         const u: any = this.unwrapParens(node);
@@ -4485,7 +4485,7 @@ export class RustTranspiler extends BaseTranspiler {
     rustNilStrPartner(rhs: any, declaration: any, scope: any): boolean {
         if (rhs === undefined || !isIdentifier(rhs) || rhs.text === 'undefined') return false;
         const partner: any = this.rustDeclaredNode(rhs);
-        if (partner === undefined || partner === declaration || !isVariableDeclaration(partner) || !isIdentifier(partner.name) || this.rustEnclosingFunction(partner) !== scope || partner.type === undefined) return false;
+        if (partner === undefined || partner === declaration || !isVariableDeclaration(partner) || !isIdentifier(partner.name) || this.enclosingFunction(partner) !== scope || partner.type === undefined) return false;
         if (partner.initializer !== undefined && this.literalKindOfNode(this.unwrapParens(partner.initializer)) !== 'null') return false;
         const list: any = partner.parent;
         if (list?.kind !== SyntaxKind.VariableDeclarationList || list.declarations.length !== 1 || (list.flags & NodeFlags.Const) !== 0) return false;
@@ -4501,7 +4501,7 @@ export class RustTranspiler extends BaseTranspiler {
     }
     rust45bReturnedFromStrMethod(declaration: any, scope: any, name: string): boolean {
         if (scope?.kind !== SyntaxKind.MethodDeclaration || scope.type === undefined || this.primitiveKindOfType(this.getChecker().getTypeFromTypeNode(scope.type)) !== 'string') return false;
-        return (this.rustScopeNameNodes(scope, name) as any[]).some((n: any) => isIdentifier(n) && this.rustDeclaredNode(n) === declaration && isReturnStatement(n.parent) && this.rustEnclosingFunction(n) === scope);
+        return (this.rustScopeNameNodes(scope, name) as any[]).some((n: any) => isIdentifier(n) && this.rustDeclaredNode(n) === declaration && isReturnStatement(n.parent) && this.enclosingFunction(n) === scope);
     }
     rust45bSelfStrWrite(rhs: any, declaration: any): boolean {
         const m = this.rustScalarStrMethod(rhs, true);
@@ -4522,7 +4522,7 @@ export class RustTranspiler extends BaseTranspiler {
         const other: any = t ? rhs.whenFalse : rhs.whenTrue;
         const k = this.rustScalarValueKind(other, true);
         if (k !== 'str' && k !== 'ostr') return undefined;
-        const lentToPrecise = this.rustScopeNameNodes(this.rustEnclosingFunction(declaration), String(declaration.name.text)).some((n: any) => {
+        const lentToPrecise = this.rustScopeNameNodes(this.enclosingFunction(declaration), String(declaration.name.text)).some((n: any) => {
             const call: any = n.parent;
             return isIdentifier(n) && isCallExpression(call) && call.arguments.some((a: any) => a === n) && isPropertyAccessExpression(call.expression)
                 && isIdentifier(call.expression.expression) && call.expression.expression.text === 'Precise';
@@ -4563,7 +4563,7 @@ export class RustTranspiler extends BaseTranspiler {
         const left: any = up.left;
         if (!isElementAccessExpression(left) && !isPropertyAccessExpression(left) || !isIdentifier(left.expression) || this.rustScalarInNestedWrite(n, true)) return false;
         const own: any = this.rustDeclarationOfIdentifier(n);
-        if (this.rustIdentifierRefersToDeclaration(left.expression, own)) return false;
+        if (this.identifierRefersToDeclaration(left.expression, own)) return false;
         if (!isElementAccessExpression(left) || isStringLiteralLikeNode(this.rustSkipWrappers(left.argumentExpression))) return true;
         return !new RegExp(`\\b${String(n.text)}\\b`).test(String(left.argumentExpression.getText()));
     }
@@ -4572,7 +4572,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (kind !== 'ostr' && kind !== 'oint' && kind !== 'onum') return false;
         const source: any = this.rustDeclarationOfIdentifier(rhs);
         if (source === undefined || !isVariableDeclaration(source) || source.name === rhs || this.rustScalarIdentifierKind(rhs) !== kind) return false;
-        if (this.rustEnclosingFunction(source) !== this.rustEnclosingFunction(rhs) || !this.rustLocalLastUse(rhs, source, true)) return false;
+        if (this.enclosingFunction(source) !== this.enclosingFunction(rhs) || !this.rustLocalLastUse(rhs, source, true)) return false;
         this.rustNilAliasMoves.add(rhs);
         return true;
     }
@@ -4584,7 +4584,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (isVariableDeclaration(parent) && parent.initializer === top && isIdentifier(parent.name)) target = parent;
         else if (isBinaryExpression(parent) && parent.right === top && parent.operatorToken.kind === SyntaxKind.EqualsToken
             && isIdentifier(parent.left) && parent.parent?.kind === SyntaxKind.ExpressionStatement) target = this.rustDeclaredNode(parent.left);
-        if (target === undefined || target === declaration || !isVariableDeclaration(target) || this.rustEnclosingFunction(target) !== this.rustEnclosingFunction(n)) return false;
+        if (target === undefined || target === declaration || !isVariableDeclaration(target) || this.enclosingFunction(target) !== this.enclosingFunction(n)) return false;
         const targetKind = this.rustScalarDecisions.get(target);
         if (targetKind !== kind && targetKind !== `o${kind}`) return false;
         return this.rustLocalLastUse(n, declaration);
@@ -4597,7 +4597,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (isVariableDeclaration(parent) && parent.initializer === top && isIdentifier(parent.name)) target = parent;
         else if (isBinaryExpression(parent) && parent.right === top && parent.operatorToken.kind === SyntaxKind.EqualsToken
             && isIdentifier(parent.left) && parent.parent?.kind === SyntaxKind.ExpressionStatement) target = this.rustDeclaredNode(parent.left);
-        if (target === undefined || target === declaration || !isVariableDeclaration(target) || this.rustEnclosingFunction(target) !== this.rustEnclosingFunction(n)) return false;
+        if (target === undefined || target === declaration || !isVariableDeclaration(target) || this.enclosingFunction(target) !== this.enclosingFunction(n)) return false;
         if (this.rustScalarDecisions.get(target) !== kind || this.rustLocalLastUse(n, declaration)) return false;
         return this.rustSlotUseOutsideLoop(n, declaration);
     }
@@ -4616,7 +4616,7 @@ export class RustTranspiler extends BaseTranspiler {
         const parent: any = top.parent;
         const whole = (isVariableDeclaration(parent) && parent.initializer === top && isIdentifier(parent.name))
             || (isBinaryExpression(parent) && parent.right === top && parent.operatorToken.kind === SyntaxKind.EqualsToken && isIdentifier(parent.left) && parent.parent?.kind === SyntaxKind.ExpressionStatement);
-        return whole && this.rustEnclosingFunction(declaration) === this.rustEnclosingFunction(n) && this.rustLocalLastUse(n, declaration);
+        return whole && this.enclosingFunction(declaration) === this.enclosingFunction(n) && this.rustLocalLastUse(n, declaration);
     }
     rustScalarTernaryArmMoveSite(n: any, declaration: any): boolean {
         let top: any = n;
@@ -4627,10 +4627,10 @@ export class RustTranspiler extends BaseTranspiler {
         while (isParenthesizedExpression(up.parent)) up = up.parent;
         const target: any = up.parent;
         if (!isVariableDeclaration(target) || target.initializer !== up || !isIdentifier(target.name) || target === declaration) return false;
-        if (!isVariableDeclaration(declaration) || this.rustEnclosingFunction(declaration) !== this.rustEnclosingFunction(n)) return false;
+        if (!isVariableDeclaration(declaration) || this.enclosingFunction(declaration) !== this.enclosingFunction(n)) return false;
         for (let a: any = n.parent; a !== undefined && a !== declaration.parent; a = a.parent) {
             if (isFunctionLike(a) || RUST_LOOP_KINDS.has(a.kind)) return false;
-            if (isBlock(a) && a.parent === this.rustEnclosingFunction(declaration)) break;
+            if (isBlock(a) && a.parent === this.enclosingFunction(declaration)) break;
         }
         return this.rustLocalLastUse(n, declaration);
     }
@@ -4639,7 +4639,7 @@ export class RustTranspiler extends BaseTranspiler {
         const source: any = this.rustDeclarationOfIdentifier(rhs);
         const sourceKind = this.rustScalarIdentifierKind(rhs);
         if (source === undefined || !isVariableDeclaration(source) || source.name === rhs || (sourceKind !== kind && sourceKind !== kind.slice(1))) return false;
-        return this.rustEnclosingFunction(source) === this.rustEnclosingFunction(rhs);
+        return this.enclosingFunction(source) === this.enclosingFunction(rhs);
     }
     rustNilStrLendSites(declaration): boolean {
         let ok = true;
@@ -4680,8 +4680,8 @@ export class RustTranspiler extends BaseTranspiler {
         const declaration: any = this.rustDeclaredNode(n);
         if (declaration === undefined || !isVariableDeclaration(declaration) || declaration.initializer === undefined) return false;
         const init: Node = this.unwrapParens(declaration.initializer);
-        if (isBinaryExpression(init) && init.operatorToken.kind === SyntaxKind.PlusToken && this.rust90bStrConcatInit(init) && this.rustEnclosingFunction(declaration) === fn) return true;
-        return this.literalKindOfNode(this.unwrapParens(declaration.initializer)) === 'string' && this.rustEnclosingFunction(declaration) === fn;
+        if (isBinaryExpression(init) && init.operatorToken.kind === SyntaxKind.PlusToken && this.rust90bStrConcatInit(init) && this.enclosingFunction(declaration) === fn) return true;
+        return this.literalKindOfNode(this.unwrapParens(declaration.initializer)) === 'string' && this.enclosingFunction(declaration) === fn;
     }
     rust90bStrConcatInit(node: Node): boolean {
         const inner: Node = this.unwrapParens(node);
@@ -4701,14 +4701,14 @@ export class RustTranspiler extends BaseTranspiler {
         const declaration: any = this.rustDeclaredNode(n);
         if (declaration === undefined || !isVariableDeclaration(declaration) || !isIdentifier(declaration.name) || declaration.type === undefined) return false;
         if (declaration.initializer !== undefined && this.literalKindOfNode(this.unwrapParens(declaration.initializer)) !== 'null') return false;
-        if ((declaration.parent.flags & NodeFlags.Const) !== 0 || this.rustEnclosingFunction(declaration) !== fn) return false;
+        if ((declaration.parent.flags & NodeFlags.Const) !== 0 || this.enclosingFunction(declaration) !== fn) return false;
         return this.primitiveKindOfType(this.typeOfNodeIfAny(declaration.name)) === 'string';
     }
     private rust76aS1Off = false;
     rust76aOptStrReturnLocal(n: any, fn: any): boolean {
         if (this.rust76aS1Off || n === undefined || !isIdentifier(n) || !isReturnStatement(n.parent) || findAncestor(n.parent.parent, isFunctionLike) !== fn) return false;
         const declaration: any = this.rustDeclaredNode(n);
-        if (declaration === undefined || !isVariableDeclaration(declaration) || this.rustEnclosingFunction(declaration) !== fn) return false;
+        if (declaration === undefined || !isVariableDeclaration(declaration) || this.enclosingFunction(declaration) !== fn) return false;
         if (this.rustVenueKeptStrArm(fn) || this.rustScalarLocalOf(n)?.kind !== 'ostr') return false;
         let ok = true;
         const visit = (m: any) => {
@@ -4762,7 +4762,7 @@ export class RustTranspiler extends BaseTranspiler {
         const slot = declaration?.kind === SyntaxKind.BindingElement && !this.rustTestTierSource(declaration);
         const nilStr = declaration !== undefined && isVariableDeclaration(declaration) && !this.rustTestTierSource(declaration) && this.rust90rcNilStrDecl(declaration);
         const lines = this.printNode(statement, 0).split('\n');
-        const h29r07 = this.h29R07NilStrConcatSplits(nilStr, lines, column, width); if (h29r07 !== undefined) return h29r07;
+        const nilStrConcatSplits = this.rustNilStrConcatSplits(nilStr, lines, column, width); if (nilStrConcatSplits !== undefined) return nilStrConcatSplits;
         return lines.every((l: string) => column + width(l) <= 400 || ((slot || nilStr) && column + l.trim().length > 400));
     }
     rust90rcNilStrDecl(declaration: VariableDeclaration): boolean {
@@ -4901,7 +4901,7 @@ export class RustTranspiler extends BaseTranspiler {
         const checker: any = this.checkerOrUndefined();
         return checker !== undefined && this.isStringLikeType(checker.getTypeAtLocation(node));
     }
-    rustEnclosingFunction(node) { for (let c = node?.parent; c; c = c.parent) if (RUST_ENCLOSING_FN_KINDS.has(c.kind)) return c; return undefined; }
+    enclosingFunction(node) { for (let c = node?.parent; c; c = c.parent) if (RUST_ENCLOSING_FN_KINDS.has(c.kind)) return c; return undefined; }
     rustBindsName(node, name: string): boolean { return node !== undefined && RUST_NAME_BINDER_KINDS.has(node.kind) && node.name?.kind === SyntaxKind.Identifier && node.name.text === name; }
     rustIdentifierUseIsCondition(node): boolean {
         for (let current: any = node, parent: any = node.parent; parent; current = parent, parent = parent.parent) {
@@ -4920,7 +4920,7 @@ export class RustTranspiler extends BaseTranspiler {
         return false;
     }
     private rustLocalUsesAll(declaration, name: string, skipPropertyNames: boolean, acceptUse: (n) => boolean, skipScopeName = false): boolean {
-        const scope = this.rustEnclosingFunction(declaration);
+        const scope = this.enclosingFunction(declaration);
         if (scope === undefined || name === undefined) { return false; }
         let safe = true;
         for (const n of this.rustScopeNameNodes(scope, name) as any[]) {
@@ -4944,7 +4944,7 @@ export class RustTranspiler extends BaseTranspiler {
         const block = (d: any): any => { let up: any = d.parent; while (up !== undefined && !isBlock(up) && !isFunctionLike(up)) up = up.parent; return up; };
         const a: any = block(declaration);
         const b: any = block(other);
-        if (a === undefined || b === undefined || !isBlock(a) || !isBlock(b) || a === b || this.rustEnclosingFunction(a) !== this.rustEnclosingFunction(b)) return false;
+        if (a === undefined || b === undefined || !isBlock(a) || !isBlock(b) || a === b || this.enclosingFunction(a) !== this.enclosingFunction(b)) return false;
         return a.end <= b.pos || b.end <= a.pos;
     }
     rustLocalUsesAcceptBool(declaration, sourceName: string): boolean {
@@ -5064,7 +5064,7 @@ export class RustTranspiler extends BaseTranspiler {
         const info = this.rustExchangeParamRead(this.unwrapParens(node.expression));
         if (info === undefined || info.kind !== 'dict') return undefined;
         const key = this.printNode(node.argumentExpression, 0).trim();
-        return `(*${info.receiver}).${info.field}.get(&${this.rustH143R04KeyToString(key)}).cloned().unwrap_or(Value::Null)`;
+        return `(*${info.receiver}).${info.field}.get(&${this.rustKeyToString(key)}).cloned().unwrap_or(Value::Null)`;
     }
     printExchangeParamFieldOp(node: any): string | undefined {
         const op = node.operatorToken?.kind;
@@ -5105,11 +5105,11 @@ export class RustTranspiler extends BaseTranspiler {
         if (this.rustParamPrintsStrVec(param)) return 'Vec<String>';
         if (this.rustParamReadsByReference(param)) return 'impl KeyRead';
         if (this.rustVenueDictParam(param)) return this.rustVenueDictValueParam(param) ? '&crate::value::Dict' : '&indexmap::IndexMap<String, Value>';
-        if (this.rustH131R04ScalarPrecisionParam(param)) return 'impl crate::value::ScalarArg';
+        if (this.rustScalarPrecisionParam(param)) return 'impl crate::value::ScalarArg';
         if (this.rustParamIsLentResponse(param) || this.rustParamIsLentVenue(param) || this.rustSafeDictKeyParam(param) || this.rustLentSlotParam(param) || this.rustPriceSlotParam(param)) return 'impl Into<crate::Value>';
         if (this.rustBookSideParam(param)) return this.rustWsBookPath(param, 'pro::order_book::Side');
         if (this.rustBookParam(param)) return `&mut Option<${this.rustWsBookPath(param, RustTranspiler.RUST_BOOK_TYPE)}>`;
-        if (this.rustH141R02CacheParam(param)) return `&mut ${this.rustWsBookPath(param, RustTranspiler.RUST_CACHE_TYPE)}`;
+        if (this.rustWsCacheParam(param)) return `&mut ${this.rustWsBookPath(param, RustTranspiler.RUST_CACHE_TYPE)}`;
         if (this.rustVenueStrListParam(param)) return '&[crate::Value]';
         return this.rustVenueStrParamType(param) ?? 'Value';
     }
@@ -5163,7 +5163,7 @@ export class RustTranspiler extends BaseTranspiler {
         const name = String(declaration.name.text);
         let flagWrites = 0;
         const ok = this.rustLocalUsesAll(declaration, name, true, (n: any) => {
-            if (this.rustEnclosingFunction(n) !== this.rustEnclosingFunction(declaration)) return false;
+            if (this.enclosingFunction(n) !== this.enclosingFunction(declaration)) return false;
             const parent: any = n.parent;
             if (isBinaryExpression(parent) && parent.left === n && parent.operatorToken.kind === SyntaxKind.EqualsToken) {
                 if (parent.parent?.kind !== SyntaxKind.ExpressionStatement) return false;
@@ -5631,7 +5631,7 @@ export class RustTranspiler extends BaseTranspiler {
     getRustBoolLocalInitializer(declaration, printedValue: string): string | undefined {
         const initializer = declaration.initializer;
         if (initializer === undefined || declaration.name?.kind !== SyntaxKind.Identifier) { return undefined; }
-        if (this.rustH143R02IsSafeBoolInit(initializer)) { return undefined; }
+        if (this.rustIsSafeBoolInit(initializer)) { return undefined; }
         const inner = this.stripOuterParens(printedValue);
         const peeled = this.peelValueBoolBox(inner);
         const member = peeled === undefined && !this.printedBoolHelperCall(inner) && !this.rustNodeIsBoolExpression(initializer);
@@ -5673,13 +5673,13 @@ export class RustTranspiler extends BaseTranspiler {
     rustScalarLocalKind(declaration): string | undefined {
         if (declaration?.kind === SyntaxKind.BindingElement) return this.rustExactSlotKind(declaration);
         if (declaration === undefined || !isVariableDeclaration(declaration)) return undefined;
-        const scope: any = this.rustEnclosingFunction(declaration);
+        const scope: any = this.enclosingFunction(declaration);
         if (scope !== undefined && !this.rustScalarSolved.has(scope) && !this.rustScalarSolving.has(scope)) this.rustScalarSolveScope(scope);
         const kind = this.rustScalarDecisions.get(declaration);
         return kind ?? undefined;
     }
     rustScalarSolveScope(scope): void {
-        const candidates = (this.rustScopeIndex(scope).nodes as any[]).filter((n) => ((isVariableDeclaration(n) && isIdentifier(n.name) && (this.rustScalarInitShape(n.initializer) || this.rustBareTypedLet(n))) || (isBindingElement(n) && this.rustSlotJoinsSolve(n))) && this.rustEnclosingFunction(n) === scope);
+        const candidates = (this.scopeIndex(scope).nodes as any[]).filter((n) => ((isVariableDeclaration(n) && isIdentifier(n.name) && (this.rustScalarInitShape(n.initializer) || this.rustBareTypedLet(n))) || (isBindingElement(n) && this.rustSlotJoinsSolve(n))) && this.enclosingFunction(n) === scope);
         const outerSeeding = this.rustScalarSeeding;
         this.rustScalarSolving.add(scope);
         try {
@@ -5740,7 +5740,7 @@ export class RustTranspiler extends BaseTranspiler {
             && (list.flags & NodeFlags.Const) === 0 && list.parent?.kind === SyntaxKind.VariableStatement;
     }
     rustScalarAliasCandidate(declaration): boolean {
-        const scope: any = this.rustEnclosingFunction(declaration);
+        const scope: any = this.enclosingFunction(declaration);
         for (const n of this.rustScopeNameNodes(scope, String(declaration.name.text)) as any[]) {
             const parent: any = n.parent;
             if (!isIdentifier(n) || !isBinaryExpression(parent) || parent.left !== n || parent.operatorToken.kind !== SyntaxKind.EqualsToken) continue;
@@ -5752,7 +5752,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (isBindingElement(declaration)) {
             const copy = this.rustExactCopySlotSeed(declaration);
             if (this.rustScalarSeeding) return copy ?? 'ostr';
-            try { if (copy !== undefined) return this.rustExactSlotKindUncached(declaration) ?? null; return this.rustStrSlotKind(declaration, this.rustEnclosingFunction(declaration)) ?? null; } catch (e) { return null; }
+            try { if (copy !== undefined) return this.rustExactSlotKindUncached(declaration) ?? null; return this.rustStrSlotKind(declaration, this.enclosingFunction(declaration)) ?? null; } catch (e) { return null; }
         }
         try {
             return this.rustScalarLocalKindUncached(declaration) ?? null;
@@ -5766,7 +5766,7 @@ export class RustTranspiler extends BaseTranspiler {
         let names = this.rustScalarCandidates.get(src);
         if (names === undefined) {
             names = new Set<string>();
-            for (const n of this.rustScopeIndex(src).nodes as any[]) {
+            for (const n of this.scopeIndex(src).nodes as any[]) {
                 if (isVariableDeclaration(n) && isIdentifier(n.name) && (n.initializer === undefined || this.rustScalarInitShape(n.initializer))) names.add(String(n.name.text));
                 if (isBindingElement(n) && n.name !== undefined && isIdentifier(n.name) && n.parent?.kind === SyntaxKind.ArrayBindingPattern) names.add(String(n.name.text));
             }
@@ -5790,7 +5790,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (isPropertyAccessExpression(node)) return isIdentifier(node.name) && node.name.text === 'length' && (isIdentifier(node.expression) || this.rustSelfRootedLengthRecv(node.expression) || this.rustLocalRootedLengthRecv(node.expression));
         if (isElementAccessExpression(node)) return isIdentifier(node.expression) || this.rustInlineHandleStrSlot(node);
         if (isCallExpression(node) && isIdentifier(node.expression) && RustTranspiler.RUST_STR_RUNTIME_FREE.has(String(node.expression.text))) return true;
-        if (this.rust90rhParseIntInit(node) || this.rustH140R06IsDateNowCall(node)) return true;
+        if (this.rust90rhParseIntInit(node) || this.rustIsDateNowCall(node)) return true;
         if (!isCallExpression(node) || !isPropertyAccessExpression(node.expression) || !this.rustScalarReceiver(node.expression.expression)) return false;
         return true;
     }
@@ -5817,7 +5817,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (!this.rustScalarInitShape(declaration.initializer)) return undefined;
         const list: any = declaration.parent;
         if (!isIdentifier(declaration.name) || list?.kind !== SyntaxKind.VariableDeclarationList || list.declarations.length !== 1 || list.parent?.kind !== SyntaxKind.VariableStatement) return undefined;
-        const scope: any = this.rustEnclosingFunction(declaration);
+        const scope: any = this.enclosingFunction(declaration);
         if (scope === undefined || isSourceFile(scope)) return undefined;
         let kind = this.rustScalarValueKind(declaration.initializer, true) ?? this.rustParamAliasSeedKind(declaration);
         const boolTested = kind === undefined && this.rustAnyBoolTestedLocal(declaration);
@@ -5826,15 +5826,15 @@ export class RustTranspiler extends BaseTranspiler {
             && (this.rustSafeDictKeyOnlyLocal(declaration) || this.rust56nSliceBoundOnlyLocal(declaration))) kind = 'int';
         if (kind === undefined || kind === 'null') return undefined;
         if (this.rustSafeStringLocalIsTyped(declaration) || this.rustStringMethodLocalInit(declaration) !== undefined
-            || (kind === 'bool' && !this.rustH143R02IsSafeBoolInit(declaration.initializer) && this.getRustBoolLocalInitializer(declaration, this.rustNodeIsBoolExpression(declaration.initializer) ? '' : this.printNode(declaration.initializer, 0)) !== undefined)) return undefined;
+            || (kind === 'bool' && !this.rustIsSafeBoolInit(declaration.initializer) && this.getRustBoolLocalInitializer(declaration, this.rustNodeIsBoolExpression(declaration.initializer) ? '' : this.printNode(declaration.initializer, 0)) !== undefined)) return undefined;
         const checked = this.primitiveKindOfType(this.typeOfNodeIfAny(declaration.name));
         const expected = kind === 'ostr' || kind === 'str' ? 'string' : (kind === 'bool' || kind === 'obool' ? 'boolean' : 'number');
         const combinatorKind = this.rustArithCombinator(this.unwrapParens(declaration.initializer)) ? this.rustArithCallKind(declaration.initializer) : undefined;
         const anyLength = kind === 'int' && checked === undefined && this.rustListLengthInit(this.unwrapParens(declaration.initializer));
         const optionDefault = checked === undefined && this.rustHandleOptionLiteralKind(declaration.initializer) === kind;
         if (checked !== expected && !boolTested && !anyLength && !optionDefault && !(kind === 'ostr' && this.rustOptDictStrKeyTernary(declaration.initializer)) && !(kind === 'ostr' && this.rustAnyStrPushElem(this.unwrapParens(declaration.initializer)) && this.rustAnyStrPlaceRead(declaration)) && !(combinatorKind !== undefined && combinatorKind === kind && (kind === 'int' || checked === undefined))
-            && !this.h27r02IntToStringSeed(declaration, kind, checked)
-            && !this.rustH140R06IsDateNowCall(declaration.initializer)
+            && !this.rustIntToStringSeed(declaration, kind, checked)
+            && !this.rustIsDateNowCall(declaration.initializer)
             && !(kind === 'int' && checked === undefined && this.rustSafeDictKeyOnlyLocal(declaration))) return undefined;
         const seeded = kind;
         kind = this.rustScalarWidenedKind(declaration, kind);
@@ -5850,7 +5850,7 @@ export class RustTranspiler extends BaseTranspiler {
         this.rustScalarDecisions.set(declaration, kind);
         const ok = this.rustScalarUsesAll(declaration, String(declaration.name.text), (n) => {
             if (this.rustIdentifierIsPropertyName(n)) return n.parent?.kind !== SyntaxKind.ShorthandPropertyAssignment;
-            if (this.rustEnclosingFunction(n) !== scope) return false;
+            if (this.enclosingFunction(n) !== scope) return false;
             const form = this.rustScalarUseForm(n, kind);
             this.rustScalarUseForms.set(n, form);
             if (form === 'box' || form === 'xbox' || form === 'err') {
@@ -6072,7 +6072,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (!isReturnStatement(n.parent) || n.parent.expression !== n) return false;
         const declaration: any = this.rustDeclaredNode(n);
         if (declaration === undefined || !isVariableDeclaration(declaration)) return false;
-        const scope: any = this.rustEnclosingFunction(declaration);
+        const scope: any = this.enclosingFunction(declaration);
         return scope === findAncestor(n.parent.parent, isFunctionLike) && this.rust66s3VenueStrReturnedWhole(declaration, scope);
     }
     rustStrReturnedLocal(declaration, scope): boolean {
@@ -6193,7 +6193,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (fresh && this.rustDeclInitPosition(node) && this.rustValueCaseRecv(node) !== undefined) return 'ostr';
         if (fresh && this.rustDeclInitPosition(node) && this.rustReaderCaseStrRecv(node) !== undefined) return 'str';
         if (fresh && this.rustPreciseCompareCall(node)) return 'bool';
-        if (this.rustH140R06IsDateNowCall(node)) return 'int';
+        if (this.rustIsDateNowCall(node)) return 'int';
         const callee: any = node.expression;
         if (!isPropertyAccessExpression(callee) || !this.rustScalarReceiver(callee.expression)) return undefined;
         const name = String(callee.name.text);
@@ -6449,7 +6449,7 @@ export class RustTranspiler extends BaseTranspiler {
     rustStrRuntimeLocalCostly(declaration): boolean {
         const init: any = this.unwrapParens(declaration.initializer);
         if (!this.rustStrRuntimeCall(init)) return false;
-        if (!RustTranspiler.RUST_STR_RUNTIME_APPEND_VETO.has(String((init.expression.name ?? init.expression).text))) return this.rustStrReturnedLocal(declaration, this.rustEnclosingFunction(declaration));
+        if (!RustTranspiler.RUST_STR_RUNTIME_APPEND_VETO.has(String((init.expression.name ?? init.expression).text))) return this.rustStrReturnedLocal(declaration, this.enclosingFunction(declaration));
         let appended = false;
         this.rustLocalUsesAll(declaration, String(declaration.name.text), false, (n) => {
             let top: any = n;
@@ -6585,7 +6585,7 @@ export class RustTranspiler extends BaseTranspiler {
         let ret: any = call;
         while (isParenthesizedExpression(ret.parent)) ret = ret.parent;
         if (isReturnStatement(ret.parent)) return false;
-        return !this.rustDeepPreciseChainIn(this.rustEnclosingFunction(call));
+        return !this.rustDeepPreciseChainIn(this.enclosingFunction(call));
     }
     private rustDeepPreciseChainMemo = new WeakMap<Node, boolean>();
     rustDeepPreciseChainIn(scope): boolean {
@@ -6766,12 +6766,12 @@ export class RustTranspiler extends BaseTranspiler {
         const init: any = this.unwrapParens(declaration.initializer);
         const boxed = this.rustBoxedBytesProducer(init);
         if (!boxed && (!this.rustBytesProducer(init) || (this.rustTestTierSource(declaration) && !this.rustScalarReceiver(init.expression.expression)))) return false;
-        const fn: any = this.rustEnclosingFunction(declaration);
+        const fn: any = this.enclosingFunction(declaration);
         if (fn === undefined || isSourceFile(fn)) return false;
         const forms = new Map<Node, string>();
         const ok = this.rustLocalUsesAll(declaration, String(declaration.name.text), false, (n) => {
             if (this.rustIdentifierIsPropertyName(n)) return n.parent?.kind !== SyntaxKind.ShorthandPropertyAssignment;
-            if (this.rustEnclosingFunction(n) !== fn) return false;
+            if (this.enclosingFunction(n) !== fn) return false;
             const up: any = n.parent;
             if (isBinaryExpression(up) && up.left === n && up.operatorToken.kind === SyntaxKind.EqualsToken) return up.parent?.kind === SyntaxKind.ExpressionStatement && this.rustBytesProducer(this.unwrapParens(up.right)) && forms.set(n, 'write') !== undefined;
             if (this.rustBytesSlot(n)) return forms.set(n, 'lend') !== undefined;
@@ -6942,7 +6942,7 @@ export class RustTranspiler extends BaseTranspiler {
     rustTypedOwnerLength(node: any): string | undefined {
         const recv: any = this.unwrapParens(node.expression);
         if (recv === undefined || this.isTestSource(node)) return undefined;
-        if (this.rustWsCacheField(recv)) return `Value::Int(CacheSlot::size(&self.${String(recv.name.text)}))`;
+        if (this.wsCacheField(recv)) return `Value::Int(CacheSlot::size(&self.${String(recv.name.text)}))`;
         if (this.rust66cBookCacheRead(recv) !== undefined) return this.printNativeLength(node, this.printNode(node.expression, 0).trim());
         return undefined;
     }
@@ -7015,7 +7015,7 @@ export class RustTranspiler extends BaseTranspiler {
         const last: any = statements[statements.length - 1];
         if (last === undefined || !isReturnStatement(last) || last.expression === undefined || !isIdentifier(last.expression)) return false;
         const result: any = this.rustDeclaredNode(last.expression);
-        if (result === undefined || !isVariableDeclaration(result) || !isIdentifier(result.name) || this.rustEnclosingFunction(result) !== method) return false;
+        if (result === undefined || !isVariableDeclaration(result) || !isIdentifier(result.name) || this.enclosingFunction(result) !== method) return false;
         const init: any = this.unwrapParens(result.initializer);
         if (init === undefined || !isArrayLiteralExpression(init) || init.elements.length !== 0) return false;
         let returns = 0;
@@ -7048,7 +7048,7 @@ export class RustTranspiler extends BaseTranspiler {
         while (top.parent !== undefined && (isParenthesizedExpression(top.parent) || top.parent.kind === SyntaxKind.AsExpression)) top = top.parent;
         if (!isVariableDeclaration(top.parent) || top.parent.initializer !== top) return false;
         const owner: any = this.rustDeclaredNode(node.expression);
-        if (owner === undefined || !isVariableDeclaration(owner) || !isIdentifier(owner.name) || this.rustEnclosingFunction(owner) !== this.rustEnclosingFunction(node)) return false;
+        if (owner === undefined || !isVariableDeclaration(owner) || !isIdentifier(owner.name) || this.enclosingFunction(owner) !== this.enclosingFunction(node)) return false;
         const element: any = this.typeOfNodeIfAny(node);
         if (element === undefined || (element.flags & TypeFlags.Any) === 0) return false;
         const init: any = this.unwrapParens(owner.initializer);
@@ -7194,7 +7194,7 @@ export class RustTranspiler extends BaseTranspiler {
                 target = this.rustDeclaredNode(up.left);
             } else if (isVariableDeclaration(up) && up.initializer !== undefined) { if (at !== n) { foreign = true; return true; } target = up; } else return true;
             if (target === undefined || !isVariableDeclaration(target) || !isIdentifier(target.name) || !isVariableDeclarationList(target.parent)
-                || target.parent.declarations.length !== 1 || this.rustEnclosingFunction(target) !== scope
+                || target.parent.declarations.length !== 1 || this.enclosingFunction(target) !== scope
                 || this.primitiveKindOfType(this.typeOfNodeIfAny(target.name)) !== 'string') foreign = true;
             return true;
         });
@@ -7243,7 +7243,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (declaration === undefined || !isVariableDeclaration(declaration) || declaration.initializer === undefined || (declaration.parent?.flags & NodeFlags.Const) === 0) return false;
         let init: any = this.unwrapParens(declaration.initializer);
         if (init !== undefined && init.kind === SyntaxKind.AsExpression) init = this.unwrapParens(init.expression);
-        if (!this.rustUrlsMapEntry(init) || String(this.rustSkipWrappers(init.argumentExpression).text) !== 'api' || this.rustEnclosingFunction(declaration) !== this.rustEnclosingFunction(node)) return false;
+        if (!this.rustUrlsMapEntry(init) || String(this.rustSkipWrappers(init.argumentExpression).text) !== 'api' || this.enclosingFunction(declaration) !== this.enclosingFunction(node)) return false;
         const key = String(this.unwrapParens(node.argumentExpression).text);
         const file = String(node.getSourceFile?.()?.fileName ?? '').replace(/\\/g, '/');
         const at = file.lastIndexOf('/ts/src/');
@@ -7374,11 +7374,11 @@ export class RustTranspiler extends BaseTranspiler {
         const moved = top === n && this.rustLocalLastUse(n, declaration) && target !== undefined && isVariableDeclaration(target) && target.initializer !== undefined && this.literalKindOfNode(target.initializer) !== 'null';
         const nilMoved = !moved && top === n && this.rustReaderDefaultTouched(declaration) && this.rustLocalLastUse(n, declaration) && target !== undefined
             && isVariableDeclaration(target) && target !== declaration && (target.initializer === undefined || this.literalKindOfNode(target.initializer) === 'null')
-            && this.rustEnclosingFunction(target) === this.rustEnclosingFunction(declaration) && this.rustNilScalarKind(target) === 'ostr' && !this.rustNilTargetReturned(target);
+            && this.enclosingFunction(target) === this.enclosingFunction(declaration) && this.rustNilScalarKind(target) === 'ostr' && !this.rustNilTargetReturned(target);
         if (nilMoved) return { moved: true, solved: false };
         const solved = !moved && top === n && target !== undefined && isVariableDeclaration(target) && target !== declaration
             && target.initializer !== undefined && this.literalKindOfNode(target.initializer) !== 'null'
-            && this.rustScalarInitShape(target.initializer) && this.rustEnclosingFunction(target) === this.rustEnclosingFunction(declaration);
+            && this.rustScalarInitShape(target.initializer) && this.enclosingFunction(target) === this.enclosingFunction(declaration);
         return { moved, solved };
     }
     rustNilTargetReturned(target: any): boolean { let returned = false; this.rustLocalUsesAll(target, String(target.name.text), false, (n: any) => { if (isReturnStatement(n.parent)) returned = true; return true; }); return returned; }
@@ -7387,7 +7387,7 @@ export class RustTranspiler extends BaseTranspiler {
         while (isParenthesizedExpression(up.parent)) up = up.parent;
         const target: any = up.parent;
         return isVariableDeclaration(target) && target.initializer === up && target !== declaration && isIdentifier(target.name)
-            && this.rustScalarInitShape(target.initializer) && this.rustEnclosingFunction(target) === this.rustEnclosingFunction(declaration);
+            && this.rustScalarInitShape(target.initializer) && this.enclosingFunction(target) === this.enclosingFunction(declaration);
     }
     rustReaderStrHandedOn(declaration): boolean {
         let handed = false;
@@ -7396,7 +7396,7 @@ export class RustTranspiler extends BaseTranspiler {
             while (isParenthesizedExpression(top.parent) || isConditionalExpression(top.parent)) top = top.parent;
             const { moved, solved } = this.rustStrHandOffDecided(n, top, declaration);
             const armOfOstr = top !== n && this.rustScalarUseForms.get(n) === 'native' && isConditionalExpression(this.rust65nClimbParens(n).parent)
-                && this.rust65nOstrTernaryArmOfOstrLocal(this.rust65nClimbParens(n).parent) && this.rustEnclosingFunction(top) === this.rustEnclosingFunction(declaration);
+                && this.rust65nOstrTernaryArmOfOstrLocal(this.rust65nClimbParens(n).parent) && this.enclosingFunction(top) === this.enclosingFunction(declaration);
             if (isBinaryExpression(top.parent) && top.parent.right === top && top.parent.operatorToken.kind === SyntaxKind.EqualsToken
                 && !isElementAccessExpression(this.unwrapParens(top.parent.left)) && !isPropertyAccessExpression(this.unwrapParens(top.parent.left)) && !moved && !solved) handed = true;
             if (isVariableDeclaration(top.parent) && top.parent.initializer === top && !moved && !solved && !armOfOstr) handed = true;
@@ -7519,9 +7519,9 @@ export class RustTranspiler extends BaseTranspiler {
     rustSlotUsesAll(element: any, name: string, skipPropertyNames: boolean, acceptUse: (n: any) => boolean): boolean { return this.rustBlockLocalUsesAll(element, name, acceptUse, false, skipPropertyNames); }
     rustBlockLocalUsesAll(declaration: any, name: string, acceptUse: (n: any) => boolean, scalar = false, skipPropertyNames = false): boolean {
         const plain = () => this.rustLocalUsesAll(declaration, name, skipPropertyNames, acceptUse, scalar);
-        const scope = this.rustEnclosingFunction(declaration);
+        const scope = this.enclosingFunction(declaration);
         const slot = declaration?.kind === SyntaxKind.BindingElement;
-        const own: any = slot || declaration?.name !== undefined ? this.rustSymbolOf(declaration.name) : undefined;
+        const own: any = slot || declaration?.name !== undefined ? this.symbolOf(declaration.name) : undefined;
         let skip: any[] = [];
         let home: any;
         if (slot) {
@@ -7534,7 +7534,7 @@ export class RustTranspiler extends BaseTranspiler {
             const mine = statementOf(declaration);
             for (const s of skip) {
                 const other = statementOf(s.parent);
-                if (!blockScoped(s.parent) || this.rustEnclosingFunction(s) !== scope || mine === undefined || other === undefined || this.isNodeInsideNode(mine, other.parent) || this.isNodeInsideNode(other, mine.parent)) return plain();
+                if (!blockScoped(s.parent) || this.enclosingFunction(s) !== scope || mine === undefined || other === undefined || this.isNodeInsideNode(mine, other.parent) || this.isNodeInsideNode(other, mine.parent)) return plain();
             }
             home = mine.parent;
             return this.rustBindingUsesWalk(declaration, nodes, own, home, skip, skipPropertyNames, acceptUse, false);
@@ -7545,7 +7545,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (siblings.length === 0) return plain();
         for (const n of siblings) {
             if (scalar && isVariableDeclaration(n) && n.parent?.kind === SyntaxKind.CatchClause && !this.isNodeInsideNode(declaration, n.parent) && this.rust70fReaderLocal(declaration, true)) continue;
-            if (!isVariableDeclaration(n) || (n.parent?.flags & (NodeFlags.Let | NodeFlags.Const)) === 0 || this.rustEnclosingFunction(n) !== scope
+            if (!isVariableDeclaration(n) || (n.parent?.flags & (NodeFlags.Let | NodeFlags.Const)) === 0 || this.enclosingFunction(n) !== scope
                 || this.isNodeInsideNode(declaration, n.parent?.parent ?? n) || this.isNodeInsideNode(n, declaration.parent?.parent ?? declaration)) return false;
         }
         home = declaration.parent?.parent?.parent ?? declaration;
@@ -7556,7 +7556,7 @@ export class RustTranspiler extends BaseTranspiler {
             if (n.kind !== SyntaxKind.Identifier || n === declaration.name || skip.includes(n)) continue;
             if (skipPropertyNames && this.rustIdentifierIsPropertyName(n)) continue;
             if (n.parent?.kind !== SyntaxKind.ShorthandPropertyAssignment && !this.rustIdentifierIsPropertyName(n)) {
-                const symbol = this.rustSymbolOf(n);
+                const symbol = this.symbolOf(n);
                 if (symbol === undefined) return false;
                 if (symbol !== own) continue;
             } else if (!this.isNodeInsideNode(n, home)) continue;
@@ -7582,7 +7582,7 @@ export class RustTranspiler extends BaseTranspiler {
             if (write !== undefined && isBinaryExpression(write) && this.isNodeInsideNode(n, write.right) && !this.rustScalarBoxedField(n, write, declaration)
                 && !this.rustScalarFeedsElementWrite(n, write) && !this.rustScalarPreciseFeed(n, write, declaration) && !this.rustScalarCacheFieldCtor(n, write)
                 && !this.rustScalarSumOperandWrite(n, write) && !this.rust58kDictReaderKeyWrite(n, write) && !this.rust60kBaseCallArgDictWrite(n, write)
-                && !this.h29r08ClockLiteralValue(n, declaration)
+                && !this.rustClockLiteralValue(n, declaration)
                 && !this.rust62pBaseCallArgKeyWrite(n, write) && !this.rust64nTypedArgWrite(n, write, form) && !this.rust68fReaderSelfArgWrite(n, write, form, declaration) && !(r70f && (form !== 'targ' || this.rust70fTargLocalWrite(write)))) return false;
         }
         return true;
@@ -7730,7 +7730,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (boundKind === 'int') return `${name} ${operator} ${super.printIdentifier(bound)}`;
         if (boundKind === 'num') return `(${name} as f64) ${operator} ${super.printIdentifier(bound)}`;
         if (boundKind === 'oint' && (this.rustTbCounterBound(cond, bound, 'oint') !== undefined || this.rustDecidedOintBound(cond, bound))) return `matches!(${super.printIdentifier(bound)}, Some(__b) if (${name} as f64) ${operator} (__b as f64))`;
-        if (boundKind === 'onum' && this.rustH85OnumCounterBound(cond, bound)) return `matches!(${super.printIdentifier(bound)}, Some(__b) if (${name} as f64) ${operator} __b)`;
+        if (boundKind === 'onum' && this.rustNumericCounterBound(cond, bound)) return `matches!(${super.printIdentifier(bound)}, Some(__b) if (${name} as f64) ${operator} __b)`;
         const shifted = this.rust90rhOintShiftBound(bound);
         if (shifted !== undefined) return `matches!(${shifted.name}, Some(__b) if (${name} as f64) ${operator} ((${shifted.text}) as f64))`;
         const refs = (n: any): boolean => (isIdentifier(n) && n.text === name) || (n.forEachChild(refs) ?? false);
@@ -7860,11 +7860,11 @@ export class RustTranspiler extends BaseTranspiler {
     rustNilValueStrAlias(rhs: any): boolean {
         const node: any = this.unwrapParens(rhs);
         if (node === undefined || !isIdentifier(node) || node.text === 'undefined' || this.checkerOrUndefined() === undefined || !this.rustNilVenueWrite(node)) return false;
-        if (this.rustScalarAliasScope === undefined || this.rustEnclosingFunction(node) !== this.rustScalarAliasScope) return this.rustScalarAliasPrinted.has(node);
+        if (this.rustScalarAliasScope === undefined || this.enclosingFunction(node) !== this.rustScalarAliasScope) return this.rustScalarAliasPrinted.has(node);
         const source: any = this.rustDeclarationOfIdentifier(node);
         if (source === undefined || !isVariableDeclaration(source) || !isIdentifier(source.name) || source.name === node || source.initializer === undefined) return false;
         if (this.literalKindOfNode(source.initializer) === 'null' || source.parent === undefined || !isVariableDeclarationList(source.parent) || source.parent.declarations.length !== 1) return false;
-        if (this.rustEnclosingFunction(source) !== this.rustEnclosingFunction(node) || this.primitiveKindOfType(this.typeOfNodeIfAny(source.name)) !== 'string') return false;
+        if (this.enclosingFunction(source) !== this.enclosingFunction(node) || this.primitiveKindOfType(this.typeOfNodeIfAny(source.name)) !== 'string') return false;
         const init: any = this.unwrapParens(source.initializer);
         const reader = isCallExpression(init) && this.rustNilSelfHelperName(init) !== undefined && RustTranspiler.RUST_STRING_LOCAL_HELPERS.has(this.rustNilSelfHelperName(init));
         const kind = reader ? 'ostr' : this.rustScalarValueKind(init, true);
@@ -8071,7 +8071,7 @@ export class RustTranspiler extends BaseTranspiler {
     rustScalarUseForm(n, kind: string): string | undefined {
         if ((kind === 'str' || kind === 'ostr') && this.rustBalanceSafeDictKey(n)) return 'mkey';
         if (kind === 'str' && this.rustSafeStringScalarKey(n)) return 'skey';
-        if ((kind === 'str' || kind === 'ostr') && this.rustH140R05JsonParseArg(n)) return 'native';
+        if ((kind === 'str' || kind === 'ostr') && this.rustJsonParseArg(n)) return 'native';
         const form = this.rustScalarUseFormOwn(n, kind);
         if (form === undefined && kind === 'ostr' && this.rust70fOperandBox(n)) return 'box';
         if (form === undefined && kind === 'ostr' && this.rust70fPushKey(n)) return 'native';
@@ -8307,10 +8307,10 @@ export class RustTranspiler extends BaseTranspiler {
     rustParamReadAfter(declaration: any): boolean {
         const init: any = this.rustSkipWrappers(declaration.initializer);
         const param: any = this.rustDeclaredNode(init);
-        if (findAncestor(declaration, (a: any) => a.kind === SyntaxKind.ForStatement || a.kind === SyntaxKind.ForInStatement || a.kind === SyntaxKind.ForOfStatement || a.kind === SyntaxKind.WhileStatement || a.kind === SyntaxKind.DoStatement || isFunctionLike(a)) !== this.rustEnclosingFunction(declaration)) return true;
+        if (findAncestor(declaration, (a: any) => a.kind === SyntaxKind.ForStatement || a.kind === SyntaxKind.ForInStatement || a.kind === SyntaxKind.ForOfStatement || a.kind === SyntaxKind.WhileStatement || a.kind === SyntaxKind.DoStatement || isFunctionLike(a)) !== this.enclosingFunction(declaration)) return true;
         let after = false;
         const end = declaration.getEnd();
-        const seen = this.rustLocalUsesAll(param, String(param.name.text), true, (n: any) => { if (n.getStart() >= end || this.rustEnclosingFunction(n) !== this.rustEnclosingFunction(declaration)) after = true; return true; });
+        const seen = this.rustLocalUsesAll(param, String(param.name.text), true, (n: any) => { if (n.getStart() >= end || this.enclosingFunction(n) !== this.enclosingFunction(declaration)) after = true; return true; });
         return after || !seen;
     }
     rustParamsAliasWrite(rhs: any, declaration: any): boolean {
@@ -8373,7 +8373,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (isBinaryExpression(parent) && parent.left === n && parent.operatorToken.kind === SyntaxKind.EqualsToken) {
             if (parent.parent?.kind !== SyntaxKind.ExpressionStatement) return undefined;
             if (kind === 'oint' && this.rust64pSelfMinTernaryKind(this.unwrapParens(parent.right), this.rustDeclaredNode(n)) === 'oint') return 'write';
-            if ((kind === 'oint' || kind === 'onum') && this.rustH84SelfMinMaxKind(this.unwrapParens(parent.right), this.rustDeclaredNode(n)) === kind) return 'write';
+            if ((kind === 'oint' || kind === 'onum') && this.rustSelfMinMaxKind(this.unwrapParens(parent.right), this.rustDeclaredNode(n)) === kind) return 'write';
             return this.rustScalarWriteOk(kind, parent.right, 0) ? (this.rustLimitCall(parent.right) ? 'lwrite' : 'write') : undefined;
         }
         if (isBinaryExpression(parent) && this.isEqualityOp(parent.operatorToken.kind)) {
@@ -8431,7 +8431,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (kind === 'ostr' && this.rustScalarOptKeyUse(n)) return 'key';
         if (kind === 'ostr' && this.rust48iChainKeyUse(n)) return 'key';
         if ((kind === 'str' || kind === 'ostr') && this.rust63kLocalFlatHelperKey(n)) return 'mkey';
-        if ((kind === 'str' || kind === 'ostr') && this.h27r10SubscriptionRowKey(n)) return 'mkey';
+        if ((kind === 'str' || kind === 'ostr') && this.rustSubscriptionRowKey(n)) return 'mkey';
         if (kind === 'ostr' && this.rustInitKeyLocal(n) && this.rustOkeyReadUse(n)) return 'okey';
         if (kind === 'ostr' && this.rust84cNilStrKeyLocal(n) && this.rustOkeyReadUse(n)) return 'okey';
         if (kind === 'ostr' && this.rust90rhCastKey(n) && this.rust84cNilStrKeyLocal(n) && this.rustOkeyReadUse(n.parent)) return 'okey';
@@ -8451,7 +8451,7 @@ export class RustTranspiler extends BaseTranspiler {
         if ((kind === 'str' || kind === 'ostr') && this.rustInKeyTop(n) !== undefined && !this.rustTestTierSource(n) && this.rustInKeyInitialised(n) && !this.rust80bClientStateInKey(n)) return 'inbox';
         if (isCallExpression(parent) && parent.expression !== n && this.rustArithCombinator(parent) && this.rustArithCallKind(parent) !== undefined) return 'native';
         if (kind === 'oint' && this.rust65pSelfMinOperand(n)) return 'native';
-        if ((kind === 'oint' || kind === 'onum') && this.rustH84SelfMinMaxOperand(n, kind)) return 'native';
+        if ((kind === 'oint' || kind === 'onum') && this.rustSelfMinMaxOperand(n, kind)) return 'native';
         if ((kind === 'int' || kind === 'oint' || kind === 'num' || kind === 'onum') && n.parent?.kind === SyntaxKind.PrefixUnaryExpression && this.rust65pNegatedIntLocal(n.parent) !== undefined) return 'native';
         if ((kind === 'int' || kind === 'num' || kind === 'oint' || kind === 'onum') && this.rustMathMinMaxValueOperand(n) && this.rustInlineIfMatchInit(this.rustDeclaredNode(n))) return 'box';
         if ((kind === 'int' || kind === 'num') && this.rustMathMinMaxValueArg(parent, n) && this.rustRdOwnInit(this.rustDeclaredNode(n))) return 'xbox';
@@ -8484,7 +8484,7 @@ export class RustTranspiler extends BaseTranspiler {
             return kind === 'str' && this.printNode(parent, 0).trim().startsWith('Value::Str(format!(') ? 'concat' : 'box';
         }
         if (kind === 'ostr' && isConditionalExpression(parent) && parent.condition !== n && this.rust65nOstrTernaryArmOfOstrLocal(parent)) return 'native';
-        if ((kind === 'int' || kind === 'oint' || kind === 'num' || kind === 'onum') && isConditionalExpression(parent) && parent.condition !== n && this.rustH84ArithTernaryArm(parent)) return 'native';
+        if ((kind === 'int' || kind === 'oint' || kind === 'num' || kind === 'onum') && isConditionalExpression(parent) && parent.condition !== n && this.rustArithTernaryArm(parent)) return 'native';
         if (isConditionalExpression(parent) && parent.condition !== n) return 'box';
         return this.rustScalarExpressionUseForm(n, kind);
     }
@@ -8525,12 +8525,12 @@ export class RustTranspiler extends BaseTranspiler {
         return true;
     }
     rustOwnedLastUse(node, declaration): boolean {
-        if (this.rustLocalLastUse(node, declaration) || this.h28t01ReturnedCallArgLastUse(node, declaration) || this.rustOwnedSelfWrite(node)) return true;
+        if (this.rustLocalLastUse(node, declaration) || this.rustReturnedCallArgLastUse(node, declaration) || this.rustOwnedSelfWrite(node)) return true;
         let statement: any = node;
         while (statement.parent !== undefined && !isStatement(statement)) statement = statement.parent;
-        const own = this.rustSymbolOf(node);
-        const scope = this.rustEnclosingFunction(declaration);
-        if (own === undefined || scope === undefined || this.rustEnclosingFunction(node) !== scope) return false;
+        const own = this.symbolOf(node);
+        const scope = this.enclosingFunction(declaration);
+        if (own === undefined || scope === undefined || this.enclosingFunction(node) !== scope) return false;
         const settled = (n: any): boolean => {
             const prop: any = findAncestor(node, (a: any) => a.kind === SyntaxKind.PropertyAssignment || isStatement(a));
             if (prop?.kind === SyntaxKind.PropertyAssignment && isObjectLiteralExpression(prop.parent) && n.end <= prop.pos && n.pos >= prop.parent.pos
@@ -8547,7 +8547,7 @@ export class RustTranspiler extends BaseTranspiler {
         };
         for (const n of this.rustScopeNameNodes(scope, String(declaration.name.text))) {
             if (n === node || n === declaration.name || !isIdentifier(n) || this.rustIdentifierIsPropertyName(n)) continue;
-            const symbol = this.rustSymbolOf(n);
+            const symbol = this.symbolOf(n);
             if (symbol !== undefined && symbol !== own) continue;
             if (n.pos > node.pos && !(n.pos >= statement.pos && n.end <= statement.end && settled(n)) || n.pos < node.pos && n.pos >= statement.pos && n.end <= statement.end && !settled(n)) return false;
         }
@@ -8558,9 +8558,9 @@ export class RustTranspiler extends BaseTranspiler {
         const prop: any = node.parent;
         if (prop?.kind !== SyntaxKind.PropertyAssignment || prop.initializer !== node || !isObjectLiteralExpression(prop.parent)) return false;
         const statement: any = findAncestor(node, (a: any) => isStatement(a));
-        const scope = this.rustEnclosingFunction(declaration);
-        const own = this.rustSymbolOf(node);
-        if (statement === undefined || own === undefined || scope === undefined || this.rustEnclosingFunction(node) !== scope) return false;
+        const scope = this.enclosingFunction(declaration);
+        const own = this.symbolOf(node);
+        if (statement === undefined || own === undefined || scope === undefined || this.enclosingFunction(node) !== scope) return false;
         const returned = isReturnStatement(statement);
         let looped = false;
         for (let up: any = statement.parent; up !== undefined && up !== scope; up = up.parent) {
@@ -8580,17 +8580,17 @@ export class RustTranspiler extends BaseTranspiler {
         };
         for (const n of this.rustScopeNameNodes(scope, String(declaration.name.text))) {
             if (n === node || n === declaration.name || !isIdentifier(n) || this.rustIdentifierIsPropertyName(n)) continue;
-            const symbol = this.rustSymbolOf(n);
+            const symbol = this.symbolOf(n);
             if (symbol !== undefined && symbol !== own) continue;
-            if (this.rustEnclosingFunction(n) !== scope || (n.pos >= statement.pos && n.end <= statement.end) || n.pos > node.pos && !returned && !otherArm(n)) return false;
+            if (this.enclosingFunction(n) !== scope || (n.pos >= statement.pos && n.end <= statement.end) || n.pos > node.pos && !returned && !otherArm(n)) return false;
         }
         return true;
     }
     rustOwnedOtherArmLastUse(node, declaration): boolean {
         const statement: any = findAncestor(node, (a: any) => isStatement(a));
-        const scope: any = this.rustEnclosingFunction(declaration);
-        const own = this.rustSymbolOf(node);
-        if (statement === undefined || own === undefined || scope === undefined || this.rustEnclosingFunction(node) !== scope) return false;
+        const scope: any = this.enclosingFunction(declaration);
+        const own = this.symbolOf(node);
+        if (statement === undefined || own === undefined || scope === undefined || this.enclosingFunction(node) !== scope) return false;
         for (let up: any = statement.parent; up !== undefined && up !== scope; up = up.parent) {
             if (isFunctionLike(up) || up.kind === SyntaxKind.TryStatement) return false;
             if (!(up.pos <= declaration.pos && declaration.end <= up.end) && (up.kind === SyntaxKind.ForStatement || up.kind === SyntaxKind.ForOfStatement
@@ -8608,9 +8608,9 @@ export class RustTranspiler extends BaseTranspiler {
         let later = false;
         for (const n of this.rustScopeNameNodes(scope, String(declaration.name.text))) {
             if (n === node || n === declaration.name || !isIdentifier(n) || this.rustIdentifierIsPropertyName(n)) continue;
-            const symbol = this.rustSymbolOf(n);
+            const symbol = this.symbolOf(n);
             if (symbol !== undefined && symbol !== own) continue;
-            if (this.rustEnclosingFunction(n) !== scope || (n.pos >= statement.pos && n.end <= statement.end)) return false;
+            if (this.enclosingFunction(n) !== scope || (n.pos >= statement.pos && n.end <= statement.end)) return false;
             if (n.pos > node.pos) { if (!otherArm(n)) return false; later = true; }
         }
         return later;
@@ -8618,17 +8618,17 @@ export class RustTranspiler extends BaseTranspiler {
     rustOwnedThrownErrorArg(node, declaration): boolean {
         const ctor: any = node.parent;
         if (ctor?.kind !== SyntaxKind.NewExpression || !Array.from(ctor.arguments ?? []).includes(node) || ctor.parent?.kind !== SyntaxKind.ThrowStatement || !isVariableDeclaration(declaration)) return false;
-        const scope: any = this.rustEnclosingFunction(declaration);
-        const own = this.rustSymbolOf(node);
-        if (scope === undefined || own === undefined || this.rustEnclosingFunction(node) !== scope) return false;
+        const scope: any = this.enclosingFunction(declaration);
+        const own = this.symbolOf(node);
+        if (scope === undefined || own === undefined || this.enclosingFunction(node) !== scope) return false;
         for (let up: any = ctor.parent; up !== undefined && up !== scope; up = up.parent) if (up.kind === SyntaxKind.TryStatement || isFunctionLike(up)) return false;
         const statement: any = ctor.parent;
-        return !this.rustScopeNameNodes(scope, String(declaration.name.text)).some((n: any) => n !== node && n.pos >= statement.pos && n.end <= statement.end && isIdentifier(n) && !this.rustIdentifierIsPropertyName(n) && [ undefined, own ].includes(this.rustSymbolOf(n)));
+        return !this.rustScopeNameNodes(scope, String(declaration.name.text)).some((n: any) => n !== node && n.pos >= statement.pos && n.end <= statement.end && isIdentifier(n) && !this.rustIdentifierIsPropertyName(n) && [ undefined, own ].includes(this.symbolOf(n)));
     }
     rustOwnedDeadBeforeWrite(node, declaration): boolean {
-        const scope: any = this.rustEnclosingFunction(declaration);
-        const own = this.rustSymbolOf(node);
-        if (scope === undefined || own === undefined || this.rustEnclosingFunction(node) !== scope || this.rustUnderHoistedCall(node)) return false;
+        const scope: any = this.enclosingFunction(declaration);
+        const own = this.symbolOf(node);
+        if (scope === undefined || own === undefined || this.enclosingFunction(node) !== scope || this.rustUnderHoistedCall(node)) return false;
         let statement: any = node;
         while (statement.parent !== undefined && !isStatement(statement)) statement = statement.parent;
         const block: any = statement.parent;
@@ -8636,13 +8636,13 @@ export class RustTranspiler extends BaseTranspiler {
         for (let up: any = block; up !== undefined && up !== scope; up = up.parent) if (up.kind === SyntaxKind.TryStatement || isFunctionLike(up)) return false;
         const siblings: any[] = Array.from(block.statements);
         const write: any = siblings.slice(siblings.indexOf(statement) + 1).find((s: any) => this.rustScopeNameNodes(scope, String(declaration.name.text))
-            .some((n: any) => n.pos >= s.pos && n.end <= s.end && isIdentifier(n) && !this.rustIdentifierIsPropertyName(n) && [ undefined, own ].includes(this.rustSymbolOf(n))));
+            .some((n: any) => n.pos >= s.pos && n.end <= s.end && isIdentifier(n) && !this.rustIdentifierIsPropertyName(n) && [ undefined, own ].includes(this.symbolOf(n))));
         if (write === undefined || write.kind !== SyntaxKind.ExpressionStatement) return false;
         const assign: any = write.expression;
-        if (!isBinaryExpression(assign) || assign.operatorToken.kind !== SyntaxKind.EqualsToken || !isIdentifier(assign.left) || this.rustSymbolOf(assign.left) !== own) return false;
+        if (!isBinaryExpression(assign) || assign.operatorToken.kind !== SyntaxKind.EqualsToken || !isIdentifier(assign.left) || this.symbolOf(assign.left) !== own) return false;
         for (const n of this.rustScopeNameNodes(scope, String(declaration.name.text)) as any[]) {
             if (n === node || n === assign.left || !isIdentifier(n) || this.rustIdentifierIsPropertyName(n)) continue;
-            const symbol = this.rustSymbolOf(n);
+            const symbol = this.symbolOf(n);
             if (symbol !== undefined && symbol !== own) continue;
             if (n.pos >= statement.pos && n.end <= write.end) return false;
         }
@@ -8654,13 +8654,13 @@ export class RustTranspiler extends BaseTranspiler {
     rustLocalLastUse(node, declaration, skipOtherBranch = false): boolean {
         let statement: any = node;
         while (statement.parent !== undefined && !isStatement(statement)) statement = statement.parent;
-        const own = this.rustSymbolOf(node);
-        const scope = this.rustEnclosingFunction(declaration);
+        const own = this.symbolOf(node);
+        const scope = this.enclosingFunction(declaration);
         if (own === undefined || scope === undefined) return false;
         for (const n of this.rustScopeNameNodes(scope, String(declaration.name.text))) {
             if (n === node || n === declaration.name || !isIdentifier(n) || this.rustIdentifierIsPropertyName(n)) continue;
             if (n === (scope as any).name && (scope as any).kind === SyntaxKind.MethodDeclaration) continue;
-            const symbol = this.rustSymbolOf(n);
+            const symbol = this.symbolOf(n);
             if (symbol !== undefined && symbol !== own) continue;
             if (skipOtherBranch && this.rustInOtherIfBranch(node, n)) continue;
             if (n.pos > node.pos || (n.pos >= statement.pos && n.end <= statement.end)) return false;
@@ -8694,14 +8694,14 @@ export class RustTranspiler extends BaseTranspiler {
         const cls = String(init.expression.text);
         if (cls === 'Error' || !/^[A-Z]/.test(cls) || this.rustDynamicErrorClass(init) !== undefined || !RustTranspiler.RUST_ERROR_CLASS_NAME.test(cls) && !RustTranspiler.RUST_NAME_VALUE_IMPORTS.has(cls)) return false;
         if (this.rustTestTierSource(declaration)) return false;
-        const scope: any = this.rustEnclosingFunction(declaration);
+        const scope: any = this.enclosingFunction(declaration);
         if (scope === undefined || isSourceFile(scope)) return false;
-        const own = this.rustSymbolOf(declaration.name);
+        const own = this.symbolOf(declaration.name);
         if (own === undefined) return false;
         let uses = 0;
         for (const n of this.rustScopeNameNodes(scope, String(declaration.name.text))) {
-            if (n === declaration.name || !isIdentifier(n) || this.rustSymbolOf(n) !== own) continue;
-            if (this.rustEnclosingFunction(n) !== scope) return false;
+            if (n === declaration.name || !isIdentifier(n) || this.symbolOf(n) !== own) continue;
+            if (this.enclosingFunction(n) !== scope) return false;
             const call: any = n.parent;
             if (!isCallExpression(call) || call.arguments[0] !== n || !isPropertyAccessExpression(call.expression) || String(call.expression.name.text) !== 'reject' || !this.rustWsSettleCall(call)) return false;
             uses++;
@@ -8808,7 +8808,7 @@ export class RustTranspiler extends BaseTranspiler {
     }
     rustClientHandlePlanUncached(method: any): any {
         const file = String(method.getSourceFile().fileName).replace(/\\/g, '/');
-        const h27r07 = this.h27r07BaseHandlePlan(method, file); if (h27r07 !== undefined) return h27r07;
+        const baseHandlePlan = this.rustBaseHandlePlan(method, file); if (baseHandlePlan !== undefined) return baseHandlePlan;
         if (!/ts\/src\//.test(file) || /ts\/src\/(?:.*\/)?(?:base|test)\//.test(file)) return undefined;
         const nodes: any[] = this.rustScopeNameNodes(method, 'client');
         const params = Array.from(method.parameters).filter((p: any) => isIdentifier(p.name) && p.name.text === 'client');
@@ -8856,9 +8856,9 @@ export class RustTranspiler extends BaseTranspiler {
                 if (RustTranspiler.RUST_CLIENT_HANDLE_KEYS.has(name)) {
                     if (isPropertyAccessExpression(p.parent) && p.parent.expression === p) return false;
                     const first = plan.firstWrite.get(name);
-                    return this.isNativeWriteTargetBase(p) || first === undefined || this.rustClientHandleLine(p) < first || this.rustHandleSyncedSafeRead(p, plan) || this.rustH140R04ClientHandleLiveRead(p, name);
+                    return this.isNativeWriteTargetBase(p) || first === undefined || this.rustClientHandleLine(p) < first || this.rustHandleSyncedSafeRead(p, plan) || this.rustClientHandleLiveRead(p, name);
                 }
-                if (RustTranspiler.RUST_H131R06_CLIENT_SCALAR_FIELDS[name] !== undefined && isBinaryExpression(p.parent) && p.parent.left === p && p.parent.operatorToken.kind === SyntaxKind.EqualsToken) return true;
+                if (RustTranspiler.RUST_CLIENT_SCALAR_FIELDS[name] !== undefined && isBinaryExpression(p.parent) && p.parent.left === p && p.parent.operatorToken.kind === SyntaxKind.EqualsToken) return true;
                 return RustTranspiler.RUST_CLIENT_HANDLE_METHODS.has(name) && isCallExpression(p.parent) && p.parent.expression === p;
             }
             if (isCallExpression(p) && p.expression !== r && p.arguments.some((a) => a === r)) {
@@ -8885,7 +8885,7 @@ export class RustTranspiler extends BaseTranspiler {
         const key = String(node.name.text);
         if (!RustTranspiler.RUST_CLIENT_HANDLE_KEYS.has(key)) return undefined;
         const plan = this.rustClientHandlePlan(node);
-        if (plan === undefined || node.pos < plan.bindPos || (!plan.typed && !plan.declOk && !this.rust80bClientDeclPending(plan)) || this.h27r07KeepBoxedKey(node, plan)) return undefined;
+        if (plan === undefined || node.pos < plan.bindPos || (!plan.typed && !plan.declOk && !this.rust80bClientDeclPending(plan)) || this.rustBaseHandleKeepBoxedKey(node, plan)) return undefined;
         const write = this.isNativeWriteTargetBase(node);
         const first = plan.firstWrite.get(key);
         if (!write && !(live && !this.rustClientHandleWholeWrite(node, key)) && first !== undefined && this.rustClientHandleLine(node) >= first && !this.rust90bHandleSyncedInTest(node, plan) && !this.rustHandleSyncedSafeRead(node, plan)) return undefined;
@@ -9246,7 +9246,7 @@ export class RustTranspiler extends BaseTranspiler {
         while (st.parent !== undefined && !isBlock(st.parent) && !isSourceFile(st.parent)) st = st.parent;
         let reads = 0;
         const name = String(declaration.name.text);
-        const visit = (x: any) => { if (isIdentifier(x) && String(x.text) === name && x !== declaration.name && this.rustIdentifierRefersToDeclaration(x, declaration)) reads++; x.forEachChild(visit); };
+        const visit = (x: any) => { if (isIdentifier(x) && String(x.text) === name && x !== declaration.name && this.identifierRefersToDeclaration(x, declaration)) reads++; x.forEachChild(visit); };
         visit(st);
         return reads > 1;
     }
@@ -9375,11 +9375,11 @@ export class RustTranspiler extends BaseTranspiler {
         return init.arguments.length === 3 && isStringLiteral(init.arguments[2]);
     }
     rust70fWritten(declaration: VariableDeclaration): boolean {
-        const scope: Node = this.rustEnclosingFunction(declaration);
-        const own = this.rustSymbolOf(declaration.name);
+        const scope: Node = this.enclosingFunction(declaration);
+        const own = this.symbolOf(declaration.name);
         if (scope === undefined || own === undefined) return true;
         for (const n of this.rustScopeNameNodes(scope, String(isIdentifier(declaration.name) ? declaration.name.text : undefined))) {
-            if (n === declaration.name || !isIdentifier(n) || this.rustIdentifierIsPropertyName(n) || this.rustSymbolOf(n) !== own) continue;
+            if (n === declaration.name || !isIdentifier(n) || this.rustIdentifierIsPropertyName(n) || this.symbolOf(n) !== own) continue;
             let top: Node = n;
             while (isParenthesizedExpression(top.parent)) top = top.parent;
             const up: Node = top.parent;
@@ -9498,10 +9498,10 @@ export class RustTranspiler extends BaseTranspiler {
             || !(isElementAccessExpression(write.left.expression) || isPropertyAccessExpression(write.left.expression))) return false;
         if (this.rustThisFieldTarget(write.left.expression) && this.rustInsideCallArgument(n, write.right)) return false;
         if (boxUse === true && (this.rustBalanceOptionsPlace(write.left) || this.rustPrintedSlotNestedWrite(write.left))) return false;
-        return !this.rustWsCacheCtorSizeWrite(n, write) && !this.rustNestedWriteFreeLocal(n) && !this.h28r04GrowOnlyRowSlotRhs(n, write);
+        return !this.rustWsCacheCtorSizeWrite(n, write) && !this.rustNestedWriteFreeLocal(n) && !this.rustGrowOnlyRowSlotRhs(n, write);
     }
-    h28r04GrowOnlyRowSlotRhs(n: any, write: BinaryExpression): boolean {
-        return !this.rust70fInWriteTarget(n) && this.h28r04GrowOnlyRowSlotTarget(write.left) !== undefined;
+    rustGrowOnlyRowSlotRhs(n: any, write: BinaryExpression): boolean {
+        return !this.rust70fInWriteTarget(n) && this.rustGrowOnlyRowSlotTarget(write.left) !== undefined;
     }
     rustNestedWriteFreeLocal(n: any): boolean {
         if (!isIdentifier(n)) return false;
@@ -9583,7 +9583,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (!isIdentifier(key) || String(key.text) === String(n.text)) return false;
         const decl: any = this.rustDeclaredNode(key);
         if (decl === undefined || !isParameterDeclaration(decl) || decl.dotDotDotToken !== undefined || decl.questionToken !== undefined || decl.initializer !== undefined) return false;
-        if (this.rustEnclosingFunction(decl) !== this.rustEnclosingFunction(access)) return false;
+        if (this.enclosingFunction(decl) !== this.enclosingFunction(access)) return false;
         return this.primitiveKindOfType(this.typeOfNodeIfAny(decl.name)) === 'string';
     }
     printNestedFieldKeyWrite(left: any, acc: string, value: string): string | undefined {
@@ -9601,7 +9601,7 @@ export class RustTranspiler extends BaseTranspiler {
         const field: string = upper !== undefined ? String(left.expression.expression.name.text) : '';
         const upper70f = upper !== undefined && isIdentifier(upper) && this.rustScalarLocalOf(upper)?.kind === 'ostr' && this.rust70fReaderLocal(this.rustDeclaredNode(upper), true);
         const upperBox = upper70f ? this.printNode(upper, 0).trim() : (upper !== undefined ? super.printIdentifier(upper) : '');
-        const upperKey = upper70f ? `${super.printIdentifier(upper)}.as_deref().unwrap_or("null").to_string()` : this.rustH143R04KeyToString(upperBox);
+        const upperKey = upper70f ? `${super.printIdentifier(upper)}.as_deref().unwrap_or("null").to_string()` : this.rustKeyToString(upperBox);
         const insert = upper !== undefined && acc === `get_value_mut(&mut self.${field}, &${upperBox})`
             ? `if let Value::Dict(__bf03d0) = &mut self.${field} { let __bf03e1 = std::sync::Arc::make_mut(__bf03d0).entry(${upperKey}).or_insert(Value::Null); `
                 + `if let Value::Dict(__r05d) = __bf03e1 { std::sync::Arc::make_mut(__r05d).insert(${keyText}, ${value}); } }`
@@ -9659,16 +9659,16 @@ export class RustTranspiler extends BaseTranspiler {
         let identHop = false;
         while (isElementAccessExpression(root)) {
             const k: any = this.rustSkipWrappers(root.argumentExpression);
-            if (k !== undefined && isIdentifier(k) && this.rustSymbolOf(k) !== this.rustSymbolOf(n)) identHop = true; else if (k === undefined || (!isStringLiteral(k) && !isNumericLiteral(k))) return false;
+            if (k !== undefined && isIdentifier(k) && this.symbolOf(k) !== this.symbolOf(n)) identHop = true; else if (k === undefined || (!isStringLiteral(k) && !isNumericLiteral(k))) return false;
             root = root.expression;
         }
-        if (!isIdentifier(root) || this.rustSymbolOf(root) === this.rustSymbolOf(n)) return false;
+        if (!isIdentifier(root) || this.symbolOf(root) === this.symbolOf(n)) return false;
         const rd: any = this.rustDeclarationOfIdentifier(root);
         const dictParam = rd !== undefined && isParameterDeclaration(rd) && this.rustParamStaysPlainDict(rd);
         if (rd === undefined || !(isVariableDeclaration(rd) && !identHop) && !dictParam) return false;
-        const own = this.rustSymbolOf(n);
+        const own = this.symbolOf(n);
         let named = false;
-        const visit = (x: any) => { if (x.kind === SyntaxKind.ThisKeyword || (isIdentifier(x) && this.rustSymbolOf(x) === own)) named = true; x.forEachChild(visit); };
+        const visit = (x: any) => { if (x.kind === SyntaxKind.ThisKeyword || (isIdentifier(x) && this.symbolOf(x) === own)) named = true; x.forEachChild(visit); };
         visit(write.right);
         return !named;
     }
@@ -9679,17 +9679,17 @@ export class RustTranspiler extends BaseTranspiler {
         if (!isElementAccessExpression(access) || access.argumentExpression !== keyNode || !isIdentifier(access.expression)) return false;
         const write: any = access.parent;
         if (!isBinaryExpression(write) || write.left !== access || write.operatorToken.kind !== SyntaxKind.EqualsToken || write.parent?.kind !== SyntaxKind.ExpressionStatement) return false;
-        if (this.rustSymbolOf(access.expression) === this.rustSymbolOf(n)) return false;
+        if (this.symbolOf(access.expression) === this.symbolOf(n)) return false;
         const rd: any = this.rustDeclarationOfIdentifier(access.expression);
         if (rd === undefined || !isVariableDeclaration(rd) || rd.initializer === undefined || !isCallExpression(this.rustSkipWrappers(rd.initializer)) || this.rustInsertValueRewritesKey(String(n.text), write.right)) return false;
         const base: any = access.expression; const key = String(n.text);
         if ((this.rustBearerDictInsert(base, n, key, 'x') ?? this.rustMapParamDictInsert(base, n, key, 'x') ?? this.printNativeDictInsert(base, n, key, 'x') ?? this.rustNativeDictInsert(base, n, key, 'x')) !== undefined) return false;
         if (this.rustDeclaredLocalEntry(base) !== undefined) return false;
         let self = false;
-        const recvSym = this.rustSymbolOf(base);
+        const recvSym = this.symbolOf(base);
         let reads = false;
         let named = false;
-        const visit = (x: any) => { if (isFunctionLike(x)) self = true; if (x.kind === SyntaxKind.ThisKeyword) reads = true; if (isIdentifier(x) && recvSym !== undefined && this.rustSymbolOf(x) === recvSym) named = true; x.forEachChild(visit); };
+        const visit = (x: any) => { if (isFunctionLike(x)) self = true; if (x.kind === SyntaxKind.ThisKeyword) reads = true; if (isIdentifier(x) && recvSym !== undefined && this.symbolOf(x) === recvSym) named = true; x.forEachChild(visit); };
         visit(write.right);
         return !self && (!reads || (!named && this.rust65kThisValueOk(write)));
     }
@@ -9808,7 +9808,7 @@ export class RustTranspiler extends BaseTranspiler {
                     || top.kind === SyntaxKind.DeleteExpression || top.kind === SyntaxKind.PrefixUnaryExpression || top.kind === SyntaxKind.PostfixUnaryExpression));
             }
             if (filled && up !== undefined && isPropertyAccessExpression(up) && up.expression === n && String(up.name.text) === 'push' && isCallExpression(up.parent)
-                && up.parent.expression === up && up.parent.end <= declaration.pos && this.rustEnclosingFunction(up) === this.rustEnclosingFunction(declaration)) return true;
+                && up.parent.expression === up && up.parent.end <= declaration.pos && this.enclosingFunction(up) === this.enclosingFunction(declaration)) return true;
             if (up !== undefined && isBinaryExpression(up) && this.isEqualityOp(up.operatorToken.kind) && this.literalKindOfNode(up.left === n ? up.right : up.left) === 'null') return true;
             return up !== undefined && isPropertyAccessExpression(up) && up.expression === n && String(up.name.text) === 'length';
         });
@@ -9837,7 +9837,7 @@ export class RustTranspiler extends BaseTranspiler {
         let up: any = read.parent;
         while (up !== undefined && (isParenthesizedExpression(up) || up.kind === SyntaxKind.AsExpression || up.kind === SyntaxKind.NonNullExpression)) up = up.parent;
         if (up === undefined || !isVariableDeclaration(up) || !isIdentifier(up.name)) return false;
-        const scope: any = this.rustEnclosingFunction(up);
+        const scope: any = this.enclosingFunction(up);
         if (scope === undefined) return true;
         return (this.rustScopeNameNodes(scope, String(up.name.text)) as any[]).some((u: any) => { const acc: any = u.parent; return isIdentifier(u) && isPropertyAccessExpression(acc) && acc.expression === u && String(acc.name.text) === 'push' && isCallExpression(acc.parent) && acc.parent.expression === acc; });
     }
@@ -10094,7 +10094,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (!isIdentifier(node)) return false;
         if (this.rustCounterLoopOf(node, declaration) !== undefined) return true;
         const target: any = this.rustDeclaredNode(node);
-        return target !== undefined && target !== declaration && this.rustEnclosingFunction(target) === this.rustEnclosingFunction(declaration) && this.rustScalarLocalOf(node)?.kind === 'int';
+        return target !== undefined && target !== declaration && this.enclosingFunction(target) === this.enclosingFunction(declaration) && this.rustScalarLocalOf(node)?.kind === 'int';
     }
     rust57eCounterProduct(node: any, declaration: any): boolean {
         const l: any = this.unwrapParens(node.left);
@@ -10117,7 +10117,7 @@ export class RustTranspiler extends BaseTranspiler {
     rustCounterLoopOf(node: any, declaration: any): any {
         let loop: any = declaration?.parent;
         while (loop !== undefined && loop.kind !== SyntaxKind.ForStatement) loop = loop.parent;
-        if (loop === undefined || this.rustEnclosingFunction(loop) !== this.rustEnclosingFunction(declaration)) return undefined;
+        if (loop === undefined || this.enclosingFunction(loop) !== this.enclosingFunction(declaration)) return undefined;
         const init: any = loop.initializer;
         if (init?.kind !== SyntaxKind.VariableDeclarationList || init.declarations.length !== 1 || !(init.flags & NodeFlags.BlockScoped)) return undefined;
         const counter: any = init.declarations[0];
@@ -10130,10 +10130,10 @@ export class RustTranspiler extends BaseTranspiler {
         if (cond === undefined || !isBinaryExpression(cond) || cond.operatorToken.kind !== SyntaxKind.LessThanToken || !isIdentifier(cond.left) || String(cond.left.text) !== String(node.text)) return undefined;
         const bound: any = this.unwrapParens(cond.right);
         if (this.rustScalarIntLiteral(bound) === undefined && (!isIdentifier(bound) || this.rustScalarLocalOf(bound)?.kind !== 'int')) return undefined;
-        const symbol = this.rustSymbolOf(counter.name);
+        const symbol = this.symbolOf(counter.name);
         for (const n of this.rustScopeNameNodes(loop.statement, String(node.text)) as any[]) {
-            if (n.kind === SyntaxKind.VariableDeclaration && this.rustBindsName(n, String(node.text)) || n.kind === SyntaxKind.Identifier && this.rustSymbolOf(n) === symbol && this.rustIdentifierIsWritten(n)) return undefined;
-            if (n.kind === SyntaxKind.Identifier && this.rustSymbolOf(n) === symbol) {
+            if (n.kind === SyntaxKind.VariableDeclaration && this.rustBindsName(n, String(node.text)) || n.kind === SyntaxKind.Identifier && this.symbolOf(n) === symbol && this.identifierIsWritten(n)) return undefined;
+            if (n.kind === SyntaxKind.Identifier && this.symbolOf(n) === symbol) {
                 if (this.rust56nCounterSliceBound(n) || this.rust56nCounterPlainCopy(n)) continue;
                 let up: any = n.parent;
                 while (up !== undefined && (isBinaryExpression(up) || isParenthesizedExpression(up))) up = up.parent;
@@ -10290,7 +10290,7 @@ export class RustTranspiler extends BaseTranspiler {
         const caseCallee: any = node.expression;
         if (caseRecv !== undefined) return `${caseRecv}.as_str().map(str::${String(caseCallee.name.text) === 'toUpperCase' ? 'to_uppercase' : 'to_lowercase'})`;
         const optBool = kind === 'bool' || kind === 'obool' ? this.rustOptBoolReaderText(kind, node) : undefined; if (optBool !== undefined) return optBool;
-        if (this.rustH140R06IsDateNowCall(node)) return kind === 'int' || kind === 'oint' ? wrap(RustTranspiler.RUST_H140R06_DATE_NOW_I64) : undefined;
+        if (this.rustIsDateNowCall(node)) return kind === 'int' || kind === 'oint' ? wrap(RustTranspiler.RUST_DATE_NOW_I64_EXPR) : undefined;
         const text = this.printNode(node, 0).trim();
         if (this.rustClockCall(node)) return kind === 'int' || kind === 'oint' ? wrap(`${text}.as_i64().unwrap_or_default()`) : undefined;
         const clock: any = base === 'str' && (this.rustClockString(node) || (this.rustIdString(node) && !this.rustIntToStringShape(node))) && isPropertyAccessExpression(node.expression) ? node.expression.expression : undefined;
@@ -10423,7 +10423,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (d === undefined || !isVariableDeclaration(d) || !isIdentifier(d.name) || d.initializer === undefined) return false;
         const here: any = this.typeOfNodeIfAny(recv);
         if (here === undefined || !this.isStringLikeType(here)) return false;
-        const fn: any = this.rustEnclosingFunction(d);
+        const fn: any = this.enclosingFunction(d);
         const strAt = (e: any): boolean => {
             const n: any = this.unwrapParens(e);
             if (n === undefined) return false;
@@ -10438,7 +10438,7 @@ export class RustTranspiler extends BaseTranspiler {
         };
         if (!strAt(d.initializer)) return false;
         return this.rustLocalUsesAll(d, String(d.name.text), true, (n: any) => {
-            if (this.rustEnclosingFunction(n) !== fn) return false;
+            if (this.enclosingFunction(n) !== fn) return false;
             const parent: any = n.parent;
             if ((parent?.kind === SyntaxKind.PrefixUnaryExpression || parent?.kind === SyntaxKind.PostfixUnaryExpression) && parent.operator !== SyntaxKind.ExclamationToken) return false;
             if (!isBinaryExpression(parent) || parent.left !== n || !rustIsAssignmentOperator(parent.operatorToken.kind)) return true;
@@ -10458,15 +10458,15 @@ export class RustTranspiler extends BaseTranspiler {
     }
     rustStrPadArgs(args: any[]): { width: number, pad: string } | undefined {
         if (args.length !== 2) return undefined;
-        const width = this.rustSliceLiteralBound(args[0]);
+        const width = this.sliceLiteralBound(args[0]);
         const pad: any = args[1];
         if (width === undefined || width < 0 || width > 4096 || (!isStringLiteral(pad) && !isNoSubstitutionTemplateLiteral(pad)) || !/^[A-Za-z0-9 ]$/.test(pad.text)) return undefined;
         return { width, pad: pad.text };
     }
     rustStrSliceBounds(args: any[]): { start: number, end: number | undefined } | undefined {
         if (args.length === 0 || args.length > 2) return undefined;
-        const start = this.rustSliceLiteralBound(args[0]);
-        const end = args.length === 2 ? this.rustSliceLiteralBound(args[1]) : undefined;
+        const start = this.sliceLiteralBound(args[0]);
+        const end = args.length === 2 ? this.sliceLiteralBound(args[1]) : undefined;
         if (start === undefined || (args.length === 2 && (end === undefined || end < 0 || start < 0))) return undefined;
         return { start, end };
     }
@@ -10630,8 +10630,8 @@ export class RustTranspiler extends BaseTranspiler {
         if (!isIdentifier(recv) || args.length === 0 || args.length > 2) return undefined;
         const recvKind = this.rustScalarLocalOf(recv)?.kind;
         if (recvKind !== 'str' && recvKind !== 'ostr') return undefined;
-        const start = this.rustSliceLiteralBound(args[0]);
-        const end = args.length === 2 ? this.rustSliceLiteralBound(args[1]) : undefined;
+        const start = this.sliceLiteralBound(args[0]);
+        const end = args.length === 2 ? this.sliceLiteralBound(args[1]) : undefined;
         const s = recvKind === 'str' ? super.printIdentifier(recv) : '__s';
         const vb = this.rustStrSliceVarBounds(args);
         if (vb !== undefined) { const vtext = `Value::from(${this.rustStrSliceVarText(s, vb)})`; return recvKind === 'str' ? vtext : `(if let Some(__s) = ${super.printIdentifier(recv)}.as_deref() { ${vtext} } else { Value::Null })`; }
@@ -10829,7 +10829,7 @@ export class RustTranspiler extends BaseTranspiler {
         const kind = this.rustScalarParamRead(inner)?.kind;
         return kind === 'oint' || kind === 'onum' || kind === 'int' || kind === 'num' ? kind : undefined;
     }
-    rustH84ArithTernaryArm(t: any): boolean {
+    rustArithTernaryArm(t: any): boolean {
         const top: any = this.rust65nClimbParens(t);
         const call: any = top?.parent;
         return call !== undefined && isCallExpression(call) && call.expression !== top && this.rustArithCombinator(call) && this.rustArithCallKind(call) !== undefined;
@@ -10962,7 +10962,7 @@ export class RustTranspiler extends BaseTranspiler {
     }
     rustScalarWidenedKind(declaration, kind: string): string {
         let joined = kind;
-        for (const n of this.rustScopeNameNodes(this.rustEnclosingFunction(declaration), String(declaration.name.text)) as any[]) {
+        for (const n of this.rustScopeNameNodes(this.enclosingFunction(declaration), String(declaration.name.text)) as any[]) {
             const parent: any = n.parent;
             if (!isIdentifier(n) || !isBinaryExpression(parent) || parent.left !== n || parent.operatorToken.kind !== SyntaxKind.EqualsToken) continue;
             const src: any = this.rustScalarAsWrite(parent.right) ?? ((joined === 'str' || joined === 'ostr') ? this.rustStrAsIdentWrite(parent.right) : undefined) ?? parent.right;
@@ -11101,7 +11101,7 @@ export class RustTranspiler extends BaseTranspiler {
         }
         let hasCombinator = false;
         const ok = this.rustLocalUsesAll(param, String(param.name.text), true, (n: any) => {
-            if (this.rustEnclosingFunction(n) !== method || this.rustIdentifierIsWritten(n) || this.isNativeWriteTargetBase(n)) return false;
+            if (this.enclosingFunction(n) !== method || this.identifierIsWritten(n) || this.isNativeWriteTargetBase(n)) return false;
             if (n.parent?.kind === SyntaxKind.ShorthandPropertyAssignment) return false;
             const top: any = this.rust65nClimbParens(n);
             const up: any = top.parent;
@@ -11122,7 +11122,7 @@ export class RustTranspiler extends BaseTranspiler {
     printOptArgScalarParamRead(node: any): string | undefined {
         return this.rustOptArgScalarOf(node) === undefined ? undefined : `Value::from(${super.printIdentifier(node)})`;
     }
-    rustH85OnumCounterBound(cond: any, n: any): boolean {
+    rustNumericCounterBound(cond: any, n: any): boolean {
         if (!isBinaryExpression(cond) || this.isEqualityOp(cond.operatorToken.kind) || RustTranspiler.NATIVE_COMPARISON_OPERATORS[cond.operatorToken.kind] === undefined) return false;
         if (this.unwrapParens(cond.right) !== n || !isIdentifier(n) || !isIdentifier(cond.left)) return false;
         const cd: any = this.rustDeclaredNode(cond.left);
@@ -11159,12 +11159,12 @@ export class RustTranspiler extends BaseTranspiler {
         if (node === undefined) return false;
         const leaf = (n: any): boolean => {
             const inner: any = this.unwrapParens(n);
-            if (isIdentifier(inner)) { const d: any = this.rustDeclaredNode(inner); return d !== undefined && isVariableDeclaration(d) && d.name !== inner && this.rustEnclosingFunction(d) === this.rustEnclosingFunction(node); }
+            if (isIdentifier(inner)) { const d: any = this.rustDeclaredNode(inner); return d !== undefined && isVariableDeclaration(d) && d.name !== inner && this.enclosingFunction(d) === this.enclosingFunction(node); }
             if (isPrefixUnaryExpression(inner)) return inner.operator === SyntaxKind.ExclamationToken && leaf(inner.operand);
             if (isBinaryExpression(inner) && this.isEqualityOp(inner.operatorToken.kind)) {
                 const l: any = this.unwrapParens(inner.left);
                 const r: any = this.unwrapParens(inner.right);
-                const lit = (n: any) => this.literalKindOfNode(n) === 'string' || this.literalKindOfNode(n) === 'null' || this.rustH26r13IntLitLeaf(n);
+                const lit = (n: any) => this.literalKindOfNode(n) === 'string' || this.literalKindOfNode(n) === 'null' || this.rustIntLitLeaf(n);
                 const boolLit = (n: any) => this.literalKindOfNode(n) === 'boolean';
                 return (leaf(l) && (lit(r) || boolLit(r))) || ((lit(l) || boolLit(l)) && leaf(r));
             }
@@ -11173,7 +11173,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (isPrefixUnaryExpression(node)) return node.operator === SyntaxKind.ExclamationToken && leaf(node.operand);
         return isBinaryExpression(node) && this.isLogicalOp(node.operatorToken.kind) && leaf(node);
     }
-    rustH26r13IntLitLeaf(n: any): boolean { return this.rustScalarIntLiteral(n) !== undefined && isNumericLiteral(n); }
+    rustIntLitLeaf(n: any): boolean { return this.rustScalarIntLiteral(n) !== undefined && isNumericLiteral(n); }
     rustBoolNativeText(expr): string | undefined {
         const node: any = this.unwrapParens(expr);
         if (node === undefined) return undefined;
@@ -11445,10 +11445,10 @@ export class RustTranspiler extends BaseTranspiler {
             if (this.rustScalarIdentifierKind(partner) !== undefined || !this.rustScalarPlainValueTarget(partner)) return undefined;
             const fits = (rhs) => { const k = this.rustScalarValueKind(rhs, true); return k === 'null' || k === family || k === `o${family}`; };
             if (!fits(declaration.initializer)) return undefined;
-            const scope = this.rustEnclosingFunction(declaration);
+            const scope = this.enclosingFunction(declaration);
             let ok = true;
             this.rustScalarUsesAll(declaration, String(declaration.name.text), (n) => {
-                if (this.rustEnclosingFunction(n) !== scope) ok = false;
+                if (this.enclosingFunction(n) !== scope) ok = false;
                 let top: any = n;
                 while (isParenthesizedExpression(top.parent)) top = top.parent;
                 const up: any = top.parent;
@@ -11752,9 +11752,9 @@ export class RustTranspiler extends BaseTranspiler {
             const text = rawPrint();
             if (!text.split('\n').some((l) => l.length > 400)) return text;
             const names: string[] = [];
-            for (const n of this.rustScopeIndex(method).nodes as any[]) {
+            for (const n of this.scopeIndex(method).nodes as any[]) {
                 if (isVariableDeclaration(n) && this.rustScalarGuarded.has(n) && this.rustScalarDecisions.get(n) && !this.rustScalarVetoed.has(n)
-                    && this.rustEnclosingFunction(n) === method && isIdentifier(n.name)) names.push(String((n.name as any).text));
+                    && this.enclosingFunction(n) === method && isIdentifier(n.name)) names.push(String((n.name as any).text));
             }
             return names.length === 0 ? text : this.rustSplitLongLines(text, names);
         };
@@ -11763,8 +11763,8 @@ export class RustTranspiler extends BaseTranspiler {
         const lines = long(typed);
         if (lines.length === 0) return typed;
         const held: any[] = [];
-        for (const n of this.rustScopeIndex(method).nodes as any[]) {
-            if (!isVariableDeclaration(n) || !this.rustScalarGuarded.has(n) || this.rustEnclosingFunction(n) !== method) continue;
+        for (const n of this.scopeIndex(method).nodes as any[]) {
+            if (!isVariableDeclaration(n) || !this.rustScalarGuarded.has(n) || this.enclosingFunction(n) !== method) continue;
             const shown = this.rustMarketLentLocals.has(n) ? this.printNode(n.name, 0) : (n.name as any).text;
             if (this.rustScalarDecisions.get(n) && lines.some((l) => new RegExp(`\\b${shown}\\b`).test(l))) held.push(n);
         }
@@ -11927,11 +11927,11 @@ export class RustTranspiler extends BaseTranspiler {
     rustTbKeyReadOnlyInValue(n: any, value: any): boolean {
         const declaration: any = this.rustDeclaredNode(n);
         if (declaration === undefined || !isVariableDeclaration(declaration) || !this.rustTbNetworkCodeInit(declaration.initializer)) return false;
-        const symbol = this.rustSymbolOf(n);
+        const symbol = this.symbolOf(n);
         let written = false;
         const visit = (m: any): void => {
             if (written || m === undefined) return;
-            if (isIdentifier(m) && this.rustSymbolOf(m) === symbol && this.rustIdentifierIsWritten(m)) { written = true; return; }
+            if (isIdentifier(m) && this.symbolOf(m) === symbol && this.identifierIsWritten(m)) { written = true; return; }
             if (isFunctionLike(m)) { written = true; return; }
             m.forEachChild?.(visit);
         };
@@ -11969,7 +11969,7 @@ export class RustTranspiler extends BaseTranspiler {
     }
     rustInsertKeyMoves(key: any): boolean {
         const declaration: any = this.rustDeclaredNode(key);
-        if (declaration === undefined || !isVariableDeclaration(declaration) || !isIdentifier(declaration.name) || this.rustEnclosingFunction(declaration) !== this.rustEnclosingFunction(key)) return false;
+        if (declaration === undefined || !isVariableDeclaration(declaration) || !isIdentifier(declaration.name) || this.enclosingFunction(declaration) !== this.enclosingFunction(key)) return false;
         if (this.rustLocalLastUse(key, declaration)) return true;
         let statement: any = key;
         while (statement.parent !== undefined && !isStatement(statement)) statement = statement.parent;
@@ -11979,11 +11979,11 @@ export class RustTranspiler extends BaseTranspiler {
         for (let up: any = ifs; up !== undefined && !(up.pos <= declaration.pos && declaration.end <= up.end); up = up.parent) {
             if (isFunctionLike(up) || RUST_LOOP_KINDS.has(up.kind)) return false;
         }
-        const own = this.rustSymbolOf(key);
-        const scope = this.rustEnclosingFunction(declaration);
+        const own = this.symbolOf(key);
+        const scope = this.enclosingFunction(declaration);
         for (const n of this.rustScopeNameNodes(scope, String(declaration.name.text))) {
             if (n === key || n === declaration.name || !isIdentifier(n) || this.rustIdentifierIsPropertyName(n)) continue;
-            const symbol = this.rustSymbolOf(n);
+            const symbol = this.symbolOf(n);
             if (symbol !== undefined && symbol !== own) continue;
             if (n.pos >= statement.pos && n.end <= statement.end || n.pos > key.pos && !(n.pos >= ifs.elseStatement.pos && n.end <= ifs.elseStatement.end)) return false;
         }
@@ -12037,14 +12037,14 @@ export class RustTranspiler extends BaseTranspiler {
         return this.rustScalarInsertKeyUse(n);
     }
     rust62kOwnKeyOnlyRead(declaration: any, name: string, n: any): boolean {
-        const own = this.rustSymbolOf(n);
+        const own = this.symbolOf(n);
         if (own === undefined) return false;
         let ok = true;
         this.rustLocalUsesAll(declaration, name, false, (u) => {
             const acc: any = u.parent;
             if (!isElementAccessExpression(acc) || acc.expression !== u || (isBinaryExpression(acc.parent) && acc.parent.left === acc) || this.isNativeWriteTargetBase(u)) return true;
             const kk: any = this.rustSkipWrappers(acc.argumentExpression);
-            if (kk === undefined || !isIdentifier(kk) || this.rustSymbolOf(kk) !== own) ok = false;
+            if (kk === undefined || !isIdentifier(kk) || this.symbolOf(kk) !== own) ok = false;
             return true;
         });
         return ok;
@@ -12057,13 +12057,13 @@ export class RustTranspiler extends BaseTranspiler {
         while (up !== undefined && !isStatement(up) && !(isBinaryExpression(up) && up.operatorToken.kind === SyntaxKind.EqualsToken)) up = up.parent;
         if (up === undefined || isStatement(up) || up.parent?.kind !== SyntaxKind.ExpressionStatement || !isElementAccessExpression(up.left) || !this.isNodeInsideNode(read, up.right)) return false;
         const wk: any = this.rustSkipWrappers(up.left.argumentExpression);
-        if (!isIdentifier(up.left.expression) || this.rustSymbolOf(up.left.expression) !== this.rustSymbolOf(read.expression) || wk === undefined || !isIdentifier(wk) || this.rustSymbolOf(wk) !== this.rustSymbolOf(n)) return false;
+        if (!isIdentifier(up.left.expression) || this.symbolOf(up.left.expression) !== this.symbolOf(read.expression) || wk === undefined || !isIdentifier(wk) || this.symbolOf(wk) !== this.symbolOf(n)) return false;
         const md: any = this.rustDeclarationOfIdentifier(read.expression);
         return md !== undefined && isVariableDeclaration(md) && isObjectLiteralExpression(this.rustSkipWrappers(md.initializer)) && !this.rustLocalReassigned(md);
     }
     rust61kSelfReassignOnlyRead(declaration: any, name: string, n: any): boolean {
-        const own = this.rustSymbolOf(n);
-        const sameKey = (k: any): boolean => { const kk: any = this.rustSkipWrappers(k); return kk !== undefined && isIdentifier(kk) && this.rustSymbolOf(kk) === own; };
+        const own = this.symbolOf(n);
+        const sameKey = (k: any): boolean => { const kk: any = this.rustSkipWrappers(k); return kk !== undefined && isIdentifier(kk) && this.symbolOf(kk) === own; };
         let ok = true;
         this.rustLocalUsesAll(declaration, name, false, (u) => {
             const acc: any = u.parent;
@@ -12073,7 +12073,7 @@ export class RustTranspiler extends BaseTranspiler {
             let up: any = acc.parent;
             while (up !== undefined && !isStatement(up) && !(isBinaryExpression(up) && up.operatorToken.kind === SyntaxKind.EqualsToken && isElementAccessExpression(up.left))) up = up.parent;
             if (up === undefined || isStatement(up) || up.parent?.kind !== SyntaxKind.ExpressionStatement || !isIdentifier(up.left.expression)
-                || this.rustSymbolOf(up.left.expression) !== this.rustSymbolOf(u) || !sameKey(up.left.argumentExpression) || !this.isNodeInsideNode(acc, up.right)) ok = false;
+                || this.symbolOf(up.left.expression) !== this.symbolOf(u) || !sameKey(up.left.argumentExpression) || !this.isNodeInsideNode(acc, up.right)) ok = false;
             return true;
         });
         return ok;
@@ -12122,13 +12122,13 @@ export class RustTranspiler extends BaseTranspiler {
         return keyed && (moved || ((lastForm === 'box' || lastForm === 'xbox') && !this.rustLocalLastUse(last, declaration)));
     }
     rustOkeyKind(receiver: any, read: any): 'map' | 'value' | undefined {
-        if (this.isTestSource(receiver) || (this.isWriteBackBindRead(read) && !this.rustOwnedWriteBackPushBind(read) && !this.rustH26r12RebindOnlyBind(read) && !this.rust64eNestedOnlyMutationBind(read))) return undefined;
+        if (this.isTestSource(receiver) || (this.isWriteBackBindRead(read) && !this.rustOwnedWriteBackPushBind(read) && !this.rustRebindOnlyBind(read) && !this.rust64eNestedOnlyMutationBind(read))) return undefined;
         if (this.rustDictBearerDeclaration(receiver) !== undefined || this.rustMapParamDeclaration(receiver) !== undefined) return 'map';
         if (this.rustParamShadowOf(receiver)?.kind === RUST_PARAM_SHADOWS.MAP) return 'map';
         if (this.rustReadBearerKind(receiver) !== undefined || this.rustParamShadowOf(receiver) !== undefined || this.rustLentListUse(receiver) || this.printOptListElement(receiver, read.argumentExpression) !== undefined) return undefined;
         const field = this.rustDictField(receiver);
         const baseConfigDict = isIdentifier(receiver) && RustTranspiler.RUST_BASE_TIER_FILE.test(String(receiver.getSourceFile().fileName).replace(/\\/g, '/'))
-            && this.h29r06Binding(this.rustDeclarationOfIdentifier(receiver), new Set());
+            && this.rustConfigDictBinding(this.rustDeclarationOfIdentifier(receiver), new Set());
         if ((field !== undefined && field !== 'accounts') || this.rustProvenDynamicMapReceiver(receiver) !== undefined
             || this.rustProvenDictThisField(receiver) !== undefined || this.rustProvenDictThisFieldElement(receiver)
             || this.rustDictLocalProof(receiver) === 'plain' || baseConfigDict) return 'value';
@@ -12204,7 +12204,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (call === undefined || !isCallExpression(call) || call.arguments.length !== 1 || call.expression.getText().replace(/\s+/g, '') !== 'Object.keys') return false;
         const arg: any = this.unwrapParens(call.arguments[0]);
         const md: any = this.rustDeclaredNode(recv);
-        return isIdentifier(arg) && md !== undefined && isVariableDeclaration(md) && this.rustDeclaredNode(arg) === md && this.rustEnclosingFunction(md) === this.rustEnclosingFunction(key);
+        return isIdentifier(arg) && md !== undefined && isVariableDeclaration(md) && this.rustDeclaredNode(arg) === md && this.enclosingFunction(md) === this.enclosingFunction(key);
     }
     rustUrlsKeyReadUse(n: any): boolean {
         const read: any = n.parent;
@@ -12356,14 +12356,14 @@ export class RustTranspiler extends BaseTranspiler {
         if (d === undefined || !isVariableDeclaration(d) || loop?.kind !== SyntaxKind.ForStatement || this.rustScalarIntLiteral(this.unwrapParens(d.initializer)) === undefined) return false;
         const incr: any = loop.incrementor;
         if (incr === undefined || !this.isNodeInsideNode(node, loop)) return false;
-        const symbol = this.rustSymbolOf(d.name as any);
+        const symbol = this.symbolOf(d.name as any);
         for (const n of this.rustScopeNameNodes(loop, String((d.name as any).text)) as any[]) {
-            if (n === d.name || !isIdentifier(n) || this.rustSymbolOf(n) !== symbol || this.isNodeInsideNode(n, incr)) continue;
-            if (this.rustIdentifierIsWritten(n)) return false;
+            if (n === d.name || !isIdentifier(n) || this.symbolOf(n) !== symbol || this.isNodeInsideNode(n, incr)) continue;
+            if (this.identifierIsWritten(n)) return false;
         }
         return (incr.kind === SyntaxKind.PostfixUnaryExpression || incr.kind === SyntaxKind.PrefixUnaryExpression)
             && (incr.operator === SyntaxKind.PlusPlusToken || incr.operator === SyntaxKind.MinusMinusToken)
-            && isIdentifier(incr.operand) && this.rustSymbolOf(incr.operand) === symbol;
+            && isIdentifier(incr.operand) && this.symbolOf(incr.operand) === symbol;
     }
     rust76eCounterStep(node: any): boolean {
         const inner: any = this.unwrapParens(node);
@@ -12454,7 +12454,7 @@ export class RustTranspiler extends BaseTranspiler {
             while (isParenthesizedExpression(top.parent)) top = top.parent;
             const up: any = top.parent;
             if (this.rust54ePtiSelfStep(u)) return true;
-            if (this.rustIdentifierIsWritten(u) || (isVariableDeclaration(up) && up.initializer === top)) ok = false;
+            if (this.identifierIsWritten(u) || (isVariableDeclaration(up) && up.initializer === top)) ok = false;
             else if (isBinaryExpression(up) && (RustTranspiler.NATIVE_COMPARISON_OPERATORS[up.operatorToken.kind] === undefined && !this.isEqualityOp(up.operatorToken.kind)
                 && !RustTranspiler.RUST_SCALAR_VALUE_OPERAND_OPS.has(up.operatorToken.kind))) ok = false;
             else if (isBinaryExpression(up) && !this.rustUbPartnerInBucket(up.left === top ? up.right : up.left)) ok = false;
@@ -12507,10 +12507,10 @@ export class RustTranspiler extends BaseTranspiler {
         const incr: any = loop.incrementor;
         if (incr === undefined || !(incr.kind === SyntaxKind.PostfixUnaryExpression || incr.kind === SyntaxKind.PrefixUnaryExpression)
             || (incr.operator !== SyntaxKind.PlusPlusToken && incr.operator !== SyntaxKind.MinusMinusToken) || !isIdentifier(incr.operand)) return false;
-        const symbol = this.rustSymbolOf(d.name);
-        if (symbol === undefined || this.rustSymbolOf(incr.operand) !== symbol) return false;
+        const symbol = this.symbolOf(d.name);
+        if (symbol === undefined || this.symbolOf(incr.operand) !== symbol) return false;
         const uses: any[] = this.rustScopeNameNodes(loop, String(d.name.text));
-        for (const m of uses) { if (m === d.name || !isIdentifier(m) || this.rustSymbolOf(m) !== symbol || this.isNodeInsideNode(m, incr)) continue; if (this.rustIdentifierIsWritten(m)) return false; }
+        for (const m of uses) { if (m === d.name || !isIdentifier(m) || this.symbolOf(m) !== symbol || this.isNodeInsideNode(m, incr)) continue; if (this.identifierIsWritten(m)) return false; }
         return true;
     }
     rustTbBoundHasPartner(declaration: any, cond: any): boolean {
@@ -12522,7 +12522,7 @@ export class RustTranspiler extends BaseTranspiler {
             const up: any = top.parent;
             if (isBinaryExpression(up) && !this.rustAssignmentOpKind(up.operatorToken.kind) && (RustTranspiler.NATIVE_COMPARISON_OPERATORS[up.operatorToken.kind] !== undefined || this.isEqualityOp(up.operatorToken.kind))
                 && this.rustScalarIntLiteral(this.unwrapParens(up.left === top ? up.right : up.left)) !== undefined) return true;
-            if (this.rustIdentifierIsWritten(u) || isBinaryExpression(up) || up?.kind === SyntaxKind.ConditionalExpression || up?.kind === SyntaxKind.PrefixUnaryExpression
+            if (this.identifierIsWritten(u) || isBinaryExpression(up) || up?.kind === SyntaxKind.ConditionalExpression || up?.kind === SyntaxKind.PrefixUnaryExpression
                 || (isVariableDeclaration(up) && up.initializer === top)) partner = true;
             return true;
         });
@@ -12531,7 +12531,7 @@ export class RustTranspiler extends BaseTranspiler {
     printTbCounterBound(node: any): string | undefined {
         if (!isBinaryExpression(node) || !isIdentifier(node.right)) return undefined;
         const kind = this.rustScalarLocalOf(node.right)?.kind;
-        const isOnum = kind === 'onum' && this.rustH85OnumCounterBound(node, node.right);
+        const isOnum = kind === 'onum' && this.rustNumericCounterBound(node, node.right);
         if (!isOnum && ((kind !== 'int' && kind !== 'oint') || this.rustTbCounterBound(node, node.right, kind) === undefined) || this.rustI64CounterOf(node.left) !== undefined) return undefined;
         const op = RustTranspiler.NATIVE_COMPARISON_OPERATORS[node.operatorToken.kind];
         const i = `${super.printIdentifier(node.left)}.as_f64().unwrap_or(f64::NAN)`;
@@ -12574,7 +12574,7 @@ export class RustTranspiler extends BaseTranspiler {
             if ((RustTranspiler.RUST_SCALAR_ARITH_OPS.has(op) || op === SyntaxKind.PercentToken) && this.rustScalarExpressionKind(parent) !== undefined) return 'native';
             if (this.rustTbCounterBound(parent, n, kind) !== undefined) return 'native';
             if (kind === 'int' && this.rust56nTernaryCounterBound(parent, n)) return 'native';
-            if (kind === 'onum' && (this.rust56nCeilCounterCompare(parent) !== undefined || this.rustH85OnumCounterBound(parent, n))) return 'native';
+            if (kind === 'onum' && (this.rust56nCeilCounterCompare(parent) !== undefined || this.rustNumericCounterBound(parent, n))) return 'native';
             if (kind === 'int' && !this.isEqualityOp(op) && RustTranspiler.NATIVE_COMPARISON_OPERATORS[op] !== undefined && this.rust76eCounterStep(parent.left === n ? parent.right : parent.left)
                 && this.rustIntReaderLitDefault(this.rustDeclaredNode(n))) return 'native';
             if (this.rustScalarValueOperandUse(parent, n, kind)) return 'xbox';
@@ -12829,13 +12829,13 @@ export class RustTranspiler extends BaseTranspiler {
         if (entries === undefined) return undefined;
         const start = node.getStart();
         const identifier = this.rustDeclaredLocalIdentifier(node);
-        const symbol = identifier === undefined ? undefined : this.rustSymbolOf(identifier);
+        const symbol = identifier === undefined ? undefined : this.symbolOf(identifier);
         let best: RustDeclaredDictLocalEntry | undefined;
         for (const entry of entries) {
             if (entry.start > start || !entry.alwaysDict || !entry.stable) continue;
-            const scope = this.rustEnclosingFunction(entry.declaration);
+            const scope = this.enclosingFunction(entry.declaration);
             if (scope !== undefined && !this.isNodeInsideNode(node, scope)) continue;
-            if (identifier !== undefined) { const entrySymbol = this.rustSymbolOf((entry.declaration.name as Identifier)); if (symbol !== undefined && entrySymbol !== undefined && symbol !== entrySymbol) continue; }
+            if (identifier !== undefined) { const entrySymbol = this.symbolOf((entry.declaration.name as Identifier)); if (symbol !== undefined && entrySymbol !== undefined && symbol !== entrySymbol) continue; }
             if (best === undefined || entry.start > best.start) best = entry;
         }
         return best;
@@ -12850,7 +12850,7 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return current;
     }
-    private rustSymbolOf(node: Node): TsSymbol | undefined {
+    private symbolOf(node: Node): TsSymbol | undefined {
         const checker: any = this.checkerOrUndefined();
         if (checker === undefined || node === undefined) return undefined;
         this.rustSyncCheckerMemos(checker);
@@ -12860,9 +12860,9 @@ export class RustTranspiler extends BaseTranspiler {
         this.rustSymbolInner.set(node, val === undefined ? RUST_MEMO_UNDEF : val);
         return val;
     }
-    private rustIdentifierRefersToDeclaration(node: Identifier, declaration: VariableDeclaration | ParameterDeclaration): boolean {
-        const symbol = this.rustSymbolOf(node);
-        return symbol !== undefined && symbol === this.rustSymbolOf(declaration.name as Identifier);
+    private identifierRefersToDeclaration(node: Identifier, declaration: VariableDeclaration | ParameterDeclaration): boolean {
+        const symbol = this.symbolOf(node);
+        return symbol !== undefined && symbol === this.symbolOf(declaration.name as Identifier);
     }
     private collectRustDeclaredDictLocals(src: SourceFile): Map<string, RustDeclaredDictLocalEntry[]> {
         const candidates: { declaration: VariableDeclaration, name: string, source: string, defaultNode: Node | undefined }[] = [];
@@ -12906,7 +12906,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (isArrayLiteralExpression(node)) { return node.elements.length === 1 && this.rustDictProvenExpression(node.elements[0], table, useStart); }
         if (isIdentifier(node)) {
             const entries = table.get(node.text) ?? [];
-            return entries.some((entry) => { if (!entry.alwaysDict || entry.start > useStart) return false; const scope = this.rustEnclosingFunction(entry.declaration); return scope === undefined || this.isNodeInsideNode(node, scope); });
+            return entries.some((entry) => { if (!entry.alwaysDict || entry.start > useStart) return false; const scope = this.enclosingFunction(entry.declaration); return scope === undefined || this.isNodeInsideNode(node, scope); });
         }
         const info = this.rustDictInitializerInfo(node);
         return info !== undefined && this.rustDictProvenExpression(info.defaultNode, table, useStart);
@@ -12914,19 +12914,19 @@ export class RustTranspiler extends BaseTranspiler {
     private rustDictLocalWriteScan(declaration: VariableDeclaration, name: string, table: Map<string, RustDeclaredDictLocalEntry[]>): { stable: boolean, uses: { elementAccess: number, mutHelper: number, other: number } } {
         const uses = { elementAccess: 0, mutHelper: 0, other: 0 };
         let stable = true;
-        const scope = this.rustEnclosingFunction(declaration);
+        const scope = this.enclosingFunction(declaration);
         if (scope === undefined) return { stable, uses };
-        const declarationSymbol = this.rustSymbolOf(declaration.name as Identifier);
+        const declarationSymbol = this.symbolOf(declaration.name as Identifier);
         for (const node of this.rustScopeNameNodes(scope, name) as any[]) {
             if (node !== declaration && this.rustBindsName(node, name)) {
-                const otherSymbol = this.rustSymbolOf((node as any).name);
+                const otherSymbol = this.symbolOf((node as any).name);
                 if (declarationSymbol === undefined || otherSymbol === undefined || otherSymbol === declarationSymbol) {
                     stable = false; // same binding, or the checker cannot tell them apart
                     break;
                 }
             }
             if (node.kind !== SyntaxKind.Identifier) continue;
-            if (node !== declaration.name && this.rustIdentifierRefersToDeclaration(node, declaration)) { this.rustDictLocalClassifyUse(node, uses); }
+            if (node !== declaration.name && this.identifierRefersToDeclaration(node, declaration)) { this.rustDictLocalClassifyUse(node, uses); }
             let target: any = node;
             while (target.parent !== undefined && (isParenthesizedExpression(target.parent) || isArrayLiteralExpression(target.parent)
                 || isShorthandPropertyAssignment(target.parent) || isObjectLiteralExpression(target.parent))) {
@@ -12945,7 +12945,7 @@ export class RustTranspiler extends BaseTranspiler {
         return { stable, uses };
     }
     private rustAssignmentWritesWholeLocal(left: Node, declaration: VariableDeclaration): boolean {
-        if (isIdentifier(left)) { return this.rustIdentifierRefersToDeclaration(left, declaration); }
+        if (isIdentifier(left)) { return this.identifierRefersToDeclaration(left, declaration); }
         if (isParenthesizedExpression(left)) { return this.rustAssignmentWritesWholeLocal(left.expression, declaration); }
         if (isArrayLiteralExpression(left)) { return left.elements.some((element) => this.rustAssignmentWritesWholeLocal(element, declaration)); }
         if (isObjectLiteralExpression(left)) { return left.properties.some((property) => { if (!isShorthandPropertyAssignment(property)) return false; return this.rustAssignmentWritesWholeLocal(property.name, declaration); }); }
@@ -12970,11 +12970,11 @@ export class RustTranspiler extends BaseTranspiler {
         return node.members.filter(m => m.kind === SyntaxKind.PropertyDeclaration).map(p => ({ name: this.printNode(p.name, 0), init: p.initializer ? this.printNode(p.initializer, 0) : 'Value::Null', }));
     }
     printStruct(node, identation) {
-        const fieldLines = this.getStructFields(node).map(f => `${this.getIden(identation + 1)}pub ${f.name}: ${this.rustH140R07TestVecFieldDecl(node, f.name) ? 'Vec<Value>' : 'Value'},`).join('\n');
+        const fieldLines = this.getStructFields(node).map(f => `${this.getIden(identation + 1)}pub ${f.name}: ${this.rustTestVecFieldDecl(node, f.name) ? 'Vec<Value>' : 'Value'},`).join('\n');
         return `#[derive(Debug, Clone)]\npub struct ${this.className} {\n${fieldLines}\n}`;
     }
     printNewMethod(node, identation) {
-        const fieldInits = this.getStructFields(node).map(f => `${this.getIden(identation + 2)}${f.name}: ${this.rustH140R07TestVecFieldDecl(node, f.name) ? 'Vec::new()' : f.init},`).join('\n');
+        const fieldInits = this.getStructFields(node).map(f => `${this.getIden(identation + 2)}${f.name}: ${this.rustTestVecFieldDecl(node, f.name) ? 'Vec::new()' : f.init},`).join('\n');
         return `\nimpl ${this.className} {\n${this.getIden(identation + 1)}pub fn new() -> Self {\n${this.getIden(identation + 2)}${this.className} {\n${fieldInits}\n${this.getIden(identation + 2)}}\n${this.getIden(identation + 1)}}\n}`;
     }
     printElementAccessExpression(node, identation) {
@@ -13012,7 +13012,7 @@ export class RustTranspiler extends BaseTranspiler {
         let acc = this.printNode(current, 0);
         for (const link of chain) {
             const { expression: receiver, argumentExpression: key } = link;
-            const testCacheRow = link === chain[0] ? this.printH141R07TestCacheRow(link, node) : undefined; if (testCacheRow !== undefined) { acc = testCacheRow; continue; }
+            const testCacheRow = link === chain[0] ? this.printTestCacheRow(link, node) : undefined; if (testCacheRow !== undefined) { acc = testCacheRow; continue; }
             if (link === chain[0] && chain.length > 1) { const bookField = this.printWsBookFieldRead(link); if (bookField !== undefined) { acc = bookField; continue; } const typedElem = this.printTypedResultElemRead(link); if (typedElem !== undefined) { acc = typedElem; continue; } }
             if (link === chain[0] && chain.length > 1 && isIdentifier(receiver) && this.rustCacheRowNestedReads.has(receiver)) { const rowRead = this.printDictKeyRead(link); if (rowRead !== undefined) { acc = rowRead; continue; } }
             if (link === chain[0] && this.rustBorrowedIndexReads.has(link) && isIdentifier(receiver)) {
@@ -13032,13 +13032,13 @@ export class RustTranspiler extends BaseTranspiler {
                 const kind = this.rustScalarLocalOf(outerKey)?.kind;
                 if (kind === 'str' || kind === 'ostr') { acc = `get_value(&${acc}, ${super.printIdentifier(outerKey)}${kind === 'str' ? '.as_str()' : '.as_deref()'})`; continue; }
             }
-            const h30r08 = !nativeAllowed && chain.length === 1 ? this.h30r08ListRowRead(acc, receiver, key, node) : undefined; if (h30r08 !== undefined) { acc = h30r08; continue; }
+            const listRowRead = !nativeAllowed && chain.length === 1 ? this.rustListRowRead(acc, receiver, key, node) : undefined; if (listRowRead !== undefined) { acc = listRowRead; continue; }
             const reassignRead = !nativeAllowed && !keepGetValue && chain.length === 1 ? this.rustDictReadInLocalReassign(acc, receiver, key, node) : undefined; if (reassignRead !== undefined) { acc = reassignRead; continue; }
             const native = nativeAllowed ? this.printNativeContainerAccess(acc, receiver, key) : (this.rustDictReadInNativeInsert(acc, receiver, key, node) ?? this.rustFieldLengthRead(acc, receiver, key, node));
             const bucketRead = native === undefined && !keepGetValue && chain.length === 1 ? this.rustLiteralBucketEntryRead(acc, receiver, key, node) : undefined; if (bucketRead !== undefined) { acc = bucketRead; continue; }
             const staticKey = native === undefined && !keepGetValue ? this.staticKeyLookup(key, receiver) : undefined;
             const keysElemRead = native === undefined && staticKey === undefined && !keepGetValue && chain.length === 1 ? this.printKeysElemKeyRead(node) : undefined; if (keysElemRead !== undefined) { acc = keysElemRead; continue; }
-            const testElem = native === undefined && staticKey === undefined ? this.printH141R07TestElementAccess(acc, receiver, key, link, node) : undefined;
+            const testElem = native === undefined && staticKey === undefined ? this.printTestElementAccess(acc, receiver, key, link, node) : undefined;
             acc = native ?? testElem ?? (staticKey !== undefined ? `crate::value::get_value_k(&${acc}, ${staticKey})` : `get_value(&${acc}, &${this.rustI64HelperKeyText(key, node) ?? this.printNode(key, 0)})`);
         }
         return acc;
@@ -13055,7 +13055,7 @@ export class RustTranspiler extends BaseTranspiler {
         let statements: string;
         let typed = false;
         if (bound !== undefined && counter !== undefined) {
-            const scope: any = this.rustEnclosingFunction(node);
+            const scope: any = this.enclosingFunction(node);
             if (scope !== undefined && !isSourceFile(scope) && !this.rustScalarSolved.has(scope) && !this.rustScalarSolving.has(scope)) this.rustScalarSolveScope(scope);
             const before = this.forLoopCounter;
             const previous = this.rustI64Counters.get(counter.name);
@@ -13071,7 +13071,7 @@ export class RustTranspiler extends BaseTranspiler {
             const flag = `__for_first_${this.forLoopCounter++}`;
             let step = `${incrStr};`;
             if (counter !== undefined) {
-                const bind = (this.rustScopeNameNodes(this.rustEnclosingFunction(node), 'n') as any[]).length > 0 ? '__n' : 'n';
+                const bind = (this.rustScopeNameNodes(this.enclosingFunction(node), 'n') as any[]).length > 0 ? '__n' : 'n';
                 step = `if let Value::Int(${bind}) = &mut ${counter.name} { *${bind} ${counter.sign}= 1; }`;
             }
             if (typed && counter !== undefined && bound !== undefined) {
@@ -13097,11 +13097,11 @@ export class RustTranspiler extends BaseTranspiler {
         if (printed === null && startNode === undefined) return undefined;
         const sign = [ '+', '-' ].find((s) => incrStr.trim() === `${name} = ${this.printNativeNumeric(s === '+' ? SyntaxKind.PlusToken : SyntaxKind.MinusToken, name, 'Value::Int(1)')}`) as '+' | '-' | undefined;
         if (sign === undefined) return undefined;
-        const symbol = this.rustSymbolOf(declaration.name);
+        const symbol = this.symbolOf(declaration.name);
         if (symbol === undefined) return undefined;
         for (const n of this.rustScopeNameNodes(node, name) as any[]) {
             if (n === declaration || n === declaration.name || this.isNodeInsideNode(n, incr)) continue;
-            if (n.kind === SyntaxKind.VariableDeclaration && this.rustBindsName(n, name) || n.kind === SyntaxKind.Identifier && this.rustSymbolOf(n) === symbol && this.rustIdentifierIsWritten(n)) return undefined;
+            if (n.kind === SyntaxKind.VariableDeclaration && this.rustBindsName(n, name) || n.kind === SyntaxKind.Identifier && this.symbolOf(n) === symbol && this.identifierIsWritten(n)) return undefined;
         }
         return printed !== null ? { name, sign, literal: printed[1], symbol } : { name, sign, literal: '', symbol, start: startNode };
     }
@@ -13110,7 +13110,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (src === undefined || !isIdentifier(src) || this.rustScalarLocalOf(src)?.kind !== 'int' || this.rustScalarLocalKind(declaration) !== undefined || this.rustNilLocalKind(declaration) !== undefined) return undefined;
         return src;
     }
-    rustIdentifierIsWritten(id: any): boolean {
+    identifierIsWritten(id: any): boolean {
         let current: any = id;
         while (current.parent !== undefined && (isParenthesizedExpression(current.parent) || isArrayLiteralExpression(current.parent)
             || isObjectLiteralExpression(current.parent) || isShorthandPropertyAssignment(current.parent)
@@ -13128,7 +13128,7 @@ export class RustTranspiler extends BaseTranspiler {
     rustI64CounterPlan(node, counter: { name: string, symbol: any }): string | { cond: string } | undefined {
         const bound = this.rustLengthCounterBound(node, counter.name) ?? this.rustScalarCounterPlan(node, counter.name); if (bound === undefined) return undefined;
         for (const id of this.rustScopeNameNodes(node.statement, counter.name) as any[]) {
-            if (id.kind !== SyntaxKind.Identifier || this.rustIdentifierIsPropertyName(id) || this.rustSymbolOf(id) !== counter.symbol) continue;
+            if (id.kind !== SyntaxKind.Identifier || this.rustIdentifierIsPropertyName(id) || this.symbolOf(id) !== counter.symbol) continue;
             const up: any = id.parent;
             const admissible = (isElementAccessExpression(up) && up.argumentExpression === id)
                 || this.rustI64BoxedUse(id) || this.rustI64LiteralCompare(id) !== undefined
@@ -13164,7 +13164,7 @@ export class RustTranspiler extends BaseTranspiler {
     }
     rustI64BoxedUse(id: any): boolean {
         const up: any = id.parent;
-        if (isReturnStatement(up) && up.expression === id) return this.rustEnclosingFunction(id) === this.rustEnclosingFunction(this.rustDeclaredNode(id));
+        if (isReturnStatement(up) && up.expression === id) return this.enclosingFunction(id) === this.enclosingFunction(this.rustDeclaredNode(id));
         if (isBinaryExpression(up) && up.operatorToken.kind === SyntaxKind.EqualsToken && up.right === id && isIdentifier(up.left)) return up.parent?.kind === SyntaxKind.ExpressionStatement;
         if (up?.kind === SyntaxKind.PropertyAssignment && up.initializer === id) return true;
         if (isCallExpression(up) && isPropertyAccessExpression(up.expression) && up.expression.name.text === 'push' && up.expression.expression.kind !== SyntaxKind.ThisKeyword
@@ -13220,7 +13220,7 @@ export class RustTranspiler extends BaseTranspiler {
     rustStrSlotWrites(declaration: any): boolean {
         if (declaration?.initializer === undefined || !isIdentifier(declaration.name)) return false;
         const name = String(declaration.name.text);
-        return (this.rustScopeNameNodes(this.rustEnclosingFunction(declaration), name) as any[]) .some((n: any) => isIdentifier(n) && this.rustNilSlotWrite(n) && this.rustDeclaredNode(n) === declaration && this.rustStrSlotWrite(n));
+        return (this.rustScopeNameNodes(this.enclosingFunction(declaration), name) as any[]) .some((n: any) => isIdentifier(n) && this.rustNilSlotWrite(n) && this.rustDeclaredNode(n) === declaration && this.rustStrSlotWrite(n));
     }
     rustStrSlotSelfDefault(n: any): boolean {
         let up: any = n;
@@ -13287,11 +13287,11 @@ export class RustTranspiler extends BaseTranspiler {
     rustI64CounterOperand(node: any): boolean {
         if (this.rustI64Counters.size === 0 || this.rustScalarSolving.size > 0 || this.rustI64CounterOf(node) === undefined) return false;
         const declaration: any = this.rustDeclaredNode(node);
-        return declaration !== undefined && this.rustEnclosingFunction(declaration) === this.rustEnclosingFunction(node);
+        return declaration !== undefined && this.enclosingFunction(declaration) === this.enclosingFunction(node);
     }
     rustI64CounterOf(node: any): any {
         const symbol = this.rustI64Counters.size === 0 || !isIdentifier(node) ? undefined : this.rustI64Counters.get(String(node.text));
-        return symbol !== undefined && this.rustSymbolOf(node) === symbol ? symbol : undefined;
+        return symbol !== undefined && this.symbolOf(node) === symbol ? symbol : undefined;
     }
     private rustI64ClosedUses = new WeakSet<any>();
     rustI64CounterUse(node: any): boolean { if (this.rustI64CounterOf(node) === undefined) return false; this.rustI64ClosedUses.add(node); return true; }
@@ -13357,15 +13357,15 @@ export class RustTranspiler extends BaseTranspiler {
             return idn + this.printPrefixUnaryExpression(marketNot, 0); // `(!m.flag)` is a bool
         }
         if (marketNot !== node && marketNot?.kind === SyntaxKind.PrefixUnaryExpression && marketNot.operator === SyntaxKind.ExclamationToken
-            && this.rustH143R02OptBoolTruthiness(marketNot.operand) !== undefined) {
+            && this.rustOptBoolTruthiness(marketNot.operand) !== undefined) {
             return `${idn}(${this.printPrefixUnaryExpression(marketNot, 0)})`;
         }
         const marketFlagLocal = this.printTypedMarketFlagLocalCondition(node);
         if (marketFlagLocal !== undefined) return idn + marketFlagLocal;
         const scalarCondition = this.printRustScalarLocalCondition(node); if (scalarCondition !== undefined) return idn + scalarCondition;
         if (this.rustCallPrintsBool(node) || (this.rustBaseTypedReturnKind(node) === 'bool' && this.rustLogicalChainIsCondition(node))) return idn + this.printNode(node, 0);
-        const h141NullCond = this.printH141R04IsNullValueCondition(node);
-        if (h141NullCond !== undefined) return idn + h141NullCond;
+        const nullValueCond = this.printIsNullValueCondition(node);
+        if (nullValueCond !== undefined) return idn + nullValueCond;
         const nativeTruthiness = this.printNativeTruthiness(node);
         if (nativeTruthiness !== undefined) return idn + nativeTruthiness;
         const nativeTruthinessText = this.rustNativeTruthiness(node); if (nativeTruthinessText !== undefined) return idn + nativeTruthinessText;
@@ -13376,7 +13376,7 @@ export class RustTranspiler extends BaseTranspiler {
         const expression = this.printNode(node, 0);
         const peeled = this.peelValueBoolBox(this.stripOuterParens(expression));
         if (peeled !== undefined && this.rustConditionBoolSlot(node) && !this.printedBoolHelperCall(this.stripOuterParens(peeled))) { return `${idn}(${peeled})`; }
-        const testCondition = this.printH142R06TestCondition(node, expression);
+        const testCondition = this.printTestCondition(node, expression);
         if (testCondition !== undefined) return idn + testCondition;
         return `${idn}is_true(&${this.printTruthyArgument(expression)})`;
     }
@@ -13436,13 +13436,13 @@ export class RustTranspiler extends BaseTranspiler {
     nativeEqualityText(node) {
         const inner = this.unwrapParens(node);
         if (inner === undefined || inner.kind !== SyntaxKind.BinaryExpression || !this.isEqualityOp(inner.operatorToken.kind)) return undefined;
-        const scalarNull = this.rustH131R04ScalarPrecisionNullTest(inner);
+        const scalarNull = this.rustScalarPrecisionNullTest(inner);
         if (scalarNull !== undefined) return scalarNull;
         const first = this.rust70fFirstCharTest(inner);
         if (first !== undefined) return first;
         const charTest = this.rust93reStrCharTest(inner);
         if (charTest !== undefined) return charTest;
-        return this.printNativeEqualityComparison(inner.left, inner.right, inner.operatorToken.kind) ?? this.printH141R06TestEquality(inner.left, inner.right, inner.operatorToken.kind);
+        return this.printNativeEqualityComparison(inner.left, inner.right, inner.operatorToken.kind) ?? this.printTestEquality(inner.left, inner.right, inner.operatorToken.kind);
     }
     unwrapParens(node) { let inner = node; while (inner !== undefined && inner.kind === SyntaxKind.ParenthesizedExpression) inner = inner.expression; return inner; }
     hasNativeComparisonOperand(node) {
@@ -13451,8 +13451,8 @@ export class RustTranspiler extends BaseTranspiler {
         if (inner.kind === SyntaxKind.PrefixUnaryExpression && inner.operator === SyntaxKind.ExclamationToken) { return this.hasNativeComparisonOperand(inner.operand); }
         if (this.nativeEqualityText(inner) !== undefined || this.rustClientHandleIsInTest(inner) || this.printTypedMarketRead(inner, true) !== undefined) return true; // a typed market flag is a bool
         if (this.rustBaseTypedReturnKind(inner) === 'bool' && this.rustLogicalChainIsCondition(inner)) return true; // a hand-written `-> bool` base helper
-        if (this.rustH141R04IsNullValueCall(inner)) return true;
-        if (this.rustH143R02OptBoolTruthiness(inner) !== undefined && this.rustLogicalChainIsCondition(inner)) return true;
+        if (this.rustIsNullValueCall(inner)) return true;
+        if (this.rustOptBoolTruthiness(inner) !== undefined && this.rustLogicalChainIsCondition(inner)) return true;
         if (inner.kind === SyntaxKind.BinaryExpression && this.nativeIndexOfLiteralTestText(inner.operatorToken.kind, inner.left, inner.right) !== undefined) return true;
         if (inner.kind === SyntaxKind.BinaryExpression && this.rustScalarOwnsOperand(inner) && this.rustScalarCompareText(inner, true) !== undefined) return true;
         return inner.kind === SyntaxKind.BinaryExpression && this.isLogicalOp(inner.operatorToken.kind) && (this.hasNativeComparisonOperand(inner.left) || this.hasNativeComparisonOperand(inner.right));
@@ -13494,7 +13494,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (operator === SyntaxKind.ExclamationToken) {
             const notBool = this.rustValueNotOfBoolLocal(node);
             if (notBool !== undefined) return idn + notBool;
-            const testNot = this.printH142R06TestValueNot(node);
+            const testNot = this.printTestValueNot(node);
             if (testNot !== undefined) return idn + testNot;
             return idn + '!' + this.printCondition(operand, 0);
         }
@@ -13583,23 +13583,23 @@ export class RustTranspiler extends BaseTranspiler {
         const cacheMap = node.arguments?.length === 1 ? this.rustWsCacheHashmapText(this.unwrapParens(node.arguments[0])) : undefined;
         if (cacheMap !== undefined) return `Value::Array(${cacheMap}.keys().cloned().map(Value::from).collect())`;
         const typedKeys = this.printTypedResultKeys(node); if (typedKeys !== undefined) return typedKeys;
-        const memberKeys = (this as any).rustH49MemberDictKeys(node); if (memberKeys !== undefined) return memberKeys;
-        const h27 = this.h27r06FreshParseEnum(node, parsedArg, 'keys'); if (h27 !== undefined) return h27;
-        const h28 = this.h28r05BaseDictParamEnum(node, parsedArg, 'keys'); if (h28 !== undefined) return h28;
-        const h29 = this.h29r05OptionsDictEnum(node, parsedArg, 'keys'); if (h29 !== undefined) return h29;
-        const h30r07 = this.h30r07ConfigDictEnum(node, parsedArg, 'keys'); if (h30r07 !== undefined) return h30r07;
-        return this.printShadowEnum(node, 'keys') ?? this.printBorrowedKeys(node, 'keys') ?? this.bearerEnum(node, 'keys') ?? this.provenDictFieldEnum(node, parsedArg, 'keys') ?? this.predictionEnum(node, parsedArg, 'keys') ?? this.baseEnum(node, parsedArg, 'keys') ?? this.h26r11FieldAliasEnum(node, parsedArg, 'keys') ?? this.rustClientFreeKeys(node, parsedArg) ?? this.printH140R07TestObjectKeys(node, parsedArg) ?? `object_keys(&${parsedArg})`;
+        const memberKeys = (this as any).rustMemberDictKeys(node); if (memberKeys !== undefined) return memberKeys;
+        const freshParseEnum = this.rustFreshParseEnum(node, parsedArg, 'keys'); if (freshParseEnum !== undefined) return freshParseEnum;
+        const baseDictParamEnum = this.rustBaseDictParamEnum(node, parsedArg, 'keys'); if (baseDictParamEnum !== undefined) return baseDictParamEnum;
+        const optionsDictEnum = this.rustOptionsDictEnum(node, parsedArg, 'keys'); if (optionsDictEnum !== undefined) return optionsDictEnum;
+        const configDictEnum = this.rustConfigDictEnum(node, parsedArg, 'keys'); if (configDictEnum !== undefined) return configDictEnum;
+        return this.printShadowEnum(node, 'keys') ?? this.printBorrowedKeys(node, 'keys') ?? this.bearerEnum(node, 'keys') ?? this.provenDictFieldEnum(node, parsedArg, 'keys') ?? this.predictionEnum(node, parsedArg, 'keys') ?? this.baseEnum(node, parsedArg, 'keys') ?? this.rustFieldAliasEnum(node, parsedArg, 'keys') ?? this.rustClientFreeKeys(node, parsedArg) ?? this.printTestObjectKeys(node, parsedArg) ?? `object_keys(&${parsedArg})`;
     }
     printObjectValuesCall(node, identation, parsedArg = undefined) {
-        const h27 = this.h27r06FreshParseEnum(node, parsedArg, 'values'); if (h27 !== undefined) return h27;
-        const h28 = this.h28r05BaseDictParamEnum(node, parsedArg, 'values'); if (h28 !== undefined) return h28;
-        const h29 = this.h29r05OptionsDictEnum(node, parsedArg, 'values'); if (h29 !== undefined) return h29;
-        const h30r07 = this.h30r07ConfigDictEnum(node, parsedArg, 'values'); if (h30r07 !== undefined) return h30r07;
-        return this.printShadowEnum(node, 'values') ?? this.printBorrowedKeys(node, 'values') ?? this.bearerEnum(node, 'values') ?? this.provenDictFieldEnum(node, parsedArg, 'values') ?? this.predictionEnum(node, parsedArg, 'values') ?? this.baseEnum(node, parsedArg, 'values') ?? this.h26r11FieldAliasEnum(node, parsedArg, 'values') ?? this.rustH140R06TestObjectValues(node, parsedArg) ?? `object_values(&${parsedArg})`;
+        const freshParseEnum = this.rustFreshParseEnum(node, parsedArg, 'values'); if (freshParseEnum !== undefined) return freshParseEnum;
+        const baseDictParamEnum = this.rustBaseDictParamEnum(node, parsedArg, 'values'); if (baseDictParamEnum !== undefined) return baseDictParamEnum;
+        const optionsDictEnum = this.rustOptionsDictEnum(node, parsedArg, 'values'); if (optionsDictEnum !== undefined) return optionsDictEnum;
+        const configDictEnum = this.rustConfigDictEnum(node, parsedArg, 'values'); if (configDictEnum !== undefined) return configDictEnum;
+        return this.printShadowEnum(node, 'values') ?? this.printBorrowedKeys(node, 'values') ?? this.bearerEnum(node, 'values') ?? this.provenDictFieldEnum(node, parsedArg, 'values') ?? this.predictionEnum(node, parsedArg, 'values') ?? this.baseEnum(node, parsedArg, 'values') ?? this.rustFieldAliasEnum(node, parsedArg, 'values') ?? this.rustTestObjectValues(node, parsedArg) ?? `object_values(&${parsedArg})`;
     }
     bearerEnum(node: any, kind: 'keys' | 'values'): string | undefined {
         const arg = this.bearerEnumArg(node);
-        if (arg === undefined || (this.rustTestTierSource(arg) && !(kind === 'keys' && this.rustH140R07Enabled(node))) || this.rustDictBearerDeclaration(arg) === undefined) return undefined;
+        if (arg === undefined || (this.rustTestTierSource(arg) && !(kind === 'keys' && this.rustTestVecHelpersEnabled(node))) || this.rustDictBearerDeclaration(arg) === undefined) return undefined;
         const recv = String(arg.text);
         const body = kind === 'keys' ? `${recv}.keys().cloned().map(Value::from).collect()` : `${recv}.values().cloned().collect()`;
         return `Value::Array(${body})`;
@@ -13611,12 +13611,12 @@ export class RustTranspiler extends BaseTranspiler {
         const arg: any = this.rustSkipWrappers(node.arguments[0]);
         return arg !== undefined && isIdentifier(arg) ? arg : undefined;
     }
-    printJsonParseCall(node, identation, parsedArg = undefined) { return this.printH140R05JsonParseCall(node, parsedArg) ?? `json_parse(&${parsedArg})`; }
+    printJsonParseCall(node, identation, parsedArg = undefined) { return this.printNativeJsonParseCall(node, parsedArg) ?? `json_parse(&${parsedArg})`; }
     printJsonStringifyCall(node, identation, parsedArg = undefined) { return `json_stringify(&${parsedArg})`; }
     printMathFloorCall(node, identation, parsedArg = undefined) { return this.printRustNativeMathCall(node, 'floor', parsedArg) ?? `math_floor(&${parsedArg})`; }
     printPromiseAllCall(node, identation, parsedArg = undefined) { return `promise_all(&${parsedArg})`; }
     printAwaitExpression(node, identation) {
-        const paAwait = this.printH140R05PromiseAllAwait(node, identation);
+        const paAwait = this.printPromiseAllAwait(node, identation);
         if (paAwait !== undefined) return paAwait;
         const typedCall = isCallExpression(node.expression) ? this.printTypedUnifiedCall(node.expression) : undefined;
         if (typedCall !== undefined) return typedCall;
@@ -13675,16 +13675,16 @@ export class RustTranspiler extends BaseTranspiler {
             const text = this.rustBearerElementPushText(node, RustTranspiler.cloneIfBareLocal(parsedArg.trim()));
             if (text !== undefined) return text;
         }
-        return this.print66cCachePush(node, parsedArg) ?? this.print80cOptListPush(node, parsedArg) ?? this.printRustVecPush(node, name, parsedArg) ?? this.printBuiltListPush(node, name, parsedArg) ?? this.arrPush(node, name, parsedArg) ?? this.printH140R07TestArrayPush(node, name, parsedArg) ?? `append_to_array(&mut ${name}, ${node?.arguments?.length === 1 && parsedArg !== undefined ? this.rustOwnedArgText(node.arguments[0], parsedArg.trim()) : parsedArg})`;
+        return this.print66cCachePush(node, parsedArg) ?? this.print80cOptListPush(node, parsedArg) ?? this.printRustVecPush(node, name, parsedArg) ?? this.printBuiltListPush(node, name, parsedArg) ?? this.arrPush(node, name, parsedArg) ?? this.printTestArrayPush(node, name, parsedArg) ?? `append_to_array(&mut ${name}, ${node?.arguments?.length === 1 && parsedArg !== undefined ? this.rustOwnedArgText(node.arguments[0], parsedArg.trim()) : parsedArg})`;
     }
     printIncludesCall(node, identation, name = undefined, parsedArg = undefined) {
-        const native = this.rustH140R06NativeIncludes(node, name);
+        const native = this.rustTestNativeIncludes(node, name);
         if (native !== undefined) return `Value::Bool(${native})`;
         return `Value::Bool(contains(&${name}, &${parsedArg}))`;
     }
     printIndexOfCall(node, identation, name = undefined, parsedArg = undefined) { return this.printNativeStringIndexOf(node, name) ?? this.printNativeStringIndexOfString(node, name) ?? this.looseIndexOf(name, parsedArg); }
     printStartsWithCall(node, identation, name = undefined, parsedArg = undefined) {
-        const native = this.printNativeStringAffixTest(node, name, 'starts_with') ?? this.printAffixTest(node, name, 'starts_with') ?? this.printH141R05TestStartsWith(node, name, parsedArg);
+        const native = this.printNativeStringAffixTest(node, name, 'starts_with') ?? this.printAffixTest(node, name, 'starts_with') ?? this.printTestStartsWith(node, name, parsedArg);
         if (native !== undefined) return `Value::Bool(${native})`;
         return `Value::Bool(starts_with(&${name}, &${parsedArg}))`;
     }
@@ -13729,7 +13729,7 @@ export class RustTranspiler extends BaseTranspiler {
         const name = this.printNode(access.expression, 0).trim();
         return `Value::from(${name}.as_array().cloned().unwrap_or_default().iter().filter_map(Value::as_str).collect::<Vec<_>>().join("${literal}"))`;
     }
-    printSplitCall(node, identation, name = undefined, parsedArg = undefined) { return this.rustStrLocalSplitText(node) ?? this.printNativeStringSplit(node, name) ?? this.printRustSplit(node, name) ?? this.rustH140R06TestStringSplit(node, name) ?? `split(&${name}, &${parsedArg})`; }
+    printSplitCall(node, identation, name = undefined, parsedArg = undefined) { return this.rustStrLocalSplitText(node) ?? this.printNativeStringSplit(node, name) ?? this.printRustSplit(node, name) ?? this.rustTestStringSplit(node, name) ?? `split(&${name}, &${parsedArg})`; }
     printConcatCall(node, identation, name = undefined, parsedArg = undefined) { return `concat(${name}.clone(), ${parsedArg}.clone())`; }
     printToFixedCall(node, identation, name = undefined, parsedArg = undefined) { return this.printNativeToFixed(node, name) ?? `to_fixed(&${name}, &${parsedArg})`; }
     printToStringCall(node, identation, name = undefined) {
@@ -13829,10 +13829,10 @@ export class RustTranspiler extends BaseTranspiler {
         });
     }
     printReplaceCall(node, identation, name = undefined, parsedArg = undefined, parsedArg2 = undefined) {
-        return this.rustStrParamAffixText(node) ?? this.printNativeStringReplace(node, name) ?? this.printRustReplace(node, name) ?? this.printReplace(node, name) ?? this.rustH140R06TestStringReplace(node, name) ?? `replace_str(&${name}, &${parsedArg}, &${parsedArg2})`;
+        return this.rustStrParamAffixText(node) ?? this.printNativeStringReplace(node, name) ?? this.printRustReplace(node, name) ?? this.printReplace(node, name) ?? this.rustTestStringReplace(node, name) ?? `replace_str(&${name}, &${parsedArg}, &${parsedArg2})`;
     }
     printReplaceAllCall(node, identation, name = undefined, parsedArg = undefined, parsedArg2 = undefined) {
-        return this.printNativeStringReplace(node, name) ?? this.printRustReplace(node, name) ?? this.printReplace(node, name) ?? this.rustH140R06TestStringReplace(node, name) ?? `replace_all_str(&${name}, &${parsedArg}, &${parsedArg2})`;
+        return this.printNativeStringReplace(node, name) ?? this.printRustReplace(node, name) ?? this.printReplace(node, name) ?? this.rustTestStringReplace(node, name) ?? `replace_all_str(&${name}, &${parsedArg}, &${parsedArg2})`;
     }
     printThrowStatement(node, identation) {
         if (this.rustInLabelledTry(node)) return `${this.getIden(identation)}break '__try Err(${this.printNode(node.expression, 0)}.to_string());`;
@@ -13873,14 +13873,14 @@ export class RustTranspiler extends BaseTranspiler {
             if (parent.arguments[0] === n) return callee === 'reject' || (callee === 'exceptionMessage' && parent.expression.expression.kind === SyntaxKind.ThisKeyword) || (this.rustTestTierSource(n) && callee === 'isTemporaryFailure' && parent.arguments.length === 1);
             if (parent.arguments[1] === n) return callee === 'onError' && parent.expression.expression.kind === SyntaxKind.ThisKeyword && this.rustCalleeIsRuntimeBase(parent);
         }
-        return this.rustH140R06TestCaughtErrorSink(n, allowAlias);
+        return this.rustTestCaughtErrorSink(n, allowAlias);
     }
     rustIsCaughtErrorIdentifier(node: any): boolean {
         const n: any = this.unwrapParens(node);
         if (!isIdentifier(n)) return false;
         const clause: any = findAncestor(n, (m: any) => m.kind === SyntaxKind.CatchClause && m.variableDeclaration?.name?.text === n.text);
         if (clause !== undefined && this.rustCatchBindingIsRead(clause.block, String(n.text)) && this.rustCaughtErrorBinding(clause)) return true;
-        return this.rustH140R06IsCaughtErrorAlias(n);
+        return this.rustIsCaughtErrorAlias(n);
     }
     rustCaughtErrorClassName(node: any): string | undefined { const name = isIdentifier(node) ? String(node.text) : ''; return RustTranspiler.RUST_NAME_VALUE_IMPORTS.has(name) && /^[A-Z]/.test(name) ? name : undefined; }
     printCaughtErrorInstanceOf(node: any): string | undefined {
@@ -13889,7 +13889,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (!isIdentifier(left) || cls === undefined) return undefined;
         const clause: any = findAncestor(node, (m: any) => m.kind === SyntaxKind.CatchClause && m.variableDeclaration?.name?.text === left.text);
         const isDirect = clause !== undefined && this.rustCatchBindingIsRead(clause.block, String(left.text)) && this.rustCaughtErrorBinding(clause);
-        if (!isDirect && !this.rustH140R06IsCaughtErrorAlias(left)) return undefined;
+        if (!isDirect && !this.rustIsCaughtErrorAlias(left)) return undefined;
         return `${left.text}.${this.rustErrorClassesWithSubclasses.has(cls) ? 'is_instance_of' : 'names'}("${cls}")`;
     }
     rustPresenceFlagLocals = new WeakSet<object>();
@@ -13898,7 +13898,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (!isIdentifier(declaration?.name) || !isCallExpression(init) || !isPropertyAccessExpression(init.expression)
             || init.expression.expression.kind !== SyntaxKind.ThisKeyword || init.expression.name.text !== 'safeValue' || init.arguments.length !== 2) return this.rustNullTestOnlyFlag(declaration); // ral-47i: safeValue2 / safeValueN / defaulted reads reach the B219 fallback too
         if (!/^self\.safe(?:_v|V)alue(?:_k)?\((?:(?:\(client\)|__ch|client)\.subscriptions\.clone\(\)|client\.subscriptions), [^;\n]*, &\[\]\)$/.test(parsedValue)) return this.rustNullTestOnlyFlag(declaration);
-        const fn: any = this.rustEnclosingFunction(declaration);
+        const fn: any = this.enclosingFunction(declaration);
         const name = String(declaration.name.text);
         if (fn === undefined) return false;
         let uses = 0;
@@ -13923,7 +13923,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (!/ts[/]src[/]/.test(file) || /ts[/]src[/](pro[/])?test[/]/.test(file)) return false;
         const recv: any = init.arguments[0];
         if (recv !== undefined && isPropertyAccessExpression(recv) && [ 'subscriptions', 'futures' ].includes(String(recv.name.text))) return false;
-        const fn: any = this.rustEnclosingFunction(declaration);
+        const fn: any = this.enclosingFunction(declaration);
         if (fn === undefined || isSourceFile(fn)) return false;
         const name = String(declaration.name.text);
         let uses = 0;
@@ -13977,16 +13977,16 @@ export class RustTranspiler extends BaseTranspiler {
         const boolTry = this.printRustBoolReturnTry(node, identation, read, caught); if (boolTry !== undefined) return boolTry;
         return `${iden}let _try_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {\n${body(node.tryBlock)}\n${iden}}));\n` + `${iden}${head}\n${body(node.catchClause.block)}\n${iden}}`;
     }
-    rustStatementAlwaysExits(s: any): boolean {
+    statementAlwaysExits(s: any): boolean {
         if (s === undefined) return false;
         if (isReturnStatement(s) || isThrowStatement(s)) return true;
-        if (isBlock(s)) return this.rustStatementAlwaysExits(s.statements[s.statements.length - 1]);
-        if (isIfStatement(s)) return s.elseStatement !== undefined && this.rustStatementAlwaysExits(s.thenStatement) && this.rustStatementAlwaysExits(s.elseStatement);
+        if (isBlock(s)) return this.statementAlwaysExits(s.statements[s.statements.length - 1]);
+        if (isIfStatement(s)) return s.elseStatement !== undefined && this.statementAlwaysExits(s.thenStatement) && this.statementAlwaysExits(s.elseStatement);
         return false;
     }
     printRustBoolReturnTry(node, identation, read: boolean, caught: boolean): string | undefined {
         const fn: any = findAncestor(node.parent, isFunctionLike);
-        if (node.finallyBlock !== undefined || node.catchClause === undefined || this.rustMethodTypedReturnKind(fn) !== 'bool' || this.isAsyncFunction(fn) || !this.rustStatementAlwaysExits(node.tryBlock)) return undefined;
+        if (node.finallyBlock !== undefined || node.catchClause === undefined || this.rustMethodTypedReturnKind(fn) !== 'bool' || this.isAsyncFunction(fn) || !this.statementAlwaysExits(node.tryBlock)) return undefined;
         let loopExit = false;
         const visit = (n: any) => { if (loopExit || isFunctionLike(n)) return; if (n.kind === SyntaxKind.BreakStatement || n.kind === SyntaxKind.ContinueStatement) { loopExit = true; return; } n.forEachChild(visit); };
         node.tryBlock.forEachChild(visit);
@@ -14037,7 +14037,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (this.rustInLabelledTry(node)) { const plain = this.printReturnStatementPlain(node, identation); const m = /^(\s*)return (.*);$/s.exec(plain); if (m) return `${m[1]}break '__try Ok(${m[2]});`; return plain; }
         return this.printReturnStatementPlain(node, identation);
     }
-    // ==== Return, Param & Signature Typing and Rust Lowering ====
+    // ==== Return, Param & Signature Typing and Language Lowering ====
     printClass(node, identation) {
         this.rustPrefetchClassTypes(node);
         this.className = node.name.text;
@@ -14388,7 +14388,7 @@ export class RustTranspiler extends BaseTranspiler {
     }
     rust87rhPrecisionLocal(declaration: Node): boolean {
         if (!isVariableDeclaration(declaration) || !isIdentifier(declaration.name)) return false;
-        const fn = this.rustEnclosingFunction(declaration);
+        const fn = this.enclosingFunction(declaration);
         const own = declaration.name;
         if (fn === undefined) return false;
         return this.rustScopeNameNodes(fn, String(own.text)).some((n: Node) => n !== own && isElementAccessExpression(n.parent) && n.parent.expression === n
@@ -14461,7 +14461,7 @@ export class RustTranspiler extends BaseTranspiler {
             && parent.parent?.kind === SyntaxKind.ExpressionStatement && this.rustIsTypedMarketCall(parent.right);
     }
     rustMarketLocalUsesAll(declaration: any, name: string, acceptUse: (n: any) => boolean): boolean {
-        const scope = this.rustEnclosingFunction(declaration);
+        const scope = this.enclosingFunction(declaration);
         const rebound = scope !== undefined && (this.rustScopeNameNodes(scope, name) as any[]).some((n) => n !== declaration && this.rustBindsName(n, name));
         if (!rebound) return this.rustLocalUsesAll(declaration, name, true, acceptUse);
         return this.rustBlockLocalUsesAll(declaration, name, (n: any) => this.rustIdentifierIsPropertyName(n) || acceptUse(n));
@@ -14487,12 +14487,12 @@ export class RustTranspiler extends BaseTranspiler {
             if ((declaration.parent.flags & NodeFlags.Const) === 0) return false;
             const callFile = String(declaration.getSourceFile?.()?.fileName ?? '');
             if (!/ts[/]src[/]/.test(callFile) || /ts[/]src[/](pro[/])?test[/]/.test(callFile)) return false;
-            const callScope = this.rustEnclosingFunction(declaration);
+            const callScope = this.enclosingFunction(declaration);
             const elem = this.rustTypedResultElemKind(declaration.initializer);
             let valueUses = 0;
             let elemUses = 0;
             const ok = this.rustLocalUsesAll(declaration, String(declaration.name.text), true, (n) => {
-                if (this.rustEnclosingFunction(n) !== callScope) return false;
+                if (this.enclosingFunction(n) !== callScope) return false;
                 if (elem === 'vec' && this.rust67gSafeDictElemUse(n)) { elemUses++; return true; }
                 if (elem !== 'vec' && this.rustTypedResultKeysUse(n)) return true;
                 if (this.rustMarketValueUse(n)) { valueUses++; return true; }
@@ -14509,14 +14509,14 @@ export class RustTranspiler extends BaseTranspiler {
         if (!empty && !this.rustIsTypedMarketCall(declaration.initializer) || empty && !fromOpt && ((declaration.parent.flags & NodeFlags.Const) !== 0 || this.rustNilLocalKind(declaration) !== undefined)) return false;
         const file = String(declaration.getSourceFile?.()?.fileName ?? '');
         if (!/ts[/]src[/]/.test(file) || /ts[/]src[/](pro[/])?test[/]/.test(file)) return false;
-        const scope = this.rustEnclosingFunction(declaration);
+        const scope = this.enclosingFunction(declaration);
         let fieldReads = 0;
         let writes = 0;
         let slotUses = 0;
         let valueUses = 0;
         let keyReads = 0;
         const ok = this.rustMarketLocalUsesAll(declaration, String(declaration.name.text), (n) => {
-            if (this.rustEnclosingFunction(n) !== scope) return false; // a closure capture keeps the box
+            if (this.enclosingFunction(n) !== scope) return false; // a closure capture keeps the box
             if (emptyLitArm) return this.rustOptMarketKeyRead(n);
             if (this.rustIsTypedMarketWrite(n)) { writes++; return true; }
             if (empty && this.rustIsNullWriteOf(n)) return true;
@@ -14684,10 +14684,10 @@ export class RustTranspiler extends BaseTranspiler {
         if (rows === undefined || this.rustTypedResultElemKind(rows.initializer) !== 'vec' || !this.rustTypedResultElemUse(init.expression, 'vec')) return undefined;
         const m = /^Vec<crate::types::(\w+)>$/.exec(this.rustTypedCallResultType(rows.initializer) ?? '');
         if (m === null) return undefined;
-        const scope = this.rustEnclosingFunction(declaration);
+        const scope = this.enclosingFunction(declaration);
         let uses = 0;
         const ok = this.rustLocalUsesAll(declaration, String(declaration.name.text), true, (n) => {
-            if (this.rustEnclosingFunction(n) !== scope) return false;
+            if (this.enclosingFunction(n) !== scope) return false;
             const up: any = n.parent;
             if (up !== undefined && up.kind === SyntaxKind.ReturnStatement && up.expression === n) { uses++; return true; }
             if (up === undefined || !isCallExpression(up)) return false;
@@ -14707,10 +14707,10 @@ export class RustTranspiler extends BaseTranspiler {
     rustBookSideLocalUncached(declaration: any): boolean {
         if (!isIdentifier(declaration.name) || declaration.parent?.declarations?.length !== 1 || (declaration.parent.flags & NodeFlags.Const) === 0) return false;
         const file = String(declaration.getSourceFile?.()?.fileName ?? '');
-        if (!/ts[/]src[/](pro|prediction)[/]/.test(file) || (/ts[/]src[/](pro[/])?test[/]/.test(file) && !this.rustH140R02IsBookSideTestFile(file))) return false;
+        if (!/ts[/]src[/](pro|prediction)[/]/.test(file) || (/ts[/]src[/](pro[/])?test[/]/.test(file) && !this.rustIsBookSideTestFile(file))) return false;
         const init: any = this.rustSkipWrappers(declaration.initializer);
         const symbol: any = (this.typeOfNodeIfAny(declaration.name) as any)?.getSymbol?.();
-        const scope = this.rustEnclosingFunction(declaration);
+        const scope = this.enclosingFunction(declaration);
         const sideOf = (e: any): any => {
             const r: any = e === undefined || !isElementAccessExpression(e) ? undefined : this.rustSkipWrappers(e.expression);
             const k: any = r === undefined ? undefined : this.rustSkipWrappers(e.argumentExpression);
@@ -14718,7 +14718,7 @@ export class RustTranspiler extends BaseTranspiler {
             const d: any = ok ? this.rustDeclarationOfIdentifier(r) : undefined;
             return d !== undefined && this.rustWsBookLocal(d) !== undefined ? d : undefined;
         };
-        const extraSide = this.rustH141R02SideLocalExtra(declaration, init, scope);
+        const extraSide = this.rustOrderBookSideLocalExtra(declaration, init, scope);
         if (extraSide !== undefined) return extraSide;
         if (init !== undefined && isConditionalExpression(init)) {
             const t: any = this.rustSkipWrappers(init.whenTrue);
@@ -14729,12 +14729,12 @@ export class RustTranspiler extends BaseTranspiler {
         const offBook = isConditionalExpression(init) || sideOf(init) !== undefined;
         if (!offBook && (symbol === undefined || !/^(Indexed|Counted)?OrderBookSide$/.test(String(symbol.name)))) {
             let slots = 0;
-            const handed = this.rustLocalUsesAll(declaration, String(declaration.name.text), true, (n) => this.rustEnclosingFunction(n) === scope && this.rustBookSideArgSlot(n) && ++slots > 0);
+            const handed = this.rustLocalUsesAll(declaration, String(declaration.name.text), true, (n) => this.enclosingFunction(n) === scope && this.rustBookSideArgSlot(n) && ++slots > 0);
             return handed && slots > 0;
         }
         let uses = 0;
         const ok = this.rustLocalUsesAll(declaration, String(declaration.name.text), true, (n) => {
-            if (this.rustEnclosingFunction(n) !== scope) return false;
+            if (this.enclosingFunction(n) !== scope) return false;
             const up: any = n.parent;
             uses++;
             if (isPropertyAccessExpression(up) && up.expression === n) {
@@ -14746,7 +14746,7 @@ export class RustTranspiler extends BaseTranspiler {
                 const w: any = up.parent;
                 return !(isBinaryExpression(w) && w.left === up) && !((isPropertyAccessExpression(w) || isCallExpression(w) || isElementAccessExpression(w)) && w.expression === up);
             }
-            return this.rustBookSideArgSlot(n) || this.rustH141R02SideAliasUse(n);
+            return this.rustBookSideArgSlot(n) || this.rustOrderBookSideAliasUse(n);
         });
         return ok && uses > 0;
     }
@@ -14801,7 +14801,7 @@ export class RustTranspiler extends BaseTranspiler {
         const index = Array.from(method.parameters).indexOf(param);
         const pname = RustTranspiler.RUST_STRLIST_GROUP_PARAMS[name]?.[index];
         if (!pname || String(param.name.text) !== pname || param.initializer !== undefined || param.questionToken !== undefined || param.dotDotDotToken !== undefined) return false;
-        if (String(param.type?.getText?.() ?? '').replace(/\s+/g, '') !== 'string[]' || this.rustLocalIsReassigned(param, pname)) return false;
+        if (String(param.type?.getText?.() ?? '').replace(/\s+/g, '') !== 'string[]' || this.localIsReassigned(param, pname)) return false;
         const file = String(method.getSourceFile().fileName).replace(/\\/g, '/');
         const at = file.indexOf('ts/src/');
         if (at < 0 || !/(?:^|\/)ts\/src\/(?:prediction\/[^/]+|base\/PredictionExchange)\.ts$/.test(file)) return false;
@@ -14927,7 +14927,7 @@ export class RustTranspiler extends BaseTranspiler {
         const ok = this.rustLocalUsesAll(param, String(param.name.text), false, (n: any) => {
             const p: any = n.parent;
             if ((isPropertyAccessExpression(p) || p?.kind === SyntaxKind.PropertyAssignment) && p.name === n) return true;
-            if (!this.rustIdentifierRefersToDeclaration(n, param)) return false;
+            if (!this.identifierRefersToDeclaration(n, param)) return false;
             if (isBinaryExpression(p) && this.isEqualityOp(p.operatorToken.kind) && this.rustWsCacheUndefined(p.left === n ? p.right : p.left)) { forms.set(n, 'test'); return true; }
             if (this.rustWsBookMethodReceiver(n)) { forms.set(n, 'bare'); return true; }
             const key = this.rustWsBookFieldKey(n);
@@ -14970,7 +14970,7 @@ export class RustTranspiler extends BaseTranspiler {
         return `&mut <Option<${this.rustWsBookPath(arg, RustTranspiler.RUST_BOOK_TYPE)}>>::from(${text})`;
     }
     printBookSideLocal(declaration: any, indent: string, varName: string): string | undefined {
-        if (!this.rustBookSideLocal(declaration) && !this.rustH140R07TestSideLocal(declaration)) return undefined;
+        if (!this.rustBookSideLocal(declaration) && !this.rustTestSideLocal(declaration)) return undefined;
         const path = this.rustWsBookPath(declaration, 'pro::order_book::Side');
         const init: any = this.rustSkipWrappers(declaration.initializer);
         if (isIdentifier(init) && this.rustBookSideLocalOf(init)) return `${indent}let mut ${varName}: ${path} = ${super.printIdentifier(init)}`;
@@ -14978,7 +14978,7 @@ export class RustTranspiler extends BaseTranspiler {
     }
     printBookSideRead(node: any): string | undefined {
         const recv: any = node.expression;
-        if (!this.rustBookSideLocalOf(recv) && !this.rustH140R07TestSideLocalOf(recv)) return undefined;
+        if (!this.rustBookSideLocalOf(recv) && !this.rustTestSideLocalOf(recv)) return undefined;
         const name = super.printIdentifier(recv);
         if (isPropertyAccessExpression(node)) return String(node.name.text) === 'length' ? `${name}.length()` : undefined;
         return `${name}.level(&${this.rustI64HelperKeyText(node.argumentExpression, node) ?? this.printNode(node.argumentExpression, 0).trim()})`;
@@ -15222,11 +15222,11 @@ export class RustTranspiler extends BaseTranspiler {
         const src: any = this.rustDeclarationOfIdentifier(up.right);
         if (src?.kind !== SyntaxKind.VariableDeclaration || src.name === up.right || !isIdentifier(src.name)
             || (src.parent.flags & NodeFlags.Const) === 0 || src.parent.declarations.length !== 1 || !this.rustIsTypedMarketCall(src.initializer)) return undefined;
-        const scope = this.rustEnclosingFunction(src);
-        if (this.rustEnclosingFunction(n) !== scope) return undefined;
+        const scope = this.enclosingFunction(src);
+        if (this.enclosingFunction(n) !== scope) return undefined;
         let aliases = 0;
         const ok = this.rustLocalUsesAll(src, String(src.name.text), true, (u: any) => {
-            if (this.rustEnclosingFunction(u) !== scope) return false;
+            if (this.enclosingFunction(u) !== scope) return false;
             if (u === up.right) { aliases++; return true; }
             return this.rustMarketReadKey(u) !== undefined || (this.rustIsNullTestOf(u) && this.rustNullTestIsCondition(u));
         });
@@ -15361,7 +15361,7 @@ export class RustTranspiler extends BaseTranspiler {
             if (readsLocal) return;
             if (isIdentifier(n) && !this.rustIdentifierIsPropertyName(n)) {
                 const d: any = this.rustDeclaredNode(n);
-                if (d !== undefined && !isParameterDeclaration(d)) { if (isVariableDeclaration(d) && d !== top.parent && this.rustEnclosingFunction(d) === this.rustEnclosingFunction(node)) localRead = true; else readsLocal = true; }
+                if (d !== undefined && !isParameterDeclaration(d)) { if (isVariableDeclaration(d) && d !== top.parent && this.enclosingFunction(d) === this.enclosingFunction(node)) localRead = true; else readsLocal = true; }
                 return;
             }
             n.forEachChild(visit);
@@ -15472,7 +15472,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (declaration?.kind !== SyntaxKind.VariableDeclaration || declaration.name === inner || !isIdentifier(declaration.name)) return undefined;
         const list: any = declaration.parent;
         if (list?.kind !== SyntaxKind.VariableDeclarationList || list.declarations.length !== 1 || (list.flags & NodeFlags.Const) === 0) return undefined;
-        if (this.rustDeclarationPrintsNativeBool(declaration) || this.rustEnclosingFunction(inner) !== this.rustEnclosingFunction(declaration)) return undefined;
+        if (this.rustDeclarationPrintsNativeBool(declaration) || this.enclosingFunction(inner) !== this.enclosingFunction(declaration)) return undefined;
         if (this.rustScalarLocalOf(inner) !== undefined) return undefined;
         const init: any = this.unwrapParens(declaration.initializer);
         if (init === undefined || !(isElementAccessExpression(init) || isPropertyAccessExpression(init)) || this.rustTypedMarketLocalOf(init.expression) === undefined) return undefined;
@@ -15537,7 +15537,7 @@ export class RustTranspiler extends BaseTranspiler {
         const optionalInits = optionalParams.map((p, idx) => {
             const defaultVal = p.initializer ? this.printNode(p.initializer, 0) : 'Value::Null';
             const name = this.printNode(p.name, 0);
-            if (this.rustParamPrintsBool(p)) { return `${this.getIden(identation + 2)}let ${name}: bool = ${this.rustH140R04OptionalBoolInit(idx, defaultVal)};\n`; }
+            if (this.rustParamPrintsBool(p)) { return `${this.getIden(identation + 2)}let ${name}: bool = ${this.rustOptionalBoolInit(idx, defaultVal)};\n`; }
             if (this.rustParamsDictSlot(p)) return `${this.getIden(identation + 2)}let ${name}: crate::value::Dict = get_arg_dict(optional_args, ${idx});\n`;
             const optScalar = this.rustOptArgScalarKind(p);
             if (optScalar !== undefined) return `${this.getIden(identation + 2)}let ${name}: ${optScalar === 'oint' ? 'Option<i64>' : 'Option<f64>'} = get_arg(optional_args, ${idx}, ${defaultVal}).${optScalar === 'oint' ? 'as_i64()' : 'as_f64()'};\n`;
@@ -15596,10 +15596,10 @@ export class RustTranspiler extends BaseTranspiler {
         }
         if (expr.expression.kind === SyntaxKind.ThisKeyword && !this.methodSignatures[expr.name.text]) return this.printRuntimeVariadicCall(node, 'self', expr.name.text, identation) ?? this.printTranspiledVariadicCall(node, 'self', expr.name.text, identation);
         if (isIdentifier(expr.expression) && this.rustCallsTestExchange(node)) { return this.printRuntimeVariadicCall(node, this.printNode(expr.expression, 0), expr.name.text, identation, true, true); }
-        if (isIdentifier(expr.expression) && this.rustWsSettleCall(node)) return this.printWsSettleCall(node, this.rustH141R01ClientHandleCallReceiver(expr.expression) ?? this.printNode(expr.expression, 0), identation);
-        if (isIdentifier(expr.expression) && this.rustWsFlightCall(node)) return this.printWsFlightCall(node, this.rustH141R01ClientHandleCallReceiver(expr.expression) ?? this.printNode(expr.expression, 0), identation);
-        const clientReset = this.printH141R01ClientResetCall(node, identation); if (clientReset !== undefined) return clientReset;
-        if (isIdentifier(expr.expression) && this.rustCallsRuntimeHandle(node)) { return this.printRuntimeVariadicCall(node, (String(expr.name.text) === 'send' ? this.rustH141R01ClientHandleCallReceiver(expr.expression) : undefined) ?? this.printNode(expr.expression, 0), expr.name.text, identation, false, true); }
+        if (isIdentifier(expr.expression) && this.rustWsSettleCall(node)) return this.printWsSettleCall(node, this.rustClientHandleCallReceiver(expr.expression) ?? this.printNode(expr.expression, 0), identation);
+        if (isIdentifier(expr.expression) && this.rustWsFlightCall(node)) return this.printWsFlightCall(node, this.rustClientHandleCallReceiver(expr.expression) ?? this.printNode(expr.expression, 0), identation);
+        const clientReset = this.printClientResetCall(node, identation); if (clientReset !== undefined) return clientReset;
+        if (isIdentifier(expr.expression) && this.rustCallsRuntimeHandle(node)) { return this.printRuntimeVariadicCall(node, (String(expr.name.text) === 'send' ? this.rustClientHandleCallReceiver(expr.expression) : undefined) ?? this.printNode(expr.expression, 0), expr.name.text, identation, false, true); }
         if (expr.expression.kind === SyntaxKind.SuperKeyword && (/ts[/]src[/]pro[/]/.test(String(node.getSourceFile().fileName))
             || /^network(?:CodeToId|IdToCode)$/.test(expr.name.text))) {
             return this.printRuntimeVariadicCall(node, 'super', expr.name.text, identation) ?? this.printTranspiledVariadicCall(node, 'super', expr.name.text, identation) ?? this.printSuperMarketSlotCall(node, expr.name.text, identation);
@@ -15611,7 +15611,7 @@ export class RustTranspiler extends BaseTranspiler {
             if (sig) {
                 const watchCall = this.printWsWatchCall(node, 'self', methodName, identation); if (watchCall !== undefined) return watchCall;
                 const calleeParams = this.rustCalleeParams(node);
-                const printArg = (a, at) => this.rustGroupMapSlot(calleeParams, at) !== undefined ? this.rustGroupMapArgText(a, this.rustGroupMapSlot(calleeParams, at)!, 0) : calleeParams !== undefined && at < calleeParams.length && this.rustBookSideParam(calleeParams[at]) ? this.printBookSideArg(a, 0) : calleeParams !== undefined && at < calleeParams.length && this.rustBookParam(calleeParams[at]) ? this.printBookParamArg(a, 0) : calleeParams !== undefined && at < calleeParams.length && this.rustH141R02CacheParam(calleeParams[at]) ? this.printH141R02CacheParamArg(a, 0) : this.rustMarketSlot(calleeParams, at) ? this.rustMarketSlotArgText(a, 0) : this.rustCurrencySlot(calleeParams, at) ? this.rustCurrencySlotArgText(a, 0) : this.rustVenueStrSlot(calleeParams, at) !== undefined ? this.rustVenueStrArgText(a, this.rustVenueStrSlot(calleeParams, at), 0) : this.rustNativeMapArgumentSlot(calleeParams, at) !== undefined
+                const printArg = (a, at) => this.rustGroupMapSlot(calleeParams, at) !== undefined ? this.rustGroupMapArgText(a, this.rustGroupMapSlot(calleeParams, at)!, 0) : calleeParams !== undefined && at < calleeParams.length && this.rustBookSideParam(calleeParams[at]) ? this.printBookSideArg(a, 0) : calleeParams !== undefined && at < calleeParams.length && this.rustBookParam(calleeParams[at]) ? this.printBookParamArg(a, 0) : calleeParams !== undefined && at < calleeParams.length && this.rustWsCacheParam(calleeParams[at]) ? this.printWsCacheParamArg(a, 0) : this.rustMarketSlot(calleeParams, at) ? this.rustMarketSlotArgText(a, 0) : this.rustCurrencySlot(calleeParams, at) ? this.rustCurrencySlotArgText(a, 0) : this.rustVenueStrSlot(calleeParams, at) !== undefined ? this.rustVenueStrArgText(a, this.rustVenueStrSlot(calleeParams, at), 0) : this.rustNativeMapArgumentSlot(calleeParams, at) !== undefined
                     ? this.rustMapArgumentText(a, 0)
                     : this.rustNativeStrVecArgumentSlot(calleeParams, at)
                         ? this.rustStrVecArgumentText(a, 0)
@@ -15627,7 +15627,7 @@ export class RustTranspiler extends BaseTranspiler {
                 if (optName !== undefined) {
                     this.rustOptReaderPrinted.add(node);
                     const head = optName.key !== undefined ? `${ownedArgs(args.slice(0, 1))}, ${optName.key}` : requiredArgs;
-                    return `self.${optName.name}(${head}, &[${this.rustH143R02OmitOptBoolTail ? '' : tail}])`;
+                    return `self.${optName.name}(${head}, &[${this.rustOmitOptBoolTail ? '' : tail}])`;
                 }
                 const callArgs = `${reqPart}&[${tail}]`;
                 return this.rustSlotCallHead(node, callArgs)
@@ -15692,11 +15692,11 @@ export class RustTranspiler extends BaseTranspiler {
         const optName = this.rustOptReaderPrint.has(node) ? this.rustOptReaderName(node) : undefined;
         const readEarlier = (at: number): boolean => { const arg: any = this.unwrapParens(node.arguments[at]); return isIdentifier(arg) && node.arguments.slice(0, at).some((e: any) => isIdentifier(e) && e.text === arg.text); };
         const cloned = args.map((a, at) => at >= node.arguments.length || this.rustVenueStrSlot(params, at) !== undefined || this.rustGroupMapSlot(params, at) !== undefined || this.rustMarketSlot(params, at) || this.rustCurrencySlot(params, at) ? a : at >= fixed && this.rustIsCaughtErrorIdentifier(node.arguments[at]) ? `Value::from(&${a})` : this.rustStrListSliceLent(node.arguments[at]) ? RustTranspiler.rustLentMark(a) : this.rustWsWatchSlot(node, at) ? this.rustWsWatchSlotText(node.arguments[at], a) : (at === 0 && this.printExtendHeadArg(node.arguments[0], a) !== undefined ? a : ((at < fixed || readEarlier(at)) && this.rustOwnedArgText(node.arguments[at], a) !== a ? `\u0004${a}` : this.rustSliceArgText(a))));
-        this.h28t01ReturnedSliceMoves(node, cloned);
+        this.rustReturnedSliceMoves(node, cloned);
         if (optName !== undefined) {
             this.rustOptReaderPrinted.add(node);
             const head = optName.key !== undefined ? [ cloned[0], optName.key ] : cloned.slice(0, fixed);
-            return `${receiver}.${optName.name}(${head.join(', ')}, &[${this.rustH143R02OmitOptBoolTail ? '' : cloned.slice(fixed).join(', ')}])`;
+            return `${receiver}.${optName.name}(${head.join(', ')}, &[${this.rustOmitOptBoolTail ? '' : cloned.slice(fixed).join(', ')}])`;
         }
         const callArgs = `${cloned.slice(0, fixed).join(', ')}${fixed > 0 ? ', ' : ''}&[${cloned.slice(fixed).join(', ')}]`;
         return (receiver === 'self' || receiver === 'super' ? this.rustSlotCallHead(node, callArgs) : undefined)
@@ -15810,7 +15810,7 @@ export class RustTranspiler extends BaseTranspiler {
             const venueStr = this.rustVenueStrSlot(params, at); if (venueStr !== undefined) return this.rustVenueStrArgText(arg, venueStr, identation);
             if (at < params.length && this.rustBookSideParam(params[at])) return this.printBookSideArg(arg, identation);
             if (at < params.length && this.rustBookParam(params[at])) return this.printBookParamArg(arg, identation);
-            if (at < params.length && this.rustH141R02CacheParam(params[at])) return this.printH141R02CacheParamArg(arg, identation);
+            if (at < params.length && this.rustWsCacheParam(params[at])) return this.printWsCacheParamArg(arg, identation);
             if (this.rustMarketSlot(params, at)) return RustTranspiler.rustLentMark(this.rustMarketSlotArgText(arg, identation));
             if (this.rustCurrencySlot(params, at)) return this.rustCurrencySlotArgText(arg, identation);
             if (this.rustNativeMapArgumentSlot(params, at) !== undefined) { return this.rustMapArgumentText(arg, identation); }
@@ -16295,7 +16295,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (listLocal !== undefined && isVariableDeclaration(listLocal) && /^[A-Za-z_]\w*$/.test(printed) && (this as any).rustP21TypedListLocal(listLocal)) return printed;
         const local: any = kind === 'dict' && isIdentifier(this.unwrapParens(exp)) ? this.rustDeclaredNode(this.unwrapParens(exp)) : undefined;
         if (local?.kind === SyntaxKind.Parameter && this.rustVenueDictParam(local) && this.rustVenueDictValueParam(local)) { const held = /^(?:Value::from\(([A-Za-z_]\w*)\)|([A-Za-z_]\w*))$/.exec(printed); if (held !== null) return `std::sync::Arc::clone(${held[1] ?? held[2]})`; }
-        if (local !== undefined && isVariableDeclaration(local) && String(local.type?.getText?.() ?? '') === 'Dict' && /^[A-Za-z_]\w*$/.test(printed)) return this.rustH105R04OwnDictReturnLocal(local, printed);
+        if (local !== undefined && isVariableDeclaration(local) && String(local.type?.getText?.() ?? '') === 'Dict' && /^[A-Za-z_]\w*$/.test(printed)) return this.rustOwnDictReturnLocal(local, printed);
         const opt = kind === 'dict' ? this.rustOptContainerOf(this.unwrapParens(exp)) : undefined;
         if (opt !== undefined && opt.kind === 'dict' && this.rustStaticContainerType(this.getChecker().getTypeAtLocation(this.unwrapParens(exp)), 'dict')) return `${super.transformIdentifier(this.unwrapParens(exp), this.ReservedKeywordsReplacements[this.unwrapParens(exp).text] ?? this.unwrapParens(exp).text)}.unwrap_or_default()`;
         const held = /^(?:Value::Dict\(([A-Za-z_]\w*)\)|Value::from\(&([A-Za-z_]\w*)\)|([A-Za-z_]\w*))$/.exec(printed);
@@ -16497,20 +16497,20 @@ export class RustTranspiler extends BaseTranspiler {
         if (declaration === undefined || depth > 4) { return false; }
         if (declaration.kind === SyntaxKind.BindingElement) { return this.rustTupleBindingStaysPlain(ident, declaration, depth); }
         if (!isVariableDeclaration(declaration) || declaration.name?.kind !== SyntaxKind.Identifier) { return false; }
-        const scope = this.rustEnclosingFunction(declaration);
-        if (scope === undefined || isSourceFile(scope) || this.rustEnclosingFunction(ident) !== scope) { return false; }
+        const scope = this.enclosingFunction(declaration);
+        if (scope === undefined || isSourceFile(scope) || this.enclosingFunction(ident) !== scope) { return false; }
         const name = String(ident.text);
-        const symbol = this.rustSymbolOf(declaration.name as Identifier);
+        const symbol = this.symbolOf(declaration.name as Identifier);
         if (symbol === undefined || declaration.initializer !== undefined && !this.rustPlainSource(declaration.initializer, name)) return false;
         let plain = true;
         for (const node of this.rustScopeNameNodes(scope, name) as any[]) {
             if (node === declaration) continue;
             if (this.rustBindsName(node, name)) {
-                if (this.rustSymbolOf(node.name) === undefined) { plain = false; break; }
+                if (this.symbolOf(node.name) === undefined) { plain = false; break; }
                 continue;
             }
-            if (node.kind !== SyntaxKind.Identifier || node === declaration.name || this.rustSymbolOf(node) !== symbol) continue;
-            if (this.rustEnclosingFunction(node) !== scope) { plain = false; break; } // captured by a callback
+            if (node.kind !== SyntaxKind.Identifier || node === declaration.name || this.symbolOf(node) !== symbol) continue;
+            if (this.enclosingFunction(node) !== scope) { plain = false; break; } // captured by a callback
             if (!this.rustUseKeepsPlain(node, name)) { plain = false; break; }
         }
         return plain;
@@ -16524,13 +16524,13 @@ export class RustTranspiler extends BaseTranspiler {
             return false;
         }
         if (pattern.elements.indexOf(element) === 1 ? !this.paramsSlot(declaration.initializer, undefined, depth) : !this.rustTupleHeadIsPlain(declaration.initializer, undefined, depth)) { return false; }
-        const scope = this.rustEnclosingFunction(declaration);
+        const scope = this.enclosingFunction(declaration);
         const name = String(ident.text);
-        const symbol = this.rustSymbolOf(element.name);
-        if (scope === undefined || symbol === undefined || this.rustEnclosingFunction(ident) !== scope) { return false; }
+        const symbol = this.symbolOf(element.name);
+        if (scope === undefined || symbol === undefined || this.enclosingFunction(ident) !== scope) { return false; }
         for (const node of this.rustScopeNameNodes(scope, name) as any[]) {
-            if (node.kind !== SyntaxKind.Identifier || node === element.name || this.rustSymbolOf(node) !== symbol) continue;
-            if (this.rustEnclosingFunction(node) !== scope || !this.rustUseKeepsPlain(node, name)) return false;
+            if (node.kind !== SyntaxKind.Identifier || node === element.name || this.symbolOf(node) !== symbol) continue;
+            if (this.enclosingFunction(node) !== scope || !this.rustUseKeepsPlain(node, name)) return false;
         }
         return true;
     }
@@ -16578,7 +16578,7 @@ export class RustTranspiler extends BaseTranspiler {
             const head: any = tuple?.kind === SyntaxKind.ArrayLiteralExpression ? this.rustSkipWrappers(tuple.elements[0]) : undefined;
             const param = head !== undefined && isIdentifier(head) ? declaration.parameters.findIndex((p) => p.name?.kind === SyntaxKind.Identifier && String(p.name.text) === String(head.text)) : -1;
             const ok = head !== undefined && (this.rustPlainDictLiteral(head)
-                || (param >= 0 ? (this.rustSymbolOf(head) === this.rustSymbolOf(declaration.parameters[param].name) && argPlain(param)
+                || (param >= 0 ? (this.symbolOf(head) === this.symbolOf(declaration.parameters[param].name) && argPlain(param)
                     && this.rustParamUnassigned(declaration, String(head.text)))
                     : (isIdentifier(head) && this.rustLocalStaysPlain(head, depth + 1))));
             if (!ok) { plain = false; return RUST_WALK_STOP; }
@@ -16655,7 +16655,7 @@ export class RustTranspiler extends BaseTranspiler {
         const type = checker?.getTypeAtLocation(declaration.name);
         if (type === undefined || !checker.isArrayType(type)) return false;
         const name = String(declaration.name.text);
-        const fn = this.rustEnclosingFunction(declaration);
+        const fn = this.enclosingFunction(declaration);
         if (fn === undefined || isSourceFile(fn)) return false;
         let pushes = 0;
         let promiseAllUses = 0;
@@ -16666,7 +16666,7 @@ export class RustTranspiler extends BaseTranspiler {
         const safe = this.literalLocalUsesAll(declaration, name, (n) => {
             const parent = n.parent;
             if ((isPropertyAccessExpression(parent) && parent.name === n) || (parent?.kind === SyntaxKind.PropertyAssignment && parent.name === n)) return true;
-            if (this.rustEnclosingFunction(n) !== fn) return false;
+            if (this.enclosingFunction(n) !== fn) return false;
             if (isPropertyAccessExpression(parent) && parent.expression === n) {
                 const member = String(parent.name.text);
                 if (member === 'length') {
@@ -16677,7 +16677,7 @@ export class RustTranspiler extends BaseTranspiler {
                 return this.vecJoinUse(parent);
             }
             if (this.rustCastReturnOperand(n)) castReturns++;
-            if (this.rustH140R05IsPromiseAllArg(n)) promiseAllUses++;
+            if (this.rustIsPromiseAllArg(n)) promiseAllUses++;
             if (this.rustVecValueUse(n, name)) return true;
             if (isCallExpression(parent) && parent.arguments.some((a) => a === n)) clonedOut++;
             return this.vecUse(n) || this.vecPropertyUse(n);
@@ -16719,7 +16719,7 @@ export class RustTranspiler extends BaseTranspiler {
         return count === 1;
     }
     rustVecIsFinalUse(n, name: string): boolean {
-        const fn = this.rustEnclosingFunction(n);
+        const fn = this.enclosingFunction(n);
         for (let current: any = n.parent; current !== undefined && current !== fn; current = current.parent) {
             switch (current.kind) {
             case SyntaxKind.ForStatement: case SyntaxKind.ForInStatement: case SyntaxKind.ForOfStatement:
@@ -16727,8 +16727,8 @@ export class RustTranspiler extends BaseTranspiler {
             }
         }
         const end = n.getEnd?.() ?? n.end;
-        const own = this.rustSymbolOf(n);
-        return !(this.rustScopeNameNodes(fn, name) as any[]).some((m) => m.kind === SyntaxKind.Identifier && m !== n && (m.getStart?.() ?? m.pos) >= end && !this.rustIdentifierIsPropertyName(m) && !(own !== undefined && this.rustSymbolOf(m) !== undefined && this.rustSymbolOf(m) !== own));
+        const own = this.symbolOf(n);
+        return !(this.rustScopeNameNodes(fn, name) as any[]).some((m) => m.kind === SyntaxKind.Identifier && m !== n && (m.getStart?.() ?? m.pos) >= end && !this.rustIdentifierIsPropertyName(m) && !(own !== undefined && this.symbolOf(m) !== undefined && this.symbolOf(m) !== own));
     }
     rustVecBoxingCallee(callee): boolean {
         if (!isPropertyAccessExpression(callee)) return false;
@@ -16787,7 +16787,7 @@ export class RustTranspiler extends BaseTranspiler {
         }
         const stringMethod: any = this.rustDeclarationOfIdentifier(node);
         if (stringMethod !== undefined && isVariableDeclaration(stringMethod) && stringMethod.name !== node && this.rustStringMethodLocalInit(stringMethod) !== undefined) return `Value::from(${text}${this.rustVecIsFinalUse(node, String(node.text)) ? '' : '.clone()'})`;
-        const testVecBox = this.printH140R07TestVecLocalBox(node, text);
+        const testVecBox = this.printTestVecLocalBox(node, text);
         if (testVecBox !== undefined) return testVecBox;
         if (parent === undefined || !(isReturnStatement(parent) || this.rustCastReturnOperand(node) || (isCallExpression(parent) && parent.arguments.some((a) => a === node)
             && this.rustVecBoxingCallee(parent.expression)) || (parent.kind === SyntaxKind.PropertyAssignment && parent.initializer === node))) return text;
@@ -16799,10 +16799,10 @@ export class RustTranspiler extends BaseTranspiler {
     private literalSiblingBindings = 0;
     literalLocalUsesAll(declaration: any, name: string, acceptUse: (n: any) => boolean): boolean {
         const list: any = declaration.parent;
-        const own: any = isIdentifier(declaration.name) ? this.rustSymbolOf(declaration.name) : undefined;
+        const own: any = isIdentifier(declaration.name) ? this.symbolOf(declaration.name) : undefined;
         const literal = isObjectLiteralExpression(this.rustSkipWrappers(declaration.initializer)) || isArrayLiteralExpression(this.rustSkipWrappers(declaration.initializer));
         if (!literal || own === undefined || (list?.flags & (NodeFlags.Let | NodeFlags.Const)) === 0) return this.rustLocalUsesAll(declaration, name, false, acceptUse);
-        const scope = this.rustEnclosingFunction(declaration);
+        const scope = this.enclosingFunction(declaration);
         if (scope === undefined) return false;
         for (const n of this.rustScopeNameNodes(scope, name) as any[]) {
             if (n === declaration || n === declaration.name) continue;
@@ -16814,7 +16814,7 @@ export class RustTranspiler extends BaseTranspiler {
             }
             if (n.kind !== SyntaxKind.Identifier) continue;
             if (n.parent?.kind === SyntaxKind.ShorthandPropertyAssignment) { if (!acceptUse(n)) return false; continue; }
-            const symbol = this.rustSymbolOf(n);
+            const symbol = this.symbolOf(n);
             if (symbol === undefined) return false;
             if (symbol !== own) continue;
             if (!acceptUse(n)) return false;
@@ -16877,7 +16877,7 @@ export class RustTranspiler extends BaseTranspiler {
         const left: any = up.left;
         if (!isIdentifier(left) || String(left.text) === String(n.text) || this.rustTestTierSource(up)) return false;
         const target: any = this.rustDeclarationOfIdentifier(left);
-        if (target === undefined || !isVariableDeclaration(target) || target.name === left || !isIdentifier(target.name) || this.rustEnclosingFunction(target) !== this.rustEnclosingFunction(up)) return false;
+        if (target === undefined || !isVariableDeclaration(target) || target.name === left || !isIdentifier(target.name) || this.enclosingFunction(target) !== this.enclosingFunction(up)) return false;
         const list: any = target.parent;
         if (list?.kind !== SyntaxKind.VariableDeclarationList || (list.flags & NodeFlags.Const) !== 0 || list.declarations?.length !== 1) return false;
         const init: any = this.rustSkipWrappers(target.initializer);
@@ -16932,7 +16932,7 @@ export class RustTranspiler extends BaseTranspiler {
             if (propertyName === undefined || propertyName.kind === SyntaxKind.ComputedPropertyName || !RustTranspiler.rustBearerKeyTextOk(String(propertyName.text))) return false;
         }
         const name = String(declaration.name.text);
-        const fn: any = this.rustEnclosingFunction(declaration);
+        const fn: any = this.enclosingFunction(declaration);
         if (fn === undefined || isSourceFile(fn)) return false;
         const source: any = declaration.getSourceFile?.()?.fileName;
         const prediction = typeof source === 'string' && RustTranspiler.RUST_PREDICTION_VENUE_FILE.test(source.replace(/\\/g, '/'));
@@ -16950,7 +16950,7 @@ export class RustTranspiler extends BaseTranspiler {
         this.literalSelfWriteHits = 0;
         const safe = this.literalLocalUsesAll(declaration, name, (n: any) => {
             if (this.rustIdentifierIsPropertyName(n)) return !(n.parent?.kind === SyntaxKind.ShorthandPropertyAssignment && n.parent.name === n);
-            if (!this.rustIdentifierRefersToDeclaration(n, declaration) || this.rustEnclosingFunction(n) !== fn) return false; // a closure capture
+            if (!this.identifierRefersToDeclaration(n, declaration) || this.enclosingFunction(n) !== fn) return false; // a closure capture
             const parent: any = n.parent;
             if ((isReturnStatement(parent) && parent.expression === n) || (!produced && this.rustCastReturnOperand(n))) { escapes.push(n); return true; }
             if (!produced && this.rustBearerReaderLend(n)) { elementUses++; return true; }
@@ -17015,12 +17015,12 @@ export class RustTranspiler extends BaseTranspiler {
             const text = String(key.text);
             if (text === '' || text.startsWith('__') || text === 'subscriptions' || text === 'futures') return false;
         }
-        const fn: any = this.rustEnclosingFunction(declaration);
+        const fn: any = this.enclosingFunction(declaration);
         if (fn === undefined || isSourceFile(fn)) return false;
         let reads = 0;
         const safe = this.rustLocalUsesAll(declaration, String(declaration.name.text), false, (n: any) => {
             if (this.rustIdentifierIsPropertyName(n)) return !(n.parent?.kind === SyntaxKind.ShorthandPropertyAssignment && n.parent.name === n);
-            if (!this.rustIdentifierRefersToDeclaration(n, declaration) || this.rustEnclosingFunction(n) !== fn) return false;
+            if (!this.identifierRefersToDeclaration(n, declaration) || this.enclosingFunction(n) !== fn) return false;
             const call: any = n.parent;
             if (call === undefined || !isCallExpression(call) || call.arguments[0] !== n || !this.rustBorrowedAnyKeyReader(call)) return false;
             reads++;
@@ -17043,9 +17043,9 @@ export class RustTranspiler extends BaseTranspiler {
         const call: any = awaited?.kind === SyntaxKind.AwaitExpression ? this.rustSkipWrappers(awaited.expression) : undefined;
         if (call === undefined || !isCallExpression(call) || !isElementAccessExpression(call.expression) || call.expression.expression.kind !== SyntaxKind.ThisKeyword) return false;
         if (!RustTranspiler.RUST_BASE_TIER_FILE.test(String(declaration.getSourceFile?.()?.fileName ?? ''))) return false;
-        const fn: any = this.rustEnclosingFunction(declaration);
+        const fn: any = this.enclosingFunction(declaration);
         if (fn === undefined || isSourceFile(fn)) return false;
-        return (this.rustScopeNameNodes(fn, String(declaration.name.text)) as any[]).some((n) => this.rustIdentifierRefersToDeclaration(n, declaration) && this.rustDynamicListConcatUse(n));
+        return (this.rustScopeNameNodes(fn, String(declaration.name.text)) as any[]).some((n) => this.identifierRefersToDeclaration(n, declaration) && this.rustDynamicListConcatUse(n));
     }
     rustDynamicListConcatUse(n: any): boolean {
         const call: any = n?.parent;
@@ -17054,13 +17054,13 @@ export class RustTranspiler extends BaseTranspiler {
     }
     rustDynamicListFinalUse(n: any, declaration: any): boolean {
         if (!this.rustDynamicListConcatUse(n)) return false;
-        const fn: any = this.rustEnclosingFunction(declaration);
+        const fn: any = this.enclosingFunction(declaration);
         const block: any = declaration.parent?.parent?.parent;
         let statement: any = n;
         while (statement !== undefined && statement.parent !== block) statement = statement.parent;
         if (statement === undefined || block === undefined) return false;
         const end = n.getEnd?.() ?? n.end;
-        return !(this.rustScopeNameNodes(fn, String(declaration.name.text)) as any[]).some((m) => m !== n && (m.getStart?.() ?? m.pos) >= end && this.rustIdentifierRefersToDeclaration(m, declaration));
+        return !(this.rustScopeNameNodes(fn, String(declaration.name.text)) as any[]).some((m) => m !== n && (m.getStart?.() ?? m.pos) >= end && this.identifierRefersToDeclaration(m, declaration));
     }
     rustAlwaysListProducer(call: any): boolean {
         const callee: any = call !== undefined && isCallExpression(call) ? call.expression : undefined;
@@ -17208,7 +17208,7 @@ export class RustTranspiler extends BaseTranspiler {
         const up: any = at.parent;
         const own: any = this.rustDeclarationOfIdentifier(n);
         const untaggedLocal = (root: any): boolean => {
-            if (!isIdentifier(root) || this.rustIdentifierRefersToDeclaration(root, own)) return false;
+            if (!isIdentifier(root) || this.identifierRefersToDeclaration(root, own)) return false;
             const d: any = this.rustDeclarationOfIdentifier(root);
             if (d === undefined || !isVariableDeclaration(d) || d.name === root) return false;
             return d.initializer === undefined || !this.rustInitReadsTaggedStore(d.initializer) && !this.rustContainerInitReadsStore(this.rustSkipWrappers(d.initializer));
@@ -17278,15 +17278,15 @@ export class RustTranspiler extends BaseTranspiler {
         if (id === undefined || !isIdentifier(id)) return false;
         const declaration: Node = this.rustDeclarationOfIdentifier(id);
         if (declaration === undefined || !isVariableDeclaration(declaration) || declaration.name === id || !isVariableDeclarationList(declaration.parent)
-            || (declaration.parent.flags & NodeFlags.Const) === 0 || this.rustEnclosingFunction(declaration) !== this.rustEnclosingFunction(id)) return false;
+            || (declaration.parent.flags & NodeFlags.Const) === 0 || this.enclosingFunction(declaration) !== this.enclosingFunction(id)) return false;
         const init: Node = this.rustSkipWrappers(declaration.initializer);
         return init !== undefined && isConditionalExpression(init) && isArrayLiteralExpression(this.rustSkipWrappers(init.whenTrue)) && isArrayLiteralExpression(this.rustSkipWrappers(init.whenFalse));
     }
     private rustLocalContainerWritesOnly(declaration: any, name: string, kind: 'map' | 'list', depth: number): boolean {
-        const scope: any = this.rustEnclosingFunction(declaration);
+        const scope: any = this.enclosingFunction(declaration);
         if (scope === undefined || isSourceFile(scope)) return false;
         let ok = true;
-        const isThisLocal = (left: any): boolean => isIdentifier(left) && String(left.text) === name && this.rustIdentifierRefersToDeclaration(left, declaration);
+        const isThisLocal = (left: any): boolean => isIdentifier(left) && String(left.text) === name && this.identifierRefersToDeclaration(left, declaration);
         this.rustWalkScope(scope, (n: any) => {
             if (!ok) return;
             if (isBinaryExpression(n) && rustIsAssignmentOperator(n.operatorToken.kind)) {
@@ -17340,7 +17340,7 @@ export class RustTranspiler extends BaseTranspiler {
             && this.isNativeAccessPositionSafe(root, selfHost)) this.literalSelfWriteHits++;
         else if (!this.isNativeAccessPositionSafe(root)) return false;
         if (this.isNativeWriteTargetBase(root)) return false;
-        if (this.isWriteBackBindRead(access) && !this.rustLiteralWriteBackBindOk(access) && !this.rustH26r12RebindOnlyBind(access)) return false;
+        if (this.isWriteBackBindRead(access) && !this.rustLiteralWriteBackBindOk(access) && !this.rustRebindOnlyBind(access)) return false;
         return this.rustDictBearerKeyOk(access.argumentExpression) || this.rustBearerTypedStrReadKey(access) !== undefined;
     }
     rustBearerTypedStrReadKey(access: any): string | undefined {
@@ -17389,7 +17389,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (this.rustBearerTypedStrReadKey(access) === undefined) return false;
         const checker: any = this.checkerOrUndefined();
         if (checker === undefined) return false;
-        const fn: any = this.rustEnclosingFunction(declaration);
+        const fn: any = this.enclosingFunction(declaration);
         if (fn === undefined || isSourceFile(fn)) return false;
         const name = String(declaration.name.text);
         const mapNode: any = access.expression;
@@ -17504,7 +17504,7 @@ export class RustTranspiler extends BaseTranspiler {
         return `${head}.or_insert_with(|| Value::Array(Vec::new())) { std::sync::Arc::make_mut(__a).push(${valueText}); }${tail}`;
     }
     rustMapHandedToSelfCall(declaration: any, name: string): boolean {
-        const fn: any = this.rustEnclosingFunction(declaration);
+        const fn: any = this.enclosingFunction(declaration);
         if (fn === undefined) return true;
         let found = false;
         const visit = (n: any) => {
@@ -17536,7 +17536,7 @@ export class RustTranspiler extends BaseTranspiler {
             });
         };
         for (const property of literal.properties) { if (property.kind !== SyntaxKind.PropertyAssignment || !okType(property.initializer)) return false; }
-        const fn: any = this.rustEnclosingFunction(declaration);
+        const fn: any = this.enclosingFunction(declaration);
         if (fn === undefined) return false;
         let ok = true;
         const visit = (n: any) => {
@@ -17651,7 +17651,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (key === undefined || !isIdentifier(key)) return false;
         const declaration: any = this.rustDeclaredNode(key);
         if (declaration === undefined || !isVariableDeclaration(declaration)) return false;
-        const scope: any = this.rustEnclosingFunction(declaration);
+        const scope: any = this.enclosingFunction(declaration);
         return scope !== undefined && this.rustScalarSolving.has(scope) && !this.rustScalarSolved.has(scope);
     }
     placeKeyNative(key: any): boolean {
@@ -17674,7 +17674,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(payload) && payload !== 'self') return `${payload}.to_string()`;
         return undefined;
     }
-    stringifiedWriteKeyArg(key: any, text: string): string | undefined { if (!this.keyTextIsValuePlace(key, text)) return undefined; return this.rustH143R04KeyToString(text); }
+    stringifiedWriteKeyArg(key: any, text: string): string | undefined { if (!this.keyTextIsValuePlace(key, text)) return undefined; return this.rustKeyToString(text); }
     keyTextIsValuePlace(key: any, text: string): boolean {
         if (text === '' || text.includes(';') || /(?:^|[^=!<>])=\s/.test(text) || /\bawait\b/.test(text)) { return false; }
         if (key.kind === SyntaxKind.ArrowFunction || key.kind === SyntaxKind.FunctionExpression || key.kind === SyntaxKind.AwaitExpression) { return false; }
@@ -17812,11 +17812,11 @@ export class RustTranspiler extends BaseTranspiler {
         const kind = this.rustContainerProducingKind(init, new Set());
         if (kind === undefined || (kind === 'map' && this.rustTestTierSource(declaration))) return false;
         const name = String(declaration.name.text);
-        const fn: any = this.rustEnclosingFunction(declaration);
-        if (fn === undefined || isSourceFile(fn) || this.rustLocalIsReassigned(declaration, name)) return false;
+        const fn: any = this.enclosingFunction(declaration);
+        if (fn === undefined || isSourceFile(fn) || this.localIsReassigned(declaration, name)) return false;
         const safe = this.rustLocalUsesAll(declaration, name, false, (n: any) => {
             if (this.rustIdentifierIsPropertyName(n)) { return !(n.parent?.kind === SyntaxKind.ShorthandPropertyAssignment && n.parent.name === n); }
-            if (!this.rustIdentifierRefersToDeclaration(n, declaration) || this.rustEnclosingFunction(n) !== fn) return false; // a closure capture
+            if (!this.identifierRefersToDeclaration(n, declaration) || this.enclosingFunction(n) !== fn) return false; // a closure capture
             const parent: any = n.parent;
             if (isElementAccessExpression(parent) && parent.expression === n) { return this.rustReadBearerElementUse(parent, kind); }
             if (kind === 'list' && isPropertyAccessExpression(parent) && parent.expression === n
@@ -17848,14 +17848,14 @@ export class RustTranspiler extends BaseTranspiler {
         const kind = this.rustContainerProducingKind(init, new Set()) ?? (produced ? 'map' : undefined);
         if (kind === undefined) return false;
         const name = String(declaration.name.text);
-        const fn: any = this.rustEnclosingFunction(declaration);
-        if (fn === undefined || isSourceFile(fn) || this.rustLocalIsReassigned(declaration, name)) return false;
+        const fn: any = this.enclosingFunction(declaration);
+        if (fn === undefined || isSourceFile(fn) || this.localIsReassigned(declaration, name)) return false;
         const neverNull = produced || this.rustContainerInitNeverNull(init, kind) || dynamicList;
         const boxes: [any, 'clone' | 'move'][] = [];
         let natives = 0;
         const safe = this.rustLocalUsesAll(declaration, name, false, (n: any) => {
             if (this.rustIdentifierIsPropertyName(n)) return !(n.parent?.kind === SyntaxKind.ShorthandPropertyAssignment && n.parent.name === n);
-            if (!this.rustIdentifierRefersToDeclaration(n, declaration) || this.rustEnclosingFunction(n) !== fn) return false;
+            if (!this.identifierRefersToDeclaration(n, declaration) || this.enclosingFunction(n) !== fn) return false;
             const parent: any = n.parent;
             if (isElementAccessExpression(parent) && parent.expression === n) { natives++; return this.rustReadBearerElementUse(parent, kind); }
             if (kind === 'list' && isPropertyAccessExpression(parent) && parent.expression === n && String(parent.name.text) === 'length') {
@@ -18022,13 +18022,13 @@ export class RustTranspiler extends BaseTranspiler {
         if (optTernary) from = 'dict';
         const optAliasInit = from === undefined && !nilDeclared && allSlot === undefined && init !== undefined && isIdentifier(init)
             && (list.flags & NodeFlags.Const) === 0 && list.parent?.kind === SyntaxKind.VariableStatement
-            && this.rustOptAliasSourceKind(init, this.rustEnclosingFunction(declaration)) !== undefined;
-        if (optAliasInit) from = this.rustOptAliasSourceKind(init, this.rustEnclosingFunction(declaration));
+            && this.rustOptAliasSourceKind(init, this.enclosingFunction(declaration)) !== undefined;
+        if (optAliasInit) from = this.rustOptAliasSourceKind(init, this.enclosingFunction(declaration));
         const optMapInit = optTernary || optAliasInit;
         let sbMapWrites = 0, ownCallWrites = 0;
         if (from === undefined && !nilDeclared) return undefined;
         const name = String(declaration.name.text);
-        const fn: any = this.rustEnclosingFunction(declaration);
+        const fn: any = this.enclosingFunction(declaration);
         if (fn === undefined || isSourceFile(fn)) return undefined;
         if (allSlot !== undefined ? this.rustTupleSlotKind(declaration) !== undefined || this.rustHandedDictLocal(declaration)
             : this.rustReadBearerKindOfDeclaration(declaration) !== false || this.rustDictLocalIsTyped(declaration) || this.rustVecLocalIsTyped(declaration)
@@ -18083,7 +18083,7 @@ export class RustTranspiler extends BaseTranspiler {
         const dictReaderInit = !nilDeclared && from === 'dict' && init !== undefined && this.rustBaseCallNamed(init, RustTranspiler.RUST_62N_DICT_READERS) && this.rust62nMapOrNullDefault(init);
         const accept = (n: any) => {
             if (this.rustIdentifierIsPropertyName(n)) return !(n.parent?.kind === SyntaxKind.ShorthandPropertyAssignment && n.parent.name === n);
-            if (!this.rustIdentifierRefersToDeclaration(n, declaration) || this.rustEnclosingFunction(n) !== fn) return false;
+            if (!this.identifierRefersToDeclaration(n, declaration) || this.enclosingFunction(n) !== fn) return false;
             const up: any = n.parent;
             if (isBinaryExpression(up) && this.isEqualityOp(up.operatorToken.kind)) {
                 if (this.literalKindOfNode(this.unwrapParens(up.left === n ? up.right : up.left)) !== 'null') return false;
@@ -18207,7 +18207,7 @@ export class RustTranspiler extends BaseTranspiler {
             if (!nilDeclared && from === 'dict' && writes === 0 && this.rustOptMapDefaultTernaryArm(n, declaration)) return ++lentNullable > 0 && ++reads > 0;
             if (!nilDeclared && (from === 'dict' || from === 'list') && this.rustNnAliasSourceUse(n, from)) return ++reads > 0;
             if (this.rustContainerAliasInit(n, declaration)) return ++aliasBoxes > 0 && boxedElementUses.push(n) > 0;
-            if (sbAlias && isVariableDeclaration(up) && up.initializer === n && isIdentifier(up.name) && (up.parent as any)?.declarations?.length === 1 && this.rustEnclosingFunction(up) === fn) { this.rustContainerAliasInits.add(n); return ++aliasBoxes > 0 && boxedElementUses.push(n) > 0; }
+            if (sbAlias && isVariableDeclaration(up) && up.initializer === n && isIdentifier(up.name) && (up.parent as any)?.declarations?.length === 1 && this.enclosingFunction(up) === fn) { this.rustContainerAliasInits.add(n); return ++aliasBoxes > 0 && boxedElementUses.push(n) > 0; }
             if (!isCallExpression(up) || up.arguments[0] !== n) return handed();
             const keyArgs: any[] = up.arguments.slice(1, isPropertyAccessExpression(up.expression) && /2$/.test(String(up.expression.name.text)) ? 3 : 2).map((a: any) => this.rustSkipWrappers(a));
             const stringKey = keyArgs.every((k: any) => k !== undefined && (isStringLiteralLikeNode(k) && !/^\d+$/.test(String(k.text)) && !(String(k.text) in this.StringLiteralReplacements)
@@ -18331,7 +18331,7 @@ export class RustTranspiler extends BaseTranspiler {
     rustOptAliasSourceKind(rhs: any, fn: any): 'dict' | 'list' | undefined {
         if (rhs === undefined || !isIdentifier(rhs)) return undefined;
         const d: any = this.rustDeclarationOfIdentifier(rhs);
-        if (d === undefined || !isVariableDeclaration(d) || d.name === rhs || !isIdentifier(d.name) || this.rustEnclosingFunction(d) !== fn) return undefined;
+        if (d === undefined || !isVariableDeclaration(d) || d.name === rhs || !isIdentifier(d.name) || this.enclosingFunction(d) !== fn) return undefined;
         const list: any = d.parent;
         if (list?.kind === SyntaxKind.VariableDeclarationList && list.declarations?.length === 1 && (list.flags & NodeFlags.Const) === 0 && this.rustDeclaredDictEndpointLet(d)) return 'dict';
         if (list?.kind !== SyntaxKind.VariableDeclarationList || list.declarations?.length !== 1 || (list.flags & NodeFlags.Const) === 0) return undefined;
@@ -18347,14 +18347,14 @@ export class RustTranspiler extends BaseTranspiler {
     rustDeclaredDictEndpointLet(d: any, comparisonsRead = false): boolean {
         const init: any = this.rustSkipWrappers(d.initializer);
         if (init !== undefined && this.literalKindOfNode(init) !== 'null' || d.parent?.parent?.kind !== SyntaxKind.VariableStatement || this.rustTestTierSource(d)) return false;
-        const fn: any = this.rustEnclosingFunction(d);
+        const fn: any = this.enclosingFunction(d);
         if (fn === undefined || isSourceFile(fn)) return false;
         const name = String(d.name.text);
         let writes = 0;
         let ok = true;
         const visit = (n: any) => {
             if (!ok) return;
-            if (isIdentifier(n) && String(n.text) === name && n !== d.name && !this.rustIdentifierIsPropertyName(n) && this.rustIdentifierRefersToDeclaration(n, d)) {
+            if (isIdentifier(n) && String(n.text) === name && n !== d.name && !this.rustIdentifierIsPropertyName(n) && this.identifierRefersToDeclaration(n, d)) {
                 const up: any = n.parent;
                 if (comparisonsRead && isBinaryExpression(up) && up.left === n && this.isEqualityOp(up.operatorToken.kind)) return;
                 if (isBinaryExpression(up) && up.left === n) {
@@ -18379,9 +18379,9 @@ export class RustTranspiler extends BaseTranspiler {
         if (!isCallExpression(rhs) || rhs.arguments.length !== 2 || !this.rustBaseCallNamed(rhs, RustTranspiler.RUST_SELF_EXTEND)) return false;
         const head: any = this.rustSkipWrappers(rhs.arguments[0]);
         const operand: any = this.rustSkipWrappers(rhs.arguments[1]);
-        if (!isIdentifier(head) || !this.rustIdentifierRefersToDeclaration(head, d) || !isObjectLiteralExpression(operand)) return false;
+        if (!isIdentifier(head) || !this.identifierRefersToDeclaration(head, d) || !isObjectLiteralExpression(operand)) return false;
         const name = String(d.name.text);
-        const names = (x: any): boolean => (isIdentifier(x) && String(x.text) === name && this.rustIdentifierRefersToDeclaration(x, d)) || (x.forEachChild(names) ?? false);
+        const names = (x: any): boolean => (isIdentifier(x) && String(x.text) === name && this.identifierRefersToDeclaration(x, d)) || (x.forEachChild(names) ?? false);
         return !names(operand) && String(up.getText()).split('\n')[0].length <= 240;
     }
     rustOptAliasTargetUse(n: any, declaration: any, fn: any): boolean {
@@ -18492,7 +18492,7 @@ export class RustTranspiler extends BaseTranspiler {
         const keyDecl: any = this.rustDeclarationOfIdentifier(key);
         if (keyDecl !== undefined && this.rustBorrowedStrElems.has(keyDecl)) return true;
         if (keyDecl !== undefined && isParameterDeclaration(keyDecl) && isIdentifier(keyDecl.name) && keyDecl.dotDotDotToken === undefined
-            && this.rustEnclosingFunction(keyDecl) === this.rustEnclosingFunction(n)) {
+            && this.enclosingFunction(keyDecl) === this.enclosingFunction(n)) {
             return this.rustValueKeyType(key) && this.rustParamType(keyDecl) === 'Value' && this.rustScalarParamRead(key) === undefined;
         }
         if (keyDecl === undefined || !isVariableDeclaration(keyDecl) || !isIdentifier(keyDecl.name) || keyDecl.name === key || !this.rustValueKeyType(key)) return false;
@@ -18520,7 +18520,7 @@ export class RustTranspiler extends BaseTranspiler {
         const rhs: any = this.rustSkipWrappers(up.right);
         if (!isCallExpression(rhs) || rhs.arguments.length !== 2 || !this.rustBaseCallNamed(rhs, RustTranspiler.RUST_SELF_EXTEND)) return false;
         const head: any = rhs.arguments[0];
-        if (!isIdentifier(head) || !this.rustIdentifierRefersToDeclaration(head, declaration)) return false;
+        if (!isIdentifier(head) || !this.identifierRefersToDeclaration(head, declaration)) return false;
         const names = (x: any): boolean => (isIdentifier(x) && x.text === n.text) || (x.forEachChild(names) ?? false);
         return !names(rhs.arguments[1]) && String(up.getText()).split('\n')[0].length <= 240;
     }
@@ -18570,7 +18570,7 @@ export class RustTranspiler extends BaseTranspiler {
         const up: any = at.parent;
         if (!isBinaryExpression(up) || up.right !== at || !isIdentifier(up.left) || this.rustEndpointAliasWrite(up) === undefined) return false;
         const t: any = this.rustDeclarationOfIdentifier(up.left);
-        if (t === undefined || t === declaration || !isVariableDeclaration(t) || t.name === up.left || this.rustBorrowedPending.has(t) || this.rustEnclosingFunction(t) !== this.rustEnclosingFunction(n)) return false;
+        if (t === undefined || t === declaration || !isVariableDeclaration(t) || t.name === up.left || this.rustBorrowedPending.has(t) || this.enclosingFunction(t) !== this.enclosingFunction(n)) return false;
         return this.rustBorrowedLocalKind(t) === 'dict' && this.rustExtendReuseLocals.has(t) && this.rustReuseProducerWrites.has(up);
     }
     rustReuseProducerUntagged(n: any, rhs: any): boolean {
@@ -18589,7 +18589,7 @@ export class RustTranspiler extends BaseTranspiler {
         const call: any = this.rustSkipWrappers(n.parent.parent.right);
         if (!this.rustBaseCallNamed(call, RustTranspiler.RUST_REQUEST_TUPLE_HELPERS) || !this.rustNativeListSource(call)) return undefined;
         const arg: any = this.rustSkipWrappers(call.arguments[1]);
-        if (arg === undefined || !isIdentifier(arg) || !this.rustIdentifierRefersToDeclaration(arg, declaration)) return undefined;
+        if (arg === undefined || !isIdentifier(arg) || !this.identifierRefersToDeclaration(arg, declaration)) return undefined;
         const names = (x: any): boolean => (isIdentifier(x) && x.text === n.text) || (x.forEachChild(names) ?? false);
         if (call.arguments.some((a: any, i: number) => i !== 1 && names(a)) || String(n.parent.parent.getText()).length > 160) return undefined;
         return call;
@@ -18600,7 +18600,7 @@ export class RustTranspiler extends BaseTranspiler {
         const call: any = this.rustSkipWrappers(up.right);
         if (call === undefined || !isCallExpression(call) || !this.rustBaseCallNamed(call, RustTranspiler.RUST_UNTIL_LIST_WRITE) || call.arguments.length !== 3) return false;
         const arg: any = this.rustSkipWrappers(call.arguments[1]);
-        if (arg === undefined || !isIdentifier(arg) || !this.rustIdentifierRefersToDeclaration(arg, declaration)) return false;
+        if (arg === undefined || !isIdentifier(arg) || !this.identifierRefersToDeclaration(arg, declaration)) return false;
         const names = (x: any): boolean => (isIdentifier(x) && x.text === n.text) || (x.forEachChild(names) ?? false);
         return !names(call.arguments[0]) && !names(call.arguments[2]) && String(up.getText()).length <= 160 && this.rustUntilListUsesExtendOnly(n, declaration);
     }
@@ -18639,7 +18639,7 @@ export class RustTranspiler extends BaseTranspiler {
         const rhs: any = this.rustSkipWrappers(up.right);
         if (!isCallExpression(rhs) || rhs.arguments.length !== 3 || !this.rustBaseCallNamed(rhs, RustTranspiler.RUST_SELF_MERGE)) return false;
         const head: any = this.rustSkipWrappers(rhs.arguments[0]);
-        if (!isIdentifier(head) || !this.rustIdentifierRefersToDeclaration(head, declaration)) return false;
+        if (!isIdentifier(head) || !this.identifierRefersToDeclaration(head, declaration)) return false;
         const names = (x: any): boolean => (isIdentifier(x) && x.text === n.text) || (x.forEachChild(names) ?? false);
         return !names(rhs.arguments[1]) && !names(rhs.arguments[2]) && String(up.getText()).split('\n')[0].length <= 240;
     }
@@ -18763,7 +18763,7 @@ export class RustTranspiler extends BaseTranspiler {
         const d: any = this.rustDeclarationOfIdentifier(node);
         if (d === undefined || d === node || d.name === node) return false;
         if (d.kind === SyntaxKind.Parameter) {
-            const fn: any = this.rustEnclosingFunction(d);
+            const fn: any = this.enclosingFunction(d);
             return this.rustTypedParamsParam(d) || (fn !== undefined && this.rustProHandlerMessageParam(fn) !== d && String(d.name.text) === 'params' && d.type !== undefined && /^Dict\b/.test(String(d.type.getText())));
         }
         if (d.kind === SyntaxKind.BindingElement) return this.rustMutableDictSlot(d);
@@ -18775,13 +18775,13 @@ export class RustTranspiler extends BaseTranspiler {
     }
     rustLentOptionalHandOff(call: any, arg: any, init: any, from: 'dict' | 'list' | 'api' | undefined, nilDeclared: boolean): boolean {
         if (from !== 'dict' && from !== 'list') return false;
-        if (!nilDeclared && from === 'dict' && init !== undefined && isIdentifier(init) && this.rustOptAliasSourceKind(init, this.rustEnclosingFunction(call)) === 'dict') return this.rustLentResponseSlot(call, arg);
+        if (!nilDeclared && from === 'dict' && init !== undefined && isIdentifier(init) && this.rustOptAliasSourceKind(init, this.enclosingFunction(call)) === 'dict') return this.rustLentResponseSlot(call, arg);
         if (!nilDeclared && !(init !== undefined && isCallExpression(init) && this.rustOptContainerSourceOk(init, from))) return false;
         if (this.rustLentResponseSlot(call, arg)) return from === 'dict';
         if (this.rustLentEndpointSlot(call, arg, from) || this.rustLentWsSettleSlot(call, arg)) return true;
         if (RustTranspiler.RUST_LIST_TELLING_SLOTS.has(String(call.expression?.name?.text ?? '')) && init !== undefined && this.rustBaseCallNamed(init, RustTranspiler.RUST_HANDED_DICT_OMIT) && !this.rustOmitOfDict(init)) return false;
         if (String(call.expression?.name?.text ?? '') === 'omit' && init !== undefined && this.rustBaseCallNamed(init, RustTranspiler.RUST_HANDED_DICT_OMIT) && !this.rustOmitOfDict(init)
-            && String(this.rustEnclosingFunction(call)?.name?.text ?? '') === 'sign') return false;
+            && String(this.enclosingFunction(call)?.name?.text ?? '') === 'sign') return false;
         return this.rustLentHelperSlot(call, arg, from) && RustTranspiler.RUST_LENT_OPTIONAL_HELPERS.has(String(call.expression.name.text));
     }
     private static readonly RUST_LIST_TELLING_SLOTS = new Set([ 'isEmpty' ]);
@@ -18800,7 +18800,7 @@ export class RustTranspiler extends BaseTranspiler {
         const provenInit = this.rustHandedDictLocal(declaration);
         const unprovenOmit = init !== undefined && this.rustBaseCallNamed(init, RustTranspiler.RUST_HANDED_DICT_OMIT) && !this.rustOmitOfDict(init);
         return this.rustLocalUsesAll(declaration, name, false, (n: any) => {
-            if (this.rustIdentifierIsPropertyName(n) || !this.rustIdentifierRefersToDeclaration(n, declaration) || this.rustEnclosingFunction(n) !== fn) return true;
+            if (this.rustIdentifierIsPropertyName(n) || !this.identifierRefersToDeclaration(n, declaration) || this.enclosingFunction(n) !== fn) return true;
             const up: any = n.parent;
             if (isAsExpression(up) || !isCallExpression(up) || !Array.from(up.arguments).includes(n) || this.rustLentResponseSlot(up, n) || this.rustLentEndpointSlot(up, n, from) || this.rustLentWsSettleSlot(up, n)) return true;
             if (from === 'dict' && this.rustOptExtendOperandUse(n) && !provenInit) return true;
@@ -18846,7 +18846,7 @@ export class RustTranspiler extends BaseTranspiler {
             if (declared !== undefined && (this.primitiveKindOfType(declared) !== undefined || this.getChecker().isArrayType(declared))) return false;
         }
         if (/market|currenc/i.test(String(declaration.name.text))) return false;
-        const scope = this.rustEnclosingFunction(declaration);
+        const scope = this.enclosingFunction(declaration);
         if (scope === undefined || isSourceFile(scope)) return false;
         if (this.rustNilLocalKind(declaration) !== undefined || this.rustScalarLocalKind(declaration) !== undefined || this.rustBorrowedLocalKind(declaration) !== undefined || this.rustMarketLocalKind(declaration) !== false) return false;
         let writes = aliasOf === undefined ? 0 : 1;
@@ -18854,15 +18854,15 @@ export class RustTranspiler extends BaseTranspiler {
         let kind: 'dict' | 'list' | undefined = aliasOf === undefined ? undefined : (this.rustNilListLocals.has(aliasOf) ? 'list' : 'dict');
         const ok = this.rustLocalUsesAll(declaration, String(declaration.name.text), false, (n) => {
             if (this.rustIdentifierIsPropertyName(n)) return n.parent?.kind !== SyntaxKind.ShorthandPropertyAssignment;
-            if (this.rustEnclosingFunction(n) !== scope) return false;
+            if (this.enclosingFunction(n) !== scope) return false;
             const parent: any = n.parent;
             if (isBinaryExpression(parent) && parent.left === n && parent.operatorToken.kind === SyntaxKind.EqualsToken) {
                 if (parent.parent?.kind !== SyntaxKind.ExpressionStatement) return false;
                 const rhs: any = this.unwrapParens(parent.right);
                 if (this.literalKindOfNode(rhs) === 'null') return true;
                 if (this.rust67cNilMapExtendWrite(n, declaration) || this.rust67cMapLocalSource(rhs, declaration) !== undefined) { if (kind !== undefined && kind !== 'dict') return false; kind = 'dict'; writes++; return true; }
-                if (this.rustH26r14RecordWrite(rhs)) { if (kind !== undefined && kind !== 'dict') return false; kind = 'dict'; writes++; return true; }
-                if (this.rustH27r08WsRecordWrite(rhs)) { if (kind !== undefined && kind !== 'dict') return false; kind = 'dict'; writes++; return true; }
+                if (this.rustRecordWrite(rhs)) { if (kind !== undefined && kind !== 'dict') return false; kind = 'dict'; writes++; return true; }
+                if (this.rustWsRecordWrite(rhs)) { if (kind !== undefined && kind !== 'dict') return false; kind = 'dict'; writes++; return true; }
                 const k = isObjectLiteralExpression(rhs) && !rhs.properties.some((p: any) => p.kind !== SyntaxKind.PropertyAssignment) ? 'dict' : (isArrayLiteralExpression(rhs) && this.rustNilListLiteralOk(rhs) ? 'list' : undefined);
                 if (k === undefined || (kind !== undefined && kind !== k)) return false;
                 kind = k;
@@ -18872,9 +18872,9 @@ export class RustTranspiler extends BaseTranspiler {
             if (this.rust67cNilMapExtendHead(n, declaration)) return true;
             if (this.rustNilMapKeyWrite(n, declaration) || this.rustNilMapExtraBox(n)) { if (!this.rustNilMapKeyWrite(n, declaration)) boxes++; return true; }
             if (isBinaryExpression(parent) && this.isEqualityOp(parent.operatorToken.kind)) { return this.literalKindOfNode(this.unwrapParens(parent.left === n ? parent.right : parent.left)) === 'null'; }
-            if (this.rustH27r08CacheAppendUse(n)) { boxes++; return true; }
+            if (this.rustCacheAppendUse(n)) { boxes++; return true; }
             if ((parent?.kind === SyntaxKind.PropertyAssignment && parent.initializer === n && !this.rustScalarInNestedWrite(n, true))
-                || (isReturnStatement(parent) && parent.expression === n) || this.rustH26r14RecordBoxUse(n)) {
+                || (isReturnStatement(parent) && parent.expression === n) || this.rustRecordBoxUse(n)) {
                 boxes++;
                 return true;
             }
@@ -18900,7 +18900,7 @@ export class RustTranspiler extends BaseTranspiler {
         const list: any = source.parent;
         if (list?.kind !== SyntaxKind.VariableDeclarationList || (list.flags & NodeFlags.Const) === 0 || list.declarations.length !== 1) return undefined;
         const init: any = source.initializer === undefined ? undefined : this.unwrapParens(source.initializer);
-        if (init === undefined || !isObjectLiteralExpression(init) || init.properties.some((p: any) => p.kind !== SyntaxKind.PropertyAssignment) || this.rustEnclosingFunction(source) !== this.rustEnclosingFunction(declaration)) return undefined;
+        if (init === undefined || !isObjectLiteralExpression(init) || init.properties.some((p: any) => p.kind !== SyntaxKind.PropertyAssignment) || this.enclosingFunction(source) !== this.enclosingFunction(declaration)) return undefined;
         if (this.rustDictLocalIsTyped(source) && this.rustLiteralMoves.has(rhs)) return source;
         if (this.rustNilLocalKind(source) !== undefined || this.rustScalarLocalKind(source) !== undefined || this.rustBorrowedLocalKind(source) !== undefined
             || this.rustDictLocalIsTyped(source) || this.rustVecLocalIsTyped(source) || this.rustMarketLocalKind(source) !== false || this.rustOptListLocal(source)
@@ -18912,14 +18912,14 @@ export class RustTranspiler extends BaseTranspiler {
         if (!isCallExpression(call) || call.arguments[0] !== node) return false;
         const assign: any = call.parent;
         if (!isBinaryExpression(assign) || assign.right !== call || !isIdentifier(assign.left)) return false;
-        return this.rustIdentifierRefersToDeclaration(assign.left, declaration) && this.rust67cNilMapExtendWrite(assign.left, declaration);
+        return this.identifierRefersToDeclaration(assign.left, declaration) && this.rust67cNilMapExtendWrite(assign.left, declaration);
     }
     rustNilMapAliasSource(declaration: any): any {
         const init: any = declaration.initializer === undefined ? undefined : this.unwrapParens(declaration.initializer);
         if (init === undefined || !isIdentifier(init)) return undefined;
         const source: any = this.rustDeclarationOfIdentifier(init);
         if (source === undefined || source === declaration || source.name === init || !isVariableDeclaration(source)) return undefined;
-        if (this.rustEnclosingFunction(source) !== this.rustEnclosingFunction(declaration) || this.rustNilMapAliasSource(source) !== undefined) return undefined;
+        if (this.enclosingFunction(source) !== this.enclosingFunction(declaration) || this.rustNilMapAliasSource(source) !== undefined) return undefined;
         return this.rustNilMapLocal(source) ? source : undefined;
     }
     rustNilMapAliasInit(n: any): any {
@@ -18989,8 +18989,8 @@ export class RustTranspiler extends BaseTranspiler {
             return `${name} = ${this.rustLocalLastUse(rhs, mapSource) ? s : `${s}.clone()`}.into_opt_dict()`;
         }
         if (this.rust67cNilMapExtendWrite(left, this.rustNilMapOf(left))) return `${name} = Some(${this.printNode(right, identation).trim()}.into_dict())`;
-        if (this.rustH26r14RecordWrite(rhs)) return `${name} = Some(${this.printNode(right, identation).trim()}.into_dict())`;
-        if (this.rustH27r08WsRecordWrite(rhs)) return `${name} = Some(${this.printNode(right, identation).trim()}.into_dict())`;
+        if (this.rustRecordWrite(rhs)) return `${name} = Some(${this.printNode(right, identation).trim()}.into_dict())`;
+        if (this.rustWsRecordWrite(rhs)) return `${name} = Some(${this.printNode(right, identation).trim()}.into_dict())`;
         if (isArrayLiteralExpression(rhs)) return `${name} = Some(${this.printBuiltListLiteral(rhs)})`;
         return `${name} = Some(crate::value::Dict::new(${this.rustObjectLiteralBlock(rhs, identation)}))`;
     }
@@ -19007,9 +19007,9 @@ export class RustTranspiler extends BaseTranspiler {
         const parent: any = node?.parent;
         const extendHeadOf = this.rustNilMapOf(node);
         if (extendHeadOf !== undefined && this.rust67cNilMapExtendHead(node, extendHeadOf)) return `${text}.take()`;
-        const h27r08 = this.rustH27r08CacheAppendBox(node, text); if (h27r08 !== undefined) return h27r08;
+        const cacheAppendBox = this.rustCacheAppendBox(node, text); if (cacheAppendBox !== undefined) return cacheAppendBox;
         if (parent === undefined || !((parent.kind === SyntaxKind.PropertyAssignment && parent.initializer === node) || (isReturnStatement(parent) && parent.expression === node)
-            || this.rustNilMapExtraBox(node) || this.rustH26r14RecordBoxUse(node))) return undefined;
+            || this.rustNilMapExtraBox(node) || this.rustRecordBoxUse(node))) return undefined;
         const declaration = this.rustNilMapOf(node);
         if (declaration === undefined) return undefined;
         const moves = isReturnStatement(parent) || this.rustLocalLastUse(node, declaration);
@@ -19304,13 +19304,13 @@ export class RustTranspiler extends BaseTranspiler {
         if (source === undefined || !isCallExpression(source) || this.rustInitReadsTaggedStore(source) || !this.rustBorrowedDictSource(source)) return false;
         const rowDecl: any = init.parent;
         if (!isVariableDeclaration(rowDecl) || rowDecl.initializer === undefined || this.rustSkipWrappers(rowDecl.initializer) !== init) return false;
-        const fn: any = this.rustEnclosingFunction(owner);
-        if (fn === undefined || this.rustEnclosingFunction(rowDecl) !== fn) return false;
+        const fn: any = this.enclosingFunction(owner);
+        if (fn === undefined || this.enclosingFunction(rowDecl) !== fn) return false;
         const loop: any = findAncestor(rowDecl, (a: any) => a === fn || a.kind === SyntaxKind.ForStatement || a.kind === SyntaxKind.ForOfStatement || a.kind === SyntaxKind.ForInStatement || a.kind === SyntaxKind.WhileStatement);
         const loopStart = loop === undefined || loop === fn ? rowDecl.getStart() : loop.getStart();
         return this.rustLocalUsesAll(owner, String(init.expression.text), true, (u: any) => {
             if (u === init.expression) return true;
-            if (this.rustEnclosingFunction(u) !== fn) return false;
+            if (this.enclosingFunction(u) !== fn) return false;
             const call: any = u.parent;
             return u.getStart() < loopStart && isCallExpression(call) && call.arguments.length === 1 && call.arguments[0] === u
                 && isPropertyAccessExpression(call.expression) && isIdentifier(call.expression.expression) && String(call.expression.expression.text) === 'Object'
@@ -19396,17 +19396,17 @@ export class RustTranspiler extends BaseTranspiler {
         if (up.kind === SyntaxKind.PropertyAssignment) return up.initializer === n;
         if (isArrayLiteralExpression(up) && this.rustDictElementSource(init) && (this.rust62nListLiteralSink(up) || this.rust84aListLiteralSelfArg(up))) return true;
         if (isCallExpression(up) && isPropertyAccessExpression(up.expression) && isIdentifier(up.expression.expression) && up.arguments.length === 1 && up.arguments[0] === n
-            && String(up.expression.name.text) === 'push') return !this.rustIdentifierRefersToDeclaration(up.expression.expression, this.rustDeclarationOfIdentifier(n) as any);
+            && String(up.expression.name.text) === 'push') return !this.identifierRefersToDeclaration(up.expression.expression, this.rustDeclarationOfIdentifier(n) as any);
         if (isCallExpression(up) && isPropertyAccessExpression(up.expression) && isIdentifier(up.expression.expression) && up.arguments.length === 1 && up.arguments[0] === n
             && String(up.expression.name.text) === 'append' && this.rustDictElementSource(init)) {
             const row: any = this.rustDeclarationOfIdentifier(n);
-            if (row === undefined || this.rustIdentifierRefersToDeclaration(up.expression.expression, row)) return false;
+            if (row === undefined || this.identifierRefersToDeclaration(up.expression.expression, row)) return false;
             this.rustZgSiblingRows.add(row);
             return true;
         }
         if (isBinaryExpression(up) && up.right === n && up.operatorToken.kind === SyntaxKind.EqualsToken && isIdentifier(up.left) && up.parent?.kind === SyntaxKind.ExpressionStatement && this.rustZgOuterLocalWrite(up.left, n)) return true;
         if (isBinaryExpression(up) && up.right === n && up.operatorToken.kind === SyntaxKind.EqualsToken && isElementAccessExpression(up.left)
-            && up.parent?.kind === SyntaxKind.ExpressionStatement) return !this.rustIdentifierRefersToDeclaration(this.rustSkipWrappers(up.left.expression), this.rustDeclarationOfIdentifier(n) as any);
+            && up.parent?.kind === SyntaxKind.ExpressionStatement) return !this.identifierRefersToDeclaration(this.rustSkipWrappers(up.left.expression), this.rustDeclarationOfIdentifier(n) as any);
         if (!isCallExpression(up) || up.expression === n || !isPropertyAccessExpression(up.expression) || up.expression.expression.kind !== SyntaxKind.ThisKeyword) return false;
         const callee = String(up.expression.name.text);
         if (RustTranspiler.RUST_HANDED_DICT_EXTEND.has(callee) || RustTranspiler.RUST_HANDED_DICT_OMIT.has(callee)) return false;
@@ -19423,8 +19423,8 @@ export class RustTranspiler extends BaseTranspiler {
         if (kind === undefined || recv === undefined || !isIdentifier(recv) || !isStringLiteral(this.rustSkipWrappers(init.arguments[1]))) return undefined;
         const declaration: any = this.rustDeclarationOfIdentifier(recv);
         if (declaration === undefined || !isParameterDeclaration(declaration)) return undefined;
-        const fn: any = this.rustEnclosingFunction(declaration);
-        if (fn === undefined || fn !== this.rustEnclosingFunction(init)) return undefined;
+        const fn: any = this.enclosingFunction(declaration);
+        if (fn === undefined || fn !== this.enclosingFunction(init)) return undefined;
         const shadowed = this.rustParamShadowTable(fn).get(String(recv.text))?.declaration === declaration;
         return shadowed || this.rustProHandlerMessageParam(fn) === declaration ? kind : undefined;
     }
@@ -19435,7 +19435,7 @@ export class RustTranspiler extends BaseTranspiler {
             && isElementAccessExpression(up.left) && this.rustBalanceOptionsPlace(up.left)) return true;
         if (this.rustScalarInNestedWrite(n, true)) return false;
         if (up.kind === SyntaxKind.PropertyAssignment) return up.initializer === n;
-        if (this.rust84aBookCachePushArg(n) || this.rustH26r05BalanceRowStore(n)) return true;
+        if (this.rust84aBookCachePushArg(n) || this.rustBalanceRowStore(n)) return true;
         if (!isCallExpression(up) || up.expression === n || !isPropertyAccessExpression(up.expression) || up.expression.expression.kind !== SyntaxKind.ThisKeyword) return false;
         const callee = String(up.expression.name.text);
         if (RustTranspiler.RUST_HANDED_DICT_EXTEND.has(callee) || RustTranspiler.RUST_HANDED_DICT_OMIT.has(callee)) return false;
@@ -19501,7 +19501,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (up.kind === SyntaxKind.ArrayLiteralExpression) return !this.rustInDestructureWrite(n);
         if (isBinaryExpression(up) && up.right === n && up.operatorToken.kind === SyntaxKind.EqualsToken && up.parent?.kind === SyntaxKind.ExpressionStatement
             && (isElementAccessExpression(up.left) || isPropertyAccessExpression(up.left)) && (this.rustThisRootedPlace(up.left) || this.rustLocalKeyPlace(up.left, n))) return true;
-        if (this.rustH26r05BalanceRowStore(n) || this.rustLocalStoreHandOff(n) || this.rustValueLocalWriteHandOff(n) || this.rustLocalCacheAppendArg(n)) return true;
+        if (this.rustBalanceRowStore(n) || this.rustLocalStoreHandOff(n) || this.rustValueLocalWriteHandOff(n) || this.rustLocalCacheAppendArg(n)) return true;
         if (!isCallExpression(up) || up.expression === n || !isPropertyAccessExpression(up.expression) || up.expression.expression.kind !== SyntaxKind.ThisKeyword) return false;
         const callee = String(up.expression.name.text);
         if (RustTranspiler.RUST_HANDED_DICT_EXTEND.has(callee) || RustTranspiler.RUST_HANDED_DICT_OMIT.has(callee)) return false;
@@ -19515,7 +19515,7 @@ export class RustTranspiler extends BaseTranspiler {
         const own: any = this.rustDeclarationOfIdentifier(n);
         const target: any = this.rustDeclarationOfIdentifier(up.left);
         if (own === undefined || own === n || own.name === n || target === undefined || target === own || target.name === up.left || !isVariableDeclaration(target)) return false;
-        if (this.rustEnclosingFunction(target) !== this.rustEnclosingFunction(own) || !this.rustLocalLastUse(n, own)) return false;
+        if (this.enclosingFunction(target) !== this.enclosingFunction(own) || !this.rustLocalLastUse(n, own)) return false;
         const tinit: any = this.rustSkipWrappers(target.initializer);
         if (tinit === undefined || isArrayLiteralExpression(tinit) || this.literalKindOfNode(tinit) === 'null') return false;
         if (this.rustBorrowedPending.has(target) || this.rustValueWriteOpen.has(target)) return false;
@@ -19530,7 +19530,7 @@ export class RustTranspiler extends BaseTranspiler {
         const up: any = n.parent;
         if (up === undefined || !isVariableDeclaration(up) || up.initializer !== n || !isIdentifier(up.name) || up === own) return false;
         const list: any = up.parent;
-        if (list?.kind !== SyntaxKind.VariableDeclarationList || list.declarations?.length !== 1 || list.parent?.kind !== SyntaxKind.VariableStatement || this.rustEnclosingFunction(up) !== this.rustEnclosingFunction(own)) return false;
+        if (list?.kind !== SyntaxKind.VariableDeclarationList || list.declarations?.length !== 1 || list.parent?.kind !== SyntaxKind.VariableStatement || this.enclosingFunction(up) !== this.enclosingFunction(own)) return false;
         const ownInit: any = this.rustSkipWrappers(own.initializer);
         if (ownInit !== undefined && isCallExpression(ownInit) && this.rustRecordLookupSource(ownInit)) return false;
         if (!this.rustContainerNeverNullLocal(own, 0) || this.rustBorrowedPending.has(up) || this.rustValueWriteOpen.has(up)) return false;
@@ -19560,16 +19560,16 @@ export class RustTranspiler extends BaseTranspiler {
     rustNnAliasSourceText(src: any, at: any): string {
         const d: any = this.rustDeclarationOfIdentifier(src);
         const text = super.transformIdentifier(src, this.ReservedKeywordsReplacements[src.text] ?? src.text);
-        const fn: any = this.rustEnclosingFunction(at);
+        const fn: any = this.enclosingFunction(at);
         let after = findAncestor(at, (a: any) => a.kind === SyntaxKind.ForStatement || a.kind === SyntaxKind.ForInStatement || a.kind === SyntaxKind.ForOfStatement || a.kind === SyntaxKind.WhileStatement || a.kind === SyntaxKind.DoStatement || isFunctionLike(a)) !== fn;
         const end = at.getEnd();
-        if (!after && d !== undefined) this.rustLocalUsesAll(d, String(d.name.text), true, (n: any) => { if (n !== src && (n.getStart() >= end || this.rustEnclosingFunction(n) !== fn)) after = true; return true; });
+        if (!after && d !== undefined) this.rustLocalUsesAll(d, String(d.name.text), true, (n: any) => { if (n !== src && (n.getStart() >= end || this.enclosingFunction(n) !== fn)) after = true; return true; });
         if (d !== undefined && (this.rustPrintedBorrowed.has(d) || this.rustLentListLocal(d) || this.rustHandedDictLocal(d))) return `Value::from(&${text})`;
         return after || d === undefined ? `${text}.clone()` : text;
     }
     rustNeverNullAliasKind(declaration: any): 'dict' | 'list' | undefined {
         if (!this.rustContainerNeverNullLocal(declaration, 0)) return undefined;
-        const fn: any = this.rustEnclosingFunction(declaration);
+        const fn: any = this.enclosingFunction(declaration);
         const kinds = new Set<string>();
         const rootKind = (e: any, depth: number): 'dict' | 'list' | undefined => {
             const x: any = this.rustSkipWrappers(e);
@@ -19581,7 +19581,7 @@ export class RustTranspiler extends BaseTranspiler {
                 const k0 = rootKind(d.initializer, depth + 1);
                 if (k0 === undefined) return undefined;
                 ks.add(k0);
-                for (const n of this.rustScopeNameNodes(this.rustEnclosingFunction(d), String((d.name as any).text)) as any[]) {
+                for (const n of this.rustScopeNameNodes(this.enclosingFunction(d), String((d.name as any).text)) as any[]) {
                     if (!isIdentifier(n) || n === d.name || this.rustDeclaredNode(n) !== d) continue;
                     const up: any = n.parent;
                     if (isBinaryExpression(up) && up.left === n && up.operatorToken.kind === SyntaxKind.EqualsToken) { const k = rootKind(up.right, depth + 1); if (k === undefined) return undefined; ks.add(k); }
@@ -19618,7 +19618,7 @@ export class RustTranspiler extends BaseTranspiler {
             return venue !== undefined && venue.nullable === false;
         };
         if (!producer(declaration.initializer)) return false;
-        const fn: any = this.rustEnclosingFunction(declaration);
+        const fn: any = this.enclosingFunction(declaration);
         for (const n of this.rustScopeNameNodes(fn, String(declaration.name.text)) as any[]) {
             if (!isIdentifier(n) || n === declaration.name || this.rustDeclaredNode(n) !== declaration) continue;
             const up: any = n.parent;
@@ -19856,10 +19856,10 @@ export class RustTranspiler extends BaseTranspiler {
         } else if (!isVariableDeclaration(declaration) || declaration.initializer === undefined || !isCallExpression(this.rustSkipWrappers(declaration.initializer))
             || !this.rustDictTernaryCall(this.rustSkipWrappers(declaration.initializer))
             || this.rustHandedDictLocal(declaration) || this.rustBorrowedDictLocal(declaration)) return false;
-        const fn: any = this.rustEnclosingFunction(declaration);
+        const fn: any = this.enclosingFunction(declaration);
         if (fn === undefined || isSourceFile(fn)) return false;
         for (const n of this.rustScopeNameNodes(fn, String(declaration.name.text)) as any[]) {
-            if (n === declaration.name || !this.rustIdentifierRefersToDeclaration(n, declaration)) continue;
+            if (n === declaration.name || !this.identifierRefersToDeclaration(n, declaration)) continue;
             const up: any = n.parent;
             if (up?.kind === SyntaxKind.PrefixUnaryExpression || up?.kind === SyntaxKind.PostfixUnaryExpression) return false;
             if (!isBinaryExpression(up) || up.left !== n || !rustIsAssignmentOperator(up.operatorToken.kind)) continue;
@@ -19886,10 +19886,10 @@ export class RustTranspiler extends BaseTranspiler {
         const cond: any = arm.parent;
         const sibling: any = cond.whenTrue === arm ? cond.whenFalse : cond.whenTrue;
         const statement: any = cond.parent?.parent?.parent;
-        const scope = this.rustEnclosingFunction(declaration);
+        const scope = this.enclosingFunction(declaration);
         if (scope === undefined || statement === undefined || !isStatement(statement)) return false;
         for (const n of this.rustScopeNameNodes(scope, String(declaration.name.text)) as any[]) {
-            if (n === node || n === declaration.name || !isIdentifier(n) || this.rustIdentifierIsPropertyName(n) || !this.rustIdentifierRefersToDeclaration(n, declaration)) continue;
+            if (n === node || n === declaration.name || !isIdentifier(n) || this.rustIdentifierIsPropertyName(n) || !this.identifierRefersToDeclaration(n, declaration)) continue;
             if (n.pos >= sibling.pos && n.end <= sibling.end) continue;
             if (n.end > statement.pos) return false;
         }
@@ -20044,7 +20044,7 @@ export class RustTranspiler extends BaseTranspiler {
         const field = /^(\w+)\.get\(("\w+")\)\.cloned\(\)\.unwrap_or_default\(\)$/.exec(this.rustWsFieldGetText(init, true) ?? '');
         if (field !== null && !RUST_BOOK_META_KEYS.has(field[2].slice(1, -1))) return `${indent}let mut ${varName}: Option<${type}> = self.safe_${kind}_k_o(&${field[1]}, ${field[2]})`;
         const printed = this.printNode(declaration.initializer, 0).trim();
-        return `${indent}let mut ${varName}: Option<${type}> = ${(kind === 'dict' ? this.rustOdictCallText(init) ?? this.rustOptDictNativeInit(init, printed) ?? (this as any).rustP22KeyedDictRead(init, true) ?? (this as any).rustH105R01OptDictRead(init, printed) : undefined) ?? `${printed}.into_opt_${kind}()`}`;
+        return `${indent}let mut ${varName}: Option<${type}> = ${(kind === 'dict' ? this.rustOdictCallText(init) ?? this.rustOptDictNativeInit(init, printed) ?? (this as any).rustP22KeyedDictRead(init, true) ?? (this as any).rustOptDictRead(init, printed) : undefined) ?? `${printed}.into_opt_${kind}()`}`;
     }
     rustOptDictNativeInit(init: any, printed: string): string | undefined {
         const tern = /^\(if (.+) \{ Value::Null \} else \{ self\.safe(?:_d|D)ict\(([^{}]+), &\[\]\) \}\)$/.exec(printed) ?? /^\(if (.+) \{ self\.safe(?:_d|D)ict\(([^{}]+), &\[\]\) \} else \{ Value::Null \}\)$/.exec(printed);
@@ -20109,7 +20109,7 @@ export class RustTranspiler extends BaseTranspiler {
             const direct = this.rustOdictCallText(right) ?? (this as any).rustP22HandleSubscriptionsRead(rhs, String(rhs?.getSourceFile?.()?.fileName ?? ''), true);
             if (direct !== undefined) return `${name} = ${direct}`;
             const printed = this.printNode(right, 0).trim();
-            const native = (this as any).rustListLocalSafeDictRow(rhs, printed) ?? (this as any).rustH105R01OptDictRead(rhs, printed);
+            const native = (this as any).rustListLocalSafeDictRow(rhs, printed) ?? (this as any).rustOptDictRead(rhs, printed);
             return `${name} = ${native ?? `${printed}.into_opt_dict()`}`;
         }
         return `${name} = ${this.rustOptListLiteralSome(right) ?? `${this.printNode(right, 0).trim()}.into_opt_list()`}`;
@@ -20344,13 +20344,13 @@ export class RustTranspiler extends BaseTranspiler {
         if (isReturnStatement(up)) return up.expression === n;
         if (isArrayLiteralExpression(up)) return !(isBinaryExpression(up.parent) && up.parent.left === up);
         if (isBinaryExpression(up) && up.right === n && up.operatorToken.kind === SyntaxKind.EqualsToken && isElementAccessExpression(up.left) && up.parent?.kind === SyntaxKind.ExpressionStatement) {
-            return isIdentifier(up.left.expression) && !this.rustIdentifierRefersToDeclaration(up.left.expression, this.rustDeclarationOfIdentifier(n) as any);
+            return isIdentifier(up.left.expression) && !this.identifierRefersToDeclaration(up.left.expression, this.rustDeclarationOfIdentifier(n) as any);
         }
         if (!isCallExpression(up) || up.expression === n || !isPropertyAccessExpression(up.expression)) return false;
         const callee = String(up.expression.name.text);
         const at = Array.from(up.arguments).indexOf(n);
-        if (isIdentifier(up.expression.expression)) return at === 0 && RustTranspiler.RUST_BUILT_BOX_RECEIVER_METHODS.has(callee) && !this.rustIdentifierRefersToDeclaration(up.expression.expression, this.rustDeclarationOfIdentifier(n) as any);
-        if (callee === 'append' && at === 0 && up.arguments.length === 1 && up.parent?.kind === SyntaxKind.ExpressionStatement && this.rustWsCacheField(up.expression.expression)) return true;
+        if (isIdentifier(up.expression.expression)) return at === 0 && RustTranspiler.RUST_BUILT_BOX_RECEIVER_METHODS.has(callee) && !this.identifierRefersToDeclaration(up.expression.expression, this.rustDeclarationOfIdentifier(n) as any);
+        if (callee === 'append' && at === 0 && up.arguments.length === 1 && up.parent?.kind === SyntaxKind.ExpressionStatement && this.wsCacheField(up.expression.expression)) return true;
         if (up.expression.expression.kind !== SyntaxKind.ThisKeyword || RustTranspiler.RUST_HANDED_DICT_EXTEND.has(callee) || RustTranspiler.RUST_HANDED_DICT_OMIT.has(callee)) return false;
         if (this.rustTypedParamsSlot(up, at)) return literalDict || RustTranspiler.RUST_BUILT_HELPER_RETURNS[String((init.expression as any).name.text)] === 'dict'
             || (RustTranspiler.RUST_BUILT_HELPER_RETURNS[String((init.expression as any).name.text)] === undefined && this.rustBuiltReturnSourceKind(init) === 'dict')
@@ -20366,7 +20366,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (!isIdentifier(head)) return false;
         const d: any = this.rustDeclarationOfIdentifier(head);
         if (d === undefined || d === head || d.name === head) return this.rustProvenMapParam(d);
-        const typedMap = isVariableDeclaration(d) && !this.rustLocalIsReassigned(d, String(head.text)) && this.rustDictLocalIsTyped(d);
+        const typedMap = isVariableDeclaration(d) && !this.localIsReassigned(d, String(head.text)) && this.rustDictLocalIsTyped(d);
         return this.rustProvenMapParam(d) || this.rustHandedDictLocal(d) || (this.rustBorrowedLocalKind(d) === 'dict' && !this.rustOptContainerLocals.has(d)) || typedMap;
     }
     rustHandleTupleMapSlotRead(rhs: any): boolean {
@@ -20443,7 +20443,7 @@ export class RustTranspiler extends BaseTranspiler {
     }
     rustBaseDictParam(d: any): boolean {
         if (d?.kind !== SyntaxKind.Parameter || d.name?.kind !== SyntaxKind.Identifier || d.type === undefined || String(d.type.getText()) !== 'Dict') return false;
-        return RustTranspiler.RUST_BASE_TIER_FILE.test(String(d.getSourceFile().fileName)) && !this.rustTestTierSource(d) && !this.rustLocalIsReassigned(d, String(d.name.text));
+        return RustTranspiler.RUST_BASE_TIER_FILE.test(String(d.getSourceFile().fileName)) && !this.rustTestTierSource(d) && !this.localIsReassigned(d, String(d.name.text));
     }
     rustDeepExtendOfMaps(call: any): boolean {
         if (!this.rustBaseCallNamed(call, RUST_DEEP_EXTEND_SET) || this.rustTestTierSource(call) || call.arguments.length < 2) return false;
@@ -20460,9 +20460,9 @@ export class RustTranspiler extends BaseTranspiler {
             const init: any = this.rustSkipWrappers(d.initializer);
             const plainLiteral = (e: any): boolean => e !== undefined && isObjectLiteralExpression(e) && this.rustPlainDictLiteral(e) && e.properties.every((p: any) => p.kind === SyntaxKind.PropertyAssignment);
             const mapCall = (e: any): boolean => e !== undefined && isCallExpression(e) && (this.rustOmitOfDict(e) || this.rustBuiltReturnSourceKind(e) === 'dict');
-            if ((d.parent?.flags & NodeFlags.Const) !== 0) return (plainLiteral(init) || mapCall(init)) && !this.rustLocalIsReassigned(d, String(d.name.text));
+            if ((d.parent?.flags & NodeFlags.Const) !== 0) return (plainLiteral(init) || mapCall(init)) && !this.localIsReassigned(d, String(d.name.text));
             if (!plainLiteral(init)) return false;
-            const fn: any = this.rustEnclosingFunction(d);
+            const fn: any = this.enclosingFunction(d);
             return (this.rustScopeNameNodes(fn, String(d.name.text)) as any[]).every((n: any) => {
                 if (!isIdentifier(n) || n === d.name || this.rustDeclaredNode(n) !== d) return true;
                 const up: any = n.parent;
@@ -20476,7 +20476,7 @@ export class RustTranspiler extends BaseTranspiler {
         return args.every(proven) || (proven(args[args.length - 1]) && !this.rustInitReadsTaggedStore(call));
     }
     rustElementSiblingsAlike(declaration: any, name: string, init: any): boolean {
-        const scope: any = this.rustEnclosingFunction(declaration);
+        const scope: any = this.enclosingFunction(declaration);
         if (scope === undefined || init === undefined) return false;
         const dict = this.rustDictElementSource(init);
         if (!dict && !this.rustListElementSource(init)) return false;
@@ -20494,14 +20494,14 @@ export class RustTranspiler extends BaseTranspiler {
         const target: any = this.rustDeclarationOfIdentifier(left);
         const row: any = this.rustDeclarationOfIdentifier(n);
         if (target === undefined || row === undefined || target === row || !isVariableDeclaration(target) || !isVariableDeclaration(row)) return false;
-        if (!this.rustDictElementSource(this.rustSkipWrappers(row.initializer)) || this.rustEnclosingFunction(target) !== this.rustEnclosingFunction(row) || (target.parent?.flags & NodeFlags.Let) === 0 || target.pos > row.pos) return false;
+        if (!this.rustDictElementSource(this.rustSkipWrappers(row.initializer)) || this.enclosingFunction(target) !== this.enclosingFunction(row) || (target.parent?.flags & NodeFlags.Let) === 0 || target.pos > row.pos) return false;
         if (this.rustBorrowedLocalKind(target) !== undefined || this.rustDictLocalIsTyped(target) || this.rustNilLocalKind(target) !== undefined || this.rustReadBearerKindOfDeclaration(target) !== false) return false;
         this.rustZgSiblingRows.add(row);
         return true;
     }
     private rustZgSiblingRows = new WeakSet<any>();
     rustLiteralSiblingsAlike(declaration: any, name: string): boolean {
-        const scope: any = this.rustEnclosingFunction(declaration);
+        const scope: any = this.enclosingFunction(declaration);
         if (scope === undefined || ((declaration.parent as any).flags & NodeFlags.Const) === 0) return false;
         return (this.rustScopeNameNodes(scope, name) as any[]).every((n: any) => {
             if (n === declaration || !this.rustBindsName(n, name)) return true;
@@ -20511,7 +20511,7 @@ export class RustTranspiler extends BaseTranspiler {
         });
     }
     rustSiblingBindingsAlike(declaration: any, name: string, init: any): boolean {
-        const scope: any = this.rustEnclosingFunction(declaration);
+        const scope: any = this.enclosingFunction(declaration);
         if (scope === undefined || init === undefined || !isCallExpression(init) || !isPropertyAccessExpression(init.expression)) return false;
         const method = String(init.expression.name.text);
         return (this.rustScopeNameNodes(scope, name) as any[]).every((n: any) => {
@@ -20533,8 +20533,8 @@ export class RustTranspiler extends BaseTranspiler {
         let typed: any;
         try { typed = this.rustTypedSignature(fn); } catch (e) { return false; }
         const slot = typed?.params?.[at];
-        if (slot === undefined && String(fn.name?.text) === 'sign' && at === 3) return this.rustSignParamsProvenMap(fn) && !this.rustLocalIsReassigned(d, String(d.name.text));
-        return slot !== undefined && String(slot.rustType).startsWith('impl Into<crate::Params>') && !this.rustLocalIsReassigned(d, String(d.name.text));
+        if (slot === undefined && String(fn.name?.text) === 'sign' && at === 3) return this.rustSignParamsProvenMap(fn) && !this.localIsReassigned(d, String(d.name.text));
+        return slot !== undefined && String(slot.rustType).startsWith('impl Into<crate::Params>') && !this.localIsReassigned(d, String(d.name.text));
     }
     rustParamsDictSlot(d: any): boolean { return !(d?.kind !== SyntaxKind.Parameter || !isIdentifier(d.name) || String(d.name.text) !== 'params') && this.rustCachedBool(this.rustParamsDictDecisions, d, () => this.rustParamsDictSlotUncached(d)); }
     private rustParamsDictDecisions = new WeakMap<any, boolean>();
@@ -20566,14 +20566,14 @@ export class RustTranspiler extends BaseTranspiler {
                 uses++;
                 return callee2 !== undefined && RustTranspiler.RUST_BASE_TIER_FILE.test(String(callee2.getSourceFile().fileName));
             }
-            if (this.rustH105R04ParamsInUse(n, up)) { uses++; return true; }
+            if (this.rustParamsDictInUse(n, up)) { uses++; return true; }
             let arm: any = n;
             while (arm.parent?.kind === SyntaxKind.ParenthesizedExpression) arm = arm.parent;
             const cond: any = arm.parent;
             if (!isConditionalExpression(cond) || cond.condition === arm) return false;
             const other: any = this.rustSkipWrappers(cond.whenTrue === arm ? cond.whenFalse : cond.whenTrue);
             const decl: any = cond.parent;
-            if (this.rustH105R04ParamsDictTernaryUse(d, n, other, decl)) { uses++; if (!this.rustLocalLastUse(n, d)) clonedArm = true; return true; }
+            if (this.rustParamsDictTernaryUse(d, n, other, decl)) { uses++; if (!this.rustLocalLastUse(n, d)) clonedArm = true; return true; }
             if (other === undefined || !isCallExpression(other) || !((other.arguments.length === 2 && this.rustBaseCallNamed(other, RustTranspiler.RUST_HANDED_DICT_OMIT)) || this.rustHandedRestOmit(other))) return false;
             const head: any = this.rustSkipWrappers(other.arguments[0]);
             if (head === undefined || !isIdentifier(head) || this.rustDeclaredNode(head) !== d) return false;
@@ -20591,7 +20591,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (fn?.kind !== SyntaxKind.MethodDeclaration || fn.body === undefined || this.rustTestTierSource(d) || !RustTranspiler.RUST_BASE_TIER_FILE.test(String(fn.getSourceFile().fileName))) return false;
         const ret: any = fn.type;
         if (ret?.kind !== SyntaxKind.TupleType || ret.elements.length !== 2 || String(ret.elements[1].getText()) !== 'Dict') return false;
-        return !this.rustLocalIsReassigned(d, String(d.name.text));
+        return !this.localIsReassigned(d, String(d.name.text));
     }
     rustProvenMapParam(d: any): boolean { return this.rustTypedParamsParam(d) || this.rustHelperParamsProvenMap(d); }
     rustHelperParamsProvenMap(d: any): boolean {
@@ -20602,7 +20602,7 @@ export class RustTranspiler extends BaseTranspiler {
         const at = Array.from(fn.parameters).indexOf(d);
         if (at !== fn.parameters.length - 1 || (fn.modifiers ?? []).some((x: any) => x.kind === SyntaxKind.OverrideKeyword)) return false;
         const name = String(fn.name.text);
-        if (!/^[a-z][A-Za-z0-9]*$/.test(name) || this.rustTypedUnified.has(name) || this.rustLocalIsReassigned(d, String(d.name.text))) return false;
+        if (!/^[a-z][A-Za-z0-9]*$/.test(name) || this.rustTypedUnified.has(name) || this.localIsReassigned(d, String(d.name.text))) return false;
         const file = String(fn.getSourceFile().fileName).replace(/\\/g, '/');
         const m = /^(.*ts\/src\/)((?:prediction\/)?[a-z0-9]+)\.ts$/.exec(file);
         if (m === null) return false;
@@ -21017,7 +21017,7 @@ export class RustTranspiler extends BaseTranspiler {
             || this.rustSafeMarketLocalOf(node) !== undefined || this.rustMarketSlotParamOf(node) !== undefined || this.rustTypedMarketLocalOf(node) !== undefined
             || this.rustCurrencySlotParamOf(node) !== undefined || this.rustCurrencyLocalOf(node) !== undefined) return `&${text}`;
         if (isVariableDeclaration(declaration) && !this.rustTestTierSource(call) && this.rustHandedDictLocal(declaration)
-            && (this.rustLocalIsReassigned(declaration, String((declaration.name as any).text)) || this.rustOmitOfDictInit(declaration))) return `&${text}`;
+            && (this.localIsReassigned(declaration, String((declaration.name as any).text)) || this.rustOmitOfDictInit(declaration))) return `&${text}`;
         if (this.rustBearerReaderLend(node) && this.rustDictBearerDeclaration(node) !== undefined) return `&${text}`;
         if (this.rustMarketStoreElementOf(node) !== undefined) return `&*${text}`;
         if (this.rustUntilHeadReaderUse(node) && this.rustUntilHeadSlot(declaration)) return `&${text}`;
@@ -21078,11 +21078,11 @@ export class RustTranspiler extends BaseTranspiler {
         const callee: any = node?.expression;
         if (!isCallExpression(node) || !isPropertyAccessExpression(callee)) return undefined;
         const onSelf = callee.expression.kind === SyntaxKind.ThisKeyword;
-        if (!onSelf && !(isIdentifier(callee.expression) && this.rustCallsTestExchange(node) && (!this.rustOptBoolReading || !this.rustH143R02IsSafeMethodsTest(node)))) return undefined;
+        if (!onSelf && !(isIdentifier(callee.expression) && this.rustCallsTestExchange(node) && (!this.rustOptBoolReading || !this.rustIsSafeMethodsTest(node)))) return undefined;
         const twins = (onSelf
             ? (this.rustOptBoolReading ? RustTranspiler.RUST_OPT_BOOL_READERS : RustTranspiler.RUST_OPT_READERS)
-            : (this.rustOptBoolReading ? RustTranspiler.RUST_H143R02_TEST_OPT_BOOL_READERS : RustTranspiler.RUST_TEST_OPT_READERS))[String(callee.name.text)];
-        const testBool = !onSelf && this.rustOptBoolReading && !this.rustH143R02IsSafeMethodsTest(node);
+            : (this.rustOptBoolReading ? RustTranspiler.RUST_TEST_OPT_BOOL_READERS : RustTranspiler.RUST_TEST_OPT_READERS))[String(callee.name.text)];
+        const testBool = !onSelf && this.rustOptBoolReading && !this.rustIsSafeMethodsTest(node);
         if (twins === undefined || node.arguments.length < 2 || (!testBool && !this.rustCalleeIsRuntimeBase(node))) return undefined;
         const key: any = node.arguments[1];
         const literal = isStringLiteralLikeNode(key) && !(String(key.text) in this.StringLiteralReplacements) && !/["\\]/.test(String(key.text));
@@ -21091,13 +21091,13 @@ export class RustTranspiler extends BaseTranspiler {
     }
     rustOptKReader(rust: string): boolean { return this.rustOptBoolReading ? rust === 'safe_bool_k' : RustTranspiler.RUST_OPT_K_READERS.has(rust); }
     rustOptBoolReaderText(kind: string, node: Node): string | undefined {
-        if (!isCallExpression(node) || !isPropertyAccessExpression(node.expression) || !this.rustH143R02BoolOptReceiverOk(node)) return undefined;
+        if (!isCallExpression(node) || !isPropertyAccessExpression(node.expression) || !this.rustBoolOptReceiverOk(node)) return undefined;
         const required = RustTranspiler.RUST_SCALAR_BOOL_HELPERS[String(node.expression.name.text)];
         if (required === undefined) return undefined;
         const args: Node[] = Array.from(node.arguments ?? []);
         const fallback: Node = args.length === required + 1 ? this.unwrapParens(args[required]) : undefined;
         if (kind === 'obool' && args.length === required + 1 && fallback !== undefined) {
-            return this.rustH143R02OptBoolWithFallbackText(node, fallback);
+            return this.rustOptBoolWithFallbackText(node, fallback);
         }
         if (kind === 'obool' ? args.length !== required : (fallback === undefined || this.literalKindOfNode(fallback) !== 'boolean')) return undefined;
         const saved = this.rustOptBoolReading;
@@ -21175,7 +21175,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (alias === undefined || !isVariableDeclaration(alias) || alias.initializer !== top || !isIdentifier(alias.name) || (alias.parent.flags & NodeFlags.Const) === 0) return undefined;
         const source: Node = this.rustDeclaredNode(node);
         if (source === undefined || !isVariableDeclaration(source) || source === alias || !isIdentifier(source.name) || (source.parent.flags & NodeFlags.Const) === 0) return undefined;
-        if (this.rustEnclosingFunction(source) !== this.rustEnclosingFunction(alias) || !this.rustLocalLastUse(node, source)) return undefined;
+        if (this.enclosingFunction(source) !== this.enclosingFunction(alias) || !this.rustLocalLastUse(node, source)) return undefined;
         const sourceInit: Node = this.rustSkipWrappers(source.initializer);
         if (sourceInit === undefined || isIdentifier(sourceInit) || !this.rustLentListSource(sourceInit)) return undefined;
         return source;
@@ -21199,12 +21199,12 @@ export class RustTranspiler extends BaseTranspiler {
             || !/\/ts\/src\/[^/]+\.ts$/.test(this.provenDictFieldPath(left)) || this.rustHelperWriteReadsRoot(row, (left.parent as any).right)) return undefined;
         const declaration: any = this.rustSingleLocalDeclaration(list);
         if (declaration === undefined || !isVariableDeclaration(declaration) || !this.rustLentListLocal(declaration) || !this.rustDefaultedListRead(this.rustSkipWrappers(declaration.initializer))) return undefined;
-        const listSym = this.rustSymbolOf(list);
-        const indexSym = this.rustSymbolOf(index);
-        const same = (n: any, sym: any): boolean => n !== undefined && isIdentifier(n) && sym !== undefined && this.rustSymbolOf(n) === sym;
+        const listSym = this.symbolOf(list);
+        const indexSym = this.symbolOf(index);
+        const same = (n: any, sym: any): boolean => n !== undefined && isIdentifier(n) && sym !== undefined && this.symbolOf(n) === sym;
         let loop: any = left;
         while (loop !== undefined && !(isForStatement(loop) && same((loop as any).condition?.left, indexSym))) loop = loop.parent;
-        if (loop === undefined || this.rustEnclosingFunction(loop) !== this.rustEnclosingFunction(left)) return undefined;
+        if (loop === undefined || this.enclosingFunction(loop) !== this.enclosingFunction(left)) return undefined;
         const init: any = loop.initializer;
         const first: any = init !== undefined && isVariableDeclarationList(init) && init.declarations.length === 1 ? init.declarations[0] : undefined;
         const cond: any = loop.condition;
@@ -21242,8 +21242,8 @@ export class RustTranspiler extends BaseTranspiler {
             || !/\/ts\/src\/[^/]+\.ts$/.test(this.provenDictFieldPath(left)) || this.rustHelperWriteReadsRoot(row, (left.parent as any).right)) return undefined;
         const declaration: any = this.rustSingleLocalDeclaration(list);
         if (declaration === undefined || !isVariableDeclaration(declaration) || !this.rustLentListLocal(declaration) || !this.rustDefaultedListRead(this.rustSkipWrappers(declaration.initializer))) return undefined;
-        const listSym = this.rustSymbolOf(list);
-        const mentions = (n: any): boolean => n !== undefined && ((isIdentifier(n) && this.rustSymbolOf(n) === listSym) || (n.forEachChild((c: any) => mentions(c) || undefined) ?? false));
+        const listSym = this.symbolOf(list);
+        const mentions = (n: any): boolean => n !== undefined && ((isIdentifier(n) && this.symbolOf(n) === listSym) || (n.forEachChild((c: any) => mentions(c) || undefined) ?? false));
         const stmt: any = left.parent?.parent;
         if (!isBinaryExpression(left.parent) || stmt?.kind !== SyntaxKind.ExpressionStatement) return undefined;
         const thenBlock: any = isBlock(stmt.parent) ? stmt.parent : undefined;
@@ -21261,7 +21261,7 @@ export class RustTranspiler extends BaseTranspiler {
             && (firstDecl.parent.flags & NodeFlags.Const) !== 0 ? this.rustSkipWrappers(firstDecl.initializer) : undefined;
         const callee: any = init !== undefined && isCallExpression(init) && isPropertyAccessExpression(init.expression) ? init.expression : undefined;
         if (callee === undefined || callee.expression.kind !== SyntaxKind.ThisKeyword || String(callee.name.text) !== 'safeDict' || init.arguments.length !== 2
-            || !isIdentifier(this.rustSkipWrappers(init.arguments[0])) || this.rustSymbolOf(this.rustSkipWrappers(init.arguments[0])) !== listSym
+            || !isIdentifier(this.rustSkipWrappers(init.arguments[0])) || this.symbolOf(this.rustSkipWrappers(init.arguments[0])) !== listSym
             || !isNumericLiteral(this.rustSkipWrappers(init.arguments[1])) || this.rustSkipWrappers(init.arguments[1]).text !== '0') return undefined;
         const calleeDecl: any = this.rustScalarCallee(init);
         if (calleeDecl === undefined || !RustTranspiler.RUST_BASE_TIER_FILE.test(String(calleeDecl.getSourceFile().fileName))) return undefined;
@@ -21300,7 +21300,7 @@ export class RustTranspiler extends BaseTranspiler {
         return declaration !== undefined && RustTranspiler.RUST_BASE_TIER_FILE.test(String(declaration.getSourceFile().fileName));
     }
     rust87rdPushedLocal(declaration: VariableDeclaration, name: string): boolean {
-        const fn: Node | undefined = this.rustEnclosingFunction(declaration);
+        const fn: Node | undefined = this.enclosingFunction(declaration);
         if (fn === undefined || isSourceFile(fn)) return false;
         let pushed = false;
         for (const n of this.rustScopeNameNodes(fn, name)) {
@@ -21323,11 +21323,11 @@ export class RustTranspiler extends BaseTranspiler {
         if (this.rustNilListAssignedFirst(declaration)) return this.rustBuiltListLocal(declaration);
         if (init === undefined) return false;
         if (isArrayLiteralExpression(init)) return this.rustBuiltListLocal(declaration);
-        if (this.rustDefaultedListRead(init) && isIdentifier(declaration.name) && this.rustLocalIsReassigned(declaration, String(declaration.name.text))) return this.rustBuiltListLocal(declaration);
+        if (this.rustDefaultedListRead(init) && isIdentifier(declaration.name) && this.localIsReassigned(declaration, String(declaration.name.text))) return this.rustBuiltListLocal(declaration);
         if (this.rustDefaultedListRead(init) && isIdentifier(declaration.name) && this.rust87rdPushedLocal(declaration, String(declaration.name.text))) return this.rustBuiltListLocal(declaration);
         if ((this.rustPushedListCallInit(init) || this.rustSafeDictListSlotInit(init) !== undefined) && isIdentifier(declaration.name) && this.rust87rdPushedLocal(declaration, String(declaration.name.text))) return this.rustBuiltListLocal(declaration);
-        if (this.rustBuiltListConcatInit(init) && isIdentifier(declaration.name) && this.rustLocalIsReassigned(declaration, String(declaration.name.text))) return this.rustBuiltListLocal(declaration);
-        if (this.rust65iFilterByCall(init) && isIdentifier(declaration.name) && this.rustLocalIsReassigned(declaration, String(declaration.name.text))) return this.rustBuiltListLocal(declaration);
+        if (this.rustBuiltListConcatInit(init) && isIdentifier(declaration.name) && this.localIsReassigned(declaration, String(declaration.name.text))) return this.rustBuiltListLocal(declaration);
+        if (this.rust65iFilterByCall(init) && isIdentifier(declaration.name) && this.localIsReassigned(declaration, String(declaration.name.text))) return this.rustBuiltListLocal(declaration);
         if (this.rustArrayGuardedTernary(init) && isIdentifier(declaration.name)) return this.rustBuiltListLocal(declaration);
         if (this.rustBuiltListAliasListInit(init, declaration) && isIdentifier(declaration.name)) return this.rustBuiltListLocal(declaration);
         if (!this.rustLentListSource(init)) return false;
@@ -21337,8 +21337,8 @@ export class RustTranspiler extends BaseTranspiler {
         const slice = this.rust64iBaseSliceInit(init) || this.rust66cBookCacheRead(init) !== undefined;
         if (!slice && (type === undefined || !this.getChecker().isArrayType(type))) return false;
         const name = String(declaration.name.text);
-        const fn: any = this.rustEnclosingFunction(declaration);
-        if (fn === undefined || isSourceFile(fn) || this.rustLocalIsReassigned(declaration, name)) return false;
+        const fn: any = this.enclosingFunction(declaration);
+        if (fn === undefined || isSourceFile(fn) || this.localIsReassigned(declaration, name)) return false;
         if (this.rustReadBearerKindOfDeclaration(declaration) !== false || this.rustDictLocalIsTyped(declaration) || this.rustVecLocalIsTyped(declaration)
             || this.rustNestedDictLocalIsTyped(declaration) || this.rustMarketLocalKind(declaration) !== false || this.rustBorrowedDictLocal(declaration)
             || this.rustNilLocalKind(declaration) !== undefined || this.rustScalarLocalKind(declaration) !== undefined) return false;
@@ -21353,7 +21353,7 @@ export class RustTranspiler extends BaseTranspiler {
             : ((objectList || splitList) ? this.rustBlockLocalUsesAll(declaration, name, accept) : this.rustLocalUsesAll(declaration, name, false, accept)));
         const safe = usesAll((n: any) => {
             if (this.rustIdentifierIsPropertyName(n)) return !(n.parent?.kind === SyntaxKind.ShorthandPropertyAssignment && n.parent.name === n);
-            if (!this.rustIdentifierRefersToDeclaration(n, declaration) || this.rustEnclosingFunction(n) !== fn) return false;
+            if (!this.identifierRefersToDeclaration(n, declaration) || this.enclosingFunction(n) !== fn) return false;
             let at: any = n;
             while ((isAsExpression(at.parent) || isParenthesizedExpression(at.parent)) && at.parent.expression === at) at = at.parent;
             const up: any = at.parent;
@@ -21428,12 +21428,12 @@ export class RustTranspiler extends BaseTranspiler {
         if (!RustTranspiler.RUST_PRO_TIER_FILE.test(String(declaration.getSourceFile().fileName))) return false;
         const nilStart = declaration.initializer !== undefined && this.literalKindOfNode(this.unwrapParens(declaration.initializer)) === 'null';
         if (!nilStart && !this.rustHandlerTableValue(declaration.initializer, false)) return false;
-        const fn: any = this.rustEnclosingFunction(declaration);
+        const fn: any = this.enclosingFunction(declaration);
         if (fn === undefined || isSourceFile(fn)) return false;
         let calls = 0;
         let reads = 0;
         const ok = this.rustBlockLocalUsesAll(declaration, String(declaration.name.text), (n: any) => {
-            if (this.rustEnclosingFunction(n) !== fn) return false;
+            if (this.enclosingFunction(n) !== fn) return false;
             const up: any = n.parent;
             if (isBinaryExpression(up) && this.isEqualityOp(up.operatorToken.kind)) return this.literalKindOfNode(this.unwrapParens(up.left === n ? up.right : up.left)) === 'null';
             if (isPropertyAccessExpression(up) && up.expression === n && String(up.name.text) === 'call' && isCallExpression(up.parent) && up.parent.expression === up) return ++calls > 0;
@@ -21515,7 +21515,7 @@ export class RustTranspiler extends BaseTranspiler {
                 seen.add(d);
                 if (isVariableDeclaration(d)) {
                     if (d.initializer === undefined || !valueOk(d.initializer)) return false;
-                    const fn: any = this.rustEnclosingFunction(d);
+                    const fn: any = this.enclosingFunction(d);
                     if (fn === undefined) return false;
                     let ok = true;
                     const visit = (n: any) => {
@@ -21539,7 +21539,7 @@ export class RustTranspiler extends BaseTranspiler {
                     if (this.rustWsParamWritten(d.parent, d)) return false;
                     let calls = 0;
                     for (const file of files) {
-                        for (const n of this.rustScopeIndex(file).nodes as any[]) {
+                        for (const n of this.scopeIndex(file).nodes as any[]) {
                             if (isPropertyAccessExpression(n) && n.expression.kind === SyntaxKind.ThisKeyword && String(n.name.text) === name) {
                                 const up: any = n.parent;
                                 if (!isCallExpression(up) || up.expression !== n || up.arguments.length > index && !valueOk(up.arguments[index])) return false;
@@ -21560,7 +21560,7 @@ export class RustTranspiler extends BaseTranspiler {
         };
         let writes = 0;
         for (const file of files) {
-            for (const n of this.rustScopeIndex(file).nodes as any[]) {
+            for (const n of this.scopeIndex(file).nodes as any[]) {
                 if (n.kind === SyntaxKind.ShorthandPropertyAssignment && String(n.name.text) === 'method') return false;
                 if (n.kind === SyntaxKind.PropertyAssignment && (isStringLiteralLikeNode(n.name) || isIdentifier(n.name)) && String(n.name.text) === 'method') { if (!valueOk(n.initializer)) return false; writes++; }
                 if (isBinaryExpression(n) && n.operatorToken.kind === SyntaxKind.EqualsToken) {
@@ -21682,12 +21682,12 @@ export class RustTranspiler extends BaseTranspiler {
     rustWsUrlLocalUncached(declaration: any): boolean {
         const list: any = declaration.parent;
         if (list?.kind !== SyntaxKind.VariableDeclarationList || list.declarations.length !== 1 || list.parent?.kind !== SyntaxKind.VariableStatement || !this.rustWsUrlRead(declaration.initializer)) return false;
-        const scope: any = this.rustEnclosingFunction(declaration);
+        const scope: any = this.enclosingFunction(declaration);
         if (scope === undefined || isSourceFile(scope)) return false;
         let uses = 0;
         const ok = this.rustLocalUsesAll(declaration, String(declaration.name.text), false, (n) => {
             const call: any = n.parent;
-            if (this.rustEnclosingFunction(n) !== scope || !isCallExpression(call) || call.expression === n) return false;
+            if (this.enclosingFunction(n) !== scope || !isCallExpression(call) || call.expression === n) return false;
             if (!(call.arguments[0] === n && this.rustWsWatchSlot(call, 0)) && !this.rustWsUrlVenueSlot(n)) return false;
             uses++;
             return true;
@@ -21710,7 +21710,7 @@ export class RustTranspiler extends BaseTranspiler {
     rustWsUrlsDictAlias(node: Node): boolean {
         const declaration: Node | undefined = this.rustDeclaredNode(node);
         if (declaration === undefined || !isVariableDeclaration(declaration) || declaration.name === node || declaration.initializer === undefined
-            || (declaration.parent?.flags & NodeFlags.Const) === 0 || this.rustEnclosingFunction(declaration) !== this.rustEnclosingFunction(node)) return false;
+            || (declaration.parent?.flags & NodeFlags.Const) === 0 || this.enclosingFunction(declaration) !== this.enclosingFunction(node)) return false;
         const init: Expression = this.unwrapParens(declaration.initializer);
         if (!isCallExpression(init) || !isPropertyAccessExpression(init.expression) || init.expression.expression.kind !== SyntaxKind.ThisKeyword
             || String(init.expression.name.text) !== 'safeDict' || init.arguments.length < 2 || !isStringLiteral(init.arguments[1])) return false;
@@ -21758,7 +21758,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (known === undefined) {
             known = false;
             const list: any = declaration.parent;
-            if (this.rustH141R01SafeValueRejectLocal(declaration)) {
+            if (this.rustSafeValueRejectLocal(declaration)) {
                 known = true;
             } else if (list?.kind === SyntaxKind.VariableDeclarationList && list.declarations.length === 1 && this.rustWsFlightSource(declaration.initializer)) {
                 let uses = 0;
@@ -21815,7 +21815,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (!this.rustWsFlightLocal(declaration)) return undefined;
         const read = this.rustWsFlightSafeRead(this.unwrapParens(declaration.initializer));
         if (read !== undefined) return `${indent}let mut ${varName}: ${RustTranspiler.RUST_FLIGHT_TYPE} = ${this.rustClientHandleReceiver(read.access.plan, false)}.get_future(${this.rustWsKeyText(read.key)})`;
-        if (this.rustH141R01SafeValueRejectLocal(declaration)) return `${indent}let mut ${varName}: ${RustTranspiler.RUST_FLIGHT_TYPE} = ${RustTranspiler.RUST_FLIGHT_TYPE}::from_value(&${this.printNode(declaration.initializer, 0).trim()})`;
+        if (this.rustSafeValueRejectLocal(declaration)) return `${indent}let mut ${varName}: ${RustTranspiler.RUST_FLIGHT_TYPE} = ${RustTranspiler.RUST_FLIGHT_TYPE}::from_value(&${this.printNode(declaration.initializer, 0).trim()})`;
         return `${indent}let mut ${varName}: ${RustTranspiler.RUST_FLIGHT_TYPE} = ${this.printNode(declaration.initializer, 0).trim()}`;
     }
     rustWsFlightBox(node: any, text: string): string {
@@ -21836,7 +21836,7 @@ export class RustTranspiler extends BaseTranspiler {
         const stmt: any = declaration.parent?.parent;
         const block: any = stmt?.parent;
         if (stmt?.kind !== SyntaxKind.VariableStatement || block === undefined || !isBlock(block)) return undefined;
-        const fn: any = this.rustEnclosingFunction(declaration);
+        const fn: any = this.enclosingFunction(declaration);
         if (fn === undefined) return undefined;
         let split: any;
         let writes = 0;
@@ -21861,7 +21861,7 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return writes === 1 ? split : undefined;
     }
-    rustWsCacheField(node: any): boolean {
+    wsCacheField(node: any): boolean {
         const n: any = this.unwrapParens(node);
         if (n === undefined || !isPropertyAccessExpression(n) || n.expression.kind !== SyntaxKind.ThisKeyword || !isIdentifier(n.name)) return false;
         const name = String(n.name.text);
@@ -21887,7 +21887,7 @@ export class RustTranspiler extends BaseTranspiler {
     rustWsCacheCtor(node: any): boolean {
         const n: any = this.unwrapParens(node);
         if (n?.kind !== SyntaxKind.NewExpression || !isIdentifier(n.expression) || !RustTranspiler.RUST_CACHE_CTORS.has(String(n.expression.text))) return false;
-        if (/ts[\\/]src[\\/]test[\\/]/.test(String(n.getSourceFile().fileName)) && !this.rustH141R02TestCacheFile(n)) return false;
+        if (/ts[\\/]src[\\/]test[\\/]/.test(String(n.getSourceFile().fileName)) && !this.rustIsTestCacheFile(n)) return false;
         const declaration: any = this.rustScalarCallee(n);
         return declaration !== undefined && /ts[\\/]src[\\/]base[\\/]ws[\\/]Cache\.ts$/.test(String(declaration.getSourceFile?.()?.fileName ?? ''));
     }
@@ -21918,13 +21918,13 @@ export class RustTranspiler extends BaseTranspiler {
     rustWsCacheLocalWrite(n: any, optional: boolean, allowValue = false): boolean {
         const p: any = n.parent;
         if (!isBinaryExpression(p) || p.left !== n || p.operatorToken.kind !== SyntaxKind.EqualsToken || p.parent?.kind !== SyntaxKind.ExpressionStatement) return false;
-        return this.rustWsCacheCtor(p.right) || (optional && (this.rustWsCacheUndefined(p.right) || this.rustWsCacheField(p.right) || this.rustWsCacheOptSource(p.right, false) || allowValue));
+        return this.rustWsCacheCtor(p.right) || (optional && (this.rustWsCacheUndefined(p.right) || this.wsCacheField(p.right) || this.rustWsCacheOptSource(p.right, false) || allowValue));
     }
     rustWsCacheFieldWriteBack(n: any): boolean {
         let up: any = n;
         while (isParenthesizedExpression(up.parent)) up = up.parent;
         const p: any = up.parent;
-        return isBinaryExpression(p) && p.right === up && p.operatorToken.kind === SyntaxKind.EqualsToken && this.rustWsCacheField(p.left) && p.parent?.kind === SyntaxKind.ExpressionStatement;
+        return isBinaryExpression(p) && p.right === up && p.operatorToken.kind === SyntaxKind.EqualsToken && this.wsCacheField(p.left) && p.parent?.kind === SyntaxKind.ExpressionStatement;
     }
     rustWsCacheLocal(declaration: any): 'opt' | 'cache' | undefined {
         const slot = declaration?.kind === SyntaxKind.BindingElement && isIdentifier(declaration.name);
@@ -21934,9 +21934,9 @@ export class RustTranspiler extends BaseTranspiler {
             known = null;
             const list: any = declaration.parent;
             const init: any = this.unwrapParens(declaration.initializer);
-            const h141Opt = !slot && init !== undefined && !this.rustWsCacheCtor(init) && this.rustH141R02CacheLocalInit(declaration);
-            const kind = slot ? (this.rustWsTupleCacheSlot(declaration) || this.rustH141R02TupleCacheSlot(declaration) ? 'opt' : undefined)
-                : init === undefined ? undefined : (this.rustWsCacheCtor(init) ? 'cache' : (this.rustWsCacheField(init) || this.rustWsCacheOptSource(init, false) || this.rustWsWatchResultKind(init) === 'cache' || this.rustWsDeclaredCacheWatch(declaration) || (this as any).rustH105R05WatchedCacheLocal(declaration) || h141Opt ? 'opt' : undefined));
+            const cacheLocalOpt = !slot && init !== undefined && !this.rustWsCacheCtor(init) && this.rustWsCacheLocalInit(declaration);
+            const kind = slot ? (this.rustWsTupleCacheSlot(declaration) || this.rustTupleCacheSlot(declaration) ? 'opt' : undefined)
+                : init === undefined ? undefined : (this.rustWsCacheCtor(init) ? 'cache' : (this.wsCacheField(init) || this.rustWsCacheOptSource(init, false) || this.rustWsWatchResultKind(init) === 'cache' || this.rustWsDeclaredCacheWatch(declaration) || (this as any).rustWatchedCacheLocal(declaration) || cacheLocalOpt ? 'opt' : undefined));
             if (kind !== undefined && (slot || (list?.kind === SyntaxKind.VariableDeclarationList && list.declarations.length === 1))) {
                 const forms = new Map<Node, 'bare' | 'box' | 'test' | 'len' | 'split' | 'llen' | 'lret'>();
                 const split: any = kind === 'opt' && !slot ? this.rustWsCacheListSplit(declaration) : undefined;
@@ -21947,25 +21947,25 @@ export class RustTranspiler extends BaseTranspiler {
                     ok = this.rustLocalUsesAll(declaration, String(declaration.name.text), false, (n) => {
                         const p: any = n.parent;
                         if ((isPropertyAccessExpression(p) || p?.kind === SyntaxKind.PropertyAssignment) && p.name === n) return true;
-                        if (!this.rustIdentifierRefersToDeclaration(n, declaration)) {
+                        if (!this.identifierRefersToDeclaration(n, declaration)) {
                             const other: any = this.rustDeclarationOfIdentifier(n);
                             return other !== undefined && other !== declaration && this.rustDisjointBinding(other, declaration);
                         }
                         if (split !== undefined && n === split.left) { forms.set(n, 'split'); return true; }
                         if (split !== undefined && n.pos >= split.parent.end) {
-                            if (this.rustEnclosingFunction(n) !== this.rustEnclosingFunction(declaration)) return false;
+                            if (this.enclosingFunction(n) !== this.enclosingFunction(declaration)) return false;
                             if (isPropertyAccessExpression(p) && p.expression === n && String(p.name.text) === 'length' && !this.isNativeWriteTargetBase(p)
                                 && !(isBinaryExpression(p.parent) && p.parent.left === p)) { forms.set(n, 'llen'); return true; }
                             if (isReturnStatement(p) && p.expression === n) { forms.set(n, 'lret'); return true; }
                             return false;
                         }
                         if (kind === 'opt' && isBinaryExpression(p) && this.isEqualityOp(p.operatorToken.kind) && this.rustWsCacheUndefined(p.left === n ? p.right : p.left)) { forms.set(n, 'test'); return true; }
-                        if (this.rustWsCacheMethodReceiver(n) || this.rustWsCacheLocalWrite(n, kind === 'opt', h141Opt)) { forms.set(n, 'bare'); return true; }
-                        if (kind === 'cache' && this.rustH141R02CacheParamArgSlot(n)) { forms.set(n, 'bare'); return true; }
+                        if (this.rustWsCacheMethodReceiver(n) || this.rustWsCacheLocalWrite(n, kind === 'opt', cacheLocalOpt)) { forms.set(n, 'bare'); return true; }
+                        if (kind === 'cache' && this.rustWsCacheParamArgSlot(n)) { forms.set(n, 'bare'); return true; }
                         if (this.rustWsCacheFieldWriteBack(n)) { forms.set(n, kind === 'opt' ? 'bare' : 'box'); return true; }
                         if (this.rustWsCacheMapWriteValue(n)) { forms.set(n, 'bare'); return true; }
-                        if ((kind === 'opt' || this.rustH140R07Enabled(declaration) || this.rustH141R02TestCacheFile(declaration)) && this.rustWsCacheLengthRead(n)) { forms.set(n, 'len'); return true; }
-                        if (this.rustWsCacheBoxUse(n) || (h141Opt && isVariableDeclaration(p) && p.initializer === n)) { forms.set(n, 'box'); return true; }
+                        if ((kind === 'opt' || this.rustTestVecHelpersEnabled(declaration) || this.rustIsTestCacheFile(declaration)) && this.rustWsCacheLengthRead(n)) { forms.set(n, 'len'); return true; }
+                        if (this.rustWsCacheBoxUse(n) || (cacheLocalOpt && isVariableDeclaration(p) && p.initializer === n)) { forms.set(n, 'box'); return true; }
                         return false;
                     });
                 } finally {
@@ -22092,7 +22092,7 @@ export class RustTranspiler extends BaseTranspiler {
         return `Value::Int(CacheSlot::size(&${super.printIdentifier(recv)}))`;
     }
     printWsTupleCacheSlot(element: any, printedName: string, read: string, nativeList: boolean, indent: string): string | undefined {
-        if ((nativeList && !this.rustH141R02TupleCacheSlot(element)) || element?.kind !== SyntaxKind.BindingElement || this.rustWsCacheLocal(element) !== 'opt') return undefined;
+        if ((nativeList && !this.rustTupleCacheSlot(element)) || element?.kind !== SyntaxKind.BindingElement || this.rustWsCacheLocal(element) !== 'opt') return undefined;
         return `${indent}let mut ${printedName}: Option<crate::${RustTranspiler.RUST_CACHE_TYPE}> = ${read}.into()`;
     }
     printWsTupleStrSlot(element: Node, printedName: string, read: string, nativeList: boolean, indent: string): string | undefined {
@@ -22123,7 +22123,7 @@ export class RustTranspiler extends BaseTranspiler {
         const subject = this.rustWsCacheUndefined(r) ? l : (this.rustWsCacheUndefined(l) ? r : undefined);
         if (subject === undefined) return undefined;
         let place: string | undefined;
-        if (this.rustWsCacheField(subject)) place = `self.${String(subject.name.text)}`; else if (isIdentifier(subject) && this.rustWsCacheUses.get(subject) === 'test') place = super.printIdentifier(subject);
+        if (this.wsCacheField(subject)) place = `self.${String(subject.name.text)}`; else if (isIdentifier(subject) && this.rustWsCacheUses.get(subject) === 'test') place = super.printIdentifier(subject);
         if (place === undefined) return undefined;
         const equal = op === SyntaxKind.EqualsEqualsToken || op === SyntaxKind.EqualsEqualsEqualsToken;
         return `${place}.${equal ? 'is_none' : 'is_some'}()`;
@@ -22132,7 +22132,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (!isPropertyAccessExpression(node) || String(node.name.text) !== 'hashmap' || !this.rustWsCacheMethodReceiver(node.expression)) return undefined;
         const text = this.rustWsCacheHashmapText(node);
         if (text === undefined) return undefined;
-        if (this.rustH141R02TestCacheFile(node) && isVariableDeclaration(node.parent) && node.parent.initializer === node) return `Value::Dict(${text})`;
+        if (this.rustIsTestCacheFile(node) && isVariableDeclaration(node.parent) && node.parent.initializer === node) return `Value::Dict(${text})`;
         return isCallExpression(node.parent) && node.parent.expression !== node ? `&${text}` : text;
     }
     rustReadOnlyCacheBucket(declaration: any): boolean {
@@ -22148,11 +22148,11 @@ export class RustTranspiler extends BaseTranspiler {
     rustWsCacheHashmapText(node: any): string | undefined {
         if (!isPropertyAccessExpression(node) || String(node.name.text) !== 'hashmap' || !this.rustWsCacheMethodReceiver(node.expression)) return undefined;
         const recv: any = node.expression;
-        if (this.rustWsCacheField(recv)) return `self.${String(recv.name.text)}.hashmap()`;
+        if (this.wsCacheField(recv)) return `self.${String(recv.name.text)}.hashmap()`;
         return isIdentifier(recv) && this.rustWsCacheUses.get(recv) === 'bare' ? `${super.printIdentifier(recv)}.hashmap()` : undefined;
     }
     printWsCacheFieldRead(node: any): string | undefined {
-        if (!this.rustWsCacheField(node)) return undefined;
+        if (!this.wsCacheField(node)) return undefined;
         const place = `self.${String(node.name.text)}`;
         const p: any = node.parent;
         if (this.rustWsCacheMethodReceiver(node) || (isBinaryExpression(p) && p.left === node && rustIsAssignmentOperator(p.operatorToken.kind))) return place;
@@ -22160,7 +22160,7 @@ export class RustTranspiler extends BaseTranspiler {
     }
     printWsCacheWrite(left: any, right: any): string | undefined {
         const rhs: any = this.unwrapParens(right);
-        if (this.rustWsCacheField(left)) {
+        if (this.wsCacheField(left)) {
             const place = `self.${String(left.name.text)}`;
             if (this.rustWsCacheUndefined(rhs)) return `${place} = None`;
             if (this.rustWsCacheCtor(rhs)) return `${place} = Some(${this.printNode(rhs, 0).trim()})`;
@@ -22172,7 +22172,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (!isIdentifier(left) || this.rustWsCacheUses.get(left) !== 'bare') return undefined;
         const declaration: any = this.rustDeclarationOfIdentifier(left);
         const kind = this.rustWsCacheLocal(declaration);
-        if (kind === 'opt' && (this.rustWsCacheField(rhs) || this.rustWsCacheOptSource(rhs, false))) return `${super.printIdentifier(left)} = ${this.rustWsCacheOptText(rhs)}`;
+        if (kind === 'opt' && (this.wsCacheField(rhs) || this.rustWsCacheOptSource(rhs, false))) return `${super.printIdentifier(left)} = ${this.rustWsCacheOptText(rhs)}`;
         if (kind === 'opt') {
             if (this.rustWsCacheUndefined(rhs)) return `${super.printIdentifier(left)} = None`;
             if (this.rustWsCacheCtor(rhs)) return `${super.printIdentifier(left)} = Some(${this.printNode(rhs, 0).trim()})`;
@@ -22188,7 +22188,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (p?.kind === SyntaxKind.ExpressionStatement) return text;
         if (p !== undefined && isVariableDeclaration(p) && p.initializer === up) return text;
         if (isBinaryExpression(p) && p.right === up && p.operatorToken.kind === SyntaxKind.EqualsToken
-            && (this.rustWsCacheField(p.left) || this.rustWsCacheMapEntry(p.left) || (isIdentifier(p.left) && this.rustWsCacheUses.get(p.left) === 'bare'))) return text;
+            && (this.wsCacheField(p.left) || this.rustWsCacheMapEntry(p.left) || (isIdentifier(p.left) && this.rustWsCacheUses.get(p.left) === 'bare'))) return text;
         return `Value::from(${text})`;
     }
     private static readonly RUST_CACHE_MAP_TYPE = 'pro::cache::CacheMap';
@@ -22277,12 +22277,12 @@ export class RustTranspiler extends BaseTranspiler {
         if (declaration === undefined || !isVariableDeclaration(declaration) || declaration.type !== undefined) return undefined;
         const init: any = this.unwrapParens(declaration.initializer);
         if (init === undefined || (!this.rustWsCacheShelfLookup(init) && !this.rustWsCacheShelfEntry(init))) return undefined;
-        const fn: any = this.rustEnclosingFunction(n);
-        if (fn === undefined || fn !== this.rustEnclosingFunction(declaration) || this.rustLocalIsReassigned(declaration, String(map.text))) return undefined;
+        const fn: any = this.enclosingFunction(n);
+        if (fn === undefined || fn !== this.enclosingFunction(declaration) || this.localIsReassigned(declaration, String(map.text))) return undefined;
         const key: any = this.rustSkipWrappers(isElementAccessExpression(init) ? init.argumentExpression : init.arguments[1]);
         if (key === undefined || !isIdentifier(key)) return undefined;
         const keyDeclaration: any = this.rustSingleLocalDeclaration(key);
-        if (keyDeclaration === undefined || this.rustEnclosingFunction(keyDeclaration) !== fn && keyDeclaration.parent !== fn || this.rustLocalIsReassigned(keyDeclaration, String(key.text))) return undefined;
+        if (keyDeclaration === undefined || this.enclosingFunction(keyDeclaration) !== fn && keyDeclaration.parent !== fn || this.localIsReassigned(keyDeclaration, String(key.text))) return undefined;
         const field: any = this.unwrapParens(isElementAccessExpression(init) ? init.expression : init.arguments[0]);
         if (this.rustScopeNameNodes(fn, String(field.name.text)).length !== 1) return undefined;
         const pure = /^(?:safe[A-Z][A-Za-z0-9]*|parseNumber|parseTimeframe|parseToInt|sum|milliseconds)$/;
@@ -22312,12 +22312,12 @@ export class RustTranspiler extends BaseTranspiler {
     rustWsCacheOptSource(node: any, orUndefined: boolean): boolean {
         const n: any = this.unwrapParens(node);
         if (n === undefined) return false;
-        if (this.rustWsCacheMapEntry(n) || this.rustWsCacheMapLookup(n) || orUndefined && (this.rustWsCacheUndefined(n) || this.rustWsCacheField(n))) return true;
+        if (this.rustWsCacheMapEntry(n) || this.rustWsCacheMapLookup(n) || orUndefined && (this.rustWsCacheUndefined(n) || this.wsCacheField(n))) return true;
         if (this.rustWsCacheShelfLocalEntry(n) !== undefined) return true;
         if (isConditionalExpression(n)) {
             const a = this.rustWsCacheOptSource(n.whenTrue, true);
             const b = this.rustWsCacheOptSource(n.whenFalse, true);
-            return a && b && (this.rustWsCacheOptSource(n.whenTrue, false) || this.rustWsCacheOptSource(n.whenFalse, false) || (this.rustWsCacheField(n.whenTrue) && this.rustWsCacheField(n.whenFalse)));
+            return a && b && (this.rustWsCacheOptSource(n.whenTrue, false) || this.rustWsCacheOptSource(n.whenFalse, false) || (this.wsCacheField(n.whenTrue) && this.wsCacheField(n.whenFalse)));
         }
         return false;
     }
@@ -22325,8 +22325,8 @@ export class RustTranspiler extends BaseTranspiler {
         const n: any = this.unwrapParens(node);
         if (this.rustWsCacheUndefined(n)) return 'None';
         if (this.rustWsWatchResultKind(n) === 'cache') return `${this.printNode(n, 0).trim()}.into()`;
-        if (isVariableDeclaration(n?.parent) && this.unwrapParens(n.parent.initializer) === n && (this.rustWsDeclaredCacheWatch(n.parent) || (this as any).rustH105R05WatchedCacheLocal(n.parent) || this.rustH141R02CacheLocalInit(n.parent))) return `${this.printNode(n, 0).trim()}.into()`;
-        if (this.rustWsCacheField(n)) return `self.${String(n.name.text)}.clone()`;
+        if (isVariableDeclaration(n?.parent) && this.unwrapParens(n.parent.initializer) === n && (this.rustWsDeclaredCacheWatch(n.parent) || (this as any).rustWatchedCacheLocal(n.parent) || this.rustWsCacheLocalInit(n.parent))) return `${this.printNode(n, 0).trim()}.into()`;
+        if (this.wsCacheField(n)) return `self.${String(n.name.text)}.clone()`;
         if (this.rustWsCacheMapEntry(n) || this.rustWsCacheMapLookup(n)) return this.rustWsCacheMapReadText(n);
         const shelfBinding: any = this.rustWsCacheShelfLocalEntry(n);
         if (shelfBinding !== undefined) return `${this.rustWsCacheMapPlace(shelfBinding)}.at(&${this.rustWsCacheMapKey(n.argumentExpression)})`;
@@ -22919,7 +22919,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (this.rustWsResolvedMap(n, 0)) return 'dict';
         if (this.rustWsResolvedList(n, 0)) return 'list';
         if (this.rustWsBookMapRead(n) || this.rustWsBookCtorLike(n)) return 'book';
-        if (this.rustWsCacheField(n) || this.rustWsCacheCtor(n) || this.rustWsCacheMapEntry(n) || this.rustWsCacheMapLookup(n)) return 'cache';
+        if (this.wsCacheField(n) || this.rustWsCacheCtor(n) || this.rustWsCacheMapEntry(n) || this.rustWsCacheMapLookup(n)) return 'cache';
         if (isIdentifier(n)) {
             const declaration: any = this.rustDeclarationOfIdentifier(n);
             if (this.rustWsBookLocal(declaration) !== undefined) return 'book';
@@ -22935,7 +22935,7 @@ export class RustTranspiler extends BaseTranspiler {
                 && !this.rustLocalReassigned(declaration)) {
                 const init: any = this.rustSkipWrappers(declaration.initializer);
                 if (this.rustWsBookMapRead(init) || this.rustWsBookCtorLike(init)) return 'book';
-                if (this.rustWsCacheField(init) || this.rustWsCacheCtor(init) || this.rustWsCacheMapEntry(init) || this.rustWsCacheMapLookup(init)) return 'cache';
+                if (this.wsCacheField(init) || this.rustWsCacheCtor(init) || this.rustWsCacheMapEntry(init) || this.rustWsCacheMapLookup(init)) return 'cache';
             }
         }
         return undefined;
@@ -23665,7 +23665,7 @@ export class RustTranspiler extends BaseTranspiler {
     rustWsBookOptText(node: any): string {
         const n: any = this.rustSkipWrappers(node);
         if (this.rustWsCacheUndefined(n)) return 'None';
-        if (this.rustWsWatchResultKind(n) === 'book' || this.rustH142R02WatchedBookInit(n)) return `${this.printNode(n, 0).trim()}.into()`;
+        if (this.rustWsWatchResultKind(n) === 'book' || this.rustWatchedBookInit(n)) return `${this.printNode(n, 0).trim()}.into()`;
         if (this.rustWsBookMapRead(n)) return this.rustWsBookMapReadText(n);
         if (this.rustWsBookCtor(n)) { this.rustWsBookCtorBare.add(n); try { return `Some(${this.printNode(n, 0).trim()})`; } finally { this.rustWsBookCtorBare.delete(n); } }
         if (isConditionalExpression(n)) return `(if ${this.printCondition(n.condition, 0).trim()} { ${this.rustWsBookOptText(n.whenTrue)} } else { ${this.rustWsBookOptText(n.whenFalse)} })`;
@@ -23718,8 +23718,8 @@ export class RustTranspiler extends BaseTranspiler {
             this.rustWsBookLocals.set(declaration, null); // re-entrancy guard
             const list: any = declaration.parent;
             const init: any = this.rustSkipWrappers(declaration.initializer);
-            const kind = init === undefined || (this.isTestSource(declaration) && !this.rustH141R01TestBookCtor(init)) ? undefined
-                : (this.rustWsBookOptSource(init, false) || this.rustWsCacheUndefined(init) || this.rustWsWatchResultKind(init) === 'book' || this.rustH142R02WatchedBookLocal(declaration) ? 'opt' : (this.rustWsBookCtorLike(init) || this.rustH141R01TestBookCtor(init) ? 'book' : undefined));
+            const kind = init === undefined || (this.isTestSource(declaration) && !this.rustTestBookCtor(init)) ? undefined
+                : (this.rustWsBookOptSource(init, false) || this.rustWsCacheUndefined(init) || this.rustWsWatchResultKind(init) === 'book' || this.rustWatchedBookLocal(declaration) ? 'opt' : (this.rustWsBookCtorLike(init) || this.rustTestBookCtor(init) ? 'book' : undefined));
             if (kind !== undefined && list?.kind === SyntaxKind.VariableDeclarationList && list.declarations.length === 1) {
                 const forms = new Map<Node, 'bare' | 'box' | 'test' | 'field' | 'meta' | 'cpush' | 'lend'>();
                 let reads = 0;
@@ -23731,7 +23731,7 @@ export class RustTranspiler extends BaseTranspiler {
                     ok = this.rustLocalUsesAll(declaration, String(declaration.name.text), false, (n) => {
                         const p: any = n.parent;
                         if ((isPropertyAccessExpression(p) || p?.kind === SyntaxKind.PropertyAssignment) && p.name === n) return true;
-                        if (!this.rustIdentifierRefersToDeclaration(n, declaration)) {
+                        if (!this.identifierRefersToDeclaration(n, declaration)) {
                             const other: any = this.rustDeclarationOfIdentifier(n);
                             return other !== undefined && other !== declaration && this.rustDisjointBinding(other, declaration);
                         }
@@ -23755,7 +23755,7 @@ export class RustTranspiler extends BaseTranspiler {
                         if (key !== undefined && isPropertyAccessExpression(p)) return false;
                         if (isBinaryExpression(p) && p.left === n && p.operatorToken.kind === SyntaxKind.EqualsToken) {
                             if (p.parent?.kind !== SyntaxKind.ExpressionStatement) return false;
-                            const ok = kind === 'opt' ? this.rustWsBookOptSource(p.right, true) : (this.rustWsBookCtorLike(p.right) || this.rustH141R01TestBookCtor(p.right));
+                            const ok = kind === 'opt' ? this.rustWsBookOptSource(p.right, true) : (this.rustWsBookCtorLike(p.right) || this.rustTestBookCtor(p.right));
                             if (ok) forms.set(n, 'bare');
                             if (ok && !this.rustWsCacheUndefined(p.right)) sourced = true;
                             return ok;
@@ -23813,7 +23813,7 @@ export class RustTranspiler extends BaseTranspiler {
         const init: any = this.rustSkipWrappers(declaration.initializer);
         const path = this.rustWsBookPath(declaration, RustTranspiler.RUST_BOOK_TYPE);
         if (kind === 'opt') return `${indent}let mut ${varName}: Option<${path}> = ${this.rustWsBookOptText(init)}`;
-        if (this.rustH141R01TestBookCtor(init)) return `${indent}let mut ${varName}: ${path} = ${path}::from_value(${this.printNode(init, 0).trim()})`;
+        if (this.rustTestBookCtor(init)) return `${indent}let mut ${varName}: ${path} = ${path}::from_value(${this.printNode(init, 0).trim()})`;
         return `${indent}let mut ${varName}: ${path} = ${this.printNode(init, 0).trim()}`;
     }
     printWsBookLocalUse(node: any): string | undefined {
@@ -23851,7 +23851,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (kind === undefined) return undefined;
         const name = super.printIdentifier(left);
         const rhs = this.unwrapParens(right);
-        if (kind !== 'opt' && this.rustH141R01TestBookCtor(rhs)) return `${name} = ${this.rustWsBookPath(left, RustTranspiler.RUST_BOOK_TYPE)}::from_value(${this.printNode(rhs, 0).trim()})`;
+        if (kind !== 'opt' && this.rustTestBookCtor(rhs)) return `${name} = ${this.rustWsBookPath(left, RustTranspiler.RUST_BOOK_TYPE)}::from_value(${this.printNode(rhs, 0).trim()})`;
         return kind === 'opt' ? `${name} = ${this.rustWsBookOptText(right)}` : `${name} = ${this.printNode(rhs, 0).trim()}`;
     }
     printWsBookCtorCall(node: any, identation: number): string | undefined {
@@ -24134,7 +24134,7 @@ export class RustTranspiler extends BaseTranspiler {
         const type: any = nilAssigned || guardedInit || pushedOwn || aliasListInit ? undefined : this.typeOfNodeIfAny(read ? init : declaration.name);
         if (!nilAssigned && !guardedInit && !pushedOwn && !aliasListInit && (type === undefined || !this.getChecker().isArrayType(type))) return false;
         const name = String(declaration.name.text);
-        const fn: any = this.rustEnclosingFunction(declaration);
+        const fn: any = this.enclosingFunction(declaration);
         if (fn === undefined || isSourceFile(fn)) return false;
         if (this.rustReadBearerKindOfDeclaration(declaration) !== false || this.rustDictLocalIsTyped(declaration) || this.rustVecLocalIsTyped(declaration)
             || this.rustNestedDictLocalIsTyped(declaration) || this.rustMarketLocalKind(declaration) !== false || this.rustBorrowedDictLocal(declaration)
@@ -24155,11 +24155,11 @@ export class RustTranspiler extends BaseTranspiler {
         try {
             safe = this.rustLocalUsesAll(declaration, name, false, (n: any) => {
                 if (this.rustIdentifierIsPropertyName(n)) return !(n.parent?.kind === SyntaxKind.ShorthandPropertyAssignment && n.parent.name === n);
-                if (!this.rustIdentifierRefersToDeclaration(n, declaration)) {
+                if (!this.identifierRefersToDeclaration(n, declaration)) {
                     const other: any = this.rustDeclarationOfIdentifier(n);
                     if (other !== undefined && other !== declaration && this.rustDisjointBinding(other, declaration)) return true;
                 }
-                if (!this.rustIdentifierRefersToDeclaration(n, declaration) || this.rustEnclosingFunction(n) !== fn) return false;
+                if (!this.identifierRefersToDeclaration(n, declaration) || this.enclosingFunction(n) !== fn) return false;
                 const up: any = n.parent;
                 if (isBinaryExpression(up) && up.left === n) {
                     return up.operatorToken.kind === SyntaxKind.EqualsToken && up.parent?.kind === SyntaxKind.ExpressionStatement
@@ -24184,7 +24184,7 @@ export class RustTranspiler extends BaseTranspiler {
                 if (isCallExpression(up) && up.arguments[0] === n && this.rustBorrowedAnyKeyReader(up)) { natives++; return true; }
                 if (nilAssigned && isAsExpression(up) && up.expression === n && isCallExpression(up.parent) && up.parent.arguments.length === 3
                     && up.parent.arguments[2] === up && this.rustBaseCallNamed(up.parent, RustTranspiler.RUST_SAFE_LIST_SELF_DEFAULT)
-                    && isIdentifier(this.rustSkipWrappers(up.parent.arguments[0])) && this.rustIdentifierRefersToDeclaration(this.rustSkipWrappers(up.parent.arguments[0]), declaration)) {
+                    && isIdentifier(this.rustSkipWrappers(up.parent.arguments[0])) && this.identifierRefersToDeclaration(this.rustSkipWrappers(up.parent.arguments[0]), declaration)) {
                     boxes.push([n, 'clone']);
                     return true;
                 }
@@ -24286,7 +24286,7 @@ export class RustTranspiler extends BaseTranspiler {
         const up: any = n.parent;
         if (!isBinaryExpression(up) || up.right !== n || up.operatorToken.kind !== SyntaxKind.EqualsToken || up.parent?.kind !== SyntaxKind.ExpressionStatement || !isIdentifier(up.left)) return false;
         const t: any = this.rustDeclarationOfIdentifier(up.left);
-        if (t === undefined || t === declaration || !isVariableDeclaration(t) || t.name === up.left || !isIdentifier(t.name) || this.rustEnclosingFunction(t) !== this.rustEnclosingFunction(declaration)) return false;
+        if (t === undefined || t === declaration || !isVariableDeclaration(t) || t.name === up.left || !isIdentifier(t.name) || this.enclosingFunction(t) !== this.enclosingFunction(declaration)) return false;
         const list: any = t.parent;
         if (list?.kind !== SyntaxKind.VariableDeclarationList || list.declarations?.length !== 1 || (list.flags & NodeFlags.Const) !== 0) return false;
         const init: any = t.initializer === undefined ? undefined : this.rustSkipWrappers(t.initializer);
@@ -24298,22 +24298,22 @@ export class RustTranspiler extends BaseTranspiler {
         if (literal?.kind !== SyntaxKind.ArrayLiteralExpression || literal.elements.length !== 1 || literal.elements[0] !== n) return false;
         const write: any = literal.parent;
         return isBinaryExpression(write) && write.right === literal && write.operatorToken.kind === SyntaxKind.EqualsToken
-            && write.parent?.kind === SyntaxKind.ExpressionStatement && isIdentifier(write.left) && this.rustIdentifierRefersToDeclaration(write.left, declaration)
-            && this.rustIdentifierRefersToDeclaration(n, declaration);
+            && write.parent?.kind === SyntaxKind.ExpressionStatement && isIdentifier(write.left) && this.identifierRefersToDeclaration(write.left, declaration)
+            && this.identifierRefersToDeclaration(n, declaration);
     }
     rustBuiltListSelfWrapWrite(write: any, declaration: any): boolean {
         const literal: any = isBinaryExpression(write) ? write.right : undefined;
         return literal?.kind === SyntaxKind.ArrayLiteralExpression && literal.elements.length === 1 && isIdentifier(literal.elements[0])
-            && this.rustIdentifierRefersToDeclaration(literal.elements[0], declaration) && this.rustBuiltListSelfWrap(literal.elements[0], declaration);
+            && this.identifierRefersToDeclaration(literal.elements[0], declaration) && this.rustBuiltListSelfWrap(literal.elements[0], declaration);
     }
     rustBuiltListFrozenAfter(node: any, declaration: any, name: string): boolean {
         if (!this.rustNoLoopOrFnBetween(node, declaration)) return false;
-        const scope: any = this.rustEnclosingFunction(declaration);
-        const own = this.rustSymbolOf(node);
+        const scope: any = this.enclosingFunction(declaration);
+        const own = this.symbolOf(node);
         if (scope === undefined || own === undefined) return false;
         for (const n of this.rustScopeNameNodes(scope, name) as any[]) {
             if (n === node || n.pos < node.pos || !isIdentifier(n) || this.rustIdentifierIsPropertyName(n)) continue;
-            const symbol = this.rustSymbolOf(n);
+            const symbol = this.symbolOf(n);
             if (symbol !== undefined && symbol !== own) continue;
             const up: any = n.parent;
             if (isPropertyAccessExpression(up) && up.expression === n && String(up.name.text) !== 'length' || isBinaryExpression(up) && up.left === n) return false;
@@ -24489,7 +24489,7 @@ export class RustTranspiler extends BaseTranspiler {
             return isBinaryExpression(c) && c.operatorToken.kind === op && isIdentifier(this.rustSkipWrappers(c.left)) && String(this.rustSkipWrappers(c.left).text) === text
                 && this.rustDeclarationOfIdentifier(this.rustSkipWrappers(c.left)) === declaration && String(this.rustSkipWrappers(c.right)?.getText?.() ?? '') === 'undefined';
         };
-        const fn = this.rustEnclosingFunction(call);
+        const fn = this.enclosingFunction(call);
         for (let n: any = call; n !== undefined && n !== fn; n = n.parent) {
             const up: any = n.parent;
             if (up?.kind === SyntaxKind.IfStatement && up.thenStatement === n && same(up.expression, SyntaxKind.ExclamationEqualsEqualsToken)) return true;
@@ -24559,8 +24559,8 @@ export class RustTranspiler extends BaseTranspiler {
         if (tested === undefined || !isIdentifier(tested) || tested.text !== y.text) return false;
         const declaration: any = this.rustDeclarationOfIdentifier(y);
         if (declaration === undefined || declaration.name === y || !(isVariableDeclaration(declaration) || isParameterDeclaration(declaration)) || this.rustDeclarationOfIdentifier(tested) !== declaration) return false;
-        if (this.rustLocalIsReassigned(declaration, String(y.text)) && !(isVariableDeclaration(declaration) && this.rustWritesAllBefore(declaration, write))) return false;
-        if (this.rustEnclosingFunction(declaration) !== this.rustEnclosingFunction(write)) return false;
+        if (this.localIsReassigned(declaration, String(y.text)) && !(isVariableDeclaration(declaration) && this.rustWritesAllBefore(declaration, write))) return false;
+        if (this.enclosingFunction(declaration) !== this.enclosingFunction(write)) return false;
         if (isVariableDeclaration(declaration) && (this.rustLentListLocal(declaration) || this.rustBorrowedLocalKind(declaration) !== undefined
             || this.rustScalarLocalKind(declaration) !== undefined || this.rustNilLocalKind(declaration) !== undefined)) return false;
         const printedY = this.printNode(y, 0).trim();
@@ -24578,7 +24578,7 @@ export class RustTranspiler extends BaseTranspiler {
         const method = String(callee.name.text);
         const keys = method === 'safeList2' ? 3 : (method === 'safeList' || method === 'safeListN' ? 2 : 0);
         const last: any = keys > 0 && init.arguments.length === keys + 1 ? this.rustSkipWrappers(init.arguments[keys]) : undefined;
-        if (last === undefined || !isIdentifier(last) || !this.rustIdentifierRefersToDeclaration(last, declaration)) return false;
+        if (last === undefined || !isIdentifier(last) || !this.identifierRefersToDeclaration(last, declaration)) return false;
         const target: any = this.rustScalarCallee(init);
         return target !== undefined && RustTranspiler.RUST_BASE_TIER_FILE.test(String(target.getSourceFile().fileName));
     }
@@ -24590,7 +24590,7 @@ export class RustTranspiler extends BaseTranspiler {
         let test: any = this.rustSkipWrappers(rhs.condition);
         if (test !== undefined && isIdentifier(test)) {
             const flag: any = this.rustDeclarationOfIdentifier(test);
-            if (flag === undefined || flag.name === test || !isVariableDeclaration(flag) || (flag.parent?.flags & NodeFlags.Const) === 0 || this.rustEnclosingFunction(flag) !== this.rustEnclosingFunction(rhs)) return false;
+            if (flag === undefined || flag.name === test || !isVariableDeclaration(flag) || (flag.parent?.flags & NodeFlags.Const) === 0 || this.enclosingFunction(flag) !== this.enclosingFunction(rhs)) return false;
             test = this.rustSkipWrappers(flag.initializer);
         }
         if (test === undefined || !isCallExpression(test) || test.arguments.length !== 1 || !this.rustIsArrayIsArrayCallee(test)) return false;
@@ -24599,12 +24599,12 @@ export class RustTranspiler extends BaseTranspiler {
         const declaration: any = this.rustDeclarationOfIdentifier(y);
         if (declaration === undefined || declaration.name === y || this.rustDeclarationOfIdentifier(tested) !== declaration) return false;
         if (!(isVariableDeclaration(declaration) && (declaration.parent?.flags & NodeFlags.Const) !== 0) && !isParameterDeclaration(declaration)) return false;
-        if (isParameterDeclaration(declaration) && this.rustLocalIsReassigned(declaration, String(y.text))) return false;
-        return this.rustEnclosingFunction(declaration) === this.rustEnclosingFunction(rhs);
+        if (isParameterDeclaration(declaration) && this.localIsReassigned(declaration, String(y.text))) return false;
+        return this.enclosingFunction(declaration) === this.enclosingFunction(rhs);
     }
     rustPlainValueBinding(id: any): boolean {
         const declaration: any = this.rustDeclarationOfIdentifier(id);
-        if (declaration === undefined || declaration.name === id || !(isVariableDeclaration(declaration) || isParameterDeclaration(declaration)) || this.rustEnclosingFunction(declaration) !== this.rustEnclosingFunction(id)) return false;
+        if (declaration === undefined || declaration.name === id || !(isVariableDeclaration(declaration) || isParameterDeclaration(declaration)) || this.enclosingFunction(declaration) !== this.enclosingFunction(id)) return false;
         if (isParameterDeclaration(declaration)) return false;
         return !(this.rustLentListLocal(declaration) || this.rustBorrowedLocalKind(declaration) !== undefined || this.rustScalarLocalKind(declaration) !== undefined
             || this.rustNilLocalKind(declaration) !== undefined || this.rustDictLocalIsTyped(declaration) || this.rustVecLocalIsTyped(declaration)
@@ -24616,12 +24616,12 @@ export class RustTranspiler extends BaseTranspiler {
         let guard: any = undefined;
         for (let up: any = statement; up !== undefined && !isFunctionLike(up); up = up.parent) { if (up.parent?.kind === SyntaxKind.IfStatement && up.parent.thenStatement === up) { guard = up.parent; break; } }
         if (guard === undefined || guard.elseStatement === undefined) return false;
-        const own = this.rustSymbolOf(node);
-        const scope = this.rustEnclosingFunction(declaration);
+        const own = this.symbolOf(node);
+        const scope = this.enclosingFunction(declaration);
         if (own === undefined || scope === undefined) return false;
         for (const n of this.rustScopeNameNodes(scope, String(declaration.name.text))) {
             if (n === node || n === declaration.name || !isIdentifier(n) || this.rustIdentifierIsPropertyName(n)) continue;
-            const symbol = this.rustSymbolOf(n);
+            const symbol = this.symbolOf(n);
             if (symbol !== undefined && symbol !== own) continue;
             if (n.pos >= statement.pos && n.end <= statement.end) return false;
         }
@@ -24629,13 +24629,13 @@ export class RustTranspiler extends BaseTranspiler {
     }
     rustGuardedBranchLastUse(node: any, declaration: any, guard: any): boolean {
         const other: any = guard?.elseStatement;
-        const own = this.rustSymbolOf(node);
-        const scope = this.rustEnclosingFunction(declaration);
+        const own = this.symbolOf(node);
+        const scope = this.enclosingFunction(declaration);
         if (other === undefined || own === undefined || scope === undefined || !(guard.thenStatement.pos <= node.pos && node.end <= guard.thenStatement.end)) return false;
         for (const n of this.rustScopeNameNodes(scope, String(declaration.name.text))) {
             if (n === node || n === declaration.name || !isIdentifier(n) || this.rustIdentifierIsPropertyName(n)) continue;
             if (n === (scope as any).name && (scope as any).kind === SyntaxKind.MethodDeclaration) continue;
-            const symbol = this.rustSymbolOf(n);
+            const symbol = this.symbolOf(n);
             if (symbol !== undefined && symbol !== own) continue;
             if (n.pos > node.pos && !(other.pos <= n.pos && n.end <= other.end)) return false;
         }
@@ -24643,7 +24643,7 @@ export class RustTranspiler extends BaseTranspiler {
         return true;
     }
     rustWritesAllBefore(declaration: any, write: any): boolean {
-        const scope = this.rustEnclosingFunction(declaration);
+        const scope = this.enclosingFunction(declaration);
         if (scope === undefined) return false;
         for (const n of this.rustScopeNameNodes(scope, String(declaration.name.text))) {
             const up: any = n.parent;
@@ -24658,7 +24658,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (y === undefined || !isIdentifier(y)) return undefined;
         const declaration: any = this.rustDeclarationOfIdentifier(y);
         if (declaration === undefined || declaration.name === y || !isVariableDeclaration(declaration)) return undefined;
-        if (this.rustEnclosingFunction(declaration) !== this.rustEnclosingFunction(write) || this.rustLocalIsReassigned(declaration, String(y.text))) return undefined;
+        if (this.enclosingFunction(declaration) !== this.enclosingFunction(write) || this.localIsReassigned(declaration, String(y.text))) return undefined;
         const nnList = this.rustDefaultedListRead(this.rustSkipWrappers(declaration.initializer)) && (this.rustBorrowedPending.has(declaration) || this.rustBorrowedLocalKind(declaration) === 'list');
         if (!nnList && !this.rustDefaultedListValue(declaration, y)) return undefined;
         let branch: any = write.parent?.parent;
@@ -24672,14 +24672,14 @@ export class RustTranspiler extends BaseTranspiler {
         if (!isBinaryExpression(up) || up.right !== n || up.operatorToken.kind !== SyntaxKind.EqualsToken || up.parent?.kind !== SyntaxKind.ExpressionStatement || !isIdentifier(up.left)) return false;
         const target: any = this.rustDeclarationOfIdentifier(up.left);
         if (target === undefined || target === declaration || target.name === up.left || !isVariableDeclaration(target) || this.rustBorrowedPending.has(target)) return false;
-        if (this.rustEnclosingFunction(target) !== this.rustEnclosingFunction(declaration) || this.rustBuiltListOf(up.left) === undefined) return false;
+        if (this.enclosingFunction(target) !== this.enclosingFunction(declaration) || this.rustBuiltListOf(up.left) === undefined) return false;
         if (!this.rustNnGuardedWrite(up, n) || this.rustDefaultedAliasMove(up) === undefined) return false;
         const guardIf: any = findAncestor(up, (a: any) => a.kind === SyntaxKind.IfStatement);
         const guardTest: any = this.rustSkipWrappers(guardIf?.expression);
-        const scope = this.rustEnclosingFunction(declaration);
+        const scope = this.enclosingFunction(declaration);
         const nameNodes: any[] = this.rustScopeNameNodes(scope, String(declaration.name.text));
         for (const m of nameNodes) {
-            if (m === n || m === declaration.name || !isIdentifier(m) || this.rustIdentifierIsPropertyName(m) || !this.rustIdentifierRefersToDeclaration(m, declaration)) continue;
+            if (m === n || m === declaration.name || !isIdentifier(m) || this.rustIdentifierIsPropertyName(m) || !this.identifierRefersToDeclaration(m, declaration)) continue;
             if (m.parent !== guardTest) return false;
         }
         this.rustNnListHandOffs.add(up);
@@ -24711,7 +24711,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (!eq && !ne) return false;
         const l: any = this.rustSkipWrappers(test.left);
         const r: any = this.rustSkipWrappers(test.right);
-        const tested: any = isIdentifier(l) && this.rustIdentifierRefersToDeclaration(l, declaration) ? l : (isIdentifier(r) && this.rustIdentifierRefersToDeclaration(r, declaration) ? r : undefined);
+        const tested: any = isIdentifier(l) && this.identifierRefersToDeclaration(l, declaration) ? l : (isIdentifier(r) && this.identifierRefersToDeclaration(r, declaration) ? r : undefined);
         if (tested === undefined || this.literalKindOfNode(tested === l ? r : l) !== 'null') return false;
         const arm: any = eq ? up.whenFalse : up.whenTrue;
         const empty: any = this.rustSkipWrappers(eq ? up.whenTrue : up.whenFalse);
@@ -24727,9 +24727,9 @@ export class RustTranspiler extends BaseTranspiler {
         const declaration: any = this.rustDeclarationOfIdentifier(x);
         if (declaration === undefined || this.rustBorrowedLocalKind(declaration) !== 'dict' || !this.rustOptContainerLocals.has(declaration)) return undefined;
         const name = super.transformIdentifier(x, this.ReservedKeywordsReplacements[x.text] ?? x.text);
-        const scope = this.rustEnclosingFunction(declaration);
+        const scope = this.enclosingFunction(declaration);
         const nameNodes: any[] = this.rustScopeNameNodes(scope, String(declaration.name.text));
-        const later = nameNodes.some((m: any) => m !== x && isIdentifier(m) && m !== declaration.name && !this.rustIdentifierIsPropertyName(m) && this.rustIdentifierRefersToDeclaration(m, declaration) && m.pos >= node.end);
+        const later = nameNodes.some((m: any) => m !== x && isIdentifier(m) && m !== declaration.name && !this.rustIdentifierIsPropertyName(m) && this.identifierRefersToDeclaration(m, declaration) && m.pos >= node.end);
         const inLoop = findAncestor(node, (a: any) => a === scope || RUST_LOOP_KINDS.has(a.kind)) !== scope;
         const owned = `${name}${later || inLoop ? '.clone()' : ''}.unwrap_or_default()`;
         return bare ? owned : `Value::Dict(${owned})`;
@@ -24745,7 +24745,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (id !== e || !isIdentifier(id)) return false;
         const declaration: any = this.rustDeclarationOfIdentifier(id);
         if (declaration === undefined || declaration.name === id || !(isVariableDeclaration(declaration) || isParameterDeclaration(declaration))) return false;
-        return this.rustEnclosingFunction(declaration) === this.rustEnclosingFunction(id) && this.rustLocalLastUse(id, declaration);
+        return this.enclosingFunction(declaration) === this.enclosingFunction(id) && this.rustLocalLastUse(id, declaration);
     }
     rustBuiltListMovedLiteral(node: any): string | undefined {
         const boxed = this.printNode(node, 0).trim();
@@ -24811,7 +24811,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (key in this.StringLiteralReplacements) return undefined;
         const dictDecl: any = this.rustDeclarationOfIdentifier(access.expression);
         if (dictDecl === undefined || !isVariableDeclaration(dictDecl) || dictDecl.initializer === undefined || this.rustBorrowedPending.has(dictDecl)) return undefined;
-        if (this.rustEnclosingFunction(dictDecl) !== this.rustEnclosingFunction(access)) return undefined;
+        if (this.enclosingFunction(dictDecl) !== this.enclosingFunction(access)) return undefined;
         const init: any = this.rustSkipWrappers(dictDecl.initializer);
         if (!isCallExpression(init) || init.arguments.length !== 3 || !isPropertyAccessExpression(init.expression) || init.expression.expression.kind !== SyntaxKind.ThisKeyword || String(init.expression.name.text) !== 'safeDict') return undefined;
         const dflt: any = this.rustSkipWrappers(init.arguments[2]);
@@ -24848,7 +24848,7 @@ export class RustTranspiler extends BaseTranspiler {
         const name = String(declaration.name.text);
         const refs = (root: any): any[] => {
             const out: any[] = [];
-            const visit = (n: any) => { if (isIdentifier(n) && String(n.text) === name && n !== declaration.name && !this.rustIdentifierIsPropertyName(n) && this.rustIdentifierRefersToDeclaration(n, declaration)) out.push(n); n.forEachChild(visit); };
+            const visit = (n: any) => { if (isIdentifier(n) && String(n.text) === name && n !== declaration.name && !this.rustIdentifierIsPropertyName(n) && this.identifierRefersToDeclaration(n, declaration)) out.push(n); n.forEachChild(visit); };
             visit(root);
             return out;
         };
@@ -24895,8 +24895,8 @@ export class RustTranspiler extends BaseTranspiler {
         if (tested === undefined || !(other?.kind === SyntaxKind.UndefinedKeyword || (isIdentifier(other) && other.text === 'undefined') || other?.kind === SyntaxKind.NullKeyword)) return undefined;
         const declaration: any = this.rustDeclarationOfIdentifier(y);
         if (declaration === undefined || declaration.name === y || !isVariableDeclaration(declaration) || this.rustDeclarationOfIdentifier(tested) !== declaration) return undefined;
-        if (this.rustEnclosingFunction(declaration) !== this.rustEnclosingFunction(write)) return undefined;
-        if (this.rustLocalIsReassigned(declaration, String(y.text)) && !(this.rustOptListNilInit(declaration) && this.rustWritesAllBefore(declaration, write) && this.rustOptListLocal(declaration))) return undefined;
+        if (this.enclosingFunction(declaration) !== this.enclosingFunction(write)) return undefined;
+        if (this.localIsReassigned(declaration, String(y.text)) && !(this.rustOptListNilInit(declaration) && this.rustWritesAllBefore(declaration, write) && this.rustOptListLocal(declaration))) return undefined;
         if (!this.rustLocalLastUse(y, declaration) && !this.rustGuardedBranchLastUse(y, declaration, guard)) return undefined;
         if (this.rustDefaultedListValue(declaration, y)) return declaration;
         const optList = this.rustOptListLocal(declaration) || (!this.rustBorrowedPending.has(declaration) && this.rustBorrowedLocalKind(declaration) === 'list' && this.rustOptContainerLocals.has(declaration));
@@ -24936,7 +24936,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (name === undefined || parsedArg === undefined || this.rustBuiltListOf(node?.expression?.expression) === undefined) return undefined;
         const arg: any = node?.arguments?.[0];
         const decl: any = arg !== undefined && isIdentifier(arg) ? this.rustDeclarationOfIdentifier(arg) : undefined;
-        const moves = decl !== undefined && decl.name !== arg && (isVariableDeclaration(decl) || isParameterDeclaration(decl)) && this.rustEnclosingFunction(decl) === this.rustEnclosingFunction(arg) && this.rustLocalLastUse(arg, decl);
+        const moves = decl !== undefined && decl.name !== arg && (isVariableDeclaration(decl) || isParameterDeclaration(decl)) && this.enclosingFunction(decl) === this.enclosingFunction(arg) && this.rustLocalLastUse(arg, decl);
         return `std::sync::Arc::make_mut(&mut ${name}).push(${moves ? parsedArg.trim() : RustTranspiler.cloneIfBareLocal(parsedArg.trim())})`;
     }
     private static readonly RUST_OPT_LIST_SOURCES = new Set([ 'marketSymbols', 'marketIds', 'marketCodes', 'safeList', 'safeList2', 'safeListN', 'safeStringList' ]);
@@ -24978,7 +24978,7 @@ export class RustTranspiler extends BaseTranspiler {
         const split = split0 && !declaredList;
         if (!nil && !strVecAlias && !split && !declaredList && !listTernary && !this.rustOptListSource(init)) return false;
         const name = String(declaration.name.text);
-        const fn: any = this.rustEnclosingFunction(declaration);
+        const fn: any = this.enclosingFunction(declaration);
         if (fn === undefined || isSourceFile(fn)) return false;
         if (!this.rustScalarSolved.has(fn) && !this.rustScalarSolving.has(fn)) this.rustScalarSolveScope(fn);
         if (this.rustLentListLocal(declaration) || this.rustBorrowedLocalKind(declaration) !== undefined || this.rustReadBearerKindOfDeclaration(declaration) !== false
@@ -24994,7 +24994,7 @@ export class RustTranspiler extends BaseTranspiler {
         const ternaryMoves = new Map<Node, boolean>();
         const rejoins: Node[] = [];
         const safe = this.rustLocalUsesAll(declaration, name, false, (n: any) => {
-            if (split && !this.rustIdentifierIsPropertyName(n) && this.rustIdentifierRefersToDeclaration(n, declaration) && this.rustEnclosingFunction(n) === fn) {
+            if (split && !this.rustIdentifierIsPropertyName(n) && this.identifierRefersToDeclaration(n, declaration) && this.enclosingFunction(n) === fn) {
                 const use: any = n.parent;
                 if (isCallExpression(use) && use.arguments.length === 1 && use.arguments[0] === n && this.rustIsArrayIsArrayCallee(use)) { isArrayTests++; natives++; return true; }
                 if (this.rustSafeValueKeyReaderUse(n)) { mapReads++; this.rustOptListBoxes.set(n, 'map'); return true; }
@@ -25023,7 +25023,7 @@ export class RustTranspiler extends BaseTranspiler {
                 if (isBinaryExpression(use) || (isPropertyAccessExpression(use) && !(use.expression === n && String(use.name.text) === 'length'))) return false;
             }
             if (this.rustIdentifierIsPropertyName(n)) return !(n.parent?.kind === SyntaxKind.ShorthandPropertyAssignment && n.parent.name === n);
-            if (!this.rustIdentifierRefersToDeclaration(n, declaration) || this.rustEnclosingFunction(n) !== fn) return false;
+            if (!this.identifierRefersToDeclaration(n, declaration) || this.enclosingFunction(n) !== fn) return false;
             let at: any = n;
             while ((isAsExpression(at.parent) || isParenthesizedExpression(at.parent) || isNonNullExpression(at.parent)) && at.parent.expression === at) at = at.parent;
             const up: any = at.parent;
@@ -25063,7 +25063,7 @@ export class RustTranspiler extends BaseTranspiler {
             return extra !== undefined;
         });
         if (!safe || (nil && (writes === 0 || natives === 0)) || (split && isArrayTests === 0) || ((declaredList || listTernary) && natives === 0)) return false;
-        if (listTernary && boxes.some(([n, form]) => form !== 'lend' && !this.rustH26r01LentStrListArg(n))) return false;
+        if (listTernary && boxes.some(([n, form]) => form !== 'lend' && !this.rustLentStrListArg(n))) return false;
         if (split && (mapBoxes.length > 0 || rejoins.length > 0) && mapBoxes.length + rejoins.length + boxes.filter(([, form]) => form !== 'lend').length > 1) return false;
         if (split && (mapReads > 0 || mapBoxes.length > 0 || rejoins.length > 0)) this.rust80dSplitLocals.add(declaration);
         for (const n of rejoins) this.rustOptListBoxes.set(n, this.rustLocalLastUse(n, declaration) ? 'rejoinMove' : 'rejoin');
@@ -25074,7 +25074,7 @@ export class RustTranspiler extends BaseTranspiler {
         for (const [n, form] of boxes) {
             const ret: any = findAncestor(n, (a: any) => isReturnStatement(a) || isFunctionLike(a));
             const sole = form === 'clone' && ret !== undefined && isReturnStatement(ret) && finals.get(ret) === 1
-                && !(this.rustScopeNameNodes(ret, name) as any[]).some((m: any) => m !== n && m.kind === SyntaxKind.Identifier && this.rustIdentifierRefersToDeclaration(m, declaration));
+                && !(this.rustScopeNameNodes(ret, name) as any[]).some((m: any) => m !== n && m.kind === SyntaxKind.Identifier && this.identifierRefersToDeclaration(m, declaration));
             const last = form === 'clone' && !sole && this.rustLocalLastUse(n, declaration);
             this.rustOptListBoxes.set(n, sole || last ? 'move' : form);
         }
@@ -25098,10 +25098,10 @@ export class RustTranspiler extends BaseTranspiler {
     rust90rfLastBesidesTest(n: Node, test: Node, declaration: VariableDeclaration): boolean {
         let statement: Node = n;
         while (statement.parent !== undefined && !isStatement(statement)) statement = statement.parent;
-        const scope: Node | undefined = this.rustEnclosingFunction(declaration);
+        const scope: Node | undefined = this.enclosingFunction(declaration);
         if (scope === undefined || !isIdentifier(declaration.name)) return false;
         for (const m of this.rustScopeNameNodes(scope, String(declaration.name.text)) as Node[]) {
-            if (m === n || m === declaration.name || !isIdentifier(m) || this.rustIdentifierIsPropertyName(m) || !this.rustIdentifierRefersToDeclaration(m, declaration)) continue;
+            if (m === n || m === declaration.name || !isIdentifier(m) || this.rustIdentifierIsPropertyName(m) || !this.identifierRefersToDeclaration(m, declaration)) continue;
             if (m.pos >= test.pos && m.end <= test.end) continue;
             if (m.pos > n.pos || (m.pos >= statement.pos && m.end <= statement.end)) return false;
         }
@@ -25111,7 +25111,7 @@ export class RustTranspiler extends BaseTranspiler {
         return true;
     }
     rust90rfArrayTested(declaration: VariableDeclaration): boolean {
-        const fn: Node | undefined = this.rustEnclosingFunction(declaration);
+        const fn: Node | undefined = this.enclosingFunction(declaration);
         if (fn === undefined || !isIdentifier(declaration.name)) return true;
         return (this.rustScopeNameNodes(fn, String(declaration.name.text)) as Node[]).some((n) => isIdentifier(n) && n !== declaration.name && isCallExpression(n.parent) && n.parent.arguments.length === 1 && n.parent.arguments[0] === n && this.rustIsArrayIsArrayCallee(n.parent));
     }
@@ -25121,7 +25121,7 @@ export class RustTranspiler extends BaseTranspiler {
         const l: Node = this.unwrapParens(e.left);
         const r: Node = this.unwrapParens(e.right);
         const self: Node = this.literalKindOfNode(r) === 'null' ? l : (this.literalKindOfNode(l) === 'null' ? r : undefined);
-        return self !== undefined && isIdentifier(self) && this.rustIdentifierRefersToDeclaration(self, declaration);
+        return self !== undefined && isIdentifier(self) && this.identifierRefersToDeclaration(self, declaration);
     }
     rust90rfWholeBoxUse(n: Node): boolean {
         const up: Node = n.parent;
@@ -25141,7 +25141,7 @@ export class RustTranspiler extends BaseTranspiler {
             if (e !== undefined && isPrefixUnaryExpression(e) && e.operator === SyntaxKind.ExclamationToken) { const inner = test(e.operand); return inner === undefined ? undefined : !inner; }
             if (e === undefined || !isCallExpression(e) || !this.rustIsArrayIsArrayCallee(e) || e.arguments.length !== 1) return undefined;
             const arg: Node = this.rustSkipWrappers(e.arguments[0]);
-            return isIdentifier(arg) && this.rustIdentifierRefersToDeclaration(arg, declaration) ? true : undefined;
+            return isIdentifier(arg) && this.identifierRefersToDeclaration(arg, declaration) ? true : undefined;
         };
         const exits = (st: Node | undefined): boolean => {
             if (st === undefined) return false;
@@ -25223,12 +25223,12 @@ export class RustTranspiler extends BaseTranspiler {
             if (flags && e !== undefined && isIdentifier(e)) {
                 const flag: Node | undefined = this.rustDeclarationOfIdentifier(e);
                 if (flag !== undefined && isVariableDeclaration(flag) && flag.name !== e && (flag.parent.flags & NodeFlags.Const) !== 0
-                    && this.rustEnclosingFunction(flag) === fn && flag.initializer !== undefined) return test(flag.initializer);
+                    && this.enclosingFunction(flag) === fn && flag.initializer !== undefined) return test(flag.initializer);
             }
             if (e !== undefined && e.kind === SyntaxKind.PrefixUnaryExpression && e.operator === SyntaxKind.ExclamationToken) { const inner = test(e.operand); return inner === undefined ? undefined : !inner; }
             if (e === undefined || !isCallExpression(e) || !this.rustIsArrayIsArrayCallee(e) || e.arguments.length !== 1) return undefined;
             const arg: any = this.rustSkipWrappers(e.arguments[0]);
-            return isIdentifier(arg) && this.rustIdentifierRefersToDeclaration(arg, declaration) ? true : undefined;
+            return isIdentifier(arg) && this.identifierRefersToDeclaration(arg, declaration) ? true : undefined;
         };
         for (let child: any = n, at: any = n.parent; at !== undefined && at !== fn; child = at, at = at.parent) {
             if (isIfStatement(at) && child !== at.expression) { const held = test(at.expression); if (held !== undefined && (held ? at.thenStatement === child : at.elseStatement === child)) return true; }
@@ -25359,7 +25359,7 @@ export class RustTranspiler extends BaseTranspiler {
     rustOptListAliasTarget(place: any): boolean {
         const d: any = this.rustDeclarationOfIdentifier(place);
         if (d === undefined || d === place || d.name === place || !(isVariableDeclaration(d) || d.kind === SyntaxKind.Parameter)) return false;
-        return this.rustEnclosingFunction(d) === this.rustEnclosingFunction(place);
+        return this.enclosingFunction(d) === this.enclosingFunction(place);
     }
     printOptListJoin(node: any): string | undefined {
         const access: any = node?.expression;
@@ -25421,8 +25421,8 @@ export class RustTranspiler extends BaseTranspiler {
             if (!nilSlot && String(declaration.initializer.getText()).split('\n')[0].length > 240 && !this.rustOmitDeclLineFits(declaration)) return false;
         }
         const name = String(declaration.name.text);
-        const fn: any = this.rustEnclosingFunction(declaration);
-        const rewritten = !nilSlot && this.rustLocalIsReassigned(declaration, name);
+        const fn: any = this.enclosingFunction(declaration);
+        const rewritten = !nilSlot && this.localIsReassigned(declaration, name);
         if (fn === undefined || isSourceFile(fn) || (rewritten && !this.rustHandedMapInit(declaration))) return false;
         let uses = 0;
         let boxes = 0;
@@ -25431,7 +25431,7 @@ export class RustTranspiler extends BaseTranspiler {
         const walk = declaration.kind === SyntaxKind.BindingElement ? this.rustSlotUsesAll.bind(this) : this.rustLocalUsesAll.bind(this);
         const safe = walk(declaration, name, false, (n: any) => {
             if (this.rustIdentifierIsPropertyName(n)) return !(n.parent?.kind === SyntaxKind.ShorthandPropertyAssignment && n.parent.name === n);
-            if (this.rustDeclaredNode(n) !== declaration || this.rustEnclosingFunction(n) !== fn) return false;
+            if (this.rustDeclaredNode(n) !== declaration || this.enclosingFunction(n) !== fn) return false;
             const call: any = n.parent;
             if (rewritten && isBinaryExpression(call) && call.left === n) return this.rustHandedMapWrite(n, declaration);
             if (nilSlot && (this.rustNilSlotWrite(n) || (isBinaryExpression(call) && call.left === n))) {
@@ -25480,7 +25480,7 @@ export class RustTranspiler extends BaseTranspiler {
                 if (a !== undefined && isCallExpression(a)) return this.rustBaseCallNamed(a, RustTranspiler.RUST_ALWAYS_MAP_HELPERS) || (this.rustOmitOfDict(a) && this.rustOmitLineFits(a));
                 if (a === undefined || !isIdentifier(a)) return false;
                 const d: Node | undefined = this.rustDeclarationOfIdentifier(a);
-                if (d !== undefined && d !== a && isParameterDeclaration(d) && this.rustProvenMapParam(d) && !this.rustLocalIsReassigned(d, String(a.text))) return true;
+                if (d !== undefined && d !== a && isParameterDeclaration(d) && this.rustProvenMapParam(d) && !this.localIsReassigned(d, String(a.text))) return true;
                 const other: Expression | undefined = this.rustSkipWrappers(x === init.whenTrue ? init.whenFalse : init.whenTrue);
                 if (other === undefined || !isCallExpression(other) || !this.rustOmitOfDict(other) || !this.rustOmitLineFits(other)) return false;
                 const head: Expression | undefined = this.rustSkipWrappers(other.arguments[0]);
@@ -25506,7 +25506,7 @@ export class RustTranspiler extends BaseTranspiler {
     rustOmitOfDictInit(declaration: any): boolean { if (!isVariableDeclaration(declaration)) return false; const init: any = this.rustSkipWrappers(declaration.initializer); return init !== undefined && this.rustOmitOfDict(init); }
     rustHandedReassignedMap(declaration: any): boolean {
         return isVariableDeclaration(declaration) && isIdentifier(declaration.name) && !this.rustNilSlotDictCandidate(declaration) && this.rustHandedMapInit(declaration)
-            && this.rustLocalIsReassigned(declaration, String(declaration.name.text));
+            && this.localIsReassigned(declaration, String(declaration.name.text));
     }
     rustHandedMapWrite(n: any, declaration: any): boolean {
         const up: any = n.parent;
@@ -25520,7 +25520,7 @@ export class RustTranspiler extends BaseTranspiler {
     rustHandedSelfOmit(call: any, declaration: any): boolean {
         if (!this.rustBaseCallNamed(call, RustTranspiler.RUST_HANDED_DICT_OMIT) || call.arguments.length !== 2) return false;
         const head: any = this.rustSkipWrappers(call.arguments[0]);
-        if (head === undefined || !isIdentifier(head) || !this.rustIdentifierRefersToDeclaration(head, declaration)) return false;
+        if (head === undefined || !isIdentifier(head) || !this.identifierRefersToDeclaration(head, declaration)) return false;
         const names = (x: any): boolean => (isIdentifier(x) && x.text === head.text) || (x.forEachChild(names) ?? false);
         return !names(call.arguments[1]);
     }
@@ -25528,7 +25528,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (!isIdentifier(n)) return undefined;
         const declaration: any = this.rustDeclarationOfIdentifier(n);
         if (declaration === undefined || declaration.name === n || !isVariableDeclaration(declaration) || this.rustNilSlotDictCandidate(declaration)) return undefined;
-        return this.rustHandedDictLocal(declaration) && this.rustLocalIsReassigned(declaration, String((declaration.name as any).text)) ? declaration : undefined;
+        return this.rustHandedDictLocal(declaration) && this.localIsReassigned(declaration, String((declaration.name as any).text)) ? declaration : undefined;
     }
     private rustNilSlotDictCandidates = new WeakMap<any, boolean>();
     rustNilSlotDictCandidate(declaration: any): boolean {
@@ -25546,7 +25546,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (/^handle\w*AndParams\d*$/.test(String(call.expression.name.text)) && list.elements.length === 2 && at === 1) return true;
         if (list.elements.length === 2 && at === 1 && this.rust87rgParamSlotCall(call, n)) return true;
         if (!this.rustNativeListSource(call)) return false;
-        const declaration: any = this.rustCalleeDeclaration(call);
+        const declaration: any = this.calleeDeclaration(call);
         let type: any = declaration?.type;
         const named = (t: any, name: string): boolean => t?.kind === SyntaxKind.TypeReference && isIdentifier(t.typeName) && t.typeName.text === name;
         if (named(type, 'Promise') && type.typeArguments?.length === 1) type = type.typeArguments[0];
@@ -25578,11 +25578,11 @@ export class RustTranspiler extends BaseTranspiler {
         if (write === undefined || !isBinaryExpression(write) || !isArrayLiteralExpression(write.left) || write.operatorToken.kind !== SyntaxKind.EqualsToken || mentions(write.right)) return false;
         const slot: any = write.left.elements.find((e: any) => isIdentifier(e) && e.text === name);
         if (slot === undefined || this.rustDeclaredNode(slot) !== declaration || !this.rustDictSlotOfWrite(slot)) return false;
-        const fn: any = this.rustEnclosingFunction(declaration);
+        const fn: any = this.enclosingFunction(declaration);
         if (fn === undefined || isSourceFile(fn)) return false;
         return (this.rustScopeNameNodes(fn, name) as any[]).every((id: any) => {
             if (!isIdentifier(id) || id === declaration.name || this.rustDeclaredNode(id) !== declaration) return true;
-            if (this.rustEnclosingFunction(id) !== fn) return false;
+            if (this.enclosingFunction(id) !== fn) return false;
             if (this.rustNilSlotWrite(id)) return this.rustDictSlotOfWrite(id);
             const up: any = id.parent;
             if (isBinaryExpression(up) && up.left === id) {
@@ -25634,7 +25634,7 @@ export class RustTranspiler extends BaseTranspiler {
             let typed = true;
             const condOnly = (el: any): boolean => {
                 const d: any = this.rustDeclaredNode(el);
-                const fn: any = d === undefined ? undefined : this.rustEnclosingFunction(d);
+                const fn: any = d === undefined ? undefined : this.enclosingFunction(d);
                 if (fn === undefined || !boolSlot(el)) return false;
                 let ok = true;
                 const name = String(el.text);
@@ -25731,7 +25731,7 @@ export class RustTranspiler extends BaseTranspiler {
     }
     printRustHandedDictSlot(element: any, printedName: string, read: string, indent: string): string | undefined {
         if (!(this.rustHandedDictLocal(element) || this.rustUntilHeadSlot(element))) return undefined;
-        const nativeSlot = this.rustH105R04PromiseAllDictSlot(element, read);
+        const nativeSlot = this.rustPromiseAllOwnDictSlot(element, read);
         return `${indent}let mut ${printedName}: crate::value::Dict = ${nativeSlot ?? `${read}.into_dict()`}`;
     }
     rustExtendHeadUse(n: any): boolean {
@@ -25766,12 +25766,12 @@ export class RustTranspiler extends BaseTranspiler {
         const request: any = this.rustSkipWrappers(init.arguments[1]);
         if (request === undefined || !(isObjectLiteralExpression(request) || this.rustDictBearerDeclaration(request) !== undefined)) return false;
         const name = String(element.name.text);
-        const fn: any = this.rustEnclosingFunction(element);
-        if (fn === undefined || isSourceFile(fn) || this.rustLocalIsReassigned(element, name)) return false;
+        const fn: any = this.enclosingFunction(element);
+        if (fn === undefined || isSourceFile(fn) || this.localIsReassigned(element, name)) return false;
         let heads = 0;
         const safe = this.rustSlotUsesAll(element, name, false, (n: any) => {
             if (this.rustIdentifierIsPropertyName(n)) return !(n.parent?.kind === SyntaxKind.ShorthandPropertyAssignment && n.parent.name === n);
-            if (this.rustDeclaredNode(n) !== element || this.rustEnclosingFunction(n) !== fn) return false;
+            if (this.rustDeclaredNode(n) !== element || this.enclosingFunction(n) !== fn) return false;
             if (this.rustExtendHeadUse(n)) return heads++ >= 0;
             if (this.rustUntilHeadReaderUse(n)) return true;
             if (this.rustDictKeyReadUse(n)) return true;
@@ -25824,7 +25824,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (keys.length < 2 || keys.length > 4 || !isBinaryExpression(write) || write.left !== inner || write.operatorToken.kind !== SyntaxKind.EqualsToken || write.parent?.kind !== SyntaxKind.ExpressionStatement) return undefined;
         const reads = (x: any): boolean => (isIdentifier(x) && x.text === n.text) || (x.forEachChild(reads) ?? false);
         if (reads(write.right)) return undefined;
-        const fn: any = this.rustEnclosingFunction(n);
+        const fn: any = this.enclosingFunction(n);
         return fn === undefined || RustTranspiler.RUST_SLOT_NESTED_TAG_ACCESS.test(String(fn.getText())) ? undefined : keys;
     }
     private static readonly RUST_SLOT_NESTED_TAG_ACCESS = /this\.(?:orderbooks|balance|ohlcvs|tickers|trades|bidsasks|positions|clients|transactions)\b|subscriptions|futures|\bcache\b|hashmap|this\.(?:orderBook|orderBookSide|indexedOrderBook|countedOrderBook)\s*\(/;
@@ -26078,7 +26078,7 @@ export class RustTranspiler extends BaseTranspiler {
         const kind: 'dict' | 'list' | undefined = RustTranspiler.RUST_LENT_LIST_TYPES.has(typeName) || this.rustRowListTypeNode(type) || (RustTranspiler.RUST_LENT_HASH_LIST_METHODS.has(name) && this.rustScalarListTypeNode(type)) || keysList || anyList ? 'list' : (this.rustLentRecordTypeNode(type) ? 'dict' : undefined);
         if (kind === undefined) return undefined;
         const pname = String(param.name.text);
-        if (this.rustLocalIsReassigned(param, pname)) return undefined;
+        if (this.localIsReassigned(param, pname)) return undefined;
         const written = !this.rustLocalUsesAll(param, pname, true, (n: any) => {
             if (this.rustDeclaredNode(n) !== param) return true;
             let top: any = n;
@@ -26320,7 +26320,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (init === undefined || !isIdentifier(init)) return false;
         const d: any = this.rustDeclarationOfIdentifier(init);
         if (d === undefined || d === declaration || !isVariableDeclaration(d) || d.name === init) return false;
-        if ((d.parent?.flags & NodeFlags.Const) === 0 || this.rustEnclosingFunction(d) !== this.rustEnclosingFunction(declaration)) return false;
+        if ((d.parent?.flags & NodeFlags.Const) === 0 || this.enclosingFunction(d) !== this.enclosingFunction(declaration)) return false;
         const src: any = d.initializer === undefined ? undefined : this.rustSkipWrappers(d.initializer);
         return src !== undefined && this.rustAlwaysListProducer(src) && !this.rustBorrowedPending.has(d) && (this.rustReadBearerKindOfDeclaration(d) === 'list' || (this.rustBorrowedLocalKind(d) === 'list' && !this.rustOptContainerLocals.has(d)));
     }
@@ -26414,7 +26414,7 @@ export class RustTranspiler extends BaseTranspiler {
     rustFilterRowsArgText(node: any): string | undefined {
         if (node === undefined) return undefined;
         if (this.rustFilterRowsParamOf(node) !== undefined) return super.printIdentifier(node);
-        if (this.rustWsCacheField(node)) return `&self.${String(node.name.text)}`;
+        if (this.wsCacheField(node)) return `&self.${String(node.name.text)}`;
         if (isIdentifier(node) && this.rustWsCacheUses.get(node) === 'box') return `&${super.printIdentifier(node)}`;
         return undefined;
     }
@@ -26467,7 +26467,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (RustTranspiler.RUST_BASE_TIER_FILE.test(String(file.fileName)) && (marker < 0 || (method.getStart?.() ?? method.pos) < marker)) return false;
         const declared = String(param.type?.getText?.() ?? '').replace(/\s+/g, '');
         if (declared !== 'Dict' && declared !== 'object' && declared !== 'any' || this.rustMethodReferencedAsValue(method) || RustTranspiler.RUST_BASE_TIER_FILE.test(String(file.fileName)) && this.rustLentOverridden(name)) return false;
-        if (this.rustLocalIsReassigned(param, 'params')) return false;
+        if (this.localIsReassigned(param, 'params')) return false;
         return this.rustLocalUsesAll(param, 'params', true, (n: any) => {
             if (this.rustDeclaredNode(n) !== param) return true;
             const up: any = n.parent;
@@ -26625,7 +26625,7 @@ export class RustTranspiler extends BaseTranspiler {
     }
     rustParamIsRead(node: any, param: any): boolean { return node.body === undefined || !isIdentifier(param.name) || this.rustScopeNameNodes(node.body, String(param.name.text)).length > 0; }
     rustLentParamsBinding(node: any, identation: number): string {
-        const lent = Array.from(node.parameters ?? []).filter((p: any) => this.rustParamIsLentDict(p) || this.rustParamIsLentList(p) || this.rustParamIsLentResponse(p) || this.rustParamIsLentVenue(p) || this.rustSafeDictKeyParam(p) || this.rustLentSlotParam(p) || (this.rustPriceSlotParam(p) && !this.rustH131R04ScalarPrecisionParam(p))
+        const lent = Array.from(node.parameters ?? []).filter((p: any) => this.rustParamIsLentDict(p) || this.rustParamIsLentList(p) || this.rustParamIsLentResponse(p) || this.rustParamIsLentVenue(p) || this.rustSafeDictKeyParam(p) || this.rustLentSlotParam(p) || (this.rustPriceSlotParam(p) && !this.rustScalarPrecisionParam(p))
             || (this.rustVenueStrParamType(p) !== undefined && !this.rustVenueStrParamUnbound(p) && !this.rustGroupIntParamUnbound(p) && !this.rustVenueF64ParamUnbound(p) && this.rustParamIsRead(node, p)));
         return lent.filter((p: any) => !this.rustVenueDictParam(p)).map((p: any) => { const name = this.printNode(p.name, 0); return `${this.getIden(identation + 2)}let mut ${name}: Value = ${name}.into();\n`; }).join('');
     }
@@ -26642,11 +26642,11 @@ export class RustTranspiler extends BaseTranspiler {
     rustHandedSlotBoxUse(n: any, declaration: any): boolean {
         const up: any = n.parent;
         if (up !== undefined && this.rustOmitAliasSource(declaration)) {
-            if (isVariableDeclaration(up) && up.initializer === n) return this.rustEnclosingFunction(up) === this.rustEnclosingFunction(declaration) && this.rustAliasInitOutsideLoop(up, declaration) && this.rustSlotTargetStaysValue(up);
+            if (isVariableDeclaration(up) && up.initializer === n) return this.enclosingFunction(up) === this.enclosingFunction(declaration) && this.rustAliasInitOutsideLoop(up, declaration) && this.rustSlotTargetStaysValue(up);
             if (isBinaryExpression(up) && up.right === n && up.operatorToken.kind === SyntaxKind.EqualsToken && up.parent?.kind === SyntaxKind.ExpressionStatement && isIdentifier(up.left)) {
                 const target: any = this.rustDeclaredNode(up.left);
                 return target !== undefined && target !== up.left && isVariableDeclaration(target) && target !== declaration
-                    && this.rustEnclosingFunction(up) === this.rustEnclosingFunction(declaration) && this.rustAliasInitOutsideLoop(up, declaration) && this.rustSlotTargetStaysValue(target);
+                    && this.enclosingFunction(up) === this.enclosingFunction(declaration) && this.rustAliasInitOutsideLoop(up, declaration) && this.rustSlotTargetStaysValue(target);
             }
         }
         if ((declaration?.kind !== SyntaxKind.BindingElement && !this.rustHandedTernaryLocal(declaration) && !this.rustNilSlotDictCandidate(declaration) && !this.rustHandedReassignedMap(declaration)) || up === undefined || this.rustScalarInNestedWrite(n, true)) return false;
@@ -26655,9 +26655,9 @@ export class RustTranspiler extends BaseTranspiler {
         if (isArrayLiteralExpression(up) && isReturnStatement(up.parent) && this.rustHandedReassignedMap(declaration)) return true;
         if (isArrayLiteralExpression(up) && isReturnStatement(up.parent) && declaration?.kind === SyntaxKind.BindingElement && declaration.parent?.elements?.indexOf(declaration) === 1) return true;
         if (isReturnStatement(up) && up.expression === n && declaration?.kind === SyntaxKind.BindingElement && declaration.parent?.elements?.indexOf(declaration) === 1
-            && this.rustEnclosingFunction(up) === this.rustEnclosingFunction(declaration) && this.rust68dReturnedParamsSlot(declaration)) return true;
+            && this.enclosingFunction(up) === this.enclosingFunction(declaration) && this.rust68dReturnedParamsSlot(declaration)) return true;
         if (isVariableDeclaration(up) && up.initializer === n && isVariableDeclaration(declaration) && this.rustHandedTernaryLocal(declaration)
-            && this.rustEnclosingFunction(up) === this.rustEnclosingFunction(declaration) && this.rustAliasInitOutsideLoop(up, declaration)) return this.rustSlotTargetStaysValue(up);
+            && this.enclosingFunction(up) === this.enclosingFunction(declaration) && this.rustAliasInitOutsideLoop(up, declaration)) return this.rustSlotTargetStaysValue(up);
         if (isCallExpression(up) && up.expression !== n && this.rustDynamicSelfCallee(up.expression)) return true;
         if (!isCallExpression(up) || up.expression === n || !isPropertyAccessExpression(up.expression) || (up.expression.expression.kind !== SyntaxKind.ThisKeyword && up.expression.expression.kind !== SyntaxKind.SuperKeyword)) return false;
         const callee = String(up.expression.name.text);
@@ -26695,7 +26695,7 @@ export class RustTranspiler extends BaseTranspiler {
     }
     rustOmitAliasSource(declaration: any): boolean {
         return isVariableDeclaration(declaration) && isIdentifier(declaration.name) && declaration.parent !== undefined && isVariableDeclarationList(declaration.parent) && declaration.parent.declarations.length === 1
-            && !this.rustNilSlotDictCandidate(declaration) && this.rustOmitOfDictInit(declaration) && !this.rustLocalIsReassigned(declaration, String(declaration.name.text));
+            && !this.rustNilSlotDictCandidate(declaration) && this.rustOmitOfDictInit(declaration) && !this.localIsReassigned(declaration, String(declaration.name.text));
     }
     rustAliasInitOutsideLoop(alias: any, declaration: any): boolean {
         for (let p: any = alias.parent; p !== undefined && !(p.pos <= declaration.pos && declaration.end <= p.end); p = p.parent) {
@@ -26756,7 +26756,7 @@ export class RustTranspiler extends BaseTranspiler {
         try {
             ok = this.rustLocalUsesAll(element, String(element.name.text), true, (n: any) => {
                 if (this.rustDeclaredNode(n) !== element) return true;
-                if (this.rustEnclosingFunction(n) !== scope) return false;
+                if (this.enclosingFunction(n) !== scope) return false;
                 const up: any = n.parent;
                 const plus = isBinaryExpression(up) && up.operatorToken.kind === SyntaxKind.PlusToken;
                 if (plus && !this.rustNilOptStrConcatUse(n)) return false;
@@ -26802,7 +26802,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (other === undefined || !isIdentifier(other)) return false;
         const declaration: any = this.rustDeclaredNode(other);
         if (declaration === undefined || !isVariableDeclaration(declaration) || !isIdentifier(declaration.name) || declaration.initializer === undefined) return false;
-        if (this.rustEnclosingFunction(declaration) !== this.rustEnclosingFunction(ternary)) return false;
+        if (this.enclosingFunction(declaration) !== this.enclosingFunction(ternary)) return false;
         const kind = this.rustScalarDecisions.get(declaration);
         return (kind === 'str' || kind === 'ostr') && this.rustLocalLastUse(other, declaration) && this.rustSlotUseOutsideLoop(other, declaration);
     }
@@ -26828,7 +26828,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (element?.kind !== SyntaxKind.BindingElement || element.name === undefined || !isIdentifier(element.name) || this.rustTestTierSource(element)) return false;
         const owner: any = element.parent?.parent;
         if (owner === undefined || !isVariableDeclaration(owner) || owner.initializer === undefined || !this.rustNativeListSource(owner.initializer)) return false;
-        const scope: any = this.rustEnclosingFunction(owner);
+        const scope: any = this.enclosingFunction(owner);
         if (scope === undefined || isSourceFile(scope) || scope.kind !== SyntaxKind.MethodDeclaration) return false;
         if ((this.rustSlotPrimitiveKind(element) !== 'string' && this.rustExactCopySlotSeed(element) === undefined) || this.rustTupleSlotKind(element) !== undefined) return false;
         let alias = false;
@@ -26869,9 +26869,9 @@ export class RustTranspiler extends BaseTranspiler {
         const call: any = this.rustSkipWrappers(awaited.expression);
         if (!isCallExpression(call) || call.arguments.length !== 1 || !isPropertyAccessExpression(call.expression)
             || !isIdentifier(call.expression.expression) || call.expression.expression.text !== 'Promise' || String(call.expression.name.text) !== 'all') return undefined;
-        const fn: any = this.rustEnclosingFunction(owner);
-        const soleUse = (d: any, at: any): boolean => isVariableDeclaration(d) && isIdentifier(d.name) && this.rustEnclosingFunction(d) === fn
-            && !this.rustLocalIsReassigned(d, String(d.name.text))
+        const fn: any = this.enclosingFunction(owner);
+        const soleUse = (d: any, at: any): boolean => isVariableDeclaration(d) && isIdentifier(d.name) && this.enclosingFunction(d) === fn
+            && !this.localIsReassigned(d, String(d.name.text))
             && this.rustLocalUsesAll(d, String(d.name.text), false, (n: any) => this.rustIdentifierIsPropertyName(n) || n === at);
         let list: any = this.rustSkipWrappers(call.arguments[0]);
         if (isIdentifier(list)) { const d: any = this.rustDeclarationOfIdentifier(list); if (d === undefined || d.name === list || !soleUse(d, list)) return undefined; list = this.rustSkipWrappers(d.initializer); }
@@ -26917,13 +26917,13 @@ export class RustTranspiler extends BaseTranspiler {
             || !isIdentifier(call.expression.expression) || call.expression.expression.text !== 'Promise' || String(call.expression.name.text) !== 'all') return undefined;
         const list: any = this.rustSkipWrappers(call.arguments[0]);
         if (list === undefined || !isArrayLiteralExpression(list) || list.elements.length !== elements.length || (declaration.parent as any)?.declarations?.length !== 1) return undefined;
-        const fn: any = this.rustEnclosingFunction(declaration);
+        const fn: any = this.enclosingFunction(declaration);
         const operands: string[] = [];
         for (let i = 0; i < elements.length; i++) {
             const e: any = elements[i]; const op: any = this.rustSkipWrappers(list.elements[i]);
             if (names[i] === '' || e.dotDotDotToken !== undefined || e.initializer !== undefined || e.name === undefined || !isIdentifier(e.name) || op === undefined || !isIdentifier(op)) return undefined;
             const d: any = this.rustDeclarationOfIdentifier(op);
-            if (d === undefined || !isVariableDeclaration(d) || d.name === op || this.rustEnclosingFunction(d) !== fn || this.rustLocalIsReassigned(d, String(op.text))
+            if (d === undefined || !isVariableDeclaration(d) || d.name === op || this.enclosingFunction(d) !== fn || this.localIsReassigned(d, String(op.text))
                 || !this.rustLocalUsesAll(d, String(op.text), false, (n: any) => this.rustIdentifierIsPropertyName(n) || n === op)
                 || this.rustOptContainerLocals.has(d) || !this.rustPromiseAllDictSlot(e)) return undefined;
             operands.push(this.printNode(d.name, 0));
@@ -26939,13 +26939,13 @@ export class RustTranspiler extends BaseTranspiler {
             || !isIdentifier(call.expression.expression) || call.expression.expression.text !== 'Promise' || String(call.expression.name.text) !== 'all') return undefined;
         const list: any = this.rustSkipWrappers(call.arguments[0]);
         if (list === undefined || !isArrayLiteralExpression(list) || list.elements.length !== elements.length) return undefined;
-        const fn: any = this.rustEnclosingFunction(declaration);
+        const fn: any = this.enclosingFunction(declaration);
         const operands: string[] = [];
         for (let i = 0; i < elements.length; i++) {
             const e: any = elements[i]; const op: any = this.rustSkipWrappers(list.elements[i]);
             if (names[i] === '' || e.dotDotDotToken !== undefined || e.initializer !== undefined || e.name === undefined || !isIdentifier(e.name) || op === undefined || !isIdentifier(op)) return undefined;
             const d: any = this.rustDeclarationOfIdentifier(op);
-            if (d === undefined || !isVariableDeclaration(d) || d.name === op || this.rustEnclosingFunction(d) !== fn || this.rustLocalIsReassigned(d, String(op.text))
+            if (d === undefined || !isVariableDeclaration(d) || d.name === op || this.enclosingFunction(d) !== fn || this.localIsReassigned(d, String(op.text))
                 || !this.rustLocalUsesAll(d, String(op.text), false, (n: any) => this.rustIdentifierIsPropertyName(n) || n === op)
                 || this.rustOptContainerLocals.has(d) || this.rustBorrowedLocalKind(d) !== 'list') return undefined;
             operands.push(this.printNode(d.name, 0));
@@ -26955,7 +26955,7 @@ export class RustTranspiler extends BaseTranspiler {
                 (this as any).rustPrintedListKind.set(e, 'list');
                 return `${indent}let mut ${names[i]}: crate::value::List = ${operands[i]}`;
             }
-            (this as any).rustH105R05PrintedValueLocals.add(e);
+            (this as any).rustPrintedValueLocals.add(e);
             return `${indent}let mut ${names[i]}: Value = Value::Arr(${operands[i]})`;
         }).join(';\n');
     }
@@ -26989,7 +26989,7 @@ export class RustTranspiler extends BaseTranspiler {
         const init: any = this.rustAwaitedCall(owner.initializer);
         const callee: any = init?.expression;
         if (!isCallExpression(init) || !isPropertyAccessExpression(callee) || callee.expression.kind !== SyntaxKind.ThisKeyword || !/^handle\w+$/.test(String(callee.name.text)) || !this.rustNativeListSource(init)) return false;
-        const declaration: any = this.rustCalleeDeclaration(init);
+        const declaration: any = this.calleeDeclaration(init);
         if (declaration === undefined || !RustTranspiler.RUST_BASE_TIER_FILE.test(String(declaration.getSourceFile?.()?.fileName))) return false;
         const type: any = declaration.type;
         if (type?.kind !== SyntaxKind.TupleType) return false;
@@ -27004,13 +27004,13 @@ export class RustTranspiler extends BaseTranspiler {
         const callee: any = init?.expression;
         if (!isCallExpression(init) || !isPropertyAccessExpression(callee) || callee.expression.kind !== SyntaxKind.SuperKeyword
             || !/^handle\w*AndParams\d*$/.test(String(callee.name.text)) || !this.rustNativeListSource(init) || !this.rustCalleeIsRuntimeBase(init)) return false;
-        const declaration: any = this.rustCalleeDeclaration(init);
+        const declaration: any = this.calleeDeclaration(init);
         const type: any = declaration?.type;
         const slot: any = type?.kind === SyntaxKind.TupleType ? type.elements?.[1] : undefined;
         return type?.elements?.length === 2 && slot?.kind === SyntaxKind.TypeReference && isIdentifier(slot.typeName) && slot.typeName.text === 'Dict' && slot.typeArguments === undefined;
     }
     rustCallDeclaresDictSlot(init: any, at: number): boolean {
-        const declaration: any = this.rustCalleeDeclaration(init);
+        const declaration: any = this.calleeDeclaration(init);
         if (declaration === undefined || declaration.body === undefined || RustTranspiler.RUST_BASE_TIER_FILE.test(String(declaration.getSourceFile().fileName))) return false;
         let type: any = declaration.type;
         const named = (t: any, name: string): boolean => t?.kind === SyntaxKind.TypeReference && isIdentifier(t.typeName) && t.typeName.text === name;
@@ -27028,7 +27028,7 @@ export class RustTranspiler extends BaseTranspiler {
             if (e !== undefined && isObjectLiteralExpression(e)) return true;
             if (e === undefined || !isIdentifier(e)) return false;
             const d: any = this.rustDeclarationOfIdentifier(e);
-            if (d === undefined || !isVariableDeclaration(d) || d.name === e || this.rustEnclosingFunction(d) !== declaration) return false;
+            if (d === undefined || !isVariableDeclaration(d) || d.name === e || this.enclosingFunction(d) !== declaration) return false;
             const list: any = d.parent;
             if (this.rustNilSlotDictLocal(d)) return true;
             return list?.kind === SyntaxKind.VariableDeclarationList && (list.flags & NodeFlags.Const) !== 0 && isObjectLiteralExpression(this.rustSkipWrappers(d.initializer));
@@ -27181,7 +27181,7 @@ export class RustTranspiler extends BaseTranspiler {
     rustNestedDictLocalIsTypedUncached(declaration: any): boolean {
         if (declaration?.kind !== SyntaxKind.VariableDeclaration || declaration.name?.kind !== SyntaxKind.Identifier || declaration.initializer === undefined || this.rustNestedDictLiteral(declaration.initializer) === undefined) return false;
         const name = String(declaration.name.text);
-        const fn: any = this.rustEnclosingFunction(declaration);
+        const fn: any = this.enclosingFunction(declaration);
         if (fn === undefined || isSourceFile(fn)) return false;
         const source: any = declaration.getSourceFile?.()?.fileName;
         if (typeof source === 'string' && /\/test\//.test(source)) return false;
@@ -27189,7 +27189,7 @@ export class RustTranspiler extends BaseTranspiler {
         let nestedUses = 0;
         const safe = this.rustLocalUsesAll(declaration, name, false, (n: any) => {
             if (this.rustIdentifierIsPropertyName(n)) { return !(n.parent?.kind === SyntaxKind.ShorthandPropertyAssignment && n.parent.name === n); }
-            if (!this.rustIdentifierRefersToDeclaration(n, declaration) || this.rustEnclosingFunction(n) !== fn) return false; // a closure capture
+            if (!this.identifierRefersToDeclaration(n, declaration) || this.enclosingFunction(n) !== fn) return false; // a closure capture
             const parent: any = n.parent;
             if (isReturnStatement(parent) && parent.expression === n) { escapes.push(n); return true; }
             if (isCallExpression(parent) && parent.arguments.some((a: any) => a === n)
@@ -27382,7 +27382,7 @@ export class RustTranspiler extends BaseTranspiler {
         const target: any = signatureDeclaration((this.getChecker() as any).getResolvedSignature(call));
         const first: any = target?.parameters?.[0]?.name;
         const rets: any[] = [];
-        this.rustWalkScope(target.body, (n) => { if (isReturnStatement(n) && this.rustEnclosingFunction(n) === target) rets.push(this.rustSkipWrappers(n.expression)); });
+        this.rustWalkScope(target.body, (n) => { if (isReturnStatement(n) && this.enclosingFunction(n) === target) rets.push(this.rustSkipWrappers(n.expression)); });
         const head: any = rets.length === 1 && isCallExpression(rets[0]) ? this.rustSkipWrappers(rets[0].arguments[0]) : undefined;
         return first !== undefined && isIdentifier(first) && head !== undefined && isIdentifier(head) && this.rustSingleLocalDeclaration(head) === target.parameters[0];
     }
@@ -27397,7 +27397,7 @@ export class RustTranspiler extends BaseTranspiler {
         let fresh = true;
         let returns = 0;
         this.rustWalkScope(target.body, (n) => {
-            if (!fresh || !isReturnStatement(n) || this.rustEnclosingFunction(n) !== target) return;
+            if (!fresh || !isReturnStatement(n) || this.enclosingFunction(n) !== target) return;
             returns++;
             const e: any = this.rustSkipWrappers(n.expression);
             if (this.rustFreshMapCall(e, depth + 1)) return;
@@ -27490,7 +27490,7 @@ export class RustTranspiler extends BaseTranspiler {
     printNativeStringPad(node, receiverText: string, dir: '>' | '<'): string | undefined {
         const receiver = this.rustNativeStringReceiver(node, receiverText);
         if (receiver === undefined || node.arguments?.length !== 2) return undefined;
-        const width = this.rustSliceLiteralBound(node.arguments[0]);
+        const width = this.sliceLiteralBound(node.arguments[0]);
         const pad = node.arguments[1];
         if (width === undefined || width < 0 || width > 4096 || (!isStringLiteral(pad) && !isNoSubstitutionTemplateLiteral(pad)) || !/^[A-Za-z0-9 ]$/.test(pad.text)) return undefined;
         return `${receiver}.as_str().map(|__s| Value::Str(format!("{:${pad.text}${dir}${width}}", __s).into())).unwrap_or(Value::Null)`;
@@ -27501,7 +27501,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (node === undefined || !isCallExpression(node) || !isPropertyAccessExpression(node.expression) || node.arguments?.length !== 1 || this.primitiveKindOfType(this.typeOfNodeIfAny(node.expression.expression)) !== 'number') return undefined;
         const receiver = this.rustNativeStringReceiver(node, receiverText, 'number');
         if (receiver === undefined) return undefined;
-        const digits = this.rustSliceLiteralBound(node.arguments[0]);
+        const digits = this.sliceLiteralBound(node.arguments[0]);
         if (digits === undefined || digits < 0 || digits > 100) return undefined;
         return `Value::from(format!("{:.*}", ${digits}, ${receiver}.as_f64().unwrap_or(0.0)))`;
     }
@@ -27663,7 +27663,7 @@ export class RustTranspiler extends BaseTranspiler {
     }
     loopBetween(n): boolean {
         const declaration = this.rustVecLocalDeclarationOf(n) ?? this.rustSingleLocalDeclaration(n);
-        const fn = this.rustEnclosingFunction(n);
+        const fn = this.enclosingFunction(n);
         for (let current: any = n.parent; current !== undefined && current !== fn; current = current.parent) {
             if (declaration !== undefined && this.isNodeInsideNode(declaration, current)) return false;
             switch (current.kind) {
@@ -27685,7 +27685,7 @@ export class RustTranspiler extends BaseTranspiler {
     }
     printElementAccessExpressionExceptionIfAny(node) {
         const receiver: any = node?.expression;
-        if (receiver?.kind !== SyntaxKind.Identifier || (this.rustVecLocalDeclarationOf(receiver) === undefined && this.rustH140R07TestVecLocalOf(receiver) === undefined) || !this.vecReadShape(node)) return super.printElementAccessExpressionExceptionIfAny(node);
+        if (receiver?.kind !== SyntaxKind.Identifier || (this.rustVecLocalDeclarationOf(receiver) === undefined && this.rustTestVecLocalOf(receiver) === undefined) || !this.vecReadShape(node)) return super.printElementAccessExpressionExceptionIfAny(node);
         const name = this.printNode(receiver, 0).trim();
         const key: any = this.rustSkipWrappers(node.argumentExpression);
         const index = isNumericLiteral(key) ? String(Number(key.text)) : this.rustI64IndexText(node.argumentExpression, this.printNode(node.argumentExpression, 0).trim());
@@ -27698,7 +27698,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (!isIdentifier(inner)) return false;
         const declaration: any = this.rustSingleLocalDeclaration(inner);
         if (declaration === undefined || !isVariableDeclaration(declaration) || declaration.initializer === undefined || !isIdentifier(declaration.name)) return false;
-        if (this.rustLocalIsReassigned(declaration, String(declaration.name.text))) return false;
+        if (this.localIsReassigned(declaration, String(declaration.name.text))) return false;
         return this.provenListValue(declaration.initializer, depth + 1);
     }
     private static readonly RUST_BOOL_READERS: { [name: string]: number } = { safeBool: 2, safeBool2: 3, safeBoolN: 2, checkOptionBool: -1 };
@@ -27819,9 +27819,9 @@ export class RustTranspiler extends BaseTranspiler {
         const reader = RustTranspiler.RUST_BOOL_READERS[String(call.expression.name.text)];
         if (reader !== undefined) { if (!this.rustCalleeIsBase(call)) return false; return reader < 0 || call.arguments.length <= reader || (call.arguments.length === reader + 1 && this.rustBoolValue(call.arguments[reader], depth + 1)); }
         let sawBool = false;
-        return this.rustEveryReturn(call, depth, (e) => { const nullish = this.rustTypeIsUndefinedish(this.rustSkipWrappers(e) ?? e); sawBool = sawBool || !nullish; return nullish || this.rustBoolValue(e, depth + 1); }) && sawBool;
+        return this.everyReturn(call, depth, (e) => { const nullish = this.rustTypeIsUndefinedish(this.rustSkipWrappers(e) ?? e); sawBool = sawBool || !nullish; return nullish || this.rustBoolValue(e, depth + 1); }) && sawBool;
     }
-    rustEveryReturn(call: any, depth: number, ok: (e: any) => boolean): boolean {
+    everyReturn(call: any, depth: number, ok: (e: any) => boolean): boolean {
         const method: any = this.rustMethodImpl(call, true);
         if (method === undefined || this.rustVisiting.has(method)) return false;
         this.rustVisiting.add(method);
@@ -27843,7 +27843,7 @@ export class RustTranspiler extends BaseTranspiler {
         let call: any = this.rustSkipWrappers(expr);
         while (call !== undefined && call.kind === SyntaxKind.AwaitExpression) call = this.rustSkipWrappers(call.expression);
         if (call === undefined || !isCallExpression(call) || depth > 5) return false;
-        return this.rustEveryReturn(call, depth, (e) => {
+        return this.everyReturn(call, depth, (e) => {
             const tuple: any = this.rustSkipWrappers(e);
             if (tuple?.kind === SyntaxKind.ArrayLiteralExpression) { const element = tuple.elements[index]; return element !== undefined && element.kind !== SyntaxKind.SpreadElement && this.rustBoolValue(element, depth + 1); }
             return this.rustBoolTupleElement(tuple, index, depth + 1);
@@ -27875,13 +27875,13 @@ export class RustTranspiler extends BaseTranspiler {
         } else {
             return false;
         }
-        const scope = this.rustEnclosingFunction(variable);
-        const symbol = this.rustSymbolOf(nameNode);
+        const scope = this.enclosingFunction(variable);
+        const symbol = this.symbolOf(nameNode);
         const name = String(nameNode.text);
         if (scope === undefined || isSourceFile(scope) || symbol === undefined) return false;
         for (const node of this.rustScopeNameNodes(scope, name) as any[]) {
-            if (node.kind !== SyntaxKind.Identifier || node === nameNode || this.rustSymbolOf(node) !== symbol) continue;
-            if (this.rustEnclosingFunction(node) !== scope) return false;
+            if (node.kind !== SyntaxKind.Identifier || node === nameNode || this.symbolOf(node) !== symbol) continue;
+            if (this.enclosingFunction(node) !== scope) return false;
             let target: any = node;
             while (target.parent !== undefined && (isParenthesizedExpression(target.parent) || isNonNullExpression(target.parent) || isAsExpression(target.parent))) target = target.parent;
             const parent: any = target.parent;
@@ -27907,7 +27907,7 @@ export class RustTranspiler extends BaseTranspiler {
         const inner: any = this.unwrapParens(node);
         if (inner === undefined || (!isIdentifier(inner) && !isCallExpression(inner))
             || !this.printsValueExpression(inner) || !this.isBareBoolEmissionSafe(node)
-            || (isCallExpression(inner) && (this.rustCallPrintsBool(inner) || this.isRustH131IsDictionaryCall(inner))) || this.rustBoolMemberLocal(inner) || this.rustNativeBoolLocal(inner) || !this.rustBoolValue(inner)) {
+            || (isCallExpression(inner) && (this.rustCallPrintsBool(inner) || this.isRustDictionaryCheckCall(inner))) || this.rustBoolMemberLocal(inner) || this.rustNativeBoolLocal(inner) || !this.rustBoolValue(inner)) {
             return undefined;
         }
         const text = `${this.printNode(inner, 0)}.as_bool() == Some(true)`;
@@ -27938,8 +27938,8 @@ export class RustTranspiler extends BaseTranspiler {
             const name = this.printNode(inner, 0).trim();
             return ((op === SyntaxKind.EqualsEqualsToken || op === SyntaxKind.EqualsEqualsEqualsToken) === (literal.kind === SyntaxKind.TrueKeyword)) ? name : `!${name}`;
         }
-        if (inner !== undefined && isCallExpression(inner) && this.isRustH131IsDictionaryCall(inner)) {
-            const expr = this.printRustH131IsDictionaryExpr(inner);
+        if (inner !== undefined && isCallExpression(inner) && this.isRustDictionaryCheckCall(inner)) {
+            const expr = this.printRustDictionaryCheckExpr(inner);
             if (expr !== undefined) {
                 return ((op === SyntaxKind.EqualsEqualsToken || op === SyntaxKind.EqualsEqualsEqualsToken) === (literal.kind === SyntaxKind.TrueKeyword)) ? expr : `!(${expr})`;
             }
@@ -27950,7 +27950,7 @@ export class RustTranspiler extends BaseTranspiler {
         }
         const operator = (op === SyntaxKind.EqualsEqualsToken || op === SyntaxKind.EqualsEqualsEqualsToken) ? '==' : '!=';
         const boolLit = literal.kind === SyntaxKind.TrueKeyword ? 'true' : 'false';
-        const optBoolLit = this.rustH143R02OptBoolLiteralCompare(inner, operator, boolLit);
+        const optBoolLit = this.rustOptBoolLiteralCompare(inner, operator, boolLit);
         if (optBoolLit !== undefined) return optBoolLit;
         return `${this.printNode(inner, 0)}.as_bool() ${operator} Some(${boolLit})`;
     }
@@ -28111,7 +28111,7 @@ export class RustTranspiler extends BaseTranspiler {
         const visit = (m) => { if (m.kind === SyntaxKind.Identifier && m.text === name) count++; m.forEachChild?.(visit); };
         visit(statement);
         if (count !== 1) return false;
-        const fn = this.rustEnclosingFunction(n);
+        const fn = this.enclosingFunction(n);
         const end = n.getEnd?.() ?? n.end;
         return !(this.rustScopeNameNodes(fn, name) as any[]).some((m) => m.kind === SyntaxKind.Identifier && m !== n && (m.getStart?.() ?? m.pos) >= end && isPropertyAccessExpression(m.parent) && m.parent.expression === m && String(m.parent.name.text) === 'push');
     }
@@ -28177,7 +28177,7 @@ export class RustTranspiler extends BaseTranspiler {
     }
     rustWrittenKind(declaration: any, depth: number): string | undefined {
         const kinds: (string | undefined)[] = [ this.rustNumericKind(declaration.initializer, depth + 1) ];
-        const fn = this.rustEnclosingFunction(declaration);
+        const fn = this.enclosingFunction(declaration);
         if (fn === undefined) return undefined;
         const name = String(declaration.name.text);
         for (const m of this.rustScopeNameNodes(fn, name) as any[]) {
@@ -28199,7 +28199,7 @@ export class RustTranspiler extends BaseTranspiler {
         return this.rustCombine(kinds);
     }
     rustHasWrites(declaration: any): boolean {
-        const fn = isParameterDeclaration(declaration) ? declaration.parent : this.rustEnclosingFunction(declaration);
+        const fn = isParameterDeclaration(declaration) ? declaration.parent : this.enclosingFunction(declaration);
         if (fn === undefined) return true;
         return (this.rustScopeNameNodes(fn, String(declaration.name.text)) as any[]).some((m) => {
             const parent: any = m.parent;
@@ -28215,7 +28215,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (l === undefined || r === undefined) return false;
         return op === SyntaxKind.LessThanToken || op === SyntaxKind.GreaterThanToken || l === 'definite' || r === 'definite';
     }
-    rustNativeArithmetic(op, left, right, leftText: string, rightText: string): string | undefined {
+    nativeArithmetic(op, left, right, leftText: string, rightText: string): string | undefined {
         if (op !== SyntaxKind.MinusToken && op !== SyntaxKind.AsteriskToken && op !== SyntaxKind.SlashToken && op !== SyntaxKind.PercentToken) return undefined;
         if (!this.printsValueExpression(this.rustSkipWrappers(left)) || !this.printsValueExpression(this.rustSkipWrappers(right)) || this.rustNumericKind(left) === undefined || this.rustNumericKind(right) === undefined) return undefined;
         if (op !== SyntaxKind.PercentToken) return this.printNativeNumeric(op, leftText, rightText);
@@ -28314,14 +28314,14 @@ export class RustTranspiler extends BaseTranspiler {
         if (ident === undefined || !isIdentifier(ident) || this.rustParamShadowOf(ident) !== undefined || this.isTestSource(ident)) return false;
         const declaration: any = this.rustSingleLocalDeclaration(ident);
         if (declaration === undefined || !isVariableDeclaration(declaration) || !isIdentifier(declaration.name) || !this.arrSource(declaration.initializer, allowNull)) return false;
-        const scope = this.rustEnclosingFunction(declaration);
-        if (scope === undefined || isSourceFile(scope) || this.rustEnclosingFunction(ident) !== scope) return false;
+        const scope = this.enclosingFunction(declaration);
+        if (scope === undefined || isSourceFile(scope) || this.enclosingFunction(ident) !== scope) return false;
         const name = String(declaration.name.text);
-        const symbol = this.rustSymbolOf(declaration.name);
+        const symbol = this.symbolOf(declaration.name);
         if (symbol === undefined) return false;
         for (const n of this.rustScopeNameNodes(scope, name) as any[]) {
-            if (n.kind !== SyntaxKind.Identifier || n === declaration.name || this.rustSymbolOf(n) !== symbol) continue;
-            if (this.rustEnclosingFunction(n) !== scope) return false;
+            if (n.kind !== SyntaxKind.Identifier || n === declaration.name || this.symbolOf(n) !== symbol) continue;
+            if (this.enclosingFunction(n) !== scope) return false;
             let target: any = n;
             while (target.parent !== undefined && (isParenthesizedExpression(target.parent) || isNonNullExpression(target.parent) || isAsExpression(target.parent))) target = target.parent;
             const parent: any = target.parent;
@@ -28434,7 +28434,7 @@ export class RustTranspiler extends BaseTranspiler {
         const m = /^Value::Bool\((.*)\)$/s.exec(text);
         if (m === null || text.includes('\n')) return undefined;
         const isHelper = m[1].startsWith(`${fn}(`) && this.boolCallBalanced(m[1]);
-        if (!isHelper && !(name === 'startsWith' && this.rustH141R05Enabled(call) && this.peelValueBoolBox(text) === m[1])) return undefined;
+        if (!isHelper && !(name === 'startsWith' && this.rustTestNativeHelpersEnabled(call) && this.peelValueBoolBox(text) === m[1])) return undefined;
         const equals = op === SyntaxKind.EqualsEqualsToken || op === SyntaxKind.EqualsEqualsEqualsToken;
         return (literal.kind === SyntaxKind.TrueKeyword) === equals ? m[1] : (isHelper ? `!${m[1]}` : `!(${m[1]})`);
     }
@@ -28511,7 +28511,7 @@ export class RustTranspiler extends BaseTranspiler {
         const declaration: any = this.rustSingleLocalDeclaration(ident);
         if (declaration === undefined || !isVariableDeclaration(declaration) || !isIdentifier(declaration.name) || declaration.initializer === undefined) return false;
         if (this.strVisiting.has(declaration)) return allowNull || this.strVisiting.get(declaration) === false;
-        const fn = this.rustEnclosingFunction(declaration);
+        const fn = this.enclosingFunction(declaration);
         if (fn === undefined) return false;
         const here: any = this.typeOfNodeIfAny(ident);
         const narrowed = allowNull || (here !== undefined && this.isStringLikeType(here));
@@ -28522,7 +28522,7 @@ export class RustTranspiler extends BaseTranspiler {
         try {
             if (!source(declaration.initializer)) return false;
             return this.rustLocalUsesAll(declaration, String(declaration.name.text), true, (n: any) => {
-                if (this.rustEnclosingFunction(n) !== fn || this.rustWriteTarget(n)) return false;
+                if (this.enclosingFunction(n) !== fn || this.rustWriteTarget(n)) return false;
                 const parent: any = n.parent;
                 if ((parent?.kind === SyntaxKind.PrefixUnaryExpression || parent?.kind === SyntaxKind.PostfixUnaryExpression) && parent.operator !== SyntaxKind.ExclamationToken) return false;
                 if (!isBinaryExpression(parent) || parent.left !== n || !rustIsAssignmentOperator(parent.operatorToken.kind)) return true;
@@ -28754,7 +28754,7 @@ export class RustTranspiler extends BaseTranspiler {
         const hidden: Node | undefined = this.getMethodOverride(method);
         if (hidden !== undefined && hidden !== method) return false;
         const name = String(param.name.text);
-        if (this.rustLocalIsReassigned(param, name)) return false;
+        if (this.localIsReassigned(param, name)) return false;
         return this.rustLocalUsesAll(param, name, true, (n: Node) => this.rust92rgLiteralValueSlot(n));
     }
     rust93raWsLocalStrSlot(method: MethodDeclaration, param: ParameterDeclaration): boolean {
@@ -28815,7 +28815,7 @@ export class RustTranspiler extends BaseTranspiler {
         const index = Array.from(method.parameters).indexOf(param);
         const pname = RustTranspiler.RUST_INHERENT_GROUP_LIST_PARAMS[name]?.[index];
         if (!pname || String(param.name.text) !== pname || param.initializer !== undefined || param.questionToken !== undefined) return false;
-        if (String(param.type?.getText?.() ?? '') !== 'List' || this.toSnakeCaseName(name) in (this.rustVirtualDispatch ?? {}) || this.rustLocalIsReassigned(param, pname)) return false;
+        if (String(param.type?.getText?.() ?? '') !== 'List' || this.toSnakeCaseName(name) in (this.rustVirtualDispatch ?? {}) || this.localIsReassigned(param, pname)) return false;
         const file = String(method.getSourceFile().fileName).replace(/\\/g, '/');
         const at = file.indexOf('ts/src/');
         if (at < 0 || /(?:^|\/)ts\/src\/test\//.test(file)) return false;
@@ -28851,7 +28851,7 @@ export class RustTranspiler extends BaseTranspiler {
         const method: any = param?.parent;
         if (param?.kind !== SyntaxKind.Parameter || !isIdentifier(param.name) || !isMethodDeclaration(method) || !isIdentifier(method.name)) return undefined;
         const spelled = RustTranspiler.RUST_OVERRIDE_GROUP_MAP_PARAMS[String(method.name.text)]?.[Array.from(method.parameters).indexOf(param)];
-        if (spelled === undefined || this.rustLocalIsReassigned(param, String(param.name.text)) || !this.rustOverrideGroupParam(method, param, String(method.getSourceFile().fileName).replace(/\\/g, '/'))) return undefined;
+        if (spelled === undefined || this.localIsReassigned(param, String(param.name.text)) || !this.rustOverrideGroupParam(method, param, String(method.getSourceFile().fileName).replace(/\\/g, '/'))) return undefined;
         return spelled === 'Dict' ? RUST_MAPREF_TYPE : RUST_OPTMAPREF_TYPE;
     }
     rustGroupMapArgText(arg: any, type: string, identation: number): string {
@@ -28955,7 +28955,7 @@ export class RustTranspiler extends BaseTranspiler {
         let byName = this.rustVenueStrCallers.get(file);
         if (byName === undefined) {
             byName = new Map<string, any[]>();
-            for (const n of this.rustScopeIndex(file).nodes as any[]) {
+            for (const n of this.scopeIndex(file).nodes as any[]) {
                 if (!isCallExpression(n) || !isPropertyAccessExpression(n.expression)) continue;
                 const recv = n.expression.expression.kind;
                 if (recv !== SyntaxKind.ThisKeyword && recv !== SyntaxKind.SuperKeyword) continue;
@@ -28992,7 +28992,7 @@ export class RustTranspiler extends BaseTranspiler {
         return this.rust64xStrParamReadsLent(param, (call: any, at: number) => this.rustVenueStrSlot(this.rustCalleeParams(call), at) === '&str') || this.rustStrParamTailSliceOnly(param) || this.rustStrParamAffixOnly(param);
     }
     rustStrParamAffixOnly(param: any): boolean {
-        if (this.rustLocalIsReassigned(param, String(param.name.text))) return false;
+        if (this.localIsReassigned(param, String(param.name.text))) return false;
         let uses = 0;
         for (const n of this.rustScopeNameNodes(param.parent, String(param.name.text)) as any[]) {
             if (n === param.name || n === param || n.parent === param) continue;
@@ -29025,7 +29025,7 @@ export class RustTranspiler extends BaseTranspiler {
         return literal !== undefined ? `Value::from(${s}.replace(${JSON.stringify(literal)}, ${to}))` : `Value::from(match ${elem} { Some(__p) => ${s}.replace(__p, ${to}), None => ${s}.to_string() })`;
     }
     rustStrParamTailSliceOnly(param: any): boolean {
-        if (this.rustLocalIsReassigned(param, String(param.name.text))) return false;
+        if (this.localIsReassigned(param, String(param.name.text))) return false;
         let uses = 0;
         for (const n of this.rustScopeNameNodes(param.parent, String(param.name.text)) as any[]) {
             if (n === param.name || n === param || n.parent === param) continue;
@@ -29040,7 +29040,7 @@ export class RustTranspiler extends BaseTranspiler {
         const recv: any = this.rustStrTailSliceRecv(node);
         if (recv === undefined || !this.rustVenueStrParamUnboundRead(recv)) return undefined;
         const s = super.printIdentifier(recv);
-        const n = this.rustSliceLiteralBound(this.unwrapParens(node).arguments[0]);
+        const n = this.sliceLiteralBound(this.unwrapParens(node).arguments[0]);
         return n < 0 ? `Value::from(${this.rustStrTailSliceNative(s, -n)})` : `Value::from(${s}.chars().skip(${n}).collect::<String>())`;
     }
     rustStrTailSliceNative(s: string, n: number): string { return `&${s}[${s}.char_indices().rev().nth(${n - 1}).unwrap_or_default().0..]`; }
@@ -29054,7 +29054,7 @@ export class RustTranspiler extends BaseTranspiler {
         const method: any = param.parent;
         const file = String(method.getSourceFile().fileName).replace(/\\/g, '/');
         if (!this.rustOverrideGroupParam(method, param, file)) return false;
-        return !this.rustLocalIsReassigned(param, String(param.name.text));
+        return !this.localIsReassigned(param, String(param.name.text));
     }
     printGroupIntParamCompare(leftNode: any, rightNode: any, op: any): string | undefined {
         const sign = ({ [SyntaxKind.EqualsEqualsEqualsToken]: '==', [SyntaxKind.EqualsEqualsToken]: '==', [SyntaxKind.ExclamationEqualsEqualsToken]: '!=', [SyntaxKind.ExclamationEqualsToken]: '!=',
@@ -29076,7 +29076,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (!/(?:^|\/)ts\/src\/pro\/[^/]+\.ts$/.test(String(file.fileName).replace(/\\/g, '/'))) return false;
         const name = String(method.name.text);
         let refs = 0;
-        for (const n of this.rustScopeIndex(file).nodes as any[]) {
+        for (const n of this.scopeIndex(file).nodes as any[]) {
             if (!isPropertyAccessExpression(n) || n.expression.kind !== SyntaxKind.ThisKeyword || String(n.name.text) !== name) continue;
             const call: any = n.parent;
             if (isCallExpression(call) && call.expression === n) continue;
@@ -29084,7 +29084,7 @@ export class RustTranspiler extends BaseTranspiler {
                 || String(call.expression.name.text) !== 'spawn' || call.parent?.kind !== SyntaxKind.ExpressionStatement) return false;
             refs++;
         }
-        if (refs === 0 || this.rustLocalIsReassigned(param, String(param.name.text))) return false;
+        if (refs === 0 || this.localIsReassigned(param, String(param.name.text))) return false;
         let uses = 0;
         for (const n of this.rustScopeNameNodes(method, String(param.name.text)) as any[]) {
             if (n === param.name || n === param || n.parent === param) continue;
@@ -29118,7 +29118,7 @@ export class RustTranspiler extends BaseTranspiler {
         const type = at < 0 ? undefined : this.rustVenueStrSlot(this.rustCalleeParams(call), at);
         if (type === undefined || this.rustScalarTypedArgText(n, type, true) === undefined) return false;
         const declaration: any = this.rustDeclaredNode(n);
-        const scope: any = declaration === undefined ? undefined : this.rustEnclosingFunction(declaration);
+        const scope: any = declaration === undefined ? undefined : this.enclosingFunction(declaration);
         return scope !== undefined && !this.rustScopeNameNodes(scope, String(n.text)).some((u: any) => isElementAccessExpression(u.parent) && u.parent.argumentExpression === u && this.rustDeclaredNode(u) === declaration);
     }
     rustVenueStrParamLocal(node: any): boolean {
@@ -29137,7 +29137,7 @@ export class RustTranspiler extends BaseTranspiler {
         const call: any = arg.parent;
         if (!isIdentifier(node) || !isCallExpression(call)) return false;
         const declaration: any = this.rustDeclaredNode(node);
-        const scope: any = declaration === undefined ? undefined : this.rustEnclosingFunction(declaration);
+        const scope: any = declaration === undefined ? undefined : this.enclosingFunction(declaration);
         if (scope === undefined) return false;
         const inCall = (m: any) => { for (let up = m.parent; up !== undefined; up = up.parent) { if (up === call) return true; if (isStatement(up)) return false; } return false; };
         return this.rustScopeNameNodes(scope, String(node.text)).some((u: any) => u !== node && isIdentifier(u) && inCall(u) && this.rustDeclaredNode(u) === declaration && !this.rustVenueStrArgSlot(u) && !this.rustScalarBoxCopies(u));
@@ -29160,7 +29160,7 @@ export class RustTranspiler extends BaseTranspiler {
         const call: any = this.unwrapParens(arg);
         if (call === undefined || !isCallExpression(call) || !isPropertyAccessExpression(call.expression) || call.expression.name.text !== 'slice') return undefined;
         const recv: any = this.unwrapParens(call.expression.expression);
-        if (!isIdentifier(recv) || call.arguments.length !== 1 || this.rustSliceLiteralBound(call.arguments[0]) === undefined) return undefined;
+        if (!isIdentifier(recv) || call.arguments.length !== 1 || this.sliceLiteralBound(call.arguments[0]) === undefined) return undefined;
         const type: any = this.typeOfNodeIfAny(recv);
         return type !== undefined && (type.flags & TypeFlags.String) !== 0 ? recv : undefined;
     }
@@ -29172,7 +29172,7 @@ export class RustTranspiler extends BaseTranspiler {
         const s = this.rustVenueStrParamUnboundRead(recv) ? super.printIdentifier(recv) : lent !== null ? lent[1] : this.rustScalarLocalOf(recv)?.kind === 'str' ? `${printed}.as_str()`
             : this.rustOptParamKind(recv) === 'str' && /^[A-Za-z_]\w*$/.test(printed) ? `${printed}.as_str().unwrap_or_default()` : undefined;
         if (s === undefined) return undefined;
-        const n = this.rustSliceLiteralBound(this.unwrapParens(arg).arguments[0]);
+        const n = this.sliceLiteralBound(this.unwrapParens(arg).arguments[0]);
         if (n < 0) return this.rustStrTailSliceNative(s, -n);
         return `${s}.chars().skip(${n}).collect::<String>().as_str()`;
     }
@@ -29308,8 +29308,8 @@ export class RustTranspiler extends BaseTranspiler {
         const type: any = param.type;
         if (type?.kind !== SyntaxKind.TypeReference || !isIdentifier(type.typeName) || String(type.typeName.text) !== 'Currency') return false;
         const name = String(param.name.text);
-        if (this.rustMethodReferencedAsValue(method) || this.rustLocalIsReassigned(param, name)) return false;
-        return this.rustLocalUsesAll(param, name, true, (n: any) => this.rustEnclosingFunction(n) === method && !this.isNativeWriteTargetBase(n) && !isDeleteExpression(n.parent?.parent));
+        if (this.rustMethodReferencedAsValue(method) || this.localIsReassigned(param, name)) return false;
+        return this.rustLocalUsesAll(param, name, true, (n: any) => this.enclosingFunction(n) === method && !this.isNativeWriteTargetBase(n) && !isDeleteExpression(n.parent?.parent));
     }
     private static readonly RUST_CURRENCY_PARSE_METHODS = new Set([
         'parseTransaction', 'parseTransfer', 'parseLedgerEntry', 'parseDepositAddress', 'parseDepositWithdrawFee', 'parseConversion',
@@ -29326,8 +29326,8 @@ export class RustTranspiler extends BaseTranspiler {
         const at = params.indexOf(param);
         if (at < 1 || params.slice(0, at).some((p: any) => p.dotDotDotToken !== undefined || ((p.initializer !== undefined || p.questionToken !== undefined) && !this.rustCurrencySlotParam(p)))) return false;
         const name = String(param.name.text);
-        if (this.rustMethodReferencedAsValue(method) || this.rustLocalIsReassigned(param, name)) return false;
-        return this.rustLocalUsesAll(param, name, true, (n: any) => this.rustEnclosingFunction(n) === method && !this.isNativeWriteTargetBase(n) && !isDeleteExpression(n.parent?.parent));
+        if (this.rustMethodReferencedAsValue(method) || this.localIsReassigned(param, name)) return false;
+        return this.rustLocalUsesAll(param, name, true, (n: any) => this.enclosingFunction(n) === method && !this.isNativeWriteTargetBase(n) && !isDeleteExpression(n.parent?.parent));
     }
     rustCurrencySlot(params: any[] | undefined, at: number): boolean { return params !== undefined && at < params.length && this.rustCurrencySlotParam(params[at]); }
     rustCurrencySlotParamOf(node: any): any {
@@ -29423,12 +29423,12 @@ export class RustTranspiler extends BaseTranspiler {
         const empty = declaration.initializer === undefined || this.literalKindOfNode(this.unwrapParens(declaration.initializer)) === 'null' || fromSlot;
         if (!empty && !this.rustIsTypedCurrencyCall(declaration.initializer) || empty && (declaration.parent.flags & NodeFlags.Const) !== 0) return false;
         const name = String(declaration.name.text);
-        const scope = this.rustEnclosingFunction(declaration);
+        const scope = this.enclosingFunction(declaration);
         if (scope === undefined || isSourceFile(scope)) return false;
         let writes = 0;
         const ok = this.rustBlockLocalUsesAll(declaration, name, (n: any) => {
             if (this.rustIdentifierIsPropertyName(n) && n.parent?.kind !== SyntaxKind.ShorthandPropertyAssignment) return true;
-            if (this.rustEnclosingFunction(n) !== scope) return false; // a closure capture keeps the box
+            if (this.enclosingFunction(n) !== scope) return false; // a closure capture keeps the box
             const write = this.rustCurrencyWriteOf(n);
             if (write === 'call') { writes++; return true; }
             if (write === 'null') return empty;
@@ -29660,7 +29660,7 @@ export class RustTranspiler extends BaseTranspiler {
         const params: any[] = Array.from(method.parameters);
         if (params.slice(0, params.indexOf(param)).some((p: any) => p.initializer !== undefined || p.questionToken !== undefined) || this.rustMethodReferencedAsValue(method)) return false;
         return this.rustLocalUsesAll(param, 'market', true, (n: any) => {
-            if (this.rustEnclosingFunction(n) !== method) return false;
+            if (this.enclosingFunction(n) !== method) return false;
             if (this.rustIsNullTestOf(n)) return true;
             const call: any = n.parent;
             if (!isCallExpression(call) || call.expression === n || !Array.from(call.arguments).includes(n)) return false;
@@ -29705,7 +29705,7 @@ export class RustTranspiler extends BaseTranspiler {
         const first: any = params[0];
         if (first.initializer !== undefined || first.questionToken !== undefined || first.dotDotDotToken !== undefined) return false;
         if (param.questionToken !== undefined || param.initializer !== undefined && this.literalKindOfNode(this.unwrapParens(param.initializer)) !== 'null') return false;
-        if (!this.rustIsMarketTypeNode(param.type, param.initializer === undefined) || this.rustMethodReferencedAsValue(method) || this.rustLocalIsReassigned(param, String(param.name.text))) return false;
+        if (!this.rustIsMarketTypeNode(param.type, param.initializer === undefined) || this.rustMethodReferencedAsValue(method) || this.localIsReassigned(param, String(param.name.text))) return false;
         return this.rustLocalUsesAll(param, String(param.name.text), true, (n: any) => !this.isNativeWriteTargetBase(n) && !isDeleteExpression(n.parent?.parent));
     }
     rustIsMarketTypeNode(type: any, iface: boolean): boolean {
@@ -29729,7 +29729,7 @@ export class RustTranspiler extends BaseTranspiler {
         const before = params.slice(0, params.indexOf(param));
         const leadingId = (p: any) => String(method.name.text) === 'safeMarket' && params[0] === p && isIdentifier(p.name) && String(p.name.text) === 'marketId';
         if (before.some((p: any) => p.dotDotDotToken !== undefined || ((p.initializer !== undefined || p.questionToken !== undefined) && !leadingId(p)))) return false;
-        if (this.rustMethodReferencedAsValue(method) || this.rustLocalIsReassigned(param, 'market')) return false;
+        if (this.rustMethodReferencedAsValue(method) || this.localIsReassigned(param, 'market')) return false;
         return this.rustLocalUsesAll(param, 'market', true, (n: any) => !this.isNativeWriteTargetBase(n) && !isDeleteExpression(n.parent?.parent));
     }
     rustVenueMarketParam(method: any, param: any): boolean {
@@ -29743,7 +29743,7 @@ export class RustTranspiler extends BaseTranspiler {
         const at = params.indexOf(param);
         if (params.slice(0, at).some((p: any) => p.dotDotDotToken !== undefined || ((p.initializer !== undefined || p.questionToken !== undefined) && !this.rustVenuePositional(p)))) return false;
         const name = String(param.name.text);
-        if (this.rustLocalIsReassigned(param, name)) return false;
+        if (this.localIsReassigned(param, name)) return false;
         let forwards = 0;
         let reads = 0;
         let others = 0;
@@ -29827,9 +29827,9 @@ export class RustTranspiler extends BaseTranspiler {
         if (!precision && (pname === undefined || method.parameters[0] !== param || String(param.name.text) !== pname)) return undefined;
         if ((precision || outcomeKey) && this.rustMethodReferencedAsValue(method)) return false;
         const file = String(method.getSourceFile().fileName).replace(/\\/g, '/');
-        if (outcomeKey) return /(?:^|\/)ts\/src\/base\/PredictionExchange\.ts$/.test(file) && method.body !== undefined && String(param.type?.getText?.() ?? '') === 'Str' && !this.rustLocalIsReassigned(param, pname);
+        if (outcomeKey) return /(?:^|\/)ts\/src\/base\/PredictionExchange\.ts$/.test(file) && method.body !== undefined && String(param.type?.getText?.() ?? '') === 'Str' && !this.localIsReassigned(param, pname);
         if (!/(?:^|\/)ts\/src\/(?:base\/(?:Exchange|\.__ExchangeNoOverloads)|[^/]+)\.ts$/.test(file) || method.body === undefined) return false;
-        return String(param.type?.getText?.() ?? '') === 'Str' && !this.rustLocalIsReassigned(param, pname);
+        return String(param.type?.getText?.() ?? '') === 'Str' && !this.localIsReassigned(param, pname);
     }
     rustSafeMarketIdArg(n: any): boolean {
         const call: any = n?.parent;
@@ -29904,7 +29904,7 @@ export class RustTranspiler extends BaseTranspiler {
             if (arg !== undefined && isArrayLiteralExpression(arg) && !arg.elements.some((e: any) => e.kind === SyntaxKind.SpreadElement)) continue;
             const decl: any = arg !== undefined && isIdentifier(arg) ? this.rustDeclarationOfIdentifier(arg) : undefined;
             const listParam = decl !== undefined && isParameterDeclaration(decl) && decl !== param && isIdentifier(decl.name) && decl.initializer === undefined && decl.questionToken === undefined
-                && decl.type?.kind === SyntaxKind.ArrayType && (decl.type as any).elementType?.kind === SyntaxKind.StringKeyword && !this.rustLocalIsReassigned(decl, String(decl.name.text));
+                && decl.type?.kind === SyntaxKind.ArrayType && (decl.type as any).elementType?.kind === SyntaxKind.StringKeyword && !this.localIsReassigned(decl, String(decl.name.text));
             if (decl === undefined || decl.name === arg || !(isVariableDeclaration(decl) || listParam)) return false;
             held++;
         }
@@ -29938,7 +29938,7 @@ export class RustTranspiler extends BaseTranspiler {
             if (kind === 'oint') return `${name}.unwrap_or(-1) as usize`;
             const decl: any = this.rustDeclarationOfIdentifier(inner);
             if (kind === undefined && decl !== undefined && isParameterDeclaration(decl) && decl.initializer === undefined && decl.questionToken === undefined
-                && this.rustParamType(decl) === 'Value' && !this.rustLocalIsReassigned(decl, String(inner.text))) return `${name}.as_i64().unwrap_or(-1) as usize`;
+                && this.rustParamType(decl) === 'Value' && !this.localIsReassigned(decl, String(inner.text))) return `${name}.as_i64().unwrap_or(-1) as usize`;
             return undefined;
         }
         if (isElementAccessExpression(inner) && isIdentifier(inner.expression) && isNumericLiteral(inner.argumentExpression) && /^\d+$/.test(String(inner.argumentExpression.text))
@@ -30004,7 +30004,7 @@ export class RustTranspiler extends BaseTranspiler {
     rustVenueStrParam(method: MethodDeclaration, param: ParameterDeclaration, rustType: string): boolean {
         if (rustType !== '&str' || param.type?.kind !== SyntaxKind.StringKeyword || !isIdentifier(param.name)) return false;
         const name = String(param.name.text);
-        if (this.rustLocalIsReassigned(param, name)) return false;
+        if (this.localIsReassigned(param, name)) return false;
         const symbol = this.getChecker().getSymbolAtLocation(param.name);
         let undef = false;
         const visit = (n: Node) => {
@@ -30047,7 +30047,7 @@ export class RustTranspiler extends BaseTranspiler {
         const at = params.indexOf(param);
         if (params.slice(0, at).some((p: any) => p.initializer !== undefined || p.questionToken !== undefined || p.dotDotDotToken !== undefined)) return false;
         if (this.rustMarketSlotParam(param) || this.rustCurrencySlotParam(param) || (!this.rustVenueLentDictYields(param) && this.rustParamIsLentDict(param)) || this.rustParamPrintsMap(param) || this.rustParamReadsByReference(param)) return false;
-        if (this.rustLocalIsReassigned(param, String(param.name.text))) return false;
+        if (this.localIsReassigned(param, String(param.name.text))) return false;
         if (!extendOnly) {
             let censusOk: boolean;
             if (handler) {
@@ -30072,7 +30072,7 @@ export class RustTranspiler extends BaseTranspiler {
         return calls.every((call: any) => call.arguments.length >= at + 1 && this.rustVenueDictArgLends(call.arguments[at]));
     }
     rustRoutedMessageDictParam(method: any, param: any): boolean {
-        if (!this.rustWsHandlerMessageSlot(method, param) || this.rustLocalIsReassigned(param, String(param.name.text))) return false;
+        if (!this.rustWsHandlerMessageSlot(method, param) || this.localIsReassigned(param, String(param.name.text))) return false;
         if (this.rustMarketSlotParam(param) || this.rustCurrencySlotParam(param) || this.rustParamIsLentDict(param) || this.rustParamPrintsMap(param) || this.rustParamReadsByReference(param)) return false;
         return this.rustParamShadowUseCensus(method, param, RUST_PARAM_SHADOWS.MAP, false, false, true, true) !== undefined;
     }
@@ -30143,7 +30143,7 @@ export class RustTranspiler extends BaseTranspiler {
                     const init: any = decl !== undefined && isVariableDeclaration(decl) ? decl.initializer : undefined;
                     const fresh = init !== undefined && (isObjectLiteralExpression(init) || isArrayLiteralExpression(init) || this.rustCallReturnsFreshLiteral(init) || this.rustCallReturnsFreshRecord(init)
                         || this.rustCallReturnsObjectLiteral(init)
-                        || this.rustReadOffThisMember(init) && !this.rustLocalIsReassigned(decl, String(root.text))
+                        || this.rustReadOffThisMember(init) && !this.localIsReassigned(decl, String(root.text))
                         || this.rustOwnStateRowLocal(decl, String(root.text)))
                         || this.rustLocalHoldsFreshBook(decl, init);
                     if (!fresh || root !== n.left.expression) aliasWrite = true;
@@ -30166,7 +30166,7 @@ export class RustTranspiler extends BaseTranspiler {
             if (init === undefined || !isCallExpression(init) || !isPropertyAccessExpression(init.expression) || init.arguments.length < 1 || !isIdentifier(init.arguments[0])) return false;
             const table: any = this.rustDeclarationOfIdentifier(init.arguments[0]);
             const literal: any = table !== undefined && isVariableDeclaration(table) && table.initializer !== undefined ? this.unwrapParens(table.initializer) : undefined;
-            return literal !== undefined && isObjectLiteralExpression(literal) && !literal.getText().includes(name) && !this.rustLocalIsReassigned(table, String(init.arguments[0].text));
+            return literal !== undefined && isObjectLiteralExpression(literal) && !literal.getText().includes(name) && !this.localIsReassigned(table, String(init.arguments[0].text));
         };
         const visit = (n: any): void => {
             if (!ok) return;
@@ -30227,7 +30227,7 @@ export class RustTranspiler extends BaseTranspiler {
         const store: any = isElementAccessExpression(init) ? init.expression : undefined;
         if (store !== undefined && isPropertyAccessExpression(store) && store.expression.kind === SyntaxKind.ThisKeyword && store.name.text === 'orderbooks') return true;
         if (!isCallExpression(init) || !isPropertyAccessExpression(init.expression) || init.expression.expression.kind !== SyntaxKind.ThisKeyword) return false;
-        const callee: any = this.rustCalleeDeclaration(init);
+        const callee: any = this.calleeDeclaration(init);
         if (callee === undefined || !isMethodDeclaration(callee) || callee.body === undefined) return false;
         const rets: any[] = [];
         let nested = false;
@@ -30248,14 +30248,14 @@ export class RustTranspiler extends BaseTranspiler {
     }
     rustCallReturnsFreshLiteral(init: any): boolean {
         if (!isCallExpression(init) || init.arguments.length !== 0 || !isPropertyAccessExpression(init.expression) || init.expression.expression.kind !== SyntaxKind.ThisKeyword) return false;
-        const decl: any = this.rustCalleeDeclaration(init);
+        const decl: any = this.calleeDeclaration(init);
         const stmts: any[] = decl !== undefined && isMethodDeclaration(decl) && decl.body !== undefined ? Array.from(decl.body.statements) : [];
         const ret: any = stmts.length === 1 && isReturnStatement(stmts[0]) ? stmts[0].expression : undefined;
         return ret !== undefined && isObjectLiteralExpression(ret) && ret.properties.every((p: any) => isPropertyAssignment(p) && (isIdentifier(p.initializer) && p.initializer.text === 'undefined' || isStringLiteral(p.initializer) || isNumericLiteral(p.initializer)));
     }
     rustCallReturnsObjectLiteral(init: any): boolean {
         if (!isCallExpression(init) || !isPropertyAccessExpression(init.expression) || init.expression.expression.kind !== SyntaxKind.ThisKeyword) return false;
-        const decl: any = this.rustCalleeDeclaration(init);
+        const decl: any = this.calleeDeclaration(init);
         if (decl === undefined || !isMethodDeclaration(decl) || decl.body === undefined) return false;
         const rets: any[] = [];
         let nested = false;
@@ -30277,15 +30277,15 @@ export class RustTranspiler extends BaseTranspiler {
             decl.body.forEachChild(visit);
             return nested || out.length === 0 ? undefined : out;
         };
-        const rets = returnsOf(this.rustCalleeDeclaration(init));
+        const rets = returnsOf(this.calleeDeclaration(init));
         return rets !== undefined && rets.every((r: any) => {
             const call: any = r === undefined ? undefined : this.unwrapParens(r);
             if (call === undefined || !isCallExpression(call) || call.arguments.length !== 1 || !isObjectLiteralExpression(this.unwrapParens(call.arguments[0]))) return false;
             if (!isPropertyAccessExpression(call.expression) || call.expression.expression.kind !== SyntaxKind.ThisKeyword) return false;
-            const inner: any = this.rustCalleeDeclaration(call);
+            const inner: any = this.calleeDeclaration(call);
             const first: any = inner?.parameters?.[0];
             const innerRets = returnsOf(inner);
-            if (first === undefined || !isIdentifier(first.name) || innerRets === undefined || this.rustLocalIsReassigned(first, String(first.name.text))) return false;
+            if (first === undefined || !isIdentifier(first.name) || innerRets === undefined || this.localIsReassigned(first, String(first.name.text))) return false;
             return innerRets.every((x: any) => { let e: any = x; while (e !== undefined && (isParenthesizedExpression(e) || isAsExpression(e))) e = e.expression; return e !== undefined && isIdentifier(e) && this.rustDeclarationOfIdentifier(e) === first; });
         });
     }
@@ -30359,7 +30359,7 @@ export class RustTranspiler extends BaseTranspiler {
     rustP21RowLocalLends(declaration: any): boolean {
         const init: any = declaration.initializer;
         if (init === undefined || !isElementAccessExpression(init) || !isIdentifier(init.expression) || declaration.type !== undefined || !isIdentifier(declaration.name)) return false;
-        if (this.rustOptContainerLocals.has(declaration) || this.rustLocalIsReassigned(declaration, String(declaration.name.text))) return false;
+        if (this.rustOptContainerLocals.has(declaration) || this.localIsReassigned(declaration, String(declaration.name.text))) return false;
         const owner: any = this.rustDeclarationOfIdentifier(init.expression);
         if ((this as any).rustP21Pending?.has(owner)) { this.rustVenueDictGuardHits++; return false; }
         if (this.rustBorrowedPending.has(declaration)) { this.rustVenueDictGuardHits++; return false; }
@@ -30373,14 +30373,14 @@ export class RustTranspiler extends BaseTranspiler {
     }
     rustVenueDictLiteralLocalArg(declaration: any): boolean {
         if (declaration?.kind !== SyntaxKind.VariableDeclaration || !isIdentifier(declaration.name) || !isObjectLiteralExpression(this.rustSkipWrappers(declaration.initializer))) return false;
-        return !this.rustLocalIsReassigned(declaration, String(declaration.name.text)) && !this.rustNestedDictLocalIsTyped(declaration) && this.rustDictLocalIsTyped(declaration);
+        return !this.localIsReassigned(declaration, String(declaration.name.text)) && !this.rustNestedDictLocalIsTyped(declaration) && this.rustDictLocalIsTyped(declaration);
     }
     rustTableDictLocalArg(arg: any): boolean {
         const declaration: any = this.rustDeclarationOfIdentifier(arg);
         if (declaration?.kind !== SyntaxKind.VariableDeclaration || declaration.name === arg) return false;
         const init: any = this.rustSkipWrappers(declaration.initializer);
-        if (this.rustEndpointDictLocal(arg)) { if (this.rustLocalIsReassigned(declaration, String(arg.text))) return false; return this.rustBorrowedPending.has(declaration) || this.rustBorrowedLocalKind(declaration) === 'dict'; }
-        if (!isCallExpression(init) || this.rustNeverNullDictLocalArg(arg) || this.rustLocalIsReassigned(declaration, String(arg.text)) || this.rustDeclaredLocalTypeResolver(arg) !== 'dict') return false;
+        if (this.rustEndpointDictLocal(arg)) { if (this.localIsReassigned(declaration, String(arg.text))) return false; return this.rustBorrowedPending.has(declaration) || this.rustBorrowedLocalKind(declaration) === 'dict'; }
+        if (!isCallExpression(init) || this.rustNeverNullDictLocalArg(arg) || this.localIsReassigned(declaration, String(arg.text)) || this.rustDeclaredLocalTypeResolver(arg) !== 'dict') return false;
         return this.rustBorrowedPending.has(declaration) || this.rustBorrowedLocalKind(declaration) === 'dict';
     }
     rustVenueDictValueUse(id: any): boolean {
@@ -30539,7 +30539,7 @@ export class RustTranspiler extends BaseTranspiler {
         const type: any = param?.type;
         if (!isIdentifier(param?.name) || param.initializer !== undefined || param.questionToken !== undefined || param.dotDotDotToken !== undefined) return false;
         if (type === undefined || !isTypeReferenceNode(type) || !isIdentifier(type.typeName) || String(type.typeName.text) !== 'Dict' || type.typeArguments !== undefined) return false;
-        if (!isMethodDeclaration(param.parent) || this.rustLocalIsReassigned(param, String(param.name.text)) || this.rustParamShadowTable(param.parent).has(String(param.name.text))) return false;
+        if (!isMethodDeclaration(param.parent) || this.localIsReassigned(param, String(param.name.text)) || this.rustParamShadowTable(param.parent).has(String(param.name.text))) return false;
         return this.rustParamType(param) === 'Value';
     }
     rustVenueDictRowReadArg(arg: any): [any, any] | undefined {
@@ -30616,7 +30616,7 @@ export class RustTranspiler extends BaseTranspiler {
         const source: any = this.rustDeclarationOfIdentifier(init);
         if (source === undefined || source === declaration || source.kind !== SyntaxKind.VariableDeclaration || source.name === init) return undefined;
         if ((source.parent?.flags & NodeFlags.Const) === 0 || !this.rustIsSafeMarketCall(source.initializer)) return undefined;
-        return this.rustEnclosingFunction(source) === this.rustEnclosingFunction(declaration) ? source : undefined;
+        return this.enclosingFunction(source) === this.enclosingFunction(declaration) ? source : undefined;
     }
     rustSmktAliasValueUse(n: any): boolean {
         const declaration: any = isIdentifier(n) ? this.rustDeclarationOfIdentifier(n) : undefined;
@@ -30630,7 +30630,7 @@ export class RustTranspiler extends BaseTranspiler {
         const file = String(declaration.getSourceFile?.()?.fileName ?? '');
         if (!/ts[/]src[/]/.test(file) || /ts[/]src[/](pro[/])?test[/]/.test(file)) return false;
         const name = String(declaration.name.text);
-        const scope = this.rustEnclosingFunction(declaration);
+        const scope = this.enclosingFunction(declaration);
         if (scope === undefined || isSourceFile(scope) || !this.rustDictKeyReadLineOk(declaration, name)) return false;
         let valueArgs = 0;
         let otherUses = 0;
@@ -30638,7 +30638,7 @@ export class RustTranspiler extends BaseTranspiler {
         return ok && (valueArgs === 0 || otherUses > 0);
     }
     rust76jSmktUse(declaration: any, n: any, scope: any, alias: boolean): boolean | 'value' {
-        if (this.rustEnclosingFunction(n) !== scope) return false;
+        if (this.enclosingFunction(n) !== scope) return false;
         const up: any = n.parent;
         if (alias) {
             if (!isCallExpression(up) || up.expression === n) return false;
@@ -30720,10 +30720,10 @@ export class RustTranspiler extends BaseTranspiler {
         const [ store, key, dflt ] = Array.from(init.arguments).map((a: any) => this.rustSkipWrappers(a));
         if (!isPropertyAccessExpression(store) || store.expression.kind !== SyntaxKind.ThisKeyword || String(store.name.text) !== 'markets_by_id') return false;
         if (!isArrayLiteralExpression(dflt) || dflt.elements.length !== 0 || !isIdentifier(key) || this.rustDeclaredNode(key)?.kind !== SyntaxKind.Parameter) return false;
-        const fn: any = this.rustEnclosingFunction(declaration);
+        const fn: any = this.enclosingFunction(declaration);
         if (!this.rustReturnsMarket(fn) || !RustTranspiler.RUST_BASE_TIER_FILE.test(String(fn.getSourceFile().fileName))) return false;
         return this.rustLocalUsesAll(declaration, String(declaration.name.text), true, (n: any) => {
-            if (this.rustEnclosingFunction(n) !== fn) return false;
+            if (this.enclosingFunction(n) !== fn) return false;
             const up: any = n.parent;
             const decl: any = up?.parent;
             if (isPropertyAccessExpression(up) && up.expression === n) return String(up.name.text) === 'length' && !(isBinaryExpression(up.parent) && up.parent.left === up && rustIsAssignmentOperator(up.parent.operatorToken.kind));
@@ -30734,10 +30734,10 @@ export class RustTranspiler extends BaseTranspiler {
     }
     rustMarketStoreElement(declaration: any): boolean {
         if (declaration?.kind !== SyntaxKind.VariableDeclaration || !isIdentifier(declaration.name) || (declaration.parent.flags & NodeFlags.Const) === 0) return false;
-        const fn: any = this.rustEnclosingFunction(declaration);
+        const fn: any = this.enclosingFunction(declaration);
         return this.rustLocalUsesAll(declaration, String(declaration.name.text), true, (n: any) => {
             if (isMethodDeclaration(n.parent) && n.parent.name === n) return true;
-            if (this.rustEnclosingFunction(n) !== fn) return false;
+            if (this.enclosingFunction(n) !== fn) return false;
             const up: any = n.parent;
             if (isReturnStatement(up)) return true;
             return isCallExpression(up) && up.arguments[0] === n && this.rustBorrowedAnyKeyReader(up);
@@ -30756,14 +30756,14 @@ export class RustTranspiler extends BaseTranspiler {
         if (init === undefined || !isElementAccessExpression(init) || !isIdentifier(init.expression)) return false;
         const key: any = this.rustSkipWrappers(init.argumentExpression);
         if (!isIdentifier(key) || this.rustDeclaredNode(key)?.kind !== SyntaxKind.Parameter) return false;
-        const fn: any = this.rustEnclosingFunction(declaration);
+        const fn: any = this.enclosingFunction(declaration);
         if (fn === undefined || isSourceFile(fn) || !RustTranspiler.RUST_BASE_TIER_FILE.test(String(fn.getSourceFile().fileName)) || this.rustReturnsMarket(fn)) return false;
         const store: any = this.rustDeclarationOfIdentifier(init.expression);
         if (store === undefined || !isVariableDeclaration(store) || !isIdentifier(store.name) || (store.parent.flags & NodeFlags.Const) === 0) return false;
         const src: any = this.rustSkipWrappers(store.initializer);
-        if (src === undefined || !isPropertyAccessExpression(src) || src.expression.kind !== SyntaxKind.ThisKeyword || String(src.name.text) !== 'markets_by_id' || this.rustEnclosingFunction(store) !== fn) return false;
+        if (src === undefined || !isPropertyAccessExpression(src) || src.expression.kind !== SyntaxKind.ThisKeyword || String(src.name.text) !== 'markets_by_id' || this.enclosingFunction(store) !== fn) return false;
         return this.rustLocalUsesAll(declaration, String(declaration.name.text), true, (n: any) => {
-            if (this.rustEnclosingFunction(n) !== fn) return false;
+            if (this.enclosingFunction(n) !== fn) return false;
             const up: any = n.parent;
             if (isPropertyAccessExpression(up) && up.expression === n) return String(up.name.text) === 'length' && !(isBinaryExpression(up.parent) && up.parent.left === up && rustIsAssignmentOperator(up.parent.operatorToken.kind));
             if (!isElementAccessExpression(up) || up.expression !== n) return false;
@@ -30864,13 +30864,13 @@ export class RustTranspiler extends BaseTranspiler {
         if (first !== undefined && this.rustClientHandleKeysAliasPrintsKeys(first)) return '';
         return super.printVariableStatement(node, identation);
     }
-    rustH26r01LentStrListArg(n: Node): boolean { const call: Node | undefined = n.parent; return call !== undefined && isCallExpression(call) && call.expression !== n && this.rustVenueStrListSlotOf(call, n); }
-    private static readonly RUST_H26R14_RECORD_FNS = new Set([ 'parseOrder', 'parseTrade', 'parseTicker', 'safeOrder', 'safeTrade', 'safeTicker' ]);
-    rustH26r14RecordWrite(rhs: any): boolean {
+    rustLentStrListArg(n: Node): boolean { const call: Node | undefined = n.parent; return call !== undefined && isCallExpression(call) && call.expression !== n && this.rustVenueStrListSlotOf(call, n); }
+    private static readonly RUST_RECORD_RESULT_FNS = new Set([ 'parseOrder', 'parseTrade', 'parseTicker', 'safeOrder', 'safeTrade', 'safeTicker' ]);
+    rustRecordWrite(rhs: any): boolean {
         if (!isCallExpression(rhs) || !isPropertyAccessExpression(rhs.expression) || rhs.expression.expression.kind !== SyntaxKind.ThisKeyword) return false;
-        return RustTranspiler.RUST_H26R14_RECORD_FNS.has(String(rhs.expression.name.text)) && !rhs.arguments.some((a: any) => a.kind === SyntaxKind.SpreadElement);
+        return RustTranspiler.RUST_RECORD_RESULT_FNS.has(String(rhs.expression.name.text)) && !rhs.arguments.some((a: any) => a.kind === SyntaxKind.SpreadElement);
     }
-    rustH26r05BalanceRowStore(n: any): boolean {
+    rustBalanceRowStore(n: any): boolean {
         const up: any = n?.parent;
         if (!isIdentifier(n) || !isBinaryExpression(up) || up.right !== n || up.operatorToken.kind !== SyntaxKind.EqualsToken || up.parent?.kind !== SyntaxKind.ExpressionStatement) return false;
         const place: any = up.left;
@@ -30878,7 +30878,7 @@ export class RustTranspiler extends BaseTranspiler {
         const recv: any = place.expression;
         if (!isIdentifier(recv) || recv.text === n.text) return false;
         const d: any = this.rustDeclarationOfIdentifier(recv);
-        if (d === undefined || !isVariableDeclaration(d) || d.name === recv || this.rustEnclosingFunction(d) !== this.rustEnclosingFunction(n)) return false;
+        if (d === undefined || !isVariableDeclaration(d) || d.name === recv || this.enclosingFunction(d) !== this.enclosingFunction(n)) return false;
         const init: any = this.rustSkipWrappers(d.initializer);
         if (init === undefined || !isCallExpression(init) || init.arguments.length !== 3 || !isPropertyAccessExpression(init.expression)
             || init.expression.expression.kind !== SyntaxKind.ThisKeyword || String(init.expression.name.text) !== 'safeDict') return false;
@@ -30891,19 +30891,19 @@ export class RustTranspiler extends BaseTranspiler {
         if (declaration === undefined || !isVariableDeclaration(declaration) || declaration.type === undefined || !isIdentifier(declaration.name) || !/\/ts\/src\/[^/]+\.ts$/.test(this.provenDictFieldPath(declaration))) return undefined;
         const keyDeclaration: any = this.rustSingleLocalDeclaration(keyNode);
         const annotated = this.getCheckedTypeOf(declaration.type);
-        const scope = this.rustEnclosingFunction(declaration);
+        const scope = this.enclosingFunction(declaration);
         if (keyDeclaration === undefined || !isVariableDeclaration(keyDeclaration) || annotated === undefined || !this.isProvenMapType(annotated)
             || scope === undefined || !this.rustFreshGroupedDictProducer(declaration.initializer)
             || this.rustDictLocalIsTyped(declaration) || this.rustDeclaredLocalEntry(ident) !== undefined) return undefined;
         const name = String(declaration.name.text);
-        const symbol = this.rustSymbolOf(declaration.name);
+        const symbol = this.symbolOf(declaration.name);
         let fresh = true;
         this.rustWalkScope(scope, (n) => {
             if (!fresh) return RUST_WALK_STOP;
             if (n !== declaration && this.rustBindsName(n, name)) { fresh = false; return RUST_WALK_STOP; }
             if (isArrayLiteralExpression(n) && isBinaryExpression(n.parent) && n.parent.left === n && n.elements.some((e) => isIdentifier(e) && String(e.text) === name)) { fresh = false; return RUST_WALK_STOP; }
             if (isBinaryExpression(n) && rustIsAssignmentOperator(n.operatorToken.kind) && isIdentifier(n.left) && String(n.left.text) === name
-                && (symbol === undefined || this.rustSymbolOf(n.left) === symbol)
+                && (symbol === undefined || this.symbolOf(n.left) === symbol)
                 && (n.operatorToken.kind !== SyntaxKind.EqualsToken || !this.rustFreshGroupedDictProducer(n.right))) { fresh = false; return RUST_WALK_STOP; }
         });
         return fresh ? { text: name, isField: false, plain: true, nameNode: ident, ownedKey: true } : undefined;
@@ -30916,27 +30916,27 @@ export class RustTranspiler extends BaseTranspiler {
         const declaration: any = this.rustScalarCallee(e);
         return declaration !== undefined && RustTranspiler.RUST_BASE_TIER_FILE.test(String(declaration.getSourceFile().fileName));
     }
-    h26r11FieldAliasEnum(node: any, parsedArg: string | undefined, kind: 'keys' | 'values'): string | undefined {
+    rustFieldAliasEnum(node: any, parsedArg: string | undefined, kind: 'keys' | 'values'): string | undefined {
         const arg = this.bearerEnumArg(node);
         const text = parsedArg?.trim();
         if (arg === undefined || text === undefined || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(text) || this.rustParamShadowOf(arg) !== undefined || RustTranspiler.RUST_BASE_TIER_FILE.test(this.provenDictFieldPath(node))) return undefined; // base: borrowed-key rules own it
         const declaration: any = this.rustDeclarationOfIdentifier(arg);
         const list: any = declaration?.parent;
         if (declaration === undefined || !isVariableDeclaration(declaration) || !isIdentifier(declaration.name) || list?.kind !== SyntaxKind.VariableDeclarationList
-            || (list.flags & NodeFlags.Const) === 0 || list.declarations.length !== 1 || !this.h26r11UntaggedMapSource(declaration.initializer)) return undefined;
+            || (list.flags & NodeFlags.Const) === 0 || list.declarations.length !== 1 || !this.rustUntaggedMapSource(declaration.initializer)) return undefined;
         const iter = kind === 'keys' ? 'keys).cloned().map(Value::from)' : 'values).cloned()';
         return `Value::Array(${text}.as_map().into_iter().flat_map(crate::value::HashMap::${iter}.collect())`;
     }
-    rustH26r12RebindOnlyBind(read: Node): boolean {
+    rustRebindOnlyBind(read: Node): boolean {
         const declaration: any = read?.parent;
         if (declaration === undefined || !isVariableDeclaration(declaration) || declaration.initializer !== read || !isIdentifier(declaration.name)) return false;
         let statement: any = declaration;
         while (statement !== undefined && !isStatement(statement)) statement = statement.parent;
         const siblings: any[] = statement?.parent?.statements ?? [];
         const at = siblings.indexOf(statement);
-        return at >= 0 && at + 1 < siblings.length && !this.rustH26r12MutatesThrough(siblings[at + 1], String(declaration.name.text));
+        return at >= 0 && at + 1 < siblings.length && !this.rustMutatesThrough(siblings[at + 1], String(declaration.name.text));
     }
-    rustH26r12MutatesThrough(node: Node, name: string): boolean {
+    rustMutatesThrough(node: Node, name: string): boolean {
         let mutated = false;
         const visit = (n: Node) => {
             if (mutated) return;
@@ -30952,14 +30952,14 @@ export class RustTranspiler extends BaseTranspiler {
         node.forEachChild(visit);
         return mutated;
     }
-    h26r11UntaggedMapSource(node: any): boolean {
+    rustUntaggedMapSource(node: any): boolean {
         const n: any = this.rustSkipWrappers(node);
         if (n === undefined) return false;
-        if (isConditionalExpression(n)) return this.h26r11UntaggedMapSource(n.whenTrue) && this.h26r11UntaggedMapSource(n.whenFalse);
+        if (isConditionalExpression(n)) return this.rustUntaggedMapSource(n.whenTrue) && this.rustUntaggedMapSource(n.whenFalse);
         if (isObjectLiteralExpression(n)) return n.properties.length === 0;
         return this.untaggedDictField(n);
     }
-    rustH26r14RecordBoxUse(n: any): boolean {
+    rustRecordBoxUse(n: any): boolean {
         const call: any = n?.parent;
         if (!isCallExpression(call) || call.arguments[0] !== n || !isPropertyAccessExpression(call.expression)) return false;
         const name = String(call.expression.name.text);
@@ -30967,12 +30967,12 @@ export class RustTranspiler extends BaseTranspiler {
         if (name === 'append') return call.arguments.length === 1 && isPropertyAccessExpression(recv) && recv.expression.kind === SyntaxKind.ThisKeyword;
         return name === 'resolve' && isIdentifier(recv) && String(recv.text) === 'client' && call.arguments.length === 2;
     }
-    h27r02IntToStringSeed(declaration, kind: string | undefined, checked: string | undefined): boolean {
+    rustIntToStringSeed(declaration, kind: string | undefined, checked: string | undefined): boolean {
         if (kind !== 'str' || checked !== undefined) return false;
         const init: any = this.unwrapParens(declaration.initializer);
         return init !== undefined && this.rustIntToStringShape(init) && this.rustScalarStrMethod(init, false, true)?.method === 'toString';
     }
-    h27r05ArrayRowInsert(left: any, keyText: string, valueText: string): string | undefined {
+    rustArrayRowInsert(left: any, keyText: string, valueText: string): string | undefined {
         const row: any = left.expression;
         const list: any = this.rustSkipWrappers(row?.expression);
         const index: any = this.rustSkipWrappers(row?.argumentExpression);
@@ -30981,9 +30981,9 @@ export class RustTranspiler extends BaseTranspiler {
             || !/\/ts\/src\/[^/]+\.ts$/.test(this.provenDictFieldPath(left)) || this.rustHelperWriteReadsRoot(row, (left.parent as any).right)) return undefined;
         const declaration: any = this.rustSingleLocalDeclaration(list);
         if (declaration === undefined || !isVariableDeclaration(declaration) || !isIdentifier(declaration.name) || this.rustLentListLocal(declaration)) return undefined;
-        const fn: any = this.rustEnclosingFunction(declaration);
-        if (fn === undefined || fn !== this.rustEnclosingFunction(left)) return undefined;
-        const listSym = this.rustSymbolOf(list);
+        const fn: any = this.enclosingFunction(declaration);
+        if (fn === undefined || fn !== this.enclosingFunction(left)) return undefined;
+        const listSym = this.symbolOf(list);
         const arraySource = (e: any): boolean => {
             e = this.rustSkipWrappers(e);
             if (e === undefined) return false;
@@ -30997,17 +30997,17 @@ export class RustTranspiler extends BaseTranspiler {
         const scan = (n: any): void => {
             if (!bound) return;
             if (isBinaryExpression(n) && rustIsAssignmentOperator(n.operatorToken.kind) && isIdentifier(this.rustSkipWrappers(n.left))
-                && this.rustSymbolOf(this.rustSkipWrappers(n.left)) === listSym
+                && this.symbolOf(this.rustSkipWrappers(n.left)) === listSym
                 && (n.operatorToken.kind !== SyntaxKind.EqualsToken || !arraySource(n.right))) bound = false;
             n.forEachChild(scan);
         };
         scan(fn);
         if (!bound) return undefined;
-        const indexSym = this.rustSymbolOf(index);
-        const same = (n: any, sym: any): boolean => n !== undefined && isIdentifier(n) && sym !== undefined && this.rustSymbolOf(n) === sym;
+        const indexSym = this.symbolOf(index);
+        const same = (n: any, sym: any): boolean => n !== undefined && isIdentifier(n) && sym !== undefined && this.symbolOf(n) === sym;
         let loop: any = left;
         while (loop !== undefined && !(isForStatement(loop) && same((loop as any).condition?.left, indexSym))) loop = loop.parent;
-        if (loop === undefined || this.rustEnclosingFunction(loop) !== fn) return undefined;
+        if (loop === undefined || this.enclosingFunction(loop) !== fn) return undefined;
         const init: any = loop.initializer;
         const first: any = init !== undefined && isVariableDeclarationList(init) && init.declarations.length === 1 ? init.declarations[0] : undefined;
         const cond: any = loop.condition;
@@ -31036,19 +31036,19 @@ export class RustTranspiler extends BaseTranspiler {
         const out = `if let Value::Arr(__a) = &mut ${name} { if let Some(Value::Dict(__d)) = std::sync::Arc::make_mut(__a).get_mut(${String(index.text)} as usize) { std::sync::Arc::make_mut(__d).insert(${this.quotedStringLiteral(String(left.argumentExpression.text))}.into(), ${value}); } }`;
         return out.length + 40 > 400 ? undefined : out;
     }
-    h27r06FreshParseEnum(node: any, parsedArg: string | undefined, kind: 'keys' | 'values'): string | undefined {
+    rustFreshParseEnum(node: any, parsedArg: string | undefined, kind: 'keys' | 'values'): string | undefined {
         const arg = this.bearerEnumArg(node);
         const text = parsedArg?.trim();
         if (arg === undefined || text === undefined || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(text) || this.rustParamShadowOf(arg) !== undefined) return undefined;
         const declaration: any = this.rustDeclarationOfIdentifier(arg);
         const list: any = declaration?.parent;
         if (declaration === undefined || !isVariableDeclaration(declaration) || !isIdentifier(declaration.name) || list?.kind !== SyntaxKind.VariableDeclarationList
-            || (list.flags & NodeFlags.Const) === 0 || list.declarations.length !== 1 || !this.h27r06FreshParseCall(declaration.initializer)
+            || (list.flags & NodeFlags.Const) === 0 || list.declarations.length !== 1 || !this.rustFreshParseCall(declaration.initializer)
             || this.rustBorrowedLocalKind(declaration) !== undefined || this.rustDictLocalIsTyped(declaration)) return undefined; // typed locals: their own rules
         const iter = kind === 'keys' ? 'keys).cloned().map(Value::from)' : 'values).cloned()';
         return `Value::Array(${text}.as_map().into_iter().flat_map(crate::value::HashMap::${iter}.collect())`;
     }
-    h27r06FreshParseCall(node: any): boolean {
+    rustFreshParseCall(node: any): boolean {
         const n: any = this.rustSkipWrappers(node);
         if (n === undefined || !isCallExpression(n) || !isPropertyAccessExpression(n.expression)) return false;
         const recv = n.expression.expression.kind;
@@ -31079,7 +31079,7 @@ export class RustTranspiler extends BaseTranspiler {
         const takesClient = Array.from(method.parameters as any[]).some((p: any) => isIdentifier(p.name) && String(p.name.text) === 'client');
         const name = String(method.name.text);
         if (RustTranspiler.RUST_BASE_TIER_FILE.test(file)) {
-            if (takesClient || RustTranspiler.H27R07_BASE_HANDLE_METHODS.has(name)) return false;
+            if (takesClient || RustTranspiler.RUST_BASE_HANDLE_METHODS.has(name)) return false;
             const root = file.slice(0, file.search(/\/ts\/src\/base\//)) + '/ts/src';
             const ws = this.rustTsDirFiles(root + '/pro');
             if (ws.length === 0) return false;
@@ -31136,9 +31136,9 @@ export class RustTranspiler extends BaseTranspiler {
         return init !== undefined && isCallExpression(init) && isPropertyAccessExpression(init.expression) && init.expression.expression.kind === SyntaxKind.ThisKeyword
             && String(init.expression.name.text) === 'safeDict' && field(this.rustSkipWrappers(init.arguments?.[0]));
     }
-    private static readonly H27R07_BASE_HANDLE_METHODS = new Set([ 'findMessageHashes', 'cleanUnsubscription', 'cleanCache' ]);
-    h27r07BaseHandlePlan(method: any, file: string): any {
-        if (!/ts\/src\/base\/(?:\.__ExchangeNoOverloads|Exchange)\.ts$/.test(file) || !isIdentifier(method.name) || !RustTranspiler.H27R07_BASE_HANDLE_METHODS.has(String(method.name.text))) return undefined;
+    private static readonly RUST_BASE_HANDLE_METHODS = new Set([ 'findMessageHashes', 'cleanUnsubscription', 'cleanCache' ]);
+    rustBaseHandlePlan(method: any, file: string): any {
+        if (!/ts\/src\/base\/(?:\.__ExchangeNoOverloads|Exchange)\.ts$/.test(file) || !isIdentifier(method.name) || !RustTranspiler.RUST_BASE_HANDLE_METHODS.has(String(method.name.text))) return undefined;
         const params = Array.from(method.parameters).filter((p: any) => isIdentifier(p.name) && p.name.text === 'client');
         const nodes: any[] = this.rustScopeNameNodes(method, 'client');
         const decls = nodes.filter((n: any) => isVariableDeclaration(n) && isIdentifier(n.name));
@@ -31172,10 +31172,10 @@ export class RustTranspiler extends BaseTranspiler {
             const key = String(p.name.text);
             if (!firstWrite.has(key) || line < firstWrite.get(key)) firstWrite.set(key, line);
         }
-        return { kind, decl, bindPos, firstWrite, mut, typed, touched: false, declOk: true, h27r07: true };
+        return { kind, decl, bindPos, firstWrite, mut, typed, touched: false, declOk: true, baseHandlePlan: true };
     }
-    h27r07KeepBoxedKey(node: any, plan: any): boolean {
-        if (plan?.h27r07 !== true || !isElementAccessExpression(node.parent) || node.parent.expression !== node) return false;
+    rustBaseHandleKeepBoxedKey(node: any, plan: any): boolean {
+        if (plan?.baseHandlePlan !== true || !isElementAccessExpression(node.parent) || node.parent.expression !== node) return false;
         if (isDeleteExpression(node.parent.parent) && node.parent.parent.parent?.kind === SyntaxKind.ExpressionStatement) return false;
         const key: any = this.unwrapParens(node.parent.argumentExpression);
         const declaration: any = isIdentifier(key) ? this.rustDeclaredNode(key) : undefined;
@@ -31207,7 +31207,7 @@ export class RustTranspiler extends BaseTranspiler {
         const links: any[] = [];
         if (!this.rustWsHandleParamUncached(param, links)) return undefined;
         const at = Array.from(method.parameters).indexOf(param);
-        if (this.rustWsRoutedHandler(method) || this.rustWsRoutedPing(method) || this.rustH141R01RoutedTextHandler(method)) return links;
+        if (this.rustWsRoutedHandler(method) || this.rustWsRoutedPing(method) || this.rustRoutedTextHandler(method)) return links;
         for (const call of this.rustCallSitesForName(String(method.name.text))) {
             if (!isPropertyAccessExpression(call.expression) || call.expression.expression.kind !== SyntaxKind.ThisKeyword) return undefined;
             let declaration: any;
@@ -31227,7 +31227,7 @@ export class RustTranspiler extends BaseTranspiler {
         const arg: any = call.arguments[at];
         if (arg === undefined || !isIdentifier(arg) || arg.text !== 'client') return undefined;
         const declaration: any = this.rustDeclarationOfIdentifier(arg);
-        return declaration !== undefined && isParameterDeclaration(declaration) && isMethodDeclaration(declaration.parent) && this.rustEnclosingFunction(arg) === declaration.parent ? declaration : undefined;
+        return declaration !== undefined && isParameterDeclaration(declaration) && isMethodDeclaration(declaration.parent) && this.enclosingFunction(arg) === declaration.parent ? declaration : undefined;
     }
     rustWsHandleSlotOf(n: any): any {
         const call: any = n?.parent;
@@ -31270,7 +31270,7 @@ export class RustTranspiler extends BaseTranspiler {
             if (isPropertyAccessExpression(p) && p.name === n || p.kind === SyntaxKind.PropertyAssignment && p.name === n) return true;
             if (!isPropertyAccessExpression(p) || p.expression !== n) return false;
             const name = String(p.name.text);
-            if (RustTranspiler.RUST_H131R06_CLIENT_SCALAR_FIELDS[name] !== undefined && isBinaryExpression(p.parent) && p.parent.left === p && p.parent.operatorToken.kind === SyntaxKind.EqualsToken) return true;
+            if (RustTranspiler.RUST_CLIENT_SCALAR_FIELDS[name] !== undefined && isBinaryExpression(p.parent) && p.parent.left === p && p.parent.operatorToken.kind === SyntaxKind.EqualsToken) return true;
             if (RustTranspiler.RUST_CLIENT_HANDLE_METHODS.has(name)) return isCallExpression(p.parent) && p.parent.expression === p;
             if (!RustTranspiler.RUST_CLIENT_HANDLE_KEYS.has(name) || this.isNativeWriteTargetBase(p)) return false;
             if (isPropertyAccessExpression(p.parent) && p.parent.expression === p && !(name === 'url' && isCallExpression(p.parent.parent) && p.parent.parent.expression === p.parent)) return false;
@@ -31306,11 +31306,11 @@ export class RustTranspiler extends BaseTranspiler {
             return /(?:^|\/)ts\/src\/pro\/test\//.test(file) || (isPropertyAccessExpression(c.expression) && c.expression.expression.kind === SyntaxKind.ThisKeyword);
         });
     }
-    private static readonly RUST_H27R08_WS_FNS = /^parseWs(?:Trade|Order|Ticker|UpdatedTicker|BidAsk)$/;
-    private static readonly RUST_H27R08_RECORD_RETURN = /^(?:safeOrder|safeTrade|safeTicker|parseOrder|parseTrade|parseTicker)$/;
-    rustH27r08WsRecordWrite(rhs: any): boolean {
+    private static readonly RUST_WS_PARSE_RECORD_FNS = /^parseWs(?:Trade|Order|Ticker|UpdatedTicker|BidAsk)$/;
+    private static readonly RUST_WS_RECORD_RETURN_FNS = /^(?:safeOrder|safeTrade|safeTicker|parseOrder|parseTrade|parseTicker)$/;
+    rustWsRecordWrite(rhs: any): boolean {
         if (!isCallExpression(rhs) || !isPropertyAccessExpression(rhs.expression) || rhs.expression.expression.kind !== SyntaxKind.ThisKeyword
-            || !RustTranspiler.RUST_H27R08_WS_FNS.test(String(rhs.expression.name.text)) || rhs.arguments.some((a: any) => a.kind === SyntaxKind.SpreadElement)) return false;
+            || !RustTranspiler.RUST_WS_PARSE_RECORD_FNS.test(String(rhs.expression.name.text)) || rhs.arguments.some((a: any) => a.kind === SyntaxKind.SpreadElement)) return false;
         let declaration: any;
         try { declaration = signatureDeclaration((this.getChecker() as any).getResolvedSignature(rhs)); } catch (e) { return false; }
         if (declaration === undefined || !isMethodDeclaration(declaration) || declaration.body === undefined
@@ -31322,7 +31322,7 @@ export class RustTranspiler extends BaseTranspiler {
             if (isReturnStatement(n)) {
                 const e: any = n.expression === undefined ? undefined : this.unwrapParens(n.expression);
                 if (e === undefined || !isCallExpression(e) || !isPropertyAccessExpression(e.expression) || e.expression.expression.kind !== SyntaxKind.ThisKeyword
-                    || !RustTranspiler.RUST_H27R08_RECORD_RETURN.test(String(e.expression.name.text))) ok = false;
+                    || !RustTranspiler.RUST_WS_RECORD_RETURN_FNS.test(String(e.expression.name.text))) ok = false;
                 returns++;
                 return;
             }
@@ -31331,7 +31331,7 @@ export class RustTranspiler extends BaseTranspiler {
         declaration.body.forEachChild(visit);
         return ok && returns > 0;
     }
-    rustH27r08CacheAppendUse(n: any): boolean {
+    rustCacheAppendUse(n: any): boolean {
         const call: any = n?.parent;
         if (!isCallExpression(call) || call.arguments.length !== 1 || call.arguments[0] !== n || !isPropertyAccessExpression(call.expression)
             || String(call.expression.name.text) !== 'append' || !isIdentifier(call.expression.expression)) return false;
@@ -31339,13 +31339,13 @@ export class RustTranspiler extends BaseTranspiler {
         const parts: any[] = t === undefined ? [] : (typeParts(t) ?? [t]);
         return parts.length > 0 && parts.every((p: any) => (p.flags & (TypeFlags.Undefined | TypeFlags.Null)) !== 0 || /^ArrayCache\w*$/.test(String(this.getChecker().typeToString(p))));
     }
-    rustH27r08CacheAppendBox(node: any, text: string): string | undefined {
-        if (!this.rustH27r08CacheAppendUse(node)) return undefined;
+    rustCacheAppendBox(node: any, text: string): string | undefined {
+        if (!this.rustCacheAppendUse(node)) return undefined;
         const declaration = this.rustNilMapOf(node);
         if (declaration === undefined || this.rustNilListLocals.has(declaration) || this.rustNilMapAliasInit(node) !== undefined) return undefined;
         return `${text}${this.rustLocalLastUse(node, declaration) ? '' : '.clone()'}.map_or(Value::Null, Value::Dict)`;
     }
-    h27r10SubscriptionRowKey(n: any): boolean {
+    rustSubscriptionRowKey(n: any): boolean {
         if (!isIdentifier(n) || this.rustTestTierSource(n)) return false;
         const keyNode: any = this.rustKeyWrapped(n);
         const access: any = keyNode.parent;
@@ -31366,24 +31366,24 @@ export class RustTranspiler extends BaseTranspiler {
         const base: any = access.expression; const key = String(n.text);
         return (this.rustBearerDictInsert(base, n, key, 'x') ?? this.rustMapParamDictInsert(base, n, key, 'x') ?? this.printNativeDictInsert(base, n, key, 'x') ?? this.rustNativeDictInsert(base, n, key, 'x')) === undefined;
     }
-    h28r04GrowOnlyRowSlotTarget(left: any): { list: any, slot: number } | undefined {
+    rustGrowOnlyRowSlotTarget(left: any): { list: any, slot: number } | undefined {
         const row: any = left.expression;
         if (!isElementAccessExpression(row)) return undefined;
         const list: any = this.rustSkipWrappers(row.expression);
         if (list === undefined || !isIdentifier(list) || this.rustHelperWriteReadsRoot(row, (left.parent as any).right)) return undefined;
-        const slot = this.h28r04ConstIndex(left.argumentExpression);
-        if (slot === undefined || !this.h28r04LastRowIndex(row.argumentExpression, list)) return undefined;
+        const slot = this.rustGrowOnlyConstIndex(left.argumentExpression);
+        if (slot === undefined || !this.rustGrowOnlyLastRowIndex(row.argumentExpression, list)) return undefined;
         const declaration: any = this.rustSingleLocalDeclaration(list);
         if (declaration === undefined || !isVariableDeclaration(declaration) || !isIdentifier(declaration.name) || this.rustLentListLocal(declaration) || !(declaration.parent.flags & NodeFlags.Const)) return undefined;
         const init: any = this.rustSkipWrappers(declaration.initializer);
         if (init === undefined || !isArrayLiteralExpression(init) || init.elements.length !== 0) return undefined;
-        const fn: any = this.rustEnclosingFunction(declaration);
-        if (fn === undefined || fn !== this.rustEnclosingFunction(left)) return undefined;
-        const listSym = this.rustSymbolOf(list);
+        const fn: any = this.enclosingFunction(declaration);
+        if (fn === undefined || fn !== this.enclosingFunction(left)) return undefined;
+        const listSym = this.symbolOf(list);
         let sound = true;
         const visit = (n: any): void => {
             if (!sound) return;
-            if (n !== list && isIdentifier(n) && n !== declaration.name && this.rustSymbolOf(n) === listSym) {
+            if (n !== list && isIdentifier(n) && n !== declaration.name && this.symbolOf(n) === listSym) {
                 let at: any = n;
                 while ((isParenthesizedExpression(at.parent) || isAsExpression(at.parent)) && at.parent.expression === at) at = at.parent;
                 const up: any = at.parent;
@@ -31401,7 +31401,7 @@ export class RustTranspiler extends BaseTranspiler {
                     const outer: any = up.parent;
                     if (isElementAccessExpression(outer) && outer.expression === up && isBinaryExpression(outer.parent) && outer.parent.left === outer
                         && rustIsAssignmentOperator(outer.parent.operatorToken.kind)
-                        && (outer.parent.operatorToken.kind !== SyntaxKind.EqualsToken || this.h28r04ConstIndex(outer.argumentExpression) === undefined)) sound = false;
+                        && (outer.parent.operatorToken.kind !== SyntaxKind.EqualsToken || this.rustGrowOnlyConstIndex(outer.argumentExpression) === undefined)) sound = false;
                 } else if (!(isReturnStatement(up) && up.expression === at)
                     && !(isCallExpression(up) && up.arguments[0] === at && isPropertyAccessExpression(up.expression)
                         && up.expression.expression.kind === SyntaxKind.ThisKeyword && /^safe(?:List|Value)$/.test(String(up.expression.name.text)))) sound = false;
@@ -31411,15 +31411,15 @@ export class RustTranspiler extends BaseTranspiler {
         visit(fn);
         return sound ? { list, slot } : undefined;
     }
-    h28r04GrowOnlyRowSlotWrite(left: any, keyText: string, valueText: string): string | undefined {
-        const target = this.h28r04GrowOnlyRowSlotTarget(left);
+    rustGrowOnlyRowSlotWrite(left: any, keyText: string, valueText: string): string | undefined {
+        const target = this.rustGrowOnlyRowSlotTarget(left);
         if (target === undefined) return undefined;
         const name = this.printNode(target.list, 0).trim();
         const value = valueText.startsWith('Value::') ? valueText : `Value::from(${valueText})`;
         const out = `if let (Value::Arr(__a), Value::Int(__c)) = (&mut ${name}, &${keyText}) { if let Some(Value::Arr(__r)) = std::sync::Arc::make_mut(__a).get_mut(*__c as usize) { std::sync::Arc::make_mut(__r)[${target.slot}] = ${value}; } }`;
         return out.length + 40 > 400 ? undefined : out;
     }
-    h28r04LastRowIndex(node: any, list: any): boolean {
+    rustGrowOnlyLastRowIndex(node: any, list: any): boolean {
         const constInit = (e: any): any => {
             e = this.rustSkipWrappers(e);
             if (e === undefined || !isIdentifier(e)) return e;
@@ -31430,9 +31430,9 @@ export class RustTranspiler extends BaseTranspiler {
         if (e === undefined || !isBinaryExpression(e) || e.operatorToken.kind !== SyntaxKind.MinusToken || !isNumericLiteral(this.rustSkipWrappers(e.right)) || String(this.rustSkipWrappers(e.right).text) !== '1') return false;
         const len: any = constInit(e.left);
         return len !== undefined && isPropertyAccessExpression(len) && String(len.name.text) === 'length' && isIdentifier(this.rustSkipWrappers(len.expression))
-            && this.rustSymbolOf(this.rustSkipWrappers(len.expression)) === this.rustSymbolOf(list);
+            && this.symbolOf(this.rustSkipWrappers(len.expression)) === this.symbolOf(list);
     }
-    h28r04ConstIndex(node: any): number | undefined {
+    rustGrowOnlyConstIndex(node: any): number | undefined {
         let e: any = this.rustSkipWrappers(node);
         if (e !== undefined && isIdentifier(e)) {
             const d: any = this.rustSingleLocalDeclaration(e);
@@ -31441,27 +31441,27 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return e !== undefined && isNumericLiteral(e) && /^\d+$/.test(String(e.text)) ? Number(e.text) : undefined;
     }
-    private h28r05Decisions = new WeakMap<any, boolean>();
-    h28r05BaseDictParamEnum(node: any, parsedArg: string | undefined, kind: 'keys' | 'values'): string | undefined {
+    private rustBaseDictParamDecisions = new WeakMap<any, boolean>();
+    rustBaseDictParamEnum(node: any, parsedArg: string | undefined, kind: 'keys' | 'values'): string | undefined {
         const arg = this.bearerEnumArg(node);
         const text = parsedArg?.trim();
         if (arg === undefined || text === undefined || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(text) || this.rustParamShadowOf(arg) !== undefined) return undefined;
         const param: any = this.rustDeclarationOfIdentifier(arg);
         if (param === undefined || !isParameterDeclaration(param)) return undefined;
-        let ok = this.h28r05Decisions.get(param);
-        if (ok === undefined) { this.h28r05Decisions.set(param, false); try { ok = this.h28r05ParamProven(param); } catch (e) { ok = false; } this.h28r05Decisions.set(param, ok); }
+        let ok = this.rustBaseDictParamDecisions.get(param);
+        if (ok === undefined) { this.rustBaseDictParamDecisions.set(param, false); try { ok = this.rustBaseDictParamProven(param); } catch (e) { ok = false; } this.rustBaseDictParamDecisions.set(param, ok); }
         if (!ok) return undefined;
         const iter = kind === 'keys' ? 'keys).cloned().map(Value::from)' : 'values).cloned()';
         return `Value::Array(${text}.as_map().into_iter().flat_map(crate::value::HashMap::${iter}.collect())`;
     }
-    h28r05ParamProven(param: any): boolean {
+    rustBaseDictParamProven(param: any): boolean {
         const method: any = param.parent;
         if (!isMethodDeclaration(method) || method.body === undefined || !isIdentifier(method.name) || !isIdentifier(param.name)) return false;
         if (!RustTranspiler.RUST_BASE_TIER_FILE.test(this.provenDictFieldPath(method)) || param.initializer !== undefined || param.questionToken !== undefined || param.dotDotDotToken !== undefined) return false;
         const type: any = param.type;
         if (type === undefined || !isTypeReferenceNode(type) || !isIdentifier(type.typeName) || String(type.typeName.text) !== 'Dict' || type.typeArguments !== undefined) return false;
         const pname = String(param.name.text);
-        if (this.rustLocalIsReassigned(param, pname) || this.rustMethodReferencedAsValue(method)) return false;
+        if (this.localIsReassigned(param, pname) || this.rustMethodReferencedAsValue(method)) return false;
         for (const id of this.rustScopeNameNodes(method.body, pname) as any[]) {
             const up: any = id.parent;
             if (up === undefined || this.rustDeclarationOfIdentifier(id) !== param) continue;
@@ -31476,22 +31476,22 @@ export class RustTranspiler extends BaseTranspiler {
         }
         const name = String(method.name.text);
         const at = Array.from(method.parameters).indexOf(param);
-        return this.h28r05CallersProven(method, name, at);
+        return this.rustBaseDictCallersProven(method, name, at);
     }
-    private static readonly H28R05_MAP_RETURNS = /^(?:Promise<)?(?:Dict|Dictionary<[A-Za-z]+>|Tickers|DepositAddresses|LastPrices|Currencies|AllGreeks)>?$/;
-    private h28r05ReturnsByRoot = new Map<string, Map<string, string>>();
-    h28r05ReturnMap(root: string): Map<string, string> {
-        let map = this.h28r05ReturnsByRoot.get(root);
+    private static readonly RUST_BASE_DICT_MAP_RETURNS = /^(?:Promise<)?(?:Dict|Dictionary<[A-Za-z]+>|Tickers|DepositAddresses|LastPrices|Currencies|AllGreeks)>?$/;
+    private rustBaseDictReturnsByRoot = new Map<string, Map<string, string>>();
+    rustBaseDictReturnMap(root: string): Map<string, string> {
+        let map = this.rustBaseDictReturnsByRoot.get(root);
         if (map !== undefined) return map;
         map = new Map();
         const baseText = this.rustReadTsFileCached(root + '/base/Exchange.ts') ?? '';
         const genericText = this.rustReadTsFileCached(root + '/base/functions/generic.ts') ?? '';
         for (const m of baseText.matchAll(/^ {4}(?:async\s+)?([A-Za-z_]\w*)\s*\([^\n]*\)\s*:\s*([^{]+?)\s*\{\s*$/gm)) { if (!map.has(m[1])) map.set(m[1], m[2].replace(/\s+/g, '')); }
         for (const m of genericText.matchAll(/^const ([A-Za-z_]\w*) = \([^\n]*\)\s*:\s*([^=]+?)\s*=>/gm)) { if (!map.has(m[1])) map.set(m[1], m[2].replace(/\s+/g, '')); }
-        this.h28r05ReturnsByRoot.set(root, map);
+        this.rustBaseDictReturnsByRoot.set(root, map);
         return map;
     }
-    h28r05CallersProven(method: any, name: string, at: number): boolean {
+    rustBaseDictCallersProven(method: any, name: string, at: number): boolean {
         const file = String(method.getSourceFile().fileName).replace(/\\/g, '/');
         const cut = file.search(/\/ts\/src\/base\//);
         if (cut < 0) return false;
@@ -31519,7 +31519,7 @@ export class RustTranspiler extends BaseTranspiler {
         }
         candidates.sort((a, b) => (this.rustParsedTsFiles.has(a.p) ? 0 : 1) - (this.rustParsedTsFiles.has(b.p) ? 0 : 1) || a.text.length - b.text.length);
         const api: any = (RustTranspiler.rustSignProofApi ??= new (tsSync as any).API({ cwd: process.cwd() }));
-        const retMap = this.h28r05ReturnMap(root);
+        const retMap = this.rustBaseDictReturnMap(root);
         const returns = (p: string): string | undefined => retMap.get(p);
         let total = 0;
         for (const { p, text, textCalls } of candidates) {
@@ -31530,13 +31530,13 @@ export class RustTranspiler extends BaseTranspiler {
             for (const call of found) {
                 if (call.expression.expression.kind !== SyntaxKind.ThisKeyword) return false;
                 const a: any = this.rustSkipWrappers(call.arguments?.[at]);
-                if (a === undefined || !this.h28r05FreshMapIdent(a, call, 1, returns)) return false;
+                if (a === undefined || !this.rustFreshMapIdent(a, call, 1, returns)) return false;
             }
             total += found.length;
         }
         return total > 0;
     }
-    h28r05FreshMapIdent(a: any, site: any, hops: number, returns: (p: string) => string | undefined): boolean {
+    rustFreshMapIdent(a: any, site: any, hops: number, returns: (p: string) => string | undefined): boolean {
         if (!isIdentifier(a)) return false;
         let fn: any = site;
         while (fn !== undefined && !isFunctionLike(fn)) fn = fn.parent;
@@ -31556,26 +31556,26 @@ export class RustTranspiler extends BaseTranspiler {
         if (list?.kind !== SyntaxKind.VariableDeclarationList || (list.flags & NodeFlags.Const) === 0 || list.declarations.length !== 1 || d.pos > site.pos) return false;
         let init: any = this.rustSkipWrappers(d.initializer);
         if (init?.kind === SyntaxKind.AwaitExpression) init = this.rustSkipWrappers(init.expression);
-        if (init !== undefined && isIdentifier(init)) return hops > 0 && this.h28r05FreshMapIdent(init, d, hops - 1, returns);
+        if (init !== undefined && isIdentifier(init)) return hops > 0 && this.rustFreshMapIdent(init, d, hops - 1, returns);
         if (init === undefined || !isCallExpression(init) || !isPropertyAccessExpression(init.expression) || init.expression.expression.kind !== SyntaxKind.ThisKeyword) return false;
         const ret = returns(String((init.expression.name as any).text));
-        return ret !== undefined && RustTranspiler.H28R05_MAP_RETURNS.test(ret);
+        return ret !== undefined && RustTranspiler.RUST_BASE_DICT_MAP_RETURNS.test(ret);
     }
-    h28R07ResolveBox(n: any, kind: string): string | undefined {
+    rustClientResolveBox(n: any, kind: string): string | undefined {
         const call: any = n?.parent;
         if (kind !== 'str' || call === undefined || !isCallExpression(call) || call.arguments.length < 1 || call.arguments[0] !== n) return undefined;
         const callee: any = call.expression;
         if (!isPropertyAccessExpression(callee) || String(callee.name.text) !== 'resolve' || !isIdentifier(callee.expression)) return undefined;
         return String(callee.expression.text) === 'client' ? 'box' : undefined;
     }
-    h28R07SubscriptionBox(n: any, kind: string): string | undefined {
+    rustClientSubscriptionBox(n: any, kind: string): string | undefined {
         const write: any = n?.parent;
         if (kind !== 'str' || write === undefined || !isBinaryExpression(write) || write.right !== n || write.operatorToken.kind !== SyntaxKind.EqualsToken
             || write.parent?.kind !== SyntaxKind.ExpressionStatement || !isElementAccessExpression(write.left)) return undefined;
         const access = this.rustClientHandleAccess(write.left.expression);
         return access !== undefined && access.key === 'subscriptions' ? 'box' : undefined;
     }
-    h29r04BoundedArrRowWrite(left: any, keyText: string, right: any, rhs: string): string | undefined {
+    rustBoundedArrRowWrite(left: any, keyText: string, right: any, rhs: string): string | undefined {
         const row: any = left.expression;
         const list: any = this.rustSkipWrappers(row?.expression);
         const index: any = this.rustSkipWrappers(row?.argumentExpression);
@@ -31584,15 +31584,15 @@ export class RustTranspiler extends BaseTranspiler {
             || ['timestamp', 'datetime', 'nonce', 'symbol', 'checksum', 'cache'].includes(String(left.argumentExpression.text))) return undefined;
         const declaration: any = this.rustSingleLocalDeclaration(list);
         if (declaration === undefined || !isVariableDeclaration(declaration) || !isIdentifier(declaration.name)
-            || !(declaration.parent.flags & NodeFlags.Const) || this.rustLentListLocal(declaration) || !this.h29r04ArrSource(declaration.initializer)) return undefined;
-        const fn: any = this.rustEnclosingFunction(declaration);
-        if (fn === undefined || fn !== this.rustEnclosingFunction(left)) return undefined;
-        const listSym = this.rustSymbolOf(list);
-        const indexSym = this.rustSymbolOf(index);
-        const same = (n: any, sym: any): boolean => n !== undefined && isIdentifier(n) && sym !== undefined && this.rustSymbolOf(n) === sym;
+            || !(declaration.parent.flags & NodeFlags.Const) || this.rustLentListLocal(declaration) || !this.rustBoundedArrSource(declaration.initializer)) return undefined;
+        const fn: any = this.enclosingFunction(declaration);
+        if (fn === undefined || fn !== this.enclosingFunction(left)) return undefined;
+        const listSym = this.symbolOf(list);
+        const indexSym = this.symbolOf(index);
+        const same = (n: any, sym: any): boolean => n !== undefined && isIdentifier(n) && sym !== undefined && this.symbolOf(n) === sym;
         let loop: any = left;
         while (loop !== undefined && !(isForStatement(loop) && same((loop as any).condition?.left, indexSym))) loop = loop.parent;
-        if (loop === undefined || this.rustEnclosingFunction(loop) !== fn) return undefined;
+        if (loop === undefined || this.enclosingFunction(loop) !== fn) return undefined;
         const init: any = loop.initializer;
         const first: any = init !== undefined && isVariableDeclarationList(init) && init.declarations.length === 1 ? init.declarations[0] : undefined;
         const cond: any = loop.condition;
@@ -31625,7 +31625,7 @@ export class RustTranspiler extends BaseTranspiler {
         const out = reads ? `{ let __be_tmp = ${rhs}; ${store} }` : store;
         return out.length + 40 > 400 ? undefined : out;
     }
-    h29r04ArrSource(init: any): boolean {
+    rustBoundedArrSource(init: any): boolean {
         const e: any = this.rustSkipWrappers(init);
         if (e === undefined) return false;
         if (isCallExpression(e) && isPropertyAccessExpression(e.expression) && e.expression.expression.kind === SyntaxKind.ThisKeyword
@@ -31642,8 +31642,8 @@ export class RustTranspiler extends BaseTranspiler {
         const callee: any = this.rustScalarCallee(gi);
         return callee !== undefined && RustTranspiler.RUST_BASE_TIER_FILE.test(String(callee.getSourceFile().fileName));
     }
-    private h29r05Decisions = new Map<string, boolean>();
-    h29r05OptionsDictEnum(node: any, parsedArg: string | undefined, kind: 'keys' | 'values'): string | undefined {
+    private rustOptionsDictDecisions = new Map<string, boolean>();
+    rustOptionsDictEnum(node: any, parsedArg: string | undefined, kind: 'keys' | 'values'): string | undefined {
         const arg = this.bearerEnumArg(node);
         const text = parsedArg?.trim();
         if (arg === undefined || text === undefined || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(text) || this.rustParamShadowOf(arg) !== undefined) return undefined;
@@ -31657,25 +31657,25 @@ export class RustTranspiler extends BaseTranspiler {
         for (const armNode of [ init.whenTrue, init.whenFalse ]) {
             const arm: any = this.rustSkipWrappers(armNode);
             if (arm !== undefined && ((isObjectLiteralExpression(arm) && arm.properties.length === 0) || this.untaggedDictField(arm))) continue;
-            if (arm === undefined || !isIdentifier(arm) || !this.h29r05OptionsParam(arm)) return undefined;
+            if (arm === undefined || !isIdentifier(arm) || !this.rustOptionsDictParam(arm)) return undefined;
             sawParam = true;
         }
         if (!sawParam) return undefined;
         const iter = kind === 'keys' ? 'keys).cloned().map(Value::from)' : 'values).cloned()';
         return `Value::Array(${text}.as_map().into_iter().flat_map(crate::value::HashMap::${iter}.collect())`;
     }
-    private h29r05ParamCache = new WeakMap<any, boolean>();
-    h29r05OptionsParam(id: any): boolean {
+    private rustOptionsDictParamCache = new WeakMap<any, boolean>();
+    rustOptionsDictParam(id: any): boolean {
         const param: any = this.rustDeclarationOfIdentifier(id);
         if (param === undefined || !isParameterDeclaration(param) || !isIdentifier(param.name) || param.dotDotDotToken !== undefined) return false;
-        const hitParam = this.h29r05ParamCache.get(param);
+        const hitParam = this.rustOptionsDictParamCache.get(param);
         if (hitParam !== undefined) return hitParam;
-        this.h29r05ParamCache.set(param, false);
+        this.rustOptionsDictParamCache.set(param, false);
         const method: any = param.parent;
         if (!isMethodDeclaration(method) || method.body === undefined || !isIdentifier(method.name)) return false;
         const type: any = param.type;
         if (type === undefined || !isTypeReferenceNode(type) || !isIdentifier(type.typeName) || !/^(?:Nullable)?Dict$/.test(String(type.typeName.text))) return false;
-        if (this.rustLocalIsReassigned(param, String(param.name.text)) || this.rustMethodReferencedAsValue(method)) return false;
+        if (this.localIsReassigned(param, String(param.name.text)) || this.rustMethodReferencedAsValue(method)) return false;
         const name = String(method.name.text);
         const at = method.parameters.indexOf(param);
         const file = String(method.getSourceFile().fileName).replace(/\\/g, '/');
@@ -31683,16 +31683,16 @@ export class RustTranspiler extends BaseTranspiler {
         if (cut < 0) return false;
         const root = file.slice(0, cut) + '/ts/src';
         const key = `${root}|${name}|${at}`;
-        let hit = this.h29r05Decisions.get(key);
+        let hit = this.rustOptionsDictDecisions.get(key);
         if (hit === undefined) {
-            this.h29r05Decisions.set(key, false);
-            try { hit = this.h29r05CallersProven(root, name, at); } catch (e) { hit = false; }
-            this.h29r05Decisions.set(key, hit);
+            this.rustOptionsDictDecisions.set(key, false);
+            try { hit = this.rustOptionsDictCallersProven(root, name, at); } catch (e) { hit = false; }
+            this.rustOptionsDictDecisions.set(key, hit);
         }
-        this.h29r05ParamCache.set(param, hit);
+        this.rustOptionsDictParamCache.set(param, hit);
         return hit;
     }
-    h29r05FileTextProven(text: string, name: string, at: number, textCalls: number): boolean {
+    rustOptionsDictFileTextProven(text: string, name: string, at: number, textCalls: number): boolean {
         if (text.includes('`')) return false;
         const n = text.length, nLen = name.length;
         const isW = (c: number) => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95;
@@ -31743,7 +31743,7 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return found === textCalls;
     }
-    h29r05CallersProven(root: string, name: string, at: number): boolean {
+    rustOptionsDictCallersProven(root: string, name: string, at: number): boolean {
         const candidates: Array<{ p: string, text: string, textCalls: number }> = [];
         for (const dir of [ '', '/pro', '/prediction', '/base' ]) {
             for (const { file: f, path: p, text: raw } of this.rustTsDirFiles(root + dir)) {
@@ -31768,7 +31768,7 @@ export class RustTranspiler extends BaseTranspiler {
         const api: any = (RustTranspiler.rustSignProofApi ??= new (tsSync as any).API({ cwd: process.cwd() }));
         let total = 0;
         for (const { p, text, textCalls } of candidates) {
-            if (!this.rustParsedTsFiles.has(p) && this.h29r05FileTextProven(text, name, at, textCalls)) {
+            if (!this.rustParsedTsFiles.has(p) && this.rustOptionsDictFileTextProven(text, name, at, textCalls)) {
                 total += textCalls;
                 continue;
             }
@@ -31779,13 +31779,13 @@ export class RustTranspiler extends BaseTranspiler {
             for (const call of found) {
                 if (call.expression.expression.kind !== SyntaxKind.ThisKeyword && call.expression.expression.kind !== SyntaxKind.SuperKeyword) return false;
                 const a: any = call.arguments?.[at];
-                if (a !== undefined && !this.h29r05OptionsValue(a, call, 3)) return false;
+                if (a !== undefined && !this.rustOptionsDictValue(a, call, 3)) return false;
             }
             total += found.length;
         }
         return total > 0;
     }
-    h29r05OptionsValue(node: any, site: any, hops: number): boolean {
+    rustOptionsDictValue(node: any, site: any, hops: number): boolean {
         const a: any = this.rustSkipWrappers(node);
         if (a === undefined) return false;
         const isOptions = (n: any) => isPropertyAccessExpression(n) && n.expression.kind === SyntaxKind.ThisKeyword && String(n.name.text) === 'options';
@@ -31795,7 +31795,7 @@ export class RustTranspiler extends BaseTranspiler {
             && String(a.expression.name.text) === 'safeDict' && (a.arguments.length === 2 || a.arguments.length === 3)) {
             const dflt: any = a.arguments.length === 3 ? this.rustSkipWrappers(a.arguments[2]) : undefined;
             if (dflt !== undefined && !(isObjectLiteralExpression(dflt) && dflt.properties.length === 0)) return false;
-            return this.h29r05OptionsValue(a.arguments[0], site, hops);
+            return this.rustOptionsDictValue(a.arguments[0], site, hops);
         }
         if (!isIdentifier(a) || hops <= 0) return false;
         let fn: any = site;
@@ -31814,50 +31814,50 @@ export class RustTranspiler extends BaseTranspiler {
         const d: any = decls[0];
         const list: any = d.parent;
         if (list?.kind !== SyntaxKind.VariableDeclarationList || (list.flags & NodeFlags.Const) === 0 || list.declarations.length !== 1 || d.pos > site.pos) return false;
-        return this.h29r05OptionsValue(d.initializer, d, hops - 1);
+        return this.rustOptionsDictValue(d.initializer, d, hops - 1);
     }
-    private static readonly H29R06_FIELDS = new Set([ 'features', 'markets', 'markets_by_id' ]);
-    private static readonly H29R06_CALLEES = new Set([ 'safeDict', 'omit', 'extend', 'deepExtend' ]);
-    private static readonly H29R06_MARKER_KEYS = /^(?:__\w*|url|subscriptions|futures|cache|hashmap)$/;
-    private h29r06Memo = new WeakMap<any, boolean>();
-    h29r06ConfigDictRead(receiverText: string, receiverNode: Node, keyNode: Node): string | undefined {
+    private static readonly RUST_CONFIG_DICT_FIELDS = new Set([ 'features', 'markets', 'markets_by_id' ]);
+    private static readonly RUST_CONFIG_DICT_CALLEES = new Set([ 'safeDict', 'omit', 'extend', 'deepExtend' ]);
+    private static readonly RUST_CONFIG_DICT_MARKER_KEYS = /^(?:__\w*|url|subscriptions|futures|cache|hashmap)$/;
+    private rustConfigDictMemo = new WeakMap<any, boolean>();
+    rustConfigDictRead(receiverText: string, receiverNode: Node, keyNode: Node): string | undefined {
         const recv: any = this.rustSkipWrappers(receiverNode);
         if (recv === undefined || !isIdentifier(recv) || this.isTestSource(recv) || !RUST_PLAIN_PLACE.test(receiverText) || !RustTranspiler.RUST_BASE_TIER_FILE.test(String(recv.getSourceFile().fileName).replace(/\\/g, '/'))) return undefined;
-        if (!this.h29r06Binding(this.rustDeclarationOfIdentifier(recv), new Set())) return undefined;
+        if (!this.rustConfigDictBinding(this.rustDeclarationOfIdentifier(recv), new Set())) return undefined;
         const key = this.rustDictKeyText(keyNode);
         if (key === undefined) return undefined;
         return this.rustDictRead(receiverText, key, recv, true);
     }
-    h29r06Binding(decl: any, seen: Set<any>): boolean {
+    rustConfigDictBinding(decl: any, seen: Set<any>): boolean {
         if (decl === undefined || !isIdentifier(decl.name)) return false;
-        const memo = this.h29r06Memo.get(decl);
+        const memo = this.rustConfigDictMemo.get(decl);
         if (memo !== undefined) return memo;
         if (seen.has(decl)) return true;
         seen.add(decl);
         let ok = false;
-        try { ok = this.h29r06BindingUncached(decl, seen); } catch (e) { ok = false; }
-        if (seen.size === 1) this.h29r06Memo.set(decl, ok);
+        try { ok = this.rustConfigDictBindingUncached(decl, seen); } catch (e) { ok = false; }
+        if (seen.size === 1) this.rustConfigDictMemo.set(decl, ok);
         seen.delete(decl);
         return ok;
     }
-    h29r06BindingUncached(decl: any, seen: Set<any>): boolean {
-        const scope: any = this.rustEnclosingFunction(decl);
+    rustConfigDictBindingUncached(decl: any, seen: Set<any>): boolean {
+        const scope: any = this.enclosingFunction(decl);
         if (scope === undefined || isSourceFile(scope) || !isMethodDeclaration(scope) || !isIdentifier(scope.name)) return false;
         const name = String(decl.name.text);
         if (isParameterDeclaration(decl)) {
-            if (!this.h29r06ParamProven(scope, decl, seen)) return false;
-        } else if (!isVariableDeclaration(decl) || decl.initializer === undefined || !this.h29r06Origin(decl.initializer, scope, seen)) { return false; }
-        const symbol = this.rustSymbolOf(decl.name);
+            if (!this.rustConfigDictParamProven(scope, decl, seen)) return false;
+        } else if (!isVariableDeclaration(decl) || decl.initializer === undefined || !this.rustConfigDictOrigin(decl.initializer, scope, seen)) { return false; }
+        const symbol = this.symbolOf(decl.name);
         if (symbol === undefined) return false;
         for (const n of this.rustScopeNameNodes(scope, name) as any[]) {
             if (n === decl.name || n.kind !== SyntaxKind.Identifier) continue;
-            if (this.rustSymbolOf(n) !== symbol) { if (this.rustBindsName(n.parent, name)) return false; continue; }
-            if (this.rustEnclosingFunction(n) !== scope) return false;
+            if (this.symbolOf(n) !== symbol) { if (this.rustBindsName(n.parent, name)) return false; continue; }
+            if (this.enclosingFunction(n) !== scope) return false;
             let target: any = n;
             while (target.parent !== undefined && (isParenthesizedExpression(target.parent) || isNonNullExpression(target.parent) || isAsExpression(target.parent))) target = target.parent;
             const up: any = target.parent;
             if (up === undefined) continue;
-            if (isBinaryExpression(up) && up.left === target && rustIsAssignmentOperator(up.operatorToken.kind)) { if (up.operatorToken.kind !== SyntaxKind.EqualsToken || !this.h29r06Origin(up.right, scope, seen)) return false; continue; }
+            if (isBinaryExpression(up) && up.left === target && rustIsAssignmentOperator(up.operatorToken.kind)) { if (up.operatorToken.kind !== SyntaxKind.EqualsToken || !this.rustConfigDictOrigin(up.right, scope, seen)) return false; continue; }
             if (up.kind === SyntaxKind.PrefixUnaryExpression || up.kind === SyntaxKind.PostfixUnaryExpression || up.kind === SyntaxKind.DeleteExpression
                 || ((isForOfStatement(up) || isForInStatement(up)) && up.initializer === target)) return false;
             if (up.kind === SyntaxKind.ArrayLiteralExpression || up.kind === SyntaxKind.ShorthandPropertyAssignment) return false;
@@ -31866,40 +31866,40 @@ export class RustTranspiler extends BaseTranspiler {
                 while (top.parent !== undefined && isParenthesizedExpression(top.parent)) top = top.parent;
                 const w: any = top.parent;
                 const written = (w !== undefined && isBinaryExpression(w) && w.left === top && rustIsAssignmentOperator(w.operatorToken.kind)) || w?.kind === SyntaxKind.DeleteExpression;
-                if (written && (!isStringLiteral(up.argumentExpression) || RustTranspiler.H29R06_MARKER_KEYS.test(String(up.argumentExpression.text)))) return false;
+                if (written && (!isStringLiteral(up.argumentExpression) || RustTranspiler.RUST_CONFIG_DICT_MARKER_KEYS.test(String(up.argumentExpression.text)))) return false;
             }
         }
         return true;
     }
-    h29r06Origin(node: any, scope: any, seen: Set<any>): boolean {
+    rustConfigDictOrigin(node: any, scope: any, seen: Set<any>): boolean {
         const n: any = this.rustSkipWrappers(node);
         if (n === undefined) return false;
         if (n.kind === SyntaxKind.NullKeyword || (isIdentifier(n) && String(n.text) === 'undefined')) return true;
-        if (isPropertyAccessExpression(n) && n.expression.kind === SyntaxKind.ThisKeyword) { const f = this.rustDictField(n); return f !== undefined && RustTranspiler.H29R06_FIELDS.has(f); }
-        if (isIdentifier(n)) { const d: any = this.rustDeclarationOfIdentifier(n); return d !== undefined && this.rustEnclosingFunction(d) === scope && this.h29r06Binding(d, seen); }
+        if (isPropertyAccessExpression(n) && n.expression.kind === SyntaxKind.ThisKeyword) { const f = this.rustDictField(n); return f !== undefined && RustTranspiler.RUST_CONFIG_DICT_FIELDS.has(f); }
+        if (isIdentifier(n)) { const d: any = this.rustDeclarationOfIdentifier(n); return d !== undefined && this.enclosingFunction(d) === scope && this.rustConfigDictBinding(d, seen); }
         if (isObjectLiteralExpression(n)) return n.properties.length === 0;
         if (!isCallExpression(n) || !isPropertyAccessExpression(n.expression) || n.expression.expression.kind !== SyntaxKind.ThisKeyword) return false;
         const callee = String(n.expression.name.text);
-        if (callee === String(scope.name.text) && !this.rustMethodReferencedAsValue(scope)) return this.h29r06OwnResult(scope, seen);
-        if (!RustTranspiler.H29R06_CALLEES.has(callee) || !this.rustCalleeIsBase(n) || n.arguments.length === 0) return false;
+        if (callee === String(scope.name.text) && !this.rustMethodReferencedAsValue(scope)) return this.rustConfigDictOwnResult(scope, seen);
+        if (!RustTranspiler.RUST_CONFIG_DICT_CALLEES.has(callee) || !this.rustCalleeIsBase(n) || n.arguments.length === 0) return false;
         const maps = callee === 'safeDict' || callee === 'omit' ? [ n.arguments[0] ] : Array.from(n.arguments);
         if (callee === 'safeDict' && n.arguments.length > 2) return false;
-        return maps.every((a: any) => this.h29r06Origin(a, scope, seen));
+        return maps.every((a: any) => this.rustConfigDictOrigin(a, scope, seen));
     }
-    h29r06OwnResult(method: any, seen: Set<any>): boolean {
+    rustConfigDictOwnResult(method: any, seen: Set<any>): boolean {
         if (seen.has(method)) return true;
         seen.add(method);
         let ok = true;
         const visit = (x: any): void => {
             if (!ok || x === undefined || x !== method.body && isFunctionLike(x)) return;
-            if (isReturnStatement(x) && (x.expression === undefined || !this.h29r06Origin(x.expression, method, seen))) ok = false;
+            if (isReturnStatement(x) && (x.expression === undefined || !this.rustConfigDictOrigin(x.expression, method, seen))) ok = false;
             x.forEachChild(visit);
         };
         method.body?.forEachChild(visit);
         seen.delete(method);
         return ok;
     }
-    h29r06ParamProven(method: any, param: any, seen: Set<any>): boolean {
+    rustConfigDictParamProven(method: any, param: any, seen: Set<any>): boolean {
         if (param.dotDotDotToken !== undefined || param.initializer !== undefined || this.rustMethodReferencedAsValue(method)) return false;
         const t: any = param.type;
         if (t === undefined || !isTypeReferenceNode(t) || !isIdentifier(t.typeName) || String(t.typeName.text) !== 'Dict') return false;
@@ -31918,36 +31918,36 @@ export class RustTranspiler extends BaseTranspiler {
                 const call: any = x.parent;
                 if (x.expression.kind !== SyntaxKind.ThisKeyword || call === undefined || !isCallExpression(call) || call.expression !== x || call.arguments.length <= at) { ok = false; return; }
                 calls++;
-                const fn: any = this.rustEnclosingFunction(call);
-                if (fn === undefined || isSourceFile(fn) || !this.h29r06Origin(call.arguments[at], fn, seen)) { ok = false; return; }
+                const fn: any = this.enclosingFunction(call);
+                if (fn === undefined || isSourceFile(fn) || !this.rustConfigDictOrigin(call.arguments[at], fn, seen)) { ok = false; return; }
             } else if (isStringLiteralLikeNode(x) && String((x as any).text) === name) { ok = false; return; }
             x.forEachChild(visit);
         };
         method.getSourceFile().forEachChild(visit);
         return ok && calls > 0;
     }
-    h29R07NilStrConcatSplits(nilStr: boolean, lines: string[], column: number, width: (l: string) => number): boolean | undefined {
+    rustNilStrConcatSplits(nilStr: boolean, lines: string[], column: number, width: (l: string) => number): boolean | undefined {
         if (!nilStr) return undefined;
         return lines.every((l: string) => column + width(l) <= 400 || (column + width(l) <= 720 && l.includes(', '))) ? true : undefined;
     }
-    h29r08ClockLiteralValue(n: any, declaration: any): boolean {
+    rustClockLiteralValue(n: any, declaration: any): boolean {
         const init: any = this.unwrapParens(declaration?.initializer);
         if (init === undefined || !(this.rustClockString(init) || this.rustIdString(init))) return false;
         return n.parent?.kind === SyntaxKind.PropertyAssignment && n.parent.initializer === n && isObjectLiteralExpression(n.parent.parent);
     }
-    h28t01ReturnedCallArgLastUse(node: any, declaration: any): boolean {
+    rustReturnedCallArgLastUse(node: any, declaration: any): boolean {
         const call: any = node?.parent;
         if (declaration === undefined || !isIdentifier(declaration.name) || !isIdentifier(node) || !isCallExpression(call) || call.expression === node || !Array.from(call.arguments).includes(node)) return false;
         const statement: any = call.parent;
         if (!isReturnStatement(statement) || statement.expression !== call) return false;
-        const scope: any = this.rustEnclosingFunction(declaration);
-        const own = this.rustSymbolOf(node);
-        if (own === undefined || scope === undefined || isSourceFile(scope) || this.rustEnclosingFunction(node) !== scope) return false;
+        const scope: any = this.enclosingFunction(declaration);
+        const own = this.symbolOf(node);
+        if (own === undefined || scope === undefined || isSourceFile(scope) || this.enclosingFunction(node) !== scope) return false;
         for (const n of this.rustScopeNameNodes(scope, String(declaration.name.text))) {
             if (n === node || n === declaration.name || !isIdentifier(n) || this.rustIdentifierIsPropertyName(n)) continue;
-            const symbol = this.rustSymbolOf(n);
+            const symbol = this.symbolOf(n);
             if (symbol !== undefined && symbol !== own) continue;
-            if (this.rustEnclosingFunction(n) !== scope || n.pos >= statement.pos && n.end <= statement.end) return false;
+            if (this.enclosingFunction(n) !== scope || n.pos >= statement.pos && n.end <= statement.end) return false;
             const guard: any = findAncestor(statement, (a: any) => isIfStatement(a) || a === scope);
             const inGuard = guard !== undefined && isIfStatement(guard) && n.pos >= guard.expression.pos && n.end <= guard.expression.end;
             const up: any = n.parent;
@@ -31959,7 +31959,7 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return true;
     }
-    h28t01ReturnedSliceMoves(node: any, cloned: string[]): void {
+    rustReturnedSliceMoves(node: any, cloned: string[]): void {
         cloned.forEach((text, at) => {
             const arg: any = node.arguments[at];
             if (arg === undefined || !isIdentifier(arg) || text !== `${String(arg.text)}.clone()`) return;
@@ -31967,10 +31967,10 @@ export class RustTranspiler extends BaseTranspiler {
             if (declaration === undefined || (!isVariableDeclaration(declaration) && !isParameterDeclaration(declaration))) return;
             const header: any = declaration.parent?.parent;
             if (header !== undefined && (isForStatement(header) || isForOfStatement(header) || isForInStatement(header))) return;
-            if (this.h28t01ReturnedCallArgLastUse(arg, declaration)) cloned[at] = `\u0004${String(arg.text)}`;
+            if (this.rustReturnedCallArgLastUse(arg, declaration)) cloned[at] = `\u0004${String(arg.text)}`;
         });
     }
-    h30r06CacheRowFeeWrite(baseExpr: any, keys: any[], right: any, rhs: string, identation: number): string | undefined {
+    rustCacheRowFeeWrite(baseExpr: any, keys: any[], right: any, rhs: string, identation: number): string | undefined {
         if (!isIdentifier(baseExpr) || !this.rustCacheRowNestedUses.has(baseExpr) || (keys.length !== 2 && keys.length !== 3)) return undefined;
         const lit = (k: any): string | undefined => { const n: any = this.rustSkipWrappers(k); return n !== undefined && isStringLiteral(n) ? String(n.text) : undefined; };
         const first = lit(keys[0]);
@@ -31980,7 +31980,7 @@ export class RustTranspiler extends BaseTranspiler {
         const head = this.rustCacheRowMapHead(baseExpr);
         if (head === undefined) return undefined;
         let index: string | undefined;
-        if (keys.length === 3) { index = this.h30r06BoundedRowIndex(baseExpr, first, keys[1]); if (index === undefined) return undefined; }
+        if (keys.length === 3) { index = this.rustBoundedCacheRowIndex(baseExpr, first, keys[1]); if (index === undefined) return undefined; }
         const owned = this.rustOwnedArgText(right, rhs.trim());
         const value = owned.startsWith('\u0004') ? owned : RustTranspiler.cloneIfBareLocal(owned);
         const hop = `std::sync::Arc::make_mut(__d).entry(${this.quotedStringLiteral(first)}.to_string()).or_insert(Value::Null)`;
@@ -31994,16 +31994,16 @@ export class RustTranspiler extends BaseTranspiler {
         const split = `${head[0]}let __r06v = Value::from(${value});\n${indent}    ${body('__r06v')}${head[1]}`;
         return split.split('\n').every((l: string, at: number) => (at === 0 ? indent.length : 0) + l.length <= 400) ? split : undefined;
     }
-    h30r06BoundedRowIndex(row: any, key: string, indexNode: any): string | undefined {
+    rustBoundedCacheRowIndex(row: any, key: string, indexNode: any): string | undefined {
         const index: any = this.rustSkipWrappers(indexNode);
         if (index === undefined || !isIdentifier(index)) return undefined;
-        const rowSym = this.rustSymbolOf(row);
-        const indexSym = this.rustSymbolOf(index);
-        const same = (n: any, sym: any): boolean => n !== undefined && isIdentifier(n) && sym !== undefined && this.rustSymbolOf(n) === sym;
+        const rowSym = this.symbolOf(row);
+        const indexSym = this.symbolOf(index);
+        const same = (n: any, sym: any): boolean => n !== undefined && isIdentifier(n) && sym !== undefined && this.symbolOf(n) === sym;
         let loop: any = index;
         while (loop !== undefined && !(isForStatement(loop) && same((loop.condition as any)?.left, indexSym))) loop = loop.parent;
-        const fn: any = this.rustEnclosingFunction(row);
-        if (loop === undefined || this.rustEnclosingFunction(loop) !== fn) return undefined;
+        const fn: any = this.enclosingFunction(row);
+        if (loop === undefined || this.enclosingFunction(loop) !== fn) return undefined;
         const init: any = loop.initializer;
         const decl: any = init !== undefined && isVariableDeclarationList(init) && init.declarations.length === 1 ? init.declarations[0] : undefined;
         const cond: any = loop.condition;
@@ -32014,7 +32014,7 @@ export class RustTranspiler extends BaseTranspiler {
             || !((isPostfixUnaryExpression(step) || isPrefixUnaryExpression(step)) && step.operator === SyntaxKind.PlusPlusToken && same(step.operand, indexSym))) return undefined;
         const list: any = cond.right.expression;
         const listDecl: any = this.rustSingleLocalDeclaration(list);
-        if (listDecl === undefined || !isVariableDeclaration(listDecl) || !(listDecl.parent.flags & NodeFlags.Const) || this.rustEnclosingFunction(listDecl) !== fn) return undefined;
+        if (listDecl === undefined || !isVariableDeclaration(listDecl) || !(listDecl.parent.flags & NodeFlags.Const) || this.enclosingFunction(listDecl) !== fn) return undefined;
         const src: any = this.rustSkipWrappers(listDecl.initializer);
         if (src === undefined || !isCallExpression(src) || !isPropertyAccessExpression(src.expression) || src.expression.expression.kind !== SyntaxKind.ThisKeyword
             || String(src.expression.name.text) !== 'safeList' || src.arguments.length < 2 || src.arguments.length > 3
@@ -32031,7 +32031,7 @@ export class RustTranspiler extends BaseTranspiler {
                 const up: any = n.parent;
                 if ((isBinaryExpression(up) && up.left === n && rustIsAssignmentOperator(up.operatorToken.kind)) || isPrefixUnaryExpression(up) || isPostfixUnaryExpression(up)) { if (up !== step) sound = false; }
             }
-            if ((same(n, rowSym) || same(n, this.rustSymbolOf(list))) && n !== row && n.pos > listDecl.end && n.pos < Math.max(target.pos, loop.end)) {
+            if ((same(n, rowSym) || same(n, this.symbolOf(list))) && n !== row && n.pos > listDecl.end && n.pos < Math.max(target.pos, loop.end)) {
                 let top: any = n;
                 while (top.parent !== undefined && (isElementAccessExpression(top.parent) || isPropertyAccessExpression(top.parent)) && top.parent.expression === top) top = top.parent;
                 const up: any = top.parent;
@@ -32049,15 +32049,15 @@ export class RustTranspiler extends BaseTranspiler {
         visit(fn.body);
         return sound ? String(index.text) : undefined;
     }
-    h30r07ConfigDictEnum(node: any, parsedArg: string | undefined, kind: 'keys' | 'values'): string | undefined {
+    rustConfigDictEnum(node: any, parsedArg: string | undefined, kind: 'keys' | 'values'): string | undefined {
         const arg = this.bearerEnumArg(node);
         const text = parsedArg?.trim();
         if (arg === undefined || text === undefined || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(text) || text !== String(arg.text) || this.isTestSource(arg) || this.rustParamShadowOf(arg) !== undefined) return undefined;
-        if (!RustTranspiler.RUST_BASE_TIER_FILE.test(String(arg.getSourceFile().fileName).replace(/\\/g, '/')) || !this.h29r06Binding(this.rustDeclarationOfIdentifier(arg), new Set())) return undefined;
+        if (!RustTranspiler.RUST_BASE_TIER_FILE.test(String(arg.getSourceFile().fileName).replace(/\\/g, '/')) || !this.rustConfigDictBinding(this.rustDeclarationOfIdentifier(arg), new Set())) return undefined;
         const iter = kind === 'keys' ? 'keys).cloned().map(Value::from)' : 'values).cloned()';
         return `Value::Array(${text}.as_map().into_iter().flat_map(crate::value::HashMap::${iter}.collect())`;
     }
-    h30r08ListRowRead(acc: string, receiver: Node, key: Node, chain: Node): string | undefined {
+    rustListRowRead(acc: string, receiver: Node, key: Node, chain: Node): string | undefined {
         if (!isIdentifier(receiver) || this.isTestSource(chain) || this.isNativeWriteTargetBase(chain)) return undefined;
         const parent: any = chain.parent;
         if (parent !== undefined && (isPropertyAccessExpression(parent) || isCallExpression(parent)) && parent.expression === chain) return undefined;
@@ -32090,7 +32090,7 @@ export class RustTranspiler extends BaseTranspiler {
         const list: any = declaration.parent;
         if (list?.kind !== SyntaxKind.VariableDeclarationList || list.declarations.length !== 1 || (list.flags & NodeFlags.Const) === 0) return false;
         if ((declaration.type !== undefined && declaration.type.getText() !== 'Dict[]') || this.rustTestTierSource(declaration)) return false;
-        const scope: any = this.rustEnclosingFunction(declaration);
+        const scope: any = this.enclosingFunction(declaration);
         if (scope === undefined || isSourceFile(scope)) return false;
         const name = String(declaration.name.text);
         const nameNodes = this.rustScopeNameNodes(scope, name) as any[];
@@ -32231,7 +32231,7 @@ export class RustTranspiler extends BaseTranspiler {
         }
         const row: any = access.parent;
         if (row === undefined || !isVariableDeclaration(row) || row.initializer !== access || row.type !== undefined || !isIdentifier(row.name)) return undefined;
-        const scope: any = this.rustEnclosingFunction(row);
+        const scope: any = this.enclosingFunction(row);
         for (const n of (scope === undefined ? [] : this.rustScopeNameNodes(scope, String(row.name.text))) as any[]) {
             const w: any = n.parent;
             if (isElementAccessExpression(w) && w.expression === n && isBinaryExpression(w.parent) && w.parent.left === w) return undefined;
@@ -32373,7 +32373,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (at < 0) return false;
         const base: any = this.getMethodOverride(method);
         if (base === undefined || base === method || !RustTranspiler.RUST_BASE_TIER_FILE.test(String(base.getSourceFile().fileName)) || this.rustR14VenueCalled(file.slice(0, at) + '/ts/src', name)) return false;
-        if (this.rustLocalIsReassigned(param, String(param.name.text))) return false;
+        if (this.localIsReassigned(param, String(param.name.text))) return false;
         let rows = 0;
         for (const n of this.rustScopeNameNodes(method, String(param.name.text)) as any[]) {
             if (n === param.name || n === param) continue;
@@ -32397,7 +32397,7 @@ export class RustTranspiler extends BaseTranspiler {
         const mods: any[] = Array.from(method.modifiers ?? []);
         if (mods.some((m: any) => m.kind === SyntaxKind.StaticKeyword || m.kind === SyntaxKind.AsyncKeyword || m.kind === SyntaxKind.OverrideKeyword)) return false;
         if (this.getMethodOverride(method) !== undefined || this.toSnakeCaseName(String(method.name.text)) in (this.rustVirtualDispatch ?? {})) return false;
-        if (this.rustTypedSignature(method) !== undefined || this.rustMethodReferencedAsValue(method) || this.rustLocalIsReassigned(param, String(param.name.text))) return false;
+        if (this.rustTypedSignature(method) !== undefined || this.rustMethodReferencedAsValue(method) || this.localIsReassigned(param, String(param.name.text))) return false;
         let rows = 0;
         for (const n of this.rustScopeNameNodes(method, String(param.name.text)) as any[]) {
             if (n === param.name || n === param) continue;
@@ -32448,7 +32448,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (ts !== 'OrderRequest[]') return false;
         const method: any = param.parent;
         if (method === undefined || !isMethodDeclaration(method) || method.body === undefined || this.rustTestTierSource(param)) return false;
-        if (this.rustTypedSignature(method) === undefined || this.rustLocalIsReassigned(param, String(param.name.text))) return false;
+        if (this.rustTypedSignature(method) === undefined || this.localIsReassigned(param, String(param.name.text))) return false;
         let handOn = 0;
         for (const n of this.rustScopeNameNodes(method, String(param.name.text)) as any[]) {
             if (n === param.name || n === param) continue;
@@ -32464,7 +32464,7 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return handOn === 1 && this.rustScopeNameNodes(method, String(param.name.text)).filter((n: any) => n !== param.name && n !== param && !this.rustIdentifierIsPropertyName(n)).length === 1;
     }
-    rustH49MemberDictKeys(node: any): string | undefined {
+    rustMemberDictKeys(node: any): string | undefined {
         if (!isCallExpression(node) || node.arguments.length !== 1 || this.rustTestTierSource(node)) return undefined;
         const call: any = this.rustSkipWrappers(node.arguments[0]);
         if (call === undefined || !isCallExpression(call) || !isPropertyAccessExpression(call.expression) || call.expression.expression.kind !== SyntaxKind.ThisKeyword) return undefined;
@@ -32540,7 +32540,7 @@ export class RustTranspiler extends BaseTranspiler {
     rustPromiseAllAnswerSlot(source: any): boolean {
         if (source === undefined || !isElementAccessExpression(source) || !isIdentifier(source.expression)) return false;
         const d: any = this.rustDeclarationOfIdentifier(source.expression);
-        if (d === undefined || !isVariableDeclaration(d) || d.name === source.expression || this.rustLocalIsReassigned(d, String(source.expression.text))) return false;
+        if (d === undefined || !isVariableDeclaration(d) || d.name === source.expression || this.localIsReassigned(d, String(source.expression.text))) return false;
         const awaited: any = this.rustSkipWrappers(d.initializer);
         const call: any = awaited?.kind === SyntaxKind.AwaitExpression ? this.rustSkipWrappers(awaited.expression) : undefined;
         if (call === undefined || !isCallExpression(call) || !isPropertyAccessExpression(call.expression) || !isIdentifier(call.expression.expression)) return false;
@@ -32555,7 +32555,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (isBinaryExpression(p) && p.left === node && rustIsAssignmentOperator(p.operatorToken.kind)) return undefined;
         let place: string | undefined;
         let optional = true;
-        if (this.rustWsCacheField(recv)) place = `self.${String(recv.name.text)}`;
+        if (this.wsCacheField(recv)) place = `self.${String(recv.name.text)}`;
         else if (isIdentifier(recv) && this.rustWsCacheUses.get(recv) === 'box') {
             const kind = this.rustWsCacheLocal(this.rustDeclarationOfIdentifier(recv));
             if (kind === undefined) return undefined;
@@ -32596,9 +32596,9 @@ export class RustTranspiler extends BaseTranspiler {
         const declaration: any = this.rustSingleLocalDeclaration(recv);
         if (declaration === undefined || !isVariableDeclaration(declaration) || (declaration.parent.flags & NodeFlags.Const) === 0) return undefined;
         const init: any = this.unwrapParens(declaration.initializer);
-        if (init === undefined || !this.rustWsCacheField(init)) return undefined;
-        const fn: any = this.rustEnclosingFunction(declaration);
-        if (fn === undefined || fn !== this.rustEnclosingFunction(node)) return undefined;
+        if (init === undefined || !this.wsCacheField(init)) return undefined;
+        const fn: any = this.enclosingFunction(declaration);
+        if (fn === undefined || fn !== this.enclosingFunction(node)) return undefined;
         const field = String(init.name.text);
         let written = false;
         const visit = (n: any) => {
@@ -32622,7 +32622,7 @@ export class RustTranspiler extends BaseTranspiler {
         const list: any = this.rustDeclaredNode(key.expression);
         const call: any = list !== undefined && isVariableDeclaration(list) && (list.parent.flags & NodeFlags.Const) !== 0 ? this.unwrapParens(list.initializer) : undefined;
         if (call === undefined || !isCallExpression(call) || call.arguments.length !== 1 || call.expression.getText().replace(/\s+/g, '') !== 'Object.keys') return undefined;
-        if (this.unwrapParens(call.arguments[0]).getText() !== node.expression.getText() || this.rustEnclosingFunction(list) !== this.rustEnclosingFunction(node)) return undefined;
+        if (this.unwrapParens(call.arguments[0]).getText() !== node.expression.getText() || this.enclosingFunction(list) !== this.enclosingFunction(node)) return undefined;
         const up: any = node.parent;
         if (up === undefined || (isElementAccessExpression(up) && up.expression === node) || up.kind === SyntaxKind.DeleteExpression || isPrefixUnaryExpression(up) || up.kind === SyntaxKind.PostfixUnaryExpression) return undefined;
         if ((isBinaryExpression(up) && up.left === node && rustIsAssignmentOperator(up.operatorToken.kind)) || !this.isNativeAccessPositionSafe(node) || this.isNativeWriteTargetBase(node)) return undefined;
@@ -32806,7 +32806,7 @@ export class RustTranspiler extends BaseTranspiler {
         return node !== undefined && isBinaryExpression(node) && this.rustI64ArithIndexText(node) !== undefined;
     }
     rustPrintedDictKind = new WeakMap<any, 'dict' | 'opt'>();
-    rustH105R01OptDictRead(init: any, printed: string): string | undefined {
+    rustOptDictRead(init: any, printed: string): string | undefined {
         const call: any = this.rustSkipWrappers(init);
         if (call === undefined || !isCallExpression(call) || call.arguments.length !== 2 || !isPropertyAccessExpression(call.expression)) return undefined;
         if (call.expression.expression.kind !== SyntaxKind.ThisKeyword || String(call.expression.name.text) !== 'safeDict' || this.rustTestTierSource(call)) return undefined;
@@ -32815,21 +32815,21 @@ export class RustTranspiler extends BaseTranspiler {
         const recv: any = this.rustSkipWrappers(call.arguments[0]);
         const key: any = this.rustSkipWrappers(call.arguments[1]);
         if (recv === undefined || key === undefined) return undefined;
-        const chain = this.rustH105R01ConfigChain(recv, key);
+        const chain = this.rustOptDictConfigChain(recv, key);
         if (chain !== undefined) return chain;
-        const nestedList = this.rustH105R01SafeValueListRow(recv, key);
+        const nestedList = this.rustSafeValueListRow(recv, key);
         if (nestedList !== undefined) return nestedList;
         if (isIdentifier(recv)) {
             const rd: any = this.rustDeclarationOfIdentifier(recv);
             if (rd !== undefined && rd.name !== recv && this.rustWsCacheLocal(rd) !== undefined) {
-                const kRef = this.rustH105R01CacheStrKey(key);
+                const kRef = this.rustOptDictCacheStrKey(key);
                 if (kRef !== undefined) {
                     const rName = super.transformIdentifier(recv, this.ReservedKeywordsReplacements[recv.text] ?? recv.text);
                     return `${rName}.dict_at(${kRef})`;
                 }
             }
         }
-        const listIdx = this.rustH105R01ListIndex(key);
+        const listIdx = this.rustOptDictListIndex(key);
         if (listIdx !== undefined && isIdentifier(recv)) {
             const rd: any = this.rustDeclarationOfIdentifier(recv);
             if (rd !== undefined && rd.name !== recv) {
@@ -32837,7 +32837,7 @@ export class RustTranspiler extends BaseTranspiler {
                 const lKind = rd.kind === SyntaxKind.VariableDeclaration ? this.rustPrintedListKind.get(rd) : undefined;
                 if (lKind === 'list') return `(if let Some(Value::Dict(__m)) = ${rName}.get(${listIdx}) { Some(std::sync::Arc::clone(__m)) } else { None })`;
                 if (lKind === 'opt') return `(if let Some(__l) = &${rName} { if let Some(Value::Dict(__m)) = __l.get(${listIdx}) { Some(std::sync::Arc::clone(__m)) } else { None } } else { None })`;
-                if (this.rustH105R01IsValueExpr(recv, rd, rName, printed) && this.rustH105R01ProvenArrayValue(recv, rd, key, file)) {
+                if (this.rustOptDictIsValueExpr(recv, rd, rName, printed) && this.rustOptDictProvenArrayValue(recv, rd, key, file)) {
                     return `(if let Value::Arr(__l) = &${rName} { if let Some(Value::Dict(__m)) = __l.get(${listIdx}) { Some(std::sync::Arc::clone(__m)) } else { None } } else { None })`;
                 }
             }
@@ -32845,11 +32845,11 @@ export class RustTranspiler extends BaseTranspiler {
         if (isPropertyAccessExpression(recv) && recv.expression.kind === SyntaxKind.ThisKeyword) {
             const fName = String(recv.name.text);
             if ([ 'tickers', 'currencies', 'options', 'urls', 'fees' ].includes(fName)) {
-                const lookup = this.rustH105R01DictLookup(`self.${fName}`, key);
+                const lookup = this.rustOptDictLookup(`self.${fName}`, key);
                 if (lookup !== undefined) return lookup;
             }
             if (fName === 'outcomes_by_id' && /ts\/src\/(?:prediction\/|base\/PredictionExchange\.ts$)/.test(file)) {
-                const lookup = this.rustH105R01DictLookup('__d', key, false);
+                const lookup = this.rustOptDictLookup('__d', key, false);
                 if (lookup !== undefined) return `(if let Some(__d) = self.outcomes_by_id.as_map() { ${lookup} } else { None })`;
             }
         }
@@ -32859,19 +32859,19 @@ export class RustTranspiler extends BaseTranspiler {
                 const rName = super.transformIdentifier(recv, this.ReservedKeywordsReplacements[recv.text] ?? recv.text);
                 const isPro = /ts\/src\/pro\//.test(file);
                 const dKind = rd.kind === SyntaxKind.VariableDeclaration ? this.rustPrintedDictKind.get(rd) : undefined;
-                if (dKind === 'dict' && (!isPro || this.rustH105R01PlainProDict(recv, rd, key))) {
-                    const lookup = this.rustH105R01DictLookup(rName, key);
+                if (dKind === 'dict' && (!isPro || this.rustOptDictPlainProDict(recv, rd, key))) {
+                    const lookup = this.rustOptDictLookup(rName, key);
                     if (lookup !== undefined) return lookup;
                 }
-                if (dKind === undefined && this.rustH105R01IsValueExpr(recv, rd, rName, printed) && this.rustH105R01ProvenDictValue(rd, isPro)) {
-                    const lookup = this.rustH105R01DictLookup('__d', key, false);
+                if (dKind === undefined && this.rustOptDictIsValueExpr(recv, rd, rName, printed) && this.rustOptDictProvenDictValue(rd, isPro)) {
+                    const lookup = this.rustOptDictLookup('__d', key, false);
                     if (lookup !== undefined) return `(if let Some(__d) = ${rName}.as_map() { ${lookup} } else { None })`;
                 }
             }
         }
         return undefined;
     }
-    rustH105R01ConfigChain(recv: any, outerKey: any): string | undefined {
+    rustOptDictConfigChain(recv: any, outerKey: any): string | undefined {
         const keys: any[] = [];
         let cur: any = recv;
         while (cur !== undefined && isCallExpression(cur) && isPropertyAccessExpression(cur.expression)
@@ -32888,14 +32888,14 @@ export class RustTranspiler extends BaseTranspiler {
         keys.push(outerKey);
         const ks: string[] = [];
         for (const k of keys) {
-            const kt = this.rustH105R01StrKey(k, true);
+            const kt = this.rustOptDictStrKey(k, true);
             if (kt === undefined) return undefined;
             ks.push(kt);
         }
         const tail = ks.slice(1).map((k) => `.at(${k})`).join('');
         return `(if let Value::Dict(__m) = self.${field}.get(${ks[0]}).unwrap_or(&crate::value::NULL)${tail} { Some(std::sync::Arc::clone(__m)) } else { None })`;
     }
-    rustH105R01SafeValueListRow(recv: any, key: any): string | undefined {
+    rustSafeValueListRow(recv: any, key: any): string | undefined {
         if (!isNumericLiteral(key) || !/^\d+$/.test(String(key.text))) return undefined;
         if (!isCallExpression(recv) || recv.arguments.length !== 2 || !isPropertyAccessExpression(recv.expression)) return undefined;
         if (recv.expression.expression.kind !== SyntaxKind.ThisKeyword || String(recv.expression.name.text) !== 'safeValue') return undefined;
@@ -32907,8 +32907,8 @@ export class RustTranspiler extends BaseTranspiler {
         const dName = super.transformIdentifier(inner, this.ReservedKeywordsReplacements[inner.text] ?? inner.text);
         return `(if let Some(Value::Arr(__l)) = ${dName}.get(${JSON.stringify(String(lit.text))}) { if let Some(Value::Dict(__m)) = __l.get(${String(Number(key.text))}) { Some(std::sync::Arc::clone(__m)) } else { None } } else { None })`;
     }
-    rustH105R01CacheStrKey(key: any): string | undefined {
-        const str = this.rustH105R01StrKey(key);
+    rustOptDictCacheStrKey(key: any): string | undefined {
+        const str = this.rustOptDictStrKey(key);
         if (str !== undefined) return str;
         if (isBinaryExpression(key) && key.operatorToken.kind === SyntaxKind.PlusToken) {
             const built = /^Value::Str\((format!\(.+\))\.into\(\)\)$/.exec(this.printNode(key, 0).trim());
@@ -32916,7 +32916,7 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return undefined;
     }
-    rustH105R01ListIndex(key: any): string | undefined {
+    rustOptDictListIndex(key: any): string | undefined {
         if (isNumericLiteral(key) && /^\d+$/.test(String(key.text))) return String(Number(key.text));
         if (isIdentifier(key) && this.rustI64CounterUse(key)) {
             return `${super.transformIdentifier(key, this.ReservedKeywordsReplacements[key.text] ?? key.text)} as usize`;
@@ -32926,20 +32926,20 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return undefined;
     }
-    rustH105R01IsValueExpr(recv: any, rd: any, rName: string, printed: string): boolean {
+    rustOptDictIsValueExpr(recv: any, rd: any, rName: string, printed: string): boolean {
         if (this.rustPrintedListKind.has(rd) || this.rustPrintedDictKind.has(rd) || this.rustPrintedVecLocals.has(rd)) return false;
         if (this.rustWsCacheLocal(rd) !== undefined || this.rustScalarLocalOf(recv) !== undefined || this.rustParamShadowOf(recv) !== undefined) return false;
         if (rd.kind === SyntaxKind.Parameter && ((this as any).rustP22MapRefParam(recv) || this.rustOptParamKind(recv) !== undefined)) return false;
         // eslint-disable-next-line no-control-regex
         return new RegExp(`^self\\.safe(?:_d|D)ict\\((?:&|\u0004)?${rName}(?:\\.clone\\(\\))?, `).test(printed);
     }
-    rustH105R01ProvenArrayValue(recv: any, rd: any, key: any, file: string): boolean {
+    rustOptDictProvenArrayValue(recv: any, rd: any, key: any, file: string): boolean {
         const isWs = /ts\/src\/(?:pro|base\/ws)\//.test(file);
         if (rd.kind === SyntaxKind.VariableDeclaration) {
             const init: any = this.rustSkipWrappers(rd.initializer);
             if (init !== undefined && isCallExpression(init) && isPropertyAccessExpression(init.expression)
                 && init.expression.expression.kind === SyntaxKind.ThisKeyword && String(init.expression.name.text) === 'safeList') {
-                const fn: any = this.rustEnclosingFunction(rd);
+                const fn: any = this.enclosingFunction(rd);
                 let ok = true;
                 for (const n of (fn === undefined ? [] : this.rustScopeNameNodes(fn, String(rd.name.text))) as any[]) {
                     if (n === rd.name || this.rustDeclarationOfIdentifier(n) !== rd) continue;
@@ -32954,7 +32954,7 @@ export class RustTranspiler extends BaseTranspiler {
                 }
                 return ok;
             }
-            if (init !== undefined && isElementAccessExpression(init) && isIdentifier(init.expression) && !this.rustLocalIsReassigned(rd, String(rd.name.text))) {
+            if (init !== undefined && isElementAccessExpression(init) && isIdentifier(init.expression) && !this.localIsReassigned(rd, String(rd.name.text))) {
                 const owner: any = this.rustDeclarationOfIdentifier(init.expression);
                 const oInit: any = owner?.kind === SyntaxKind.VariableDeclaration ? this.rustSkipWrappers(owner.initializer) : undefined;
                 if (oInit !== undefined && isCallExpression(oInit) && isPropertyAccessExpression(oInit.expression)
@@ -32977,7 +32977,7 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return false;
     }
-    rustH105R01PlainProDict(recv: any, rd: any, key: any): boolean {
+    rustOptDictPlainProDict(recv: any, rd: any, key: any): boolean {
         if ((this as any).rustP22IndexByLocal(recv) || (this as any).rustP22CacheBucketLocal(recv)) return true;
         if (((rd.parent?.flags ?? 0) & NodeFlags.Const) === 0) return false;
         const init: any = this.rustSkipWrappers(rd.initializer);
@@ -32993,7 +32993,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (isElementAccessExpression(key) && isIdentifier(src) && this.rustParamShadowOf(src)?.kind === RUST_PARAM_SHADOWS.MAP) return true;
         return false;
     }
-    rustH105R01ProvenDictValue(rd: any, isPro: boolean): boolean {
+    rustOptDictProvenDictValue(rd: any, isPro: boolean): boolean {
         if (rd.kind === SyntaxKind.Parameter) return !isPro && String(rd.type?.getText?.() ?? '').trim() === 'Dict';
         if (rd.kind !== SyntaxKind.VariableDeclaration) return false;
         const init: any = this.rustSkipWrappers(rd.initializer);
@@ -33005,7 +33005,7 @@ export class RustTranspiler extends BaseTranspiler {
             const src: any = this.rustSkipWrappers(init.arguments[0]);
             if (dflt === undefined || !isObjectLiteralExpression(dflt) || dflt.properties.length !== 0) return false;
             if (src === undefined || !isPropertyAccessExpression(src) || String(src.name.text) !== 'hashmap') return false;
-            const fn: any = this.rustEnclosingFunction(rd);
+            const fn: any = this.enclosingFunction(rd);
             for (const n of (fn === undefined ? [] : this.rustScopeNameNodes(fn, String(rd.name.text))) as any[]) {
                 if (n === rd.name || this.rustDeclarationOfIdentifier(n) !== rd) continue;
                 const up: any = n.parent;
@@ -33020,8 +33020,8 @@ export class RustTranspiler extends BaseTranspiler {
         if (init !== undefined && isCallExpression(init) && isPropertyAccessExpression(init.expression)
             && init.expression.expression.kind === SyntaxKind.ThisKeyword
             && [ 'safeDict', 'parseTickers', 'handleOption', 'indexBy', 'extend', 'omit' ].includes(String(init.expression.name.text))
-            && !this.rustLocalIsReassigned(rd, String(rd.name.text))) return true;
-        if (init !== undefined && isConditionalExpression(init) && !this.rustLocalIsReassigned(rd, String(rd.name.text))) {
+            && !this.localIsReassigned(rd, String(rd.name.text))) return true;
+        if (init !== undefined && isConditionalExpression(init) && !this.localIsReassigned(rd, String(rd.name.text))) {
             const isPlainDictArm = (arm: any): boolean => {
                 const a: any = this.rustSkipWrappers(arm);
                 if (a === undefined || !isIdentifier(a)) return false;
@@ -33038,7 +33038,7 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return false;
     }
-    rustH105R01StrKey(key: any, allowLiteral = false): string | undefined {
+    rustOptDictStrKey(key: any, allowLiteral = false): string | undefined {
         if (key === undefined) return undefined;
         if (allowLiteral && isStringLiteral(key) && !/[\\"]/.test(String(key.text))) return JSON.stringify(String(key.text));
         const p22 = (this as any).rustP22StrKeyText(key);
@@ -33063,10 +33063,10 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return undefined;
     }
-    rustH105R01DictLookup(mapExpr: string, key: any, wrap = true): string | undefined {
+    rustOptDictLookup(mapExpr: string, key: any, wrap = true): string | undefined {
         const optDict = (expr: string): string => `if let Some(Value::Dict(__m)) = ${expr} { Some(std::sync::Arc::clone(__m)) } else { None }`;
         const box = (expr: string): string => (wrap ? `(${expr})` : expr);
-        const strKey = this.rustH105R01StrKey(key);
+        const strKey = this.rustOptDictStrKey(key);
         if (strKey !== undefined) return box(optDict(`${mapExpr}.get(${strKey})`));
         if (isIdentifier(key)) {
             const sKind = this.rustScalarLocalOf(key)?.kind;
@@ -33079,7 +33079,7 @@ export class RustTranspiler extends BaseTranspiler {
             const arg: any = this.rustSkipWrappers(key.argumentExpression);
             if (kd?.kind === SyntaxKind.VariableDeclaration && kd.name !== key.expression && arg !== undefined) {
                 const eName = super.transformIdentifier(key.expression, this.ReservedKeywordsReplacements[key.expression.text] ?? key.expression.text);
-                const listIdx = this.rustH105R01ListIndex(arg);
+                const listIdx = this.rustOptDictListIndex(arg);
                 if (listIdx !== undefined && ((kd.parent?.flags ?? 0) & NodeFlags.Const) !== 0
                     && (this.rustPrintedListKind.get(kd) === 'list' || this.rustPrintedVecLocals.has(kd))) {
                     const arrInit: any = this.rustSkipWrappers(kd.initializer);
@@ -33107,7 +33107,7 @@ export class RustTranspiler extends BaseTranspiler {
         const decl: any = this.rustDeclarationOfIdentifier(node);
         return decl !== undefined && isVariableDeclaration(decl) && decl.name !== node && this.rustLentListLocal(decl);
     }
-    rustH105DictInit(declaration: any, read: string): string | undefined {
+    rustOptDictInit(declaration: any, read: string): string | undefined {
         const init: any = this.rustSkipWrappers(declaration?.initializer);
         if (init === undefined || this.rustTestTierSource(declaration)) return undefined;
         const trimmed = String(read).trim();
@@ -33193,24 +33193,24 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return undefined;
     }
-    rustH105R04ParamsInUse(n: any, up: any): boolean {
+    rustParamsDictInUse(n: any, up: any): boolean {
         return isBinaryExpression(up) && up.operatorToken.kind === SyntaxKind.InKeyword && up.right === n && isStringLiteral(this.rustSkipWrappers(up.left));
     }
-    rustH105R04ParamsDictTernaryUse(d: any, n: any, other: any, decl: any): boolean {
+    rustParamsDictTernaryUse(d: any, n: any, other: any, decl: any): boolean {
         if (other === undefined || !isIdentifier(other)) return false;
         const od: any = this.rustDeclarationOfIdentifier(other);
         if (od === undefined || od === d || !this.rustDictTernarySlotArm(other, od)) return false;
         if (!isVariableDeclaration(decl) || !isIdentifier(decl.name) || (decl.type !== undefined && String(decl.type.getText()) !== 'Dict')) return false;
         return this.rustHandedDictLocal(decl) || (!this.rustBorrowedPending.has(decl) && this.rustBorrowedDictLocal(decl));
     }
-    rustH105R04OwnDictReturnLocal(local: any, printed: string): string {
+    rustOwnDictReturnLocal(local: any, printed: string): string {
         const init: any = this.rustSkipWrappers(local?.initializer);
         if (init !== undefined && (isConditionalExpression(init) || this.rustRuntimeExtendCall(init))) {
             return `if let Value::Dict(__d) = ${printed} { __d } else { Default::default() }`;
         }
         return `${printed}.into_dict()`;
     }
-    rustH105R04PromiseAllDictSlot(element: any, read: string): string | undefined {
+    rustPromiseAllOwnDictSlot(element: any, read: string): string | undefined {
         const decl: any = element?.parent?.parent;
         if (decl === undefined || !isVariableDeclaration(decl)) return undefined;
         const awaited: any = this.rustSkipWrappers(decl.initializer);
@@ -33222,7 +33222,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (m === null) return undefined;
         return `(if let Some(Value::Dict(__m)) = ${m[1]}.get(${m[2]}) { std::sync::Arc::clone(__m) } else { Default::default() })`;
     }
-    rustH105R04BorrowedDictInit(declaration: any, read: string, identation: number): string | undefined {
+    rustBorrowedDictInit(declaration: any, read: string, identation: number): string | undefined {
         if (this.rustTestTierSource(declaration)) return undefined;
         const init: any = this.rustSkipWrappers(declaration.initializer);
         if (init === undefined) return undefined;
@@ -33265,7 +33265,7 @@ export class RustTranspiler extends BaseTranspiler {
                 return `(if let Some(__k) = ${strRead[2]}.as_deref() { if let Some(Value::Dict(__m)) = ${strRead[1]}.get(__k) { std::sync::Arc::clone(__m) } else { Default::default() } } else { Default::default() })`;
             }
         }
-        const nestedCfg = this.rustH105R04NestedConfigSafeValue(init);
+        const nestedCfg = this.rustNestedConfigSafeValue(init);
         if (nestedCfg !== undefined) return nestedCfg;
         if (isCallExpression(init) && isPropertyAccessExpression(init.expression) && init.expression.expression.kind === SyntaxKind.ThisKeyword && String(init.expression.name.text) === 'parseJson' && (trimmed.startsWith('self.parseJson(') || trimmed.startsWith('self.parse_json_value('))) {
             return `(if let Value::Dict(__d) = ${trimmed} { __d } else { Default::default() })`;
@@ -33279,17 +33279,17 @@ export class RustTranspiler extends BaseTranspiler {
             }
         }
         if (isConditionalExpression(init)) {
-            return this.printDictTernaryArms(declaration.initializer, identation) ?? this.rustH105R04DictTernary(init, identation);
+            return this.printDictTernaryArms(declaration.initializer, identation) ?? this.rustDictTernary(init, identation);
         }
         return undefined;
     }
-    rustH105R04HandedDictInit(declaration: any, parsedValue: string, identation: number): string | undefined {
+    rustHandedDictInit(declaration: any, parsedValue: string, identation: number): string | undefined {
         if (this.rustTestTierSource(declaration)) return undefined;
         const init: any = this.rustSkipWrappers(declaration.initializer);
-        if (init !== undefined && isConditionalExpression(init)) return this.rustH105R04DictTernary(init, identation);
-        return this.rustH105R04BorrowedDictInit(declaration, parsedValue, identation);
+        if (init !== undefined && isConditionalExpression(init)) return this.rustDictTernary(init, identation);
+        return this.rustBorrowedDictInit(declaration, parsedValue, identation);
     }
-    rustH105R04NestedConfigSafeValue(node: any): string | undefined {
+    rustNestedConfigSafeValue(node: any): string | undefined {
         const keys: string[] = [];
         let cur: any = node;
         while (cur !== undefined && isCallExpression(cur) && cur.arguments.length === 2 && keys.length < 4) {
@@ -33310,9 +33310,9 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return `(${out})`;
     }
-    rustH105R04DictTernary(condExpr: any, identation: number): string | undefined {
-        const t = this.rustH105R04DictArm(condExpr.whenTrue, identation);
-        const f = this.rustH105R04DictArm(condExpr.whenFalse, identation);
+    rustDictTernary(condExpr: any, identation: number): string | undefined {
+        const t = this.rustDictTernaryArmExpr(condExpr.whenTrue, identation);
+        const f = this.rustDictTernaryArmExpr(condExpr.whenFalse, identation);
         if (t === undefined || f === undefined) return undefined;
         const cond = this.printCondition(condExpr.condition, 0);
         if (cond.length + t.length + f.length > 220) {
@@ -33321,12 +33321,12 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return `(if ${cond} { ${t} } else { ${f} })`;
     }
-    rustH105R04DictArm(armNode: any, identation: number): string | undefined {
+    rustDictTernaryArmExpr(armNode: any, identation: number): string | undefined {
         const a: any = this.rustSkipWrappers(armNode);
         if (a === undefined) return undefined;
         if (isObjectLiteralExpression(a) && a.properties.length === 0) return 'Default::default()';
         if (isCallExpression(a)) {
-            const safe = this.rustH105R04SafeDictRead(a);
+            const safe = this.rustTypedSafeDictRead(a);
             if (safe !== undefined) return safe;
             const printed = this.printNode(a, identation).trim();
             const twin = this.rustDictTwinText(a, printed, true);
@@ -33353,7 +33353,7 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return undefined;
     }
-    rustH105R04SafeDictRead(call: any): string | undefined {
+    rustTypedSafeDictRead(call: any): string | undefined {
         if (call === undefined || !isCallExpression(call) || !isPropertyAccessExpression(call.expression) || call.expression.expression.kind !== SyntaxKind.ThisKeyword) return undefined;
         if (String(call.expression.name.text) !== 'safeDict' || call.arguments.length < 2 || call.arguments.length > 3) return undefined;
         if (call.arguments.length === 3) {
@@ -33381,7 +33381,7 @@ export class RustTranspiler extends BaseTranspiler {
                 }
             }
             if (isCallExpression(recv)) {
-                const inner = this.rustH105R04SafeDictRead(recv);
+                const inner = this.rustTypedSafeDictRead(recv);
                 if (inner !== undefined) return `(if let Some(Value::Dict(__m)) = (${inner}).get(${strKey}) { std::sync::Arc::clone(__m) } else { Default::default() })`;
             }
         }
@@ -33398,9 +33398,9 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return undefined;
     }
-    rustH105R05PrintedCacheKind = new WeakMap<any, 'opt' | 'cache'>();
-    rustH105R05PrintedValueLocals = new WeakSet<any>();
-    rustH105R05WatchedCacheLocal(declaration: any): boolean {
+    rustPrintedCacheKind = new WeakMap<any, 'opt' | 'cache'>();
+    rustPrintedValueLocals = new WeakSet<any>();
+    rustWatchedCacheLocal(declaration: any): boolean {
         if (declaration === undefined || !isVariableDeclaration(declaration) || !isIdentifier(declaration.name)) return false;
         const file = String(declaration.getSourceFile?.()?.fileName ?? '').replace(/\\/g, '/');
         if (!/ts\/src\/pro\//.test(file) || /ts\/src\/pro\/test\//.test(file) || this.isTestSource(declaration)) return false;
@@ -33408,7 +33408,7 @@ export class RustTranspiler extends BaseTranspiler {
         const call: any = awaited?.kind === SyntaxKind.AwaitExpression ? this.unwrapParens(awaited.expression) : undefined;
         if (call === undefined || !isCallExpression(call) || !isPropertyAccessExpression(call.expression) || call.expression.expression.kind !== SyntaxKind.ThisKeyword) return false;
         if (String(call.expression.name.text) === 'watch') return false;
-        const scope: any = this.rustEnclosingFunction(declaration);
+        const scope: any = this.enclosingFunction(declaration);
         if (scope === undefined) return false;
         let hasGetLimit = false;
         let hasSafeDictZero = false;
@@ -33423,21 +33423,21 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return hasGetLimit && hasSafeDictZero;
     }
-    rustH105R05IsListTupleCall(node: any): boolean {
+    rustIsListTupleCall(node: any): boolean {
         const n: any = this.rustSkipWrappers(node);
         const call: any = n?.kind === SyntaxKind.AwaitExpression ? this.rustSkipWrappers(n.expression) : n;
         if (call === undefined || !isCallExpression(call) || !isPropertyAccessExpression(call.expression)) return false;
         if (call.expression.expression.kind !== SyntaxKind.ThisKeyword && call.expression.expression.kind !== SyntaxKind.SuperKeyword) return false;
         return /^(?:handleStockParams|isUnifiedEnabled)$/.test(String(call.expression.name.text));
     }
-    rustH105R05IsTupleCall(node: any): boolean {
+    rustIsTupleCall(node: any): boolean {
         const n: any = this.rustSkipWrappers(node);
         const call: any = n?.kind === SyntaxKind.AwaitExpression ? this.rustSkipWrappers(n.expression) : n;
         if (call === undefined || !isCallExpression(call) || !isPropertyAccessExpression(call.expression)) return false;
         if (call.expression.expression.kind !== SyntaxKind.ThisKeyword && call.expression.expression.kind !== SyntaxKind.SuperKeyword) return false;
         return /^(?:handle(?:Option(?:Bool|String|Integer)?|MarginMode|SubType)AndParams2?|handleMarketTypeAndParams|handleParam(?:Bool|String|Integer)2?|handlePostOnly|handle(?:NetworkCode|ProductType|Uta|TriggerDirection|MaxEntriesPerRequest)AndParams|handleStockParams|isUnifiedEnabled|getBybitType)$/.test(String(call.expression.name.text));
     }
-    rustH105R05SplitArgs(s: string): string[] | undefined {
+    rustIntSafeDictSplitArgs(s: string): string[] | undefined {
         const out: string[] = [];
         let depth = 0;
         let start = 0;
@@ -33458,7 +33458,7 @@ export class RustTranspiler extends BaseTranspiler {
         out.push(s.slice(start));
         return out;
     }
-    rustH105R05ValueParam(d: any, recv: any): boolean {
+    rustIntSafeDictValueParam(d: any, recv: any): boolean {
         if (d?.kind !== SyntaxKind.Parameter || !isIdentifier(d.name) || this.rustParamShadowOf(recv) !== undefined) return false;
         if (this.rustTypedFilterParamOf(recv) !== undefined) return false;
         const method: any = d.parent;
@@ -33471,7 +33471,7 @@ export class RustTranspiler extends BaseTranspiler {
         const pt = this.rustParamType(d);
         return pt === 'Value' || pt === 'impl Into<crate::Value>';
     }
-    rustH105R05IntSafeDictRhs(init: any, printed: string): string | undefined {
+    rustIntSafeDictRhs(init: any, printed: string): string | undefined {
         const call: any = this.rustSkipWrappers(init);
         if (call === undefined || !isCallExpression(call) || !isPropertyAccessExpression(call.expression) || call.expression.expression.kind !== SyntaxKind.ThisKeyword) return undefined;
         if (String(call.expression.name.text) !== 'safeDict' || call.arguments.length < 2 || call.arguments.length > 3 || this.rustTestTierSource(call)) return undefined;
@@ -33482,7 +33482,7 @@ export class RustTranspiler extends BaseTranspiler {
         const raw = printed.trim().replace(/\.into_dict\(\)$/, '');
         const m = /^self\.safe(?:_d|D)ict\(([\s\S]*)\)$/.exec(raw);
         if (m === null) return undefined;
-        const args = this.rustH105R05SplitArgs(m[1]);
+        const args = this.rustIntSafeDictSplitArgs(m[1]);
         if (args === undefined || args.length !== 3 || !args[2].trim().startsWith('&[')) return undefined;
         const recv: any = this.rustSkipWrappers(call.arguments[0]);
         const key: any = this.rustSkipWrappers(call.arguments[1]);
@@ -33509,20 +33509,20 @@ export class RustTranspiler extends BaseTranspiler {
             if (d === undefined || d.name === recv) return undefined;
             const r = super.transformIdentifier(recv, this.ReservedKeywordsReplacements[recv.text] ?? recv.text);
             if (!/^[A-Za-z_]\w*$/.test(r)) return undefined;
-            const ck = this.rustH105R05PrintedCacheKind.get(d) ?? this.rustWsCacheLocal(d);
+            const ck = this.rustPrintedCacheKind.get(d) ?? this.rustWsCacheLocal(d);
             if (ck === 'opt') return `(if let Value::Dict(__m) = crate::pro::cache::CacheSlot::row(&${r}, ${i64Idx}) { __m } else { Default::default() })`;
             if (ck === 'cache') return `(if let Value::Dict(__m) = ${r}.row(${i64Idx}) { __m } else { Default::default() })`;
-            if (isVariableDeclaration(d) && this.rustH105R05IsListTupleCall(d.initializer)) return undefined;
+            if (isVariableDeclaration(d) && this.rustIsListTupleCall(d.initializer)) return undefined;
             const isSlice = this.rustPrintedListKind.get(d) === 'list' || this.rustPrintedVecLocals.has(d) || this.rustParamShadowOf(recv)?.kind === RUST_PARAM_SHADOWS.LIST
                 || (isParameterDeclaration(d) && (this.rustBookDeltasParam(d) || this.rustVenueStrListParam(d) || this.rustStrListGroupParam(d) || this.rustListGroupParam(d) || this.rustParamPrintsMutVec(d)));
             if (isSlice) return `(if let Some(Value::Dict(__m)) = ${r}.get(${sliceIdx}) { std::sync::Arc::clone(__m) } else { Default::default() })`;
             if (this.rustPrintedListKind.get(d) === 'opt' || this.rust80dSplitLocals.has(d)) return `(if let Some(Value::Dict(__m)) = ${r}.as_deref().map(Vec::as_slice).unwrap_or_default().get(${sliceIdx}) { std::sync::Arc::clone(__m) } else { Default::default() })`;
-            if ((this.rustH105R05PrintedValueLocals.has(d) || this.rustH105R05ValueParam(d, recv)) && !this.rustWsBookLocal(d) && !this.rustH105R05WatchedCacheLocal(d)) {
+            if ((this.rustPrintedValueLocals.has(d) || this.rustIntSafeDictValueParam(d, recv)) && !this.rustWsBookLocal(d) && !this.rustWatchedCacheLocal(d)) {
                 return `(if let Some(Value::Dict(__m)) = ${r}.as_array().map(Vec::as_slice).unwrap_or_default().get(${sliceIdx}) { std::sync::Arc::clone(__m) } else { Default::default() })`;
             }
             return undefined;
         }
-        if (isCallExpression(recv) && isPropertyAccessExpression(recv.expression) && recv.expression.expression.kind === SyntaxKind.ThisKeyword && !this.rustH105R05IsTupleCall(recv) && this.rustBaseTypedReturnKindAll(recv) === undefined && this.rustWsWatchResultKind(recv) === undefined) {
+        if (isCallExpression(recv) && isPropertyAccessExpression(recv.expression) && recv.expression.expression.kind === SyntaxKind.ThisKeyword && !this.rustIsTupleCall(recv) && this.rustBaseTypedReturnKindAll(recv) === undefined && this.rustWsWatchResultKind(recv) === undefined) {
             // eslint-disable-next-line no-control-regex
             const recvExpr = args[0].trim().replace(/^\u0004/, '');
             if (!recvExpr.startsWith('&') && this.rustBalancedText(recvExpr)) {
@@ -33531,19 +33531,19 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return undefined;
     }
-    rustH105R05IntSafeDictDecl(init: any, text: string): string | undefined {
+    rustIntSafeDictDecl(init: any, text: string): string | undefined {
         const head = /^(\s*let (?:mut )?\w+: crate::value::Dict = )([\s\S]+\.into_dict\(\))$/.exec(text);
         if (head === null) return undefined;
-        const lowered = this.rustH105R05IntSafeDictRhs(init, head[2]);
+        const lowered = this.rustIntSafeDictRhs(init, head[2]);
         return lowered === undefined ? undefined : head[1] + lowered;
     }
-    rustH105R05IntSafeDictAssign(right: any, text: string): string | undefined {
+    rustIntSafeDictAssign(right: any, text: string): string | undefined {
         const head = /^(\w+ = )([\s\S]+\.into_dict\(\))$/.exec(text);
         if (head === null) return undefined;
-        const lowered = this.rustH105R05IntSafeDictRhs(right, head[2]);
+        const lowered = this.rustIntSafeDictRhs(right, head[2]);
         return lowered === undefined ? undefined : head[1] + lowered;
     }
-    rustH105R06KeyedDictRead(declaration: any, printed: string): string | undefined {
+    rustKeyedDictRead(declaration: any, printed: string): string | undefined {
         const call: any = this.rustSkipWrappers(declaration?.initializer);
         if (call === undefined || !isCallExpression(call) || !isPropertyAccessExpression(call.expression) || call.expression.expression.kind !== SyntaxKind.ThisKeyword) return undefined;
         if (String(call.expression.name.text) !== 'safeDict' || call.arguments.length < 2 || call.arguments.length > 3) return undefined;
@@ -33555,14 +33555,14 @@ export class RustTranspiler extends BaseTranspiler {
         const trimmed = String(printed ?? '').trim();
         const head = /^self\.safe(?:_d|D)ict\(/.exec(trimmed);
         if (head === null || !trimmed.endsWith(')')) return undefined;
-        const args = this.rustH105R06SplitArgs(trimmed.slice(head[0].length, -1));
+        const args = this.rustKeyedDictSplitArgs(trimmed.slice(head[0].length, -1));
         if (args === undefined || args.length !== 3) return undefined;
         const arg0 = args[0].trim();
         const arg1 = args[1].trim();
         const arg2 = args[2].trim();
         if (arg2 !== '&[]' && !/^&\[Value::Map\(\{\s*let (?:mut )?m = (?:indexmap::IndexMap|std::collections::HashMap)::new\(\);\s*m\s*\}\)\]$/.test(arg2)) return undefined;
         if (/^Value::Int\(/.test(arg1)) return undefined;
-        if (this.rustH105R05IntSafeDictRhs(call, trimmed) !== undefined) return undefined;
+        if (this.rustIntSafeDictRhs(call, trimmed) !== undefined) return undefined;
         const file = String(call.getSourceFile?.()?.fileName ?? '');
         const recv: any = this.rustSkipWrappers(call.arguments[0]);
         const key: any = this.rustSkipWrappers(call.arguments[1]);
@@ -33586,46 +33586,46 @@ export class RustTranspiler extends BaseTranspiler {
         }
         if (isCallExpression(recv) && isPropertyAccessExpression(recv.expression) && recv.expression.expression.kind === SyntaxKind.ThisKeyword && String(recv.expression.name.text) === 'safeMarket') {
             const rawInner = this.peelValueBox(arg0, 'crate::types::IntoRaw::into_raw(');
-            const k = this.rustH105R06StrKey(key, arg1);
+            const k = this.rustKeyedDictStrKey(key, arg1);
             if (rawInner !== undefined && k !== undefined) return `(if let Value::Dict(__d) = ${rawInner}.raw { if let Some(Value::Dict(__m)) = __d.get(${k}) { std::sync::Arc::clone(__m) } else { Default::default() } } else { Default::default() })`;
         }
         if (isCallExpression(recv) && isPropertyAccessExpression(recv.expression) && recv.expression.expression.kind === SyntaxKind.ThisKeyword && String(recv.expression.name.text) === 'safeDict') {
-            const nested = this.rustH105R06NestedSafeDict(call, arg1);
+            const nested = this.rustKeyedNestedSafeDict(call, arg1);
             if (nested !== undefined) return nested;
         }
         if (isElementAccessExpression(recv)) {
-            const elem = this.rustH105R06ElemRecvRead(recv, key, arg1);
+            const elem = this.rustKeyedElemRecvRead(recv, key, arg1);
             if (elem !== undefined) return elem;
         }
         if (isStringLiteral(key)) return undefined;
-        const recvInfo = this.rustH105R06RecvKind(recv, arg0);
+        const recvInfo = this.rustKeyedDictRecvKind(recv, arg0);
         if (recvInfo === undefined) return undefined;
         if (recvInfo.kind === 'list') {
-            const idx = this.rustH105R06IntKey(key, arg1);
+            const idx = this.rustKeyedDictIntKey(key, arg1);
             if (idx === undefined) return undefined;
             if (idx.opt) return `(if let Some(__i) = ${idx.expr} { if let Some(Value::Dict(__m)) = ${recvInfo.expr}.get(__i as usize) { std::sync::Arc::clone(__m) } else { Default::default() } } else { Default::default() })`;
             return `(if let Some(Value::Dict(__m)) = ${recvInfo.expr}.get(${idx.expr} as usize) { std::sync::Arc::clone(__m) } else { Default::default() })`;
         }
         if (recvInfo.kind === 'value') {
-            const idx = this.rustH105R06IntKey(key, arg1);
+            const idx = this.rustKeyedDictIntKey(key, arg1);
             if (idx !== undefined && !idx.opt) {
                 return `(if let Some(Value::Dict(__m)) = (if let Value::Arr(__a) = ${recvInfo.expr} { __a.get(${idx.expr} as usize) } else if let Value::Dict(__d) = ${recvInfo.expr} { __d.get(${idx.expr}.to_string().as_str()) } else { None }) { std::sync::Arc::clone(__m) } else { Default::default() })`;
             }
         }
-        const optInt = this.rustH105R06IntKey(key, arg1);
+        const optInt = this.rustKeyedDictIntKey(key, arg1);
         if (optInt !== undefined && optInt.opt) {
             const kExpr = `(if let Some(__k) = ${optInt.expr} { __k.to_string() } else { "null".to_string() }).as_str()`;
             if (recvInfo.kind === 'dict') return `(if let Some(Value::Dict(__m)) = ${recvInfo.expr}.get(${kExpr}) { std::sync::Arc::clone(__m) } else { Default::default() })`;
             if (recvInfo.kind === 'optdict') return `(if let Some(__d) = &${recvInfo.expr} { if let Some(Value::Dict(__m)) = __d.get(${kExpr}) { std::sync::Arc::clone(__m) } else { Default::default() } } else { Default::default() })`;
             return `(if let Value::Dict(__d) = ${recvInfo.expr} { if let Some(Value::Dict(__m)) = __d.get(${kExpr}) { std::sync::Arc::clone(__m) } else { Default::default() } } else { Default::default() })`;
         }
-        const k = this.rustH105R06StrKey(key, arg1);
+        const k = this.rustKeyedDictStrKey(key, arg1);
         if (k === undefined) return undefined;
         if (recvInfo.kind === 'dict') return `(if let Some(Value::Dict(__m)) = ${recvInfo.expr}.get(${k}) { std::sync::Arc::clone(__m) } else { Default::default() })`;
         if (recvInfo.kind === 'optdict') return `(if let Some(__d) = &${recvInfo.expr} { if let Some(Value::Dict(__m)) = __d.get(${k}) { std::sync::Arc::clone(__m) } else { Default::default() } } else { Default::default() })`;
         return `(if let Value::Dict(__d) = ${recvInfo.expr} { if let Some(Value::Dict(__m)) = __d.get(${k}) { std::sync::Arc::clone(__m) } else { Default::default() } } else { Default::default() })`;
     }
-    rustH105R06SplitArgs(s: string): string[] | undefined {
+    rustKeyedDictSplitArgs(s: string): string[] | undefined {
         const parts: string[] = [];
         let depth = 0;
         let inStr = false;
@@ -33648,7 +33648,7 @@ export class RustTranspiler extends BaseTranspiler {
         parts.push(s.slice(start));
         return parts;
     }
-    rustH105R06RecvKind(recv: any, arg0: string): { kind: 'dict' | 'optdict' | 'list' | 'value', expr: string } | undefined {
+    rustKeyedDictRecvKind(recv: any, arg0: string): { kind: 'dict' | 'optdict' | 'list' | 'value', expr: string } | undefined {
         if (recv === undefined) return undefined;
         const dictField = this.rustDictField(recv);
         if (dictField !== undefined) {
@@ -33695,7 +33695,7 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return undefined;
     }
-    rustH105R06IntKey(key: any, arg1: string): { expr: string, opt: boolean } | undefined {
+    rustKeyedDictIntKey(key: any, arg1: string): { expr: string, opt: boolean } | undefined {
         if (!isIdentifier(key)) return undefined;
         // eslint-disable-next-line no-control-regex
         const bare = arg1.replace(/^&+/, '').replace(/^\u0004/, '');
@@ -33705,7 +33705,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (kind === 'oint') return { expr: bare, opt: true };
         return undefined;
     }
-    rustH105R06StrKey(key: any, arg1: string): string | undefined {
+    rustKeyedDictStrKey(key: any, arg1: string): string | undefined {
         if (key === undefined) return undefined;
         if (isStringLiteral(key)) return JSON.stringify(String(key.text));
         // eslint-disable-next-line no-control-regex
@@ -33759,7 +33759,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (fixed !== undefined) return fixed;
         return undefined;
     }
-    rustH105R06NestedSafeDict(call: any, outerArg1: string): string | undefined {
+    rustKeyedNestedSafeDict(call: any, outerArg1: string): string | undefined {
         const keys: string[] = [];
         let cur: any = call;
         let curArg1: string | undefined = outerArg1;
@@ -33770,7 +33770,7 @@ export class RustTranspiler extends BaseTranspiler {
                 if (!isObjectLiteralExpression(dflt) || dflt.properties.length !== 0) return undefined;
             }
             const kn: any = this.rustSkipWrappers(cur.arguments[1]);
-            const kStr = isStringLiteral(kn) ? JSON.stringify(String(kn.text)) : this.rustH105R06StrKey(kn, curArg1 ?? this.printNode(kn, 0).trim());
+            const kStr = isStringLiteral(kn) ? JSON.stringify(String(kn.text)) : this.rustKeyedDictStrKey(kn, curArg1 ?? this.printNode(kn, 0).trim());
             if (kStr === undefined) return undefined;
             keys.unshift(kStr);
             cur = this.rustSkipWrappers(cur.arguments[0]);
@@ -33778,7 +33778,7 @@ export class RustTranspiler extends BaseTranspiler {
         }
         if (keys.length < 2) return undefined;
         const rootPrint = this.printNode(cur, 0).trim();
-        const root = this.rustH105R06RecvKind(cur, rootPrint);
+        const root = this.rustKeyedDictRecvKind(cur, rootPrint);
         if (root === undefined || root.kind === 'list') return undefined;
         let out = `if let Some(Value::Dict(__m)) = __p${keys.length - 1}.get(${keys[keys.length - 1]}) { std::sync::Arc::clone(__m) } else { Default::default() }`;
         for (let i = keys.length - 2; i >= 1; i--) {
@@ -33793,10 +33793,10 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return `(${out})`;
     }
-    rustH105R06ElemRecvRead(recv: any, outerKey: any, outerArg1: string): string | undefined {
+    rustKeyedElemRecvRead(recv: any, outerKey: any, outerArg1: string): string | undefined {
         const base: any = this.rustSkipWrappers(recv.expression);
         const stepKey: any = this.rustSkipWrappers(recv.argumentExpression);
-        const outerK = this.rustH105R06StrKey(outerKey, outerArg1);
+        const outerK = this.rustKeyedDictStrKey(outerKey, outerArg1);
         if (outerK === undefined) return undefined;
         if (this.rustDictField(base) === 'options' && isStringLiteral(stepKey)) {
             return `(if let Some(Value::Dict(__p1)) = self.options.get(${JSON.stringify(String(stepKey.text))}) { if let Some(Value::Dict(__m)) = __p1.get(${outerK}) { std::sync::Arc::clone(__m) } else { Default::default() } } else { Default::default() })`;
@@ -33812,7 +33812,7 @@ export class RustTranspiler extends BaseTranspiler {
             const bd: any = this.rustDeclarationOfIdentifier(base);
             const stepKind = isIdentifier(stepKey) ? this.rustScalarLocalOf(stepKey)?.kind : undefined;
             if (bd?.kind === SyntaxKind.VariableDeclaration && bd.name !== base && (stepKind === 'str' || stepKind === 'ostr')) {
-                const stepK = this.rustH105R06StrKey(stepKey, this.printNode(stepKey, 0).trim());
+                const stepK = this.rustKeyedDictStrKey(stepKey, this.printNode(stepKey, 0).trim());
                 if (stepK === undefined) return undefined;
                 const bname = super.transformIdentifier(base, this.ReservedKeywordsReplacements[base.text] ?? base.text);
                 const isMap = this.rustReadBearerKindOfDeclaration(bd) === 'map' || this.rustNeverNullDictLocalArg(base) || this.rustHandedDictLocal(bd) || this.rustP22TypedMapLocal(base);
@@ -33822,14 +33822,14 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return undefined;
     }
-    isRustH131IsDictionaryCall(node: any): boolean {
+    isRustDictionaryCheckCall(node: any): boolean {
         const expression: any = node?.expression;
         if (!isPropertyAccessExpression(expression) || String(expression.name.text) !== 'isDictionary' || node.arguments?.length !== 1) return false;
         const receiver: any = this.unwrapParens(expression.expression);
         return receiver !== undefined && (receiver.kind === SyntaxKind.ThisKeyword || (isIdentifier(receiver) && String(receiver.text) === 'exchange'));
     }
-    printRustH131IsDictionaryExpr(node: any): string | undefined {
-        if (!this.isRustH131IsDictionaryCall(node)) return undefined;
+    printRustDictionaryCheckExpr(node: any): string | undefined {
+        if (!this.isRustDictionaryCheckCall(node)) return undefined;
         const arg: any = node.arguments[0];
         const inner: any = this.unwrapParens(arg);
         if (inner !== undefined && isIdentifier(inner)) {
@@ -33868,8 +33868,8 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return `matches!(${refExpr}, Value::Dict(_))`;
     }
-    printRustH131IsDictionaryCall(node: any): string | undefined {
-        const expr = this.printRustH131IsDictionaryExpr(node);
+    printRustDictionaryCheckCall(node: any): string | undefined {
+        const expr = this.printRustDictionaryCheckExpr(node);
         return expr === undefined ? undefined : `Value::Bool(${expr})`;
     }
     rustStrVecElemText(e: any): string {
@@ -33900,12 +33900,12 @@ export class RustTranspiler extends BaseTranspiler {
         if (list?.kind !== SyntaxKind.VariableDeclarationList || list.declarations?.length !== 1 || (list.flags & NodeFlags.Const) === 0) return false;
         const literal: any = this.rustSkipWrappers(declaration.initializer);
         if (!isObjectLiteralExpression(literal) || literal.properties.some((p: any) => p.kind === SyntaxKind.SpreadAssignment || p.name?.kind === SyntaxKind.ComputedPropertyName)) return false;
-        const fn: any = this.rustEnclosingFunction(declaration);
+        const fn: any = this.enclosingFunction(declaration);
         if (fn === undefined || isSourceFile(fn)) return false;
         let uses = 0;
         const ok = this.rustLocalUsesAll(declaration, String(declaration.name.text), false, (n: any) => {
             if (this.rustIdentifierIsPropertyName(n)) return n.parent?.kind !== SyntaxKind.ShorthandPropertyAssignment;
-            if (this.rustEnclosingFunction(n) !== fn) return false;
+            if (this.enclosingFunction(n) !== fn) return false;
             const parent: any = n.parent;
             if (!isCallExpression(parent) || parent.arguments.length !== 1 || parent.arguments[0] !== n || !isPropertyAccessExpression(parent.expression) || String(parent.expression.name.text) !== 'safePosition') return false;
             if (!isIdentifier(parent.expression.expression)) return false;
@@ -33914,29 +33914,29 @@ export class RustTranspiler extends BaseTranspiler {
         });
         return ok && uses > 0;
     }
-    private static readonly RUST_H131R04_SCALAR_SINKS = new Set([ 'decimalToPrecision', 'numberToString' ]);
-    rustH131R04ScalarPrecisionParam(param: any): boolean {
+    private static readonly RUST_SCALAR_PRECISION_SINKS = new Set([ 'decimalToPrecision', 'numberToString' ]);
+    rustScalarPrecisionParam(param: any): boolean {
         if (!(this as any).rustScalarPrecisionSlot || !this.rustPriceSlotParam(param)) return false;
         const method: any = param.parent;
         const paramName = String(param.name.text);
-        const paramSym = this.rustSymbolOf(param.name);
+        const paramSym = this.symbolOf(param.name);
         for (const n of this.rustScopeNameNodes(method.body, paramName) as any[]) {
             if (n === param || n === param.name) continue;
             if (isPropertyAccessExpression(n.parent) && n.parent.name === n) continue;
-            if (paramSym !== undefined && this.rustSymbolOf(n) !== paramSym) continue;
-            if (!isIdentifier(n) || this.rustEnclosingFunction(n) !== method) return false;
-            if (this.rustH131R04IsScalarSinkArg(n) || this.rustH131R04IsNullEqualityOperand(n)) continue;
+            if (paramSym !== undefined && this.symbolOf(n) !== paramSym) continue;
+            if (!isIdentifier(n) || this.enclosingFunction(n) !== method) return false;
+            if (this.rustIsScalarSinkArg(n) || this.rustIsNullEqualityOperand(n)) continue;
             return false;
         }
         return true;
     }
-    rustH131R04IsScalarSinkArg(n: any): boolean {
+    rustIsScalarSinkArg(n: any): boolean {
         const up: any = n?.parent;
         return up !== undefined && isCallExpression(up) && up.arguments.length >= 1 && up.arguments[0] === n
             && isPropertyAccessExpression(up.expression) && up.expression.expression.kind === SyntaxKind.ThisKeyword
-            && RustTranspiler.RUST_H131R04_SCALAR_SINKS.has(String(up.expression.name.text));
+            && RustTranspiler.RUST_SCALAR_PRECISION_SINKS.has(String(up.expression.name.text));
     }
-    rustH131R04IsNullEqualityOperand(n: any): boolean {
+    rustIsNullEqualityOperand(n: any): boolean {
         let cur: any = n;
         while (cur?.parent !== undefined && isParenthesizedExpression(cur.parent)) cur = cur.parent;
         const bin: any = cur?.parent;
@@ -33944,7 +33944,7 @@ export class RustTranspiler extends BaseTranspiler {
         const other = bin.left === cur ? this.unwrapParens(bin.right) : (bin.right === cur ? this.unwrapParens(bin.left) : undefined);
         return other !== undefined && (other.kind === SyntaxKind.NullKeyword || (isIdentifier(other) && other.text === 'undefined'));
     }
-    rustH131R04ScalarPrecisionNullTest(node: any): string | undefined {
+    rustScalarPrecisionNullTest(node: any): string | undefined {
         if (node === undefined || !isBinaryExpression(node) || !this.isEqualityOp(node.operatorToken.kind)) return undefined;
         const left = this.unwrapParens(node.left);
         const right = this.unwrapParens(node.right);
@@ -33952,28 +33952,28 @@ export class RustTranspiler extends BaseTranspiler {
         const id = isNil(right) ? left : (isNil(left) ? right : undefined);
         if (id === undefined || !isIdentifier(id)) return undefined;
         const decl: any = this.rustDeclarationOfIdentifier(id);
-        if (decl === undefined || !this.rustH131R04ScalarPrecisionParam(decl)) return undefined;
+        if (decl === undefined || !this.rustScalarPrecisionParam(decl)) return undefined;
         const op = node.operatorToken.kind;
         const neg = op === SyntaxKind.ExclamationEqualsToken || op === SyntaxKind.ExclamationEqualsEqualsToken;
         return `${neg ? '!' : ''}matches!(crate::value::ScalarArg::scalar(&${super.printIdentifier(id)}), crate::value::ScalarRef::Null)`;
     }
-    printH131R04ScalarPrecisionArg(node: any): string | undefined {
-        if (!isIdentifier(node) || !this.rustH131R04IsScalarSinkArg(node)) return undefined;
+    printScalarPrecisionArg(node: any): string | undefined {
+        if (!isIdentifier(node) || !this.rustIsScalarSinkArg(node)) return undefined;
         const decl: any = this.rustDeclarationOfIdentifier(node);
-        if (decl === undefined || decl === node || decl.name === node || !this.rustH131R04ScalarPrecisionParam(decl)) return undefined;
+        if (decl === undefined || decl === node || decl.name === node || !this.rustScalarPrecisionParam(decl)) return undefined;
         return `&${super.printIdentifier(node)}`;
     }
-    private static readonly RUST_H131R06_CLIENT_SCALAR_FIELDS: { [k: string]: string } = { lastPong: 'set_last_pong', keepAlive: 'set_keep_alive' };
-    printH131R06ClientFieldWrite(left: any, right: any): string | undefined {
+    private static readonly RUST_CLIENT_SCALAR_FIELDS: { [k: string]: string } = { lastPong: 'set_last_pong', keepAlive: 'set_keep_alive' };
+    printClientScalarFieldWrite(left: any, right: any): string | undefined {
         if (!isPropertyAccessExpression(left)) return undefined;
-        const method = RustTranspiler.RUST_H131R06_CLIENT_SCALAR_FIELDS[String(left.name.text)];
+        const method = RustTranspiler.RUST_CLIENT_SCALAR_FIELDS[String(left.name.text)];
         if (method === undefined) return undefined;
         const recvNode: any = this.unwrapParens(left.expression);
         if (!isIdentifier(recvNode)) return undefined;
         const isClient = this.rustClientHandleClassType(this.getCheckedTypeOf(recvNode))
             || (recvNode.text === 'client' && this.rustClientHandlePlan(recvNode) !== undefined);
         if (!isClient) return undefined;
-        const recv = this.rustH141R01ClientHandleCallReceiver(recvNode) ?? super.transformIdentifier(recvNode, this.ReservedKeywordsReplacements[recvNode.text] ?? recvNode.text);
+        const recv = this.rustClientHandleCallReceiver(recvNode) ?? super.transformIdentifier(recvNode, this.ReservedKeywordsReplacements[recvNode.text] ?? recvNode.text);
         const unwrapped: any = this.rustSkipWrappers(right);
         if (isCallExpression(unwrapped) && isPropertyAccessExpression(unwrapped.expression)
             && unwrapped.expression.expression.kind === SyntaxKind.ThisKeyword
@@ -33987,7 +33987,7 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return `${recv}.${method}(${printed})`;
     }
-    printH131R07BookResetCall(node: any): string | undefined {
+    printOrderBookResetCall(node: any): string | undefined {
         if (!isCallExpression(node) || node.arguments.length !== 0 || !isPropertyAccessExpression(node.expression)) return undefined;
         if (String(node.expression.name.text) !== 'reset') return undefined;
         const recv: any = node.expression.expression;
@@ -33996,7 +33996,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (decl === undefined || this.rustWsBookLocal(decl) === undefined) return undefined;
         return `${super.printIdentifier(recv)}.reset(Value::Null)`;
     }
-    rustH140R02IsBookSideTestFile(file: string): boolean { return /ts[/]src[/]pro[/]test[/]base[/]/.test(file); }
+    rustIsBookSideTestFile(file: string): boolean { return /ts[/]src[/]pro[/]test[/]base[/]/.test(file); }
     rustWsRoutedPing(method: any): boolean {
         const name = String(method.name.text);
         if (name !== 'ping' || !(method.modifiers ?? []).some((m: any) => m.kind === SyntaxKind.OverrideKeyword)) return false;
@@ -34027,7 +34027,7 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return false;
     }
-    rustH140R04ClientHandleLiveRead(p: any, name: string): boolean {
+    rustClientHandleLiveRead(p: any, name: string): boolean {
         if (RustTranspiler.RUST_CLIENT_HANDLE_NAMES[name] === undefined || this.rustClientHandleWholeWrite(p, name)) return false;
         if (isElementAccessExpression(p.parent) && p.parent.expression === p && !this.isNativeWriteTargetBase(p.parent)) {
             const arg: any = this.unwrapParens(p.parent.argumentExpression);
@@ -34050,12 +34050,12 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return false;
     }
-    rustH140R04OptionalBoolInit(idx: number, defaultVal: string): string {
+    rustOptionalBoolInit(idx: number, defaultVal: string): string {
         if (defaultVal === 'Value::Bool(true)') return `optional_args.get(${idx}).and_then(Value::as_bool).unwrap_or(true)`;
         if (defaultVal === 'Value::Bool(false)' || defaultVal === 'Value::Null') return `optional_args.get(${idx}).and_then(Value::as_bool).unwrap_or(false)`;
         return `get_arg(optional_args, ${idx}, ${defaultVal}).as_bool().unwrap_or(false)`;
     }
-    rustH140R05JsonParseArg(n: any): boolean {
+    rustJsonParseArg(n: any): boolean {
         let up: any = n?.parent;
         while (up !== undefined && (isParenthesizedExpression(up) || up.kind === SyntaxKind.AsExpression)) up = up.parent;
         if (up === undefined || !isCallExpression(up) || up.arguments.length !== 1) return false;
@@ -34063,11 +34063,11 @@ export class RustTranspiler extends BaseTranspiler {
         return isPropertyAccessExpression(callee) && isIdentifier(callee.expression) && String(callee.expression.text) === 'JSON'
             && String(callee.name.text) === 'parse' && this.rustSkipWrappers(up.arguments[0]) === n;
     }
-    rustH140R05HasTypeofStringConjunct(cond: any, name: string): boolean {
+    rustHasTypeofStringConjunct(cond: any, name: string): boolean {
         const c: any = this.unwrapParens(cond);
         if (c === undefined || !isBinaryExpression(c)) return false;
         const op = c.operatorToken.kind;
-        if (op === SyntaxKind.AmpersandAmpersandToken) return this.rustH140R05HasTypeofStringConjunct(c.left, name) || this.rustH140R05HasTypeofStringConjunct(c.right, name);
+        if (op === SyntaxKind.AmpersandAmpersandToken) return this.rustHasTypeofStringConjunct(c.left, name) || this.rustHasTypeofStringConjunct(c.right, name);
         if (op !== SyntaxKind.EqualsEqualsEqualsToken && op !== SyntaxKind.EqualsEqualsToken) return false;
         const l: any = this.unwrapParens(c.left);
         const r: any = this.unwrapParens(c.right);
@@ -34075,14 +34075,14 @@ export class RustTranspiler extends BaseTranspiler {
         const isStrLit = (x: any) => isStringLiteral(x) && x.text === 'string';
         return (isTypeof(l) && isStrLit(r)) || (isTypeof(r) && isStrLit(l));
     }
-    rustH140R05InTypeofStringGuard(node: any, name: string): boolean {
+    rustInTypeofStringGuard(node: any, name: string): boolean {
         for (let cur: any = node; cur?.parent !== undefined && !isFunctionLike(cur); cur = cur.parent) {
             const p: any = cur.parent;
-            if (p.kind === SyntaxKind.IfStatement && p.thenStatement === cur && this.rustH140R05HasTypeofStringConjunct(p.expression, name)) return true;
+            if (p.kind === SyntaxKind.IfStatement && p.thenStatement === cur && this.rustHasTypeofStringConjunct(p.expression, name)) return true;
         }
         return false;
     }
-    printH140R05JsonParseCall(node: any, parsedArg: string | undefined): string | undefined {
+    printNativeJsonParseCall(node: any, parsedArg: string | undefined): string | undefined {
         if (!isCallExpression(node) || node.arguments.length !== 1) return undefined;
         const arg: any = this.rustSkipWrappers(node.arguments[0]);
         if (arg === undefined) return undefined;
@@ -34097,7 +34097,7 @@ export class RustTranspiler extends BaseTranspiler {
             const decl: any = this.rustDeclarationOfIdentifier(arg);
             if (scalarKind === 'str' || (decl !== undefined && isVariableDeclaration(decl) && this.rustStringMethodLocalIsTyped(decl))) return wrap(`&${name}`);
             if (scalarKind === 'ostr' || this.rustStringLocalIdentifierIsTyped(arg) || nilKind === 'str' || optArgKind === 'str') return wrap(`${name}.as_deref().unwrap_or("")`);
-            if (this.primitiveKindOfType(this.typeOfNodeIfAny(arg)) === 'string' || this.rustH140R05InTypeofStringGuard(arg, String(arg.text))) return wrap(`${name}.as_str().unwrap_or("")`);
+            if (this.primitiveKindOfType(this.typeOfNodeIfAny(arg)) === 'string' || this.rustInTypeofStringGuard(arg, String(arg.text))) return wrap(`${name}.as_str().unwrap_or("")`);
             return undefined;
         }
         if (isCallExpression(arg)) {
@@ -34113,14 +34113,14 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return undefined;
     }
-    rustH140R05IsPromiseAllArg(n: any): boolean {
+    rustIsPromiseAllArg(n: any): boolean {
         const up: any = n?.parent;
         if (up === undefined || !isCallExpression(up) || up.arguments.length !== 1 || up.arguments[0] !== n) return false;
         const callee: any = up.expression;
         return isPropertyAccessExpression(callee) && isIdentifier(callee.expression) && String(callee.expression.text) === 'Promise'
             && String(callee.name.text) === 'all';
     }
-    rustH140R05PromiseAllInfo(expr: any): { kind: 'array' | 'vec' | 'list', arg: any, name?: string, finalUse?: boolean } | undefined {
+    rustPromiseAllInfo(expr: any): { kind: 'array' | 'vec' | 'list', arg: any, name?: string, finalUse?: boolean } | undefined {
         const awaited: any = this.unwrapParens(expr);
         if (awaited === undefined || awaited.kind !== SyntaxKind.AwaitExpression) return undefined;
         const call: any = this.rustSkipWrappers(awaited.expression);
@@ -34140,49 +34140,49 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return undefined;
     }
-    rustH140R05ArrayElems(arg: any): string[] {
+    rustPromiseAllArrayElems(arg: any): string[] {
         return arg.elements.map((e: any) => {
             const text = this.printNode(e, 0);
             return isIdentifier(e) && RustTranspiler.isBareLocal(text.trim()) && this.rustOwnedUseIsFree(e, true) ? `\u0004${text.trim()}` : text;
         });
     }
-    rustH140R05PromiseAllVecText(expr: any): string | undefined {
-        const info = this.rustH140R05PromiseAllInfo(expr);
+    rustPromiseAllVecText(expr: any): string | undefined {
+        const info = this.rustPromiseAllInfo(expr);
         if (info === undefined) return undefined;
-        if (info.kind === 'array') return `vec![${this.rustH140R05ArrayElems(info.arg).join(', ')}]`;
+        if (info.kind === 'array') return `vec![${this.rustPromiseAllArrayElems(info.arg).join(', ')}]`;
         if (info.kind === 'vec') return info.finalUse ? info.name : `${info.name}.clone()`;
         return `${info.name}.to_vec()`;
     }
-    rustH140R05PromiseAllListText(expr: any): string | undefined {
-        const info = this.rustH140R05PromiseAllInfo(expr);
+    rustPromiseAllListText(expr: any): string | undefined {
+        const info = this.rustPromiseAllInfo(expr);
         if (info === undefined) return undefined;
-        if (info.kind === 'array') return `std::sync::Arc::new(vec![${this.rustH140R05ArrayElems(info.arg).join(', ')}])`;
+        if (info.kind === 'array') return `std::sync::Arc::new(vec![${this.rustPromiseAllArrayElems(info.arg).join(', ')}])`;
         if (info.kind === 'vec') return `std::sync::Arc::new(${info.finalUse ? info.name : `${info.name}.clone()`})`;
         return info.finalUse ? info.name : `${info.name}.clone()`;
     }
-    printH140R05PromiseAllAwait(node: any, _identation: any): string | undefined {
-        const info = this.rustH140R05PromiseAllInfo(node);
+    printPromiseAllAwait(node: any, _identation: any): string | undefined {
+        const info = this.rustPromiseAllInfo(node);
         if (info === undefined) return undefined;
         if (node.parent?.kind === SyntaxKind.ExpressionStatement) {
             if (info.kind === 'array') {
-                const elems = this.rustH140R05ArrayElems(info.arg);
+                const elems = this.rustPromiseAllArrayElems(info.arg);
                 if (elems.length === 0) return '()';
                 return elems.length === 1 ? `drop(${elems[0]})` : `drop((${elems.join(', ')}))`;
             }
             return info.finalUse ? `drop(${info.name})` : '()';
         }
-        if (info.kind === 'array') return `Value::from(vec![${this.rustH140R05ArrayElems(info.arg).join(', ')}])`;
+        if (info.kind === 'array') return `Value::from(vec![${this.rustPromiseAllArrayElems(info.arg).join(', ')}])`;
         if (info.kind === 'vec') return `Value::from(${info.finalUse ? info.name : `${info.name}.clone()`})`;
         return `Value::Arr(${info.finalUse ? info.name : `${info.name}.clone()`})`;
     }
-    static readonly RUST_H140R06_DATE_NOW_I64 = 'std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)';
-    rustH140R06IsDateNowCall(node: any): boolean {
+    static readonly RUST_DATE_NOW_I64_EXPR = 'std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)';
+    rustIsDateNowCall(node: any): boolean {
         const inner: any = this.unwrapParens(node);
         return inner !== undefined && isCallExpression(inner) && inner.arguments.length === 0
             && isPropertyAccessExpression(inner.expression) && isIdentifier(inner.expression.expression)
             && String(inner.expression.expression.text) === 'Date' && String(inner.expression.name.text) === 'now';
     }
-    rustH140R06FoldNumericParseFloat(name: string, arg: any): string | undefined {
+    rustFoldNumericParseFloat(name: string, arg: any): string | undefined {
         if (name !== 'parseFloat') return undefined;
         const inner: any = this.rustSkipWrappers(arg);
         if (inner === undefined) return undefined;
@@ -34199,7 +34199,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (!/^-?[0-9]+(?:\.[0-9]+)?$/.test(text)) return undefined;
         return `Value::Float(${text.includes('.') ? text : `${text}.0`})`;
     }
-    rustH140R06NativeIncludes(node: any, receiverText: string | undefined): string | undefined {
+    rustTestNativeIncludes(node: any, receiverText: string | undefined): string | undefined {
         if (node === undefined || !this.rustTestTierSource(node) || !isCallExpression(node) || !isPropertyAccessExpression(node.expression) || node.arguments?.length !== 1) return undefined;
         const literal = this.rustNativeStringLiteralArg(node.arguments[0]);
         if (literal === undefined) return undefined;
@@ -34210,7 +34210,7 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return this.printNativeStringAffixTest(node, receiverText ?? '', 'contains');
     }
-    rustH140R06TestObjectValues(node: any, parsedArg: string | undefined): string | undefined {
+    rustTestObjectValues(node: any, parsedArg: string | undefined): string | undefined {
         const arg: any = this.rustSkipWrappers(node?.arguments?.[0]);
         if (arg === undefined || parsedArg === undefined || !this.rustTestTierSource(node)) return undefined;
         if (!(isIdentifier(arg) || isPropertyAccessExpression(arg) || isElementAccessExpression(arg) || isCallExpression(arg)) || this.rustParamShadowOf(arg) !== undefined) return undefined;
@@ -34223,7 +34223,7 @@ export class RustTranspiler extends BaseTranspiler {
         const recv = /^[A-Za-z_][A-Za-z0-9_]*$/.test(text) ? text : `(${text})`;
         return `Value::Array(if let Some(__m) = ${recv}.as_map() { __m.values().cloned().collect() } else { Vec::new() })`;
     }
-    rustH140R06TestStrReceiver(node: any, receiverText: string | undefined): string | undefined {
+    rustTestStrReceiver(node: any, receiverText: string | undefined): string | undefined {
         if (node === undefined || !this.rustTestTierSource(node) || !isCallExpression(node) || !isPropertyAccessExpression(node.expression)) return undefined;
         if (typeof receiverText !== 'string' || receiverText.includes('\n') || receiverText.trim().startsWith('&')) return undefined;
         const recv: any = this.rustStrCastLocal(node.expression.expression) ?? this.unwrapParens(node.expression.expression);
@@ -34231,27 +34231,27 @@ export class RustTranspiler extends BaseTranspiler {
         const text = receiverText.trim();
         return /^[A-Za-z_][A-Za-z0-9_]*$/.test(text) ? text : undefined;
     }
-    rustH140R06TestStringSplit(node: any, receiverText: string | undefined): string | undefined {
+    rustTestStringSplit(node: any, receiverText: string | undefined): string | undefined {
         if (node?.arguments?.length !== 1) return undefined;
-        const recv = this.rustH140R06TestStrReceiver(node, receiverText);
+        const recv = this.rustTestStrReceiver(node, receiverText);
         const literal = this.rustNativeStringLiteralArg(node.arguments[0]);
         if (recv === undefined || literal === undefined) return undefined;
         return `Value::Array(if let Some(__s) = ${recv}.as_str() { __s.split("${literal}").map(Value::from).collect() } else { Vec::new() })`;
     }
-    rustH140R06TestStringReplace(node: any, receiverText: string | undefined): string | undefined {
+    rustTestStringReplace(node: any, receiverText: string | undefined): string | undefined {
         if (node?.arguments?.length !== 2) return undefined;
-        const recv = this.rustH140R06TestStrReceiver(node, receiverText);
+        const recv = this.rustTestStrReceiver(node, receiverText);
         const from = this.rustNativeStringLiteralArg(node.arguments[0]);
         const to = this.rustNativeStringLiteralArg(node.arguments[1]);
         if (recv === undefined || from === undefined || to === undefined) return undefined;
         return `(if let Some(__s) = ${recv}.as_str() { Value::Str(__s.replace("${from}", "${to}").into()) } else { ${recv}.clone() })`;
     }
-    rustH140R06CaughtInstanceOfValue(node: any): string | undefined {
+    rustCaughtInstanceOfValue(node: any): string | undefined {
         const inst: any = this.unwrapParens(node);
         if (inst === undefined || !isBinaryExpression(inst) || inst.operatorToken.kind !== SyntaxKind.InstanceOfKeyword) return undefined;
         return this.printCaughtErrorInstanceOf(inst);
     }
-    rustH140R06TestCaughtErrorSink(n: any, allowAlias = true): boolean {
+    rustTestCaughtErrorSink(n: any, allowAlias = true): boolean {
         if (!this.rustTestTierSource(n)) return false;
         const parent: any = n.parent;
         if (isCallExpression(parent) && isIdentifier(parent.expression) && parent.arguments.length === 1 && parent.arguments[0] === n) {
@@ -34278,7 +34278,7 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return false;
     }
-    rustH140R06CaughtErrorAliasDecl(decl: any): boolean {
+    rustCaughtErrorAliasDecl(decl: any): boolean {
         if (!this.rustTestTierSource(decl) || !isVariableDeclaration(decl) || !isIdentifier(decl.name) || ((decl.parent?.flags ?? 0) & NodeFlags.Const) === 0) return false;
         const init: any = this.unwrapParens(decl.initializer);
         if (init === undefined || !isCallExpression(init) || !isIdentifier(init.expression) || String(init.expression.text) !== 'getRootException' || init.arguments.length !== 1 || !isIdentifier(init.arguments[0])) return false;
@@ -34286,7 +34286,7 @@ export class RustTranspiler extends BaseTranspiler {
         const clause: any = findAncestor(decl, (m: any) => m.kind === SyntaxKind.CatchClause && m.variableDeclaration?.name?.text === argName);
         return clause !== undefined && this.rustCatchBindingIsRead(clause.block, argName) && this.rustCaughtErrorBinding(clause);
     }
-    rustH140R06IsCaughtErrorAlias(ident: any): boolean {
+    rustIsCaughtErrorAlias(ident: any): boolean {
         if (!this.rustTestTierSource(ident) || !isIdentifier(ident)) return false;
         const clause: any = findAncestor(ident, (m: any) => m.kind === SyntaxKind.CatchClause);
         if (clause === undefined) return false;
@@ -34298,36 +34298,36 @@ export class RustTranspiler extends BaseTranspiler {
             m.forEachChild(findDecl);
         };
         clause.block.forEachChild(findDecl);
-        return found !== undefined && this.rustH140R06CaughtErrorAliasDecl(found);
+        return found !== undefined && this.rustCaughtErrorAliasDecl(found);
     }
-    private rustH140R07TestVecLocals = new WeakMap<Node, boolean>();
-    private rustH140R07TestSideLocals = new WeakMap<Node, boolean>();
-    private rustH140R07TestVecFields = new WeakMap<Node, Set<string>>();
-    private rustH140R07Enabled(node: any): boolean {
+    private rustTestVecLocals = new WeakMap<Node, boolean>();
+    private rustTestSideLocals = new WeakMap<Node, boolean>();
+    private rustTestVecFields = new WeakMap<Node, Set<string>>();
+    private rustTestVecHelpersEnabled(node: any): boolean {
         return (this as any).rustTestNativeHelpers === true && node !== undefined && this.rustTestTierSource(node);
     }
-    private rustH140R07IsObjectKeysCall(node: any): boolean {
+    private rustIsObjectKeysCall(node: any): boolean {
         return node !== undefined && isCallExpression(node) && node.arguments.length === 1
             && isPropertyAccessExpression(node.expression) && isIdentifier(node.expression.expression)
             && String(node.expression.expression.text) === 'Object' && String(node.expression.name.text) === 'keys';
     }
-    rustH140R07TestVecLocal(declaration: any): boolean { return !(declaration?.kind !== SyntaxKind.VariableDeclaration) && this.rustCachedBool(this.rustH140R07TestVecLocals, declaration, () => this.rustH140R07TestVecLocalUncached(declaration)); }
-    private rustH140R07TestVecLocalUncached(declaration: any): boolean {
-        if (!this.rustH140R07Enabled(declaration) || !isIdentifier(declaration.name) || declaration.initializer === undefined) return false;
+    rustTestVecLocal(declaration: any): boolean { return !(declaration?.kind !== SyntaxKind.VariableDeclaration) && this.rustCachedBool(this.rustTestVecLocals, declaration, () => this.rustTestVecLocalUncached(declaration)); }
+    private rustTestVecLocalUncached(declaration: any): boolean {
+        if (!this.rustTestVecHelpersEnabled(declaration) || !isIdentifier(declaration.name) || declaration.initializer === undefined) return false;
         if (declaration.parent?.declarations?.length !== 1) return false;
         const init: any = this.rustSkipWrappers(declaration.initializer);
         const isArrLit = init !== undefined && isArrayLiteralExpression(init) && !init.elements.some((e: any) => e.kind === SyntaxKind.SpreadElement);
-        const isKeysCall = this.rustH140R07IsObjectKeysCall(init);
+        const isKeysCall = this.rustIsObjectKeysCall(init);
         if (!isArrLit && !isKeysCall) return false;
         if (this.rustVecLocalIsTyped(declaration) || this.rustReadBearerKindOfDeclaration(declaration) !== false) return false;
-        const fn = this.rustEnclosingFunction(declaration);
+        const fn = this.enclosingFunction(declaration);
         if (fn === undefined || isSourceFile(fn)) return false;
         const name = String(declaration.name.text);
         let pushes = 0;
         const safe = this.rustLocalUsesAll(declaration, name, false, (n) => {
             const parent = n.parent;
             if ((isPropertyAccessExpression(parent) && parent.name === n) || (parent?.kind === SyntaxKind.PropertyAssignment && parent.name === n)) return true;
-            if (this.rustEnclosingFunction(n) !== fn) return false;
+            if (this.enclosingFunction(n) !== fn) return false;
             if (isPropertyAccessExpression(parent) && parent.expression === n) {
                 const member = String(parent.name.text);
                 if (member === 'length') {
@@ -34344,22 +34344,22 @@ export class RustTranspiler extends BaseTranspiler {
         });
         return safe && pushes > 0;
     }
-    rustH140R07TestVecLocalOf(node: any): any {
+    rustTestVecLocalOf(node: any): any {
         if (node?.kind !== SyntaxKind.Identifier) return undefined;
         const declaration: any = this.rustSingleLocalDeclaration(node);
-        return declaration !== undefined && declaration.name !== node && this.rustH140R07TestVecLocal(declaration) ? declaration : undefined;
+        return declaration !== undefined && declaration.name !== node && this.rustTestVecLocal(declaration) ? declaration : undefined;
     }
-    printH140R07TestVecLocal(declaration: any, indent: string, varName: string): string | undefined {
-        if (!this.rustH140R07TestVecLocal(declaration)) return undefined;
+    printTestVecLocal(declaration: any, indent: string, varName: string): string | undefined {
+        if (!this.rustTestVecLocal(declaration)) return undefined;
         const init: any = this.rustSkipWrappers(declaration.initializer);
         if (isArrayLiteralExpression(init)) {
             return `${indent}let mut ${varName}: Vec<Value> = ${this.rustVecNativeLiteral(declaration) ?? 'Vec::new()'}`;
         }
-        const keysVec = this.printH140R07ObjectKeysVec(init);
+        const keysVec = this.printTestObjectKeysVec(init);
         return keysVec === undefined ? undefined : `${indent}let mut ${varName}: Vec<Value> = ${keysVec}`;
     }
-    printH140R07TestVecLocalBox(node: any, text: string): string | undefined {
-        if (this.rustH140R07TestVecLocalOf(node) === undefined) return undefined;
+    printTestVecLocalBox(node: any, text: string): string | undefined {
+        if (this.rustTestVecLocalOf(node) === undefined) return undefined;
         const parent = node?.parent;
         if (parent === undefined) return undefined;
         if (isReturnStatement(parent) || this.rustCastReturnOperand(node)) return `Value::from(${text})`;
@@ -34374,12 +34374,12 @@ export class RustTranspiler extends BaseTranspiler {
         const moved = mentions === 1 && (isReturnStatement(statement) || this.rustVecIsFinalUse(node, String(node.text)));
         return moved ? `Value::from(${text})` : `Value::from(${text}.clone())`;
     }
-    private rustH140R07ClassVecFields(classNode: any): Set<string> {
-        let cached = this.rustH140R07TestVecFields.get(classNode);
+    private rustClassVecFields(classNode: any): Set<string> {
+        let cached = this.rustTestVecFields.get(classNode);
         if (cached !== undefined) return cached;
         cached = new Set<string>();
-        this.rustH140R07TestVecFields.set(classNode, cached);
-        if (!this.rustH140R07Enabled(classNode) || !isClassDeclaration(classNode)) return cached;
+        this.rustTestVecFields.set(classNode, cached);
+        if (!this.rustTestVecHelpersEnabled(classNode) || !isClassDeclaration(classNode)) return cached;
         for (const member of classNode.members as any[]) {
             if (member.kind !== SyntaxKind.PropertyDeclaration || !isIdentifier(member.name)) continue;
             const init: any = this.rustSkipWrappers(member.initializer);
@@ -34413,28 +34413,28 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return cached;
     }
-    rustH140R07TestVecFieldDecl(classNode: any, fieldName: string): boolean { return this.rustH140R07ClassVecFields(classNode).has(fieldName); }
-    rustH140R07TestVecField(node: any): boolean {
-        if (!this.rustH140R07Enabled(node) || !isPropertyAccessExpression(node) || node.expression.kind !== SyntaxKind.ThisKeyword || !isIdentifier(node.name)) return false;
+    rustTestVecFieldDecl(classNode: any, fieldName: string): boolean { return this.rustClassVecFields(classNode).has(fieldName); }
+    rustTestVecField(node: any): boolean {
+        if (!this.rustTestVecHelpersEnabled(node) || !isPropertyAccessExpression(node) || node.expression.kind !== SyntaxKind.ThisKeyword || !isIdentifier(node.name)) return false;
         const cls: any = findAncestor(node, isClassDeclaration);
-        return cls !== undefined && this.rustH140R07ClassVecFields(cls).has(String(node.name.text));
+        return cls !== undefined && this.rustClassVecFields(cls).has(String(node.name.text));
     }
-    printH140R07TestVecFieldRead(node: any, leftExpr: string, rightSide: string): string | undefined {
-        if (!this.rustH140R07TestVecField(node)) return undefined;
+    printTestVecFieldRead(node: any, leftExpr: string, rightSide: string): string | undefined {
+        if (!this.rustTestVecField(node)) return undefined;
         const parent: any = node.parent;
         if (isCallExpression(parent) && parent.arguments.some((a: any) => a === node)) return `Value::from(${leftExpr}.${rightSide}.clone())`;
         return undefined;
     }
-    printH140R07TestArrayPush(node: any, name: string | undefined, parsedArg: string | undefined): string | undefined {
-        if (!this.rustH140R07Enabled(node) || name === undefined || parsedArg === undefined) return undefined;
+    printTestArrayPush(node: any, name: string | undefined, parsedArg: string | undefined): string | undefined {
+        if (!this.rustTestVecHelpersEnabled(node) || name === undefined || parsedArg === undefined) return undefined;
         const recv: any = node?.expression?.expression;
-        if (this.rustH140R07TestVecLocalOf(recv) === undefined && !this.rustH140R07TestVecField(recv)) return undefined;
+        if (this.rustTestVecLocalOf(recv) === undefined && !this.rustTestVecField(recv)) return undefined;
         const arg = parsedArg.trim();
         const val = node?.arguments?.length === 1 ? this.rustOwnedArgText(node.arguments[0], arg) : arg;
         return `${name}.push(${RustTranspiler.cloneIfBareLocal(val)})`;
     }
-    rustH140R07TestSideLocal(declaration: any): boolean { return !(declaration?.kind !== SyntaxKind.VariableDeclaration) && this.rustCachedBool(this.rustH140R07TestSideLocals, declaration, () => this.rustH140R07TestSideLocalUncached(declaration)); }
-    private rustH140R07IsSideElementInit(init: any): boolean {
+    rustTestSideLocal(declaration: any): boolean { return !(declaration?.kind !== SyntaxKind.VariableDeclaration) && this.rustCachedBool(this.rustTestSideLocals, declaration, () => this.rustTestSideLocalUncached(declaration)); }
+    private rustIsSideElementInit(init: any): boolean {
         if (init === undefined) return false;
         if (this.rustIsOrderBookSide(init)) return true;
         if (!isElementAccessExpression(init) || !isIdentifier(init.expression)) return false;
@@ -34444,32 +34444,32 @@ export class RustTranspiler extends BaseTranspiler {
         const arr: any = decl !== undefined && isVariableDeclaration(decl) ? this.rustSkipWrappers(decl.initializer) : undefined;
         return arr !== undefined && isArrayLiteralExpression(arr) && arr.elements.length > 0 && arr.elements.every((e: any) => this.rustIsOrderBookSide(e));
     }
-    private rustH140R07TestSideLocalUncached(declaration: any): boolean {
-        if (!this.rustH140R07Enabled(declaration) || !isIdentifier(declaration.name) || declaration.initializer === undefined) return false;
+    private rustTestSideLocalUncached(declaration: any): boolean {
+        if (!this.rustTestVecHelpersEnabled(declaration) || !isIdentifier(declaration.name) || declaration.initializer === undefined) return false;
         if (declaration.parent?.declarations?.length !== 1 || (declaration.parent.flags & NodeFlags.Const) === 0) return false;
-        if (!this.rustH140R07IsSideElementInit(this.rustSkipWrappers(declaration.initializer))) return false;
-        const fn = this.rustEnclosingFunction(declaration);
+        if (!this.rustIsSideElementInit(this.rustSkipWrappers(declaration.initializer))) return false;
+        const fn = this.enclosingFunction(declaration);
         if (fn === undefined || isSourceFile(fn)) return false;
         const name = String(declaration.name.text);
         let used = false;
         const safe = this.rustLocalUsesAll(declaration, name, false, (n) => {
             const p: any = n.parent;
             if ((isPropertyAccessExpression(p) && p.name === n) || (p?.kind === SyntaxKind.PropertyAssignment && p.name === n)) return true;
-            if (this.rustEnclosingFunction(n) !== fn) return false;
+            if (this.enclosingFunction(n) !== fn) return false;
             if (isPropertyAccessExpression(p) && p.expression === n && String(p.name.text) === 'length' && !this.isNativeWriteTargetBase(p)) { used = true; return true; }
             if (isElementAccessExpression(p) && p.expression === n && !this.isNativeWriteTargetBase(p) && !isDeleteExpression(p.parent)) { used = true; return true; }
             return false;
         });
         return safe && used;
     }
-    rustH140R07TestSideLocalOf(node: any): boolean {
+    rustTestSideLocalOf(node: any): boolean {
         if (node?.kind !== SyntaxKind.Identifier) return false;
         const declaration: any = this.rustSingleLocalDeclaration(node);
-        return declaration !== undefined && declaration.name !== node && this.rustH140R07TestSideLocal(declaration);
+        return declaration !== undefined && declaration.name !== node && this.rustTestSideLocal(declaration);
     }
-    printH140R07TestLength(node: any, receiver: string): string | undefined {
-        if (!this.rustH140R07Enabled(node)) return undefined;
-        if (this.rustH140R07TestVecLocalOf(node.expression) !== undefined || this.rustH140R07TestVecField(node.expression)) {
+    printTestLength(node: any, receiver: string): string | undefined {
+        if (!this.rustTestVecHelpersEnabled(node)) return undefined;
+        if (this.rustTestVecLocalOf(node.expression) !== undefined || this.rustTestVecField(node.expression)) {
             return this.printNativeLength(node, receiver);
         }
         if (this.rustIsOrderBookSide(node.expression)) return `ccxt::pro::order_book::Side::of(${receiver.trim()}).length()`;
@@ -34477,8 +34477,8 @@ export class RustTranspiler extends BaseTranspiler {
         const place = /^[A-Za-z_][A-Za-z0-9_.]*(?:\([^()]*\))?$/.test(trimmed) ? trimmed : `(${trimmed})`;
         return this.printNativeLength(node, place);
     }
-    printH140R07ObjectKeysVec(node: any, parsedArg?: string): string | undefined {
-        if (!this.rustH140R07Enabled(node) || !this.rustH140R07IsObjectKeysCall(node)) return undefined;
+    printTestObjectKeysVec(node: any, parsedArg?: string): string | undefined {
+        if (!this.rustTestVecHelpersEnabled(node) || !this.rustIsObjectKeysCall(node)) return undefined;
         const cacheMap = this.rustWsCacheHashmapText(this.unwrapParens(node.arguments[0]));
         if (cacheMap !== undefined) return `${cacheMap}.keys().cloned().map(Value::from).collect()`;
         const bearerArg = this.bearerEnumArg(node);
@@ -34490,12 +34490,12 @@ export class RustTranspiler extends BaseTranspiler {
         const recv = /^[A-Za-z_][A-Za-z0-9_.]*$/.test(text) ? text : `(${text})`;
         return `${recv}.as_map().into_iter().flat_map(indexmap::IndexMap::keys).cloned().map(Value::from).collect()`;
     }
-    printH140R07TestObjectKeys(node: any, parsedArg: string | undefined): string | undefined {
-        const vec = this.printH140R07ObjectKeysVec(node, parsedArg);
+    printTestObjectKeys(node: any, parsedArg: string | undefined): string | undefined {
+        const vec = this.printTestObjectKeysVec(node, parsedArg);
         return vec === undefined ? undefined : `Value::Array(${vec})`;
     }
-    printH140R07TestDictInsert(node: any, baseExpr: any, keys: any[], keyStrs: string[], right: any, rhs: string): string | undefined {
-        if (!this.rustH140R07Enabled(node)) return undefined;
+    printTestDictInsert(node: any, baseExpr: any, keys: any[], keyStrs: string[], right: any, rhs: string): string | undefined {
+        if (!this.rustTestVecHelpersEnabled(node)) return undefined;
         const keyToString = (kNode: any, kText: string): string | undefined => {
             const stripped = this.rustSkipWrappers(kNode);
             if (stripped !== undefined && isStringLiteralLikeNode(stripped)) {
@@ -34539,22 +34539,22 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return undefined;
     }
-    rustH141R01ClientHandleCallReceiver(recvNode: any): string | undefined {
+    rustClientHandleCallReceiver(recvNode: any): string | undefined {
         if (!isIdentifier(recvNode) || recvNode.text !== 'client') return undefined;
         const plan = this.rustClientHandlePlan(recvNode);
         if (plan === undefined || recvNode.pos < plan.bindPos || (!plan.typed && !plan.declOk)) return undefined;
         return this.rustClientHandleReceiver(plan, false);
     }
-    printH141R01ClientResetCall(node: any, identation: number): string | undefined {
+    printClientResetCall(node: any, identation: number): string | undefined {
         const expr: any = node.expression;
         if (!isPropertyAccessExpression(expr) || !isIdentifier(expr.expression) || String(expr.name.text) !== 'reset') return undefined;
         if (node.arguments.length > 1 || !this.rustCallsRuntimeHandle(node)) return undefined;
-        const recv = this.rustH141R01ClientHandleCallReceiver(expr.expression);
+        const recv = this.rustClientHandleCallReceiver(expr.expression);
         if (recv === undefined) return undefined;
         const arg = node.arguments.length === 0 ? 'Value::Null' : this.printArgsForCallExpression(node, identation);
         return `${recv}.reset(${arg})`;
     }
-    rustH141R01RoutedTextHandler(method: any): boolean {
+    rustRoutedTextHandler(method: any): boolean {
         const name = String(method.name.text);
         if (name !== 'handleTextMessage' || !(method.modifiers ?? []).some((m: any) => m.kind === SyntaxKind.OverrideKeyword)) return false;
         return this.rustCallSitesForName(name).every((c: any) => {
@@ -34562,7 +34562,7 @@ export class RustTranspiler extends BaseTranspiler {
             return /(?:^|\/)ts\/src\/(?:pro\/)?(?:base|test)\//.test(file);
         });
     }
-    rustH141R01SafeValueRejectLocal(declaration: any): boolean {
+    rustSafeValueRejectLocal(declaration: any): boolean {
         if (declaration === undefined || !isVariableDeclaration(declaration) || !isIdentifier(declaration.name) || this.isTestSource(declaration)) return false;
         const list: any = declaration.parent;
         if (list?.kind !== SyntaxKind.VariableDeclarationList || list.declarations.length !== 1) return false;
@@ -34576,18 +34576,18 @@ export class RustTranspiler extends BaseTranspiler {
             return isPropertyAccessExpression(p) && p.expression === n && isCallExpression(p.parent) && p.parent.expression === p && String(p.name.text) === 'reject' && this.rustWsSettleCall(p.parent);
         }) && uses > 0;
     }
-    rustH141R01TestBookCtor(node: any): boolean {
+    rustTestBookCtor(node: any): boolean {
         const n: any = this.rustSkipWrappers(node);
         if (n === undefined || n.kind !== SyntaxKind.NewExpression || !isIdentifier(n.expression)) return false;
         const file = String(n.getSourceFile?.()?.fileName ?? '').replace(/\\/g, '/');
         return /ts\/src\/pro\/test\/base\//.test(file) && /^(?:OrderBook|IndexedOrderBook|CountedOrderBook)$/.test(String(n.expression.text));
     }
-    private rustH141R02CacheParams = new WeakMap<any, boolean>();
-    rustH141R02TestCacheFile(node: any): boolean {
+    private rustWsCacheParams = new WeakMap<any, boolean>();
+    rustIsTestCacheFile(node: any): boolean {
         const file = String(node?.getSourceFile?.()?.fileName ?? '').replace(/\\/g, '/');
         return /(?:^|\/)ts\/src\/test\/base\/test\.safeMethods\.ts$/.test(file);
     }
-    rustH141R02PlainOrderBookDict(node: any): boolean {
+    rustPlainOrderBookDict(node: any): boolean {
         if (node === undefined || !isIdentifier(node) || this.rustTestTierSource(node)) return false;
         const declaration: any = this.rustSingleLocalDeclaration(node);
         if (declaration === undefined || !isVariableDeclaration(declaration) || !isIdentifier(declaration.name)) return false;
@@ -34607,7 +34607,7 @@ export class RustTranspiler extends BaseTranspiler {
             if (isPlainSource(declaration.initializer)) sawSource = true;
             else if (!this.rustWsCacheUndefined(declaration.initializer)) return false;
         }
-        const scope = this.rustEnclosingFunction(declaration);
+        const scope = this.enclosingFunction(declaration);
         if (scope === undefined) return false;
         const name = String(declaration.name.text);
         let ok = true;
@@ -34621,11 +34621,11 @@ export class RustTranspiler extends BaseTranspiler {
         });
         return ok && sawSource;
     }
-    rustH141R02PlainOrderBookInsertReceiver(baseExpr: any): { text: string, isField: boolean, plain: boolean, nameNode: any } | undefined {
-        if (!this.rustH141R02PlainOrderBookDict(baseExpr)) return undefined;
+    rustPlainOrderBookInsertReceiver(baseExpr: any): { text: string, isField: boolean, plain: boolean, nameNode: any } | undefined {
+        if (!this.rustPlainOrderBookDict(baseExpr)) return undefined;
         return { text: String(baseExpr.text), isField: false, plain: true, nameNode: baseExpr };
     }
-    private rustH141R02SideUsesOnly(declaration: any, scope: any, requireStore: boolean): boolean {
+    private rustOrderBookSideUsesOnly(declaration: any, scope: any, requireStore: boolean): boolean {
         let uses = 0;
         let stores = 0;
         const shadowSkip = this.rustDisjointShadowSkip;
@@ -34635,11 +34635,11 @@ export class RustTranspiler extends BaseTranspiler {
             ok = this.rustLocalUsesAll(declaration, String(declaration.name.text), false, (n) => {
                 const up: any = n.parent;
                 if ((isPropertyAccessExpression(up) || up?.kind === SyntaxKind.PropertyAssignment) && up.name === n) return true;
-                if (!this.rustIdentifierRefersToDeclaration(n, declaration)) {
+                if (!this.identifierRefersToDeclaration(n, declaration)) {
                     const other: any = this.rustDeclarationOfIdentifier(n);
                     return other !== undefined && other !== declaration && this.rustDisjointBinding(other, declaration);
                 }
-                if (this.rustEnclosingFunction(n) !== scope) return false;
+                if (this.enclosingFunction(n) !== scope) return false;
                 uses++;
                 if (isPropertyAccessExpression(up) && up.expression === n) {
                     const name = String(up.name.text);
@@ -34659,38 +34659,38 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return ok && uses > 0 && (!requireStore || stores > 0);
     }
-    rustH141R02SideAliasUse(n: any): boolean {
+    rustOrderBookSideAliasUse(n: any): boolean {
         const up: any = this.rustSkipWrappersUp(n.parent);
         if (up === undefined || !isVariableDeclaration(up) || !isIdentifier(up.name)) return false;
         if (this.rustSkipWrappers(up.initializer) !== n || (up.parent?.flags & NodeFlags.Const) === 0 || up.parent?.declarations?.length !== 1) return false;
-        return this.rustH141R02SideUsesOnly(up, this.rustEnclosingFunction(up), true);
+        return this.rustOrderBookSideUsesOnly(up, this.enclosingFunction(up), true);
     }
-    rustH141R02SideLocalExtra(declaration: any, init: any, scope: any): boolean | undefined {
+    rustOrderBookSideLocalExtra(declaration: any, init: any, scope: any): boolean | undefined {
         if (init === undefined) return undefined;
         if (isIdentifier(init)) {
             const target: any = this.rustDeclarationOfIdentifier(init);
-            if (target !== undefined && isVariableDeclaration(target) && this.rustBookSideLocal(target)) return this.rustH141R02SideUsesOnly(declaration, scope, true);
+            if (target !== undefined && isVariableDeclaration(target) && this.rustBookSideLocal(target)) return this.rustOrderBookSideUsesOnly(declaration, scope, true);
             return undefined;
         }
         if (isElementAccessExpression(init)) {
             const r: any = this.rustSkipWrappers(init.expression);
             const d: any = isIdentifier(r) ? this.rustDeclarationOfIdentifier(r) : undefined;
             if (d !== undefined && this.rustWsBookLocal(d) !== undefined && !isStringLiteralLikeNode(this.rustSkipWrappers(init.argumentExpression))) {
-                return this.rustH141R02SideUsesOnly(declaration, scope, true);
+                return this.rustOrderBookSideUsesOnly(declaration, scope, true);
             }
             return undefined;
         }
         if (isCallExpression(init) && isPropertyAccessExpression(init.expression) && init.expression.expression.kind === SyntaxKind.ThisKeyword
             && String(init.expression.name.text) === 'safeValue' && init.arguments.length === 2) {
-            return this.rustH141R02SideUsesOnly(declaration, scope, true);
+            return this.rustOrderBookSideUsesOnly(declaration, scope, true);
         }
         return undefined;
     }
-    rustH141R02CacheParam(param: any): boolean {
+    rustWsCacheParam(param: any): boolean {
         if (param?.kind !== SyntaxKind.Parameter) return false;
-        let decision = this.rustH141R02CacheParams.get(param);
+        let decision = this.rustWsCacheParams.get(param);
         if (decision !== undefined) return decision;
-        this.rustH141R02CacheParams.set(param, false);
+        this.rustWsCacheParams.set(param, false);
         decision = false;
         const method: any = param.parent;
         const file = String(method?.getSourceFile?.()?.fileName ?? '').replace(/\\/g, '/');
@@ -34717,7 +34717,7 @@ export class RustTranspiler extends BaseTranspiler {
                 const ok = this.rustLocalUsesAll(param, String(param.name.text), false, (n) => {
                     const p: any = n.parent;
                     if ((isPropertyAccessExpression(p) || p?.kind === SyntaxKind.PropertyAssignment) && p.name === n) return true;
-                    if (!this.rustIdentifierRefersToDeclaration(n, param)) return false;
+                    if (!this.identifierRefersToDeclaration(n, param)) return false;
                     if (this.rustWsCacheMethodReceiver(n)) { forms.set(n, 'bare'); ops++; return true; }
                     if (this.rustWsCacheBoxUse(n)) { forms.set(n, 'box'); return true; }
                     return false;
@@ -34728,31 +34728,31 @@ export class RustTranspiler extends BaseTranspiler {
                 }
             }
         }
-        this.rustH141R02CacheParams.set(param, decision);
+        this.rustWsCacheParams.set(param, decision);
         return decision;
     }
-    rustH141R02CacheParamArgSlot(n: any): boolean {
+    rustWsCacheParamArgSlot(n: any): boolean {
         const call: any = n?.parent;
         if (!isCallExpression(call) || call.expression === n || !isPropertyAccessExpression(call.expression) || call.expression.expression.kind !== SyntaxKind.ThisKeyword) return false;
         if (call.arguments.some((a: any) => a.kind === SyntaxKind.SpreadElement)) return false;
         const at = Array.from(call.arguments).indexOf(n);
         const params = this.rustCalleeParams(call);
-        return at >= 0 && params !== undefined && at < params.length && this.rustH141R02CacheParam(params[at]);
+        return at >= 0 && params !== undefined && at < params.length && this.rustWsCacheParam(params[at]);
     }
-    printH141R02CacheParamArg(arg: any, identation: number): string {
+    printWsCacheParamArg(arg: any, identation: number): string {
         const inner: any = this.unwrapParens(arg);
         if (isIdentifier(inner) && this.rustWsCacheUses.get(inner) === 'bare' && this.rustWsCacheLocal(this.rustDeclarationOfIdentifier(inner)) === 'cache') {
             return `&mut ${super.printIdentifier(inner)}`;
         }
         return `&mut ${this.printNode(arg, identation).trim()}`;
     }
-    private rustH141R02ProSource(node: any): boolean {
+    private rustIsProSource(node: any): boolean {
         const file = String(node?.getSourceFile?.()?.fileName ?? '').replace(/\\/g, '/');
         return /(?:^|\/)ts\/src\/(?:pro|prediction)\//.test(file) && !/(?:^|\/)test\//.test(file) && !this.isTestSource(node);
     }
-    private rustH141R02HasCacheOp(declaration: any, wantOp: 'getLimit' | 'append'): boolean {
-        if (declaration === undefined || !isIdentifier(declaration.name) || !this.rustH141R02ProSource(declaration)) return false;
-        const scope = this.rustEnclosingFunction(declaration);
+    private rustHasWsCacheOp(declaration: any, wantOp: 'getLimit' | 'append'): boolean {
+        if (declaration === undefined || !isIdentifier(declaration.name) || !this.rustIsProSource(declaration)) return false;
+        const scope = this.enclosingFunction(declaration);
         if (scope === undefined) return false;
         for (const n of this.rustScopeNameNodes(scope, String(declaration.name.text)) as any[]) {
             if (n === declaration.name || !isIdentifier(n) || this.rustDeclarationOfIdentifier(n) !== declaration) continue;
@@ -34764,43 +34764,43 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return false;
     }
-    private rustH141R02IsAwaitedSelfCall(node: any, allowDirectWatch: boolean): boolean {
+    private rustIsAwaitedSelfCall(node: any, allowDirectWatch: boolean): boolean {
         const n: any = this.unwrapParens(node);
         if (n?.kind !== SyntaxKind.AwaitExpression) return false;
         const call: any = this.unwrapParens(n.expression);
         if (call === undefined || !isCallExpression(call) || !isPropertyAccessExpression(call.expression) || call.expression.expression.kind !== SyntaxKind.ThisKeyword) return false;
         return allowDirectWatch || String(call.expression.name.text) !== 'watch';
     }
-    rustH141R02TupleCacheSlot(element: any): boolean {
-        if (element?.kind !== SyntaxKind.BindingElement || !this.rustH141R02HasCacheOp(element, 'getLimit')) return false;
+    rustTupleCacheSlot(element: any): boolean {
+        if (element?.kind !== SyntaxKind.BindingElement || !this.rustHasWsCacheOp(element, 'getLimit')) return false;
         const pattern: any = element.parent;
         const declaration: any = pattern?.parent;
         if (pattern?.kind !== SyntaxKind.ArrayBindingPattern || declaration === undefined || !isVariableDeclaration(declaration) || declaration.name !== pattern) return false;
         const init: any = this.unwrapParens(declaration.initializer);
         if (init === undefined) return false;
-        if (this.rustH141R02IsAwaitedSelfCall(init, false)) return true;
+        if (this.rustIsAwaitedSelfCall(init, false)) return true;
         if (isIdentifier(init)) {
             const target: any = this.rustDeclarationOfIdentifier(init);
-            return target !== undefined && isVariableDeclaration(target) && this.rustH141R02IsAwaitedSelfCall(target.initializer, false);
+            return target !== undefined && isVariableDeclaration(target) && this.rustIsAwaitedSelfCall(target.initializer, false);
         }
         return false;
     }
-    rustH141R02CacheLocalInit(declaration: any): boolean {
-        if (declaration === undefined || !isVariableDeclaration(declaration) || !isIdentifier(declaration.name) || !this.rustH141R02ProSource(declaration)) return false;
+    rustWsCacheLocalInit(declaration: any): boolean {
+        if (declaration === undefined || !isVariableDeclaration(declaration) || !isIdentifier(declaration.name) || !this.rustIsProSource(declaration)) return false;
         const init: any = this.unwrapParens(declaration.initializer);
-        if (init === undefined || this.rustWsCacheCtor(init) || this.rustWsCacheField(init) || this.rustWsCacheOptSource(init, false)) return false;
-        if (this.rustWsWatchResultKind(init) === 'cache' || this.rustWsDeclaredCacheWatch(declaration) || (this as any).rustH105R05WatchedCacheLocal(declaration)) return false;
+        if (init === undefined || this.rustWsCacheCtor(init) || this.wsCacheField(init) || this.rustWsCacheOptSource(init, false)) return false;
+        if (this.rustWsWatchResultKind(init) === 'cache' || this.rustWsDeclaredCacheWatch(declaration) || (this as any).rustWatchedCacheLocal(declaration)) return false;
         const type: any = declaration.type;
-        if (type?.kind === SyntaxKind.TypeReference && isIdentifier(type.typeName) && RustTranspiler.RUST_CACHE_CTORS.has(String(type.typeName.text)) && this.rustH141R02IsAwaitedSelfCall(init, true)) {
+        if (type?.kind === SyntaxKind.TypeReference && isIdentifier(type.typeName) && RustTranspiler.RUST_CACHE_CTORS.has(String(type.typeName.text)) && this.rustIsAwaitedSelfCall(init, true)) {
             return true;
         }
-        if (this.rustH141R02HasCacheOp(declaration, 'getLimit')) {
-            if (this.rustH141R02IsAwaitedSelfCall(init, false)) return true;
+        if (this.rustHasWsCacheOp(declaration, 'getLimit')) {
+            if (this.rustIsAwaitedSelfCall(init, false)) return true;
             if (init.kind === SyntaxKind.AwaitExpression && isIdentifier(this.unwrapParens(init.expression))) return true;
             if (isElementAccessExpression(init) && isNumericLiteral(this.rustSkipWrappers(init.argumentExpression)) && String(this.rustSkipWrappers(init.argumentExpression).text) === '2') return true;
             if (isCallExpression(init) && isPropertyAccessExpression(init.expression) && init.expression.expression.kind === SyntaxKind.ThisKeyword && String(init.expression.name.text) === 'safeValue' && init.arguments.length >= 2 && isNumericLiteral(this.rustSkipWrappers(init.arguments[1])) && String(this.rustSkipWrappers(init.arguments[1]).text) === '2') return true;
             if (this.rustWsCacheUndefined(init)) {
-                const scope = this.rustEnclosingFunction(declaration);
+                const scope = this.enclosingFunction(declaration);
                 if (scope === undefined) return false;
                 let sawAwait = false;
                 let ok = true;
@@ -34809,7 +34809,7 @@ export class RustTranspiler extends BaseTranspiler {
                     const p: any = n.parent;
                     if (!isBinaryExpression(p) || p.left !== n || !rustIsAssignmentOperator(p.operatorToken.kind)) continue;
                     if (p.operatorToken.kind !== SyntaxKind.EqualsToken) { ok = false; break; }
-                    if (this.rustH141R02IsAwaitedSelfCall(p.right, false)) { sawAwait = true; continue; }
+                    if (this.rustIsAwaitedSelfCall(p.right, false)) { sawAwait = true; continue; }
                     const r: any = this.unwrapParens(p.right);
                     if (isCallExpression(r) && isPropertyAccessExpression(r.expression) && r.expression.expression.kind === SyntaxKind.ThisKeyword && String(r.expression.name.text) === 'requireValue') continue;
                     ok = false; break;
@@ -34817,13 +34817,13 @@ export class RustTranspiler extends BaseTranspiler {
                 if (ok && sawAwait) return true;
             }
         }
-        if (isCallExpression(init) && isPropertyAccessExpression(init.expression) && init.expression.expression.kind === SyntaxKind.ThisKeyword && String(init.expression.name.text) === 'safeValue' && this.rustH141R02HasCacheOp(declaration, 'append')) {
-            const scope = this.rustEnclosingFunction(declaration);
+        if (isCallExpression(init) && isPropertyAccessExpression(init.expression) && init.expression.expression.kind === SyntaxKind.ThisKeyword && String(init.expression.name.text) === 'safeValue' && this.rustHasWsCacheOp(declaration, 'append')) {
+            const scope = this.enclosingFunction(declaration);
             if (scope === undefined) return false;
             for (const n of this.rustScopeNameNodes(scope, String(declaration.name.text)) as any[]) {
                 if (n === declaration.name || !isIdentifier(n) || this.rustDeclarationOfIdentifier(n) !== declaration) continue;
                 const p: any = n.parent;
-                if (isBinaryExpression(p) && p.left === n && p.operatorToken.kind === SyntaxKind.EqualsToken && (this.rustWsCacheCtor(p.right) || this.rustWsCacheField(p.right))) return true;
+                if (isBinaryExpression(p) && p.left === n && p.operatorToken.kind === SyntaxKind.EqualsToken && (this.rustWsCacheCtor(p.right) || this.wsCacheField(p.right))) return true;
             }
         }
         return false;
@@ -34856,11 +34856,11 @@ export class RustTranspiler extends BaseTranspiler {
         method.body.forEachChild(visit);
         return ok && calls > 0;
     }
-    private rustH141R04IsNullValueCall(node: any): boolean {
-        return this.rustH140R07Enabled(node) && isCallExpression(node) && node.arguments.length === 1
+    private rustIsNullValueCall(node: any): boolean {
+        return this.rustTestVecHelpersEnabled(node) && isCallExpression(node) && node.arguments.length === 1
             && isIdentifier(node.expression) && String(node.expression.text) === 'isNullValue';
     }
-    private rustH141R04IsNullValueExpr(node: any): string {
+    private rustIsNullValueExpr(node: any): string {
         const arg: any = this.unwrapParens(node.arguments[0]);
         if (isIdentifier(arg)) {
             if (this.rustStringLocalIdentifierIsTyped(arg) || this.rustNilLocalOfIdentifier(arg) !== undefined) {
@@ -34869,35 +34869,35 @@ export class RustTranspiler extends BaseTranspiler {
             const kind = this.rustScalarLocalOf(arg)?.kind;
             if (kind === 'ostr' || kind === 'oint' || kind === 'onum' || kind === 'obool') return `${super.printIdentifier(arg)}.is_none()`;
             if (kind === 'str' || kind === 'int' || kind === 'num' || kind === 'bool') return 'false';
-            if (this.rustH140R07TestVecLocalOf(arg) !== undefined || this.rustH140R07TestSideLocalOf(arg)) return 'false';
+            if (this.rustTestVecLocalOf(arg) !== undefined || this.rustTestSideLocalOf(arg)) return 'false';
         }
-        if (this.rustH140R07TestVecField(arg)) return 'false';
+        if (this.rustTestVecField(arg)) return 'false';
         const argText = this.printNode(arg, 0).trim();
         return `${argText} == Value::Null`;
     }
-    printH141R04IsNullValueCondition(node: any): string | undefined {
+    printIsNullValueCondition(node: any): string | undefined {
         const inner: any = this.unwrapParens(node);
-        if (!this.rustH141R04IsNullValueCall(inner)) return undefined;
-        const expr = this.rustH141R04IsNullValueExpr(inner);
+        if (!this.rustIsNullValueCall(inner)) return undefined;
+        const expr = this.rustIsNullValueExpr(inner);
         return expr.includes(' == ') ? `(${expr})` : expr;
     }
-    printH141R04IsNullValueCall(node: any): string | undefined {
-        if (!this.rustH141R04IsNullValueCall(node)) return undefined;
-        return `Value::Bool(${this.rustH141R04IsNullValueExpr(node)})`;
+    printIsNullValueCall(node: any): string | undefined {
+        if (!this.rustIsNullValueCall(node)) return undefined;
+        return `Value::Bool(${this.rustIsNullValueExpr(node)})`;
     }
-    printH141R04ConsoleLog(node: any): string | undefined {
-        if (!this.rustH140R07Enabled(node)) return undefined;
+    printTestConsoleLog(node: any): string | undefined {
+        if (!this.rustTestVecHelpersEnabled(node)) return undefined;
         const args = Array.from(node.arguments);
         if (args.length === 0) return 'println!()';
         const fmt = args.map(() => '{}').join(' ');
         const vals = args.map((a: any) => this.printNode(a, 0).trim()).join(', ');
         return `println!("${fmt}", ${vals})`;
     }
-    private rustH141R05Enabled(node: any): boolean {
+    private rustTestNativeHelpersEnabled(node: any): boolean {
         return (this as any).rustTestNativeHelpers === true && node !== undefined && this.rustTestTierSource(node);
     }
-    printH141R05TestStartsWith(node: any, receiverText: string | undefined, parsedArg: string | undefined): string | undefined {
-        if (!this.rustH141R05Enabled(node) || !isCallExpression(node) || !isPropertyAccessExpression(node.expression) || node.arguments?.length !== 1) return undefined;
+    printTestStartsWith(node: any, receiverText: string | undefined, parsedArg: string | undefined): string | undefined {
+        if (!this.rustTestNativeHelpersEnabled(node) || !isCallExpression(node) || !isPropertyAccessExpression(node.expression) || node.arguments?.length !== 1) return undefined;
         if (typeof receiverText !== 'string' || receiverText.includes('\n') || receiverText.trim().startsWith('&')) return undefined;
         const recvNode: any = this.rustStrCastLocal(node.expression.expression) ?? this.unwrapParens(node.expression.expression);
         if (recvNode !== undefined && isIdentifier(recvNode) && (this.rustStringLocalIdentifierIsTyped(recvNode) || this.rustScalarLocalOf(recvNode) !== undefined)) return undefined;
@@ -34932,8 +34932,8 @@ export class RustTranspiler extends BaseTranspiler {
         const argPlace = /^[A-Za-z_][A-Za-z0-9_.]*$/.test(argTrim) ? argTrim : `(${argTrim})`;
         return `matches!((${recv}.as_str(), ${argPlace}.as_str()), (Some(__h), Some(__p)) if __h.starts_with(__p))`;
     }
-    printH141R05TestInOp(key: any, obj: any): string | undefined {
-        if (!this.rustH141R05Enabled(obj)) return undefined;
+    printTestInOp(key: any, obj: any): string | undefined {
+        if (!this.rustTestNativeHelpersEnabled(obj)) return undefined;
         const recv: any = this.rustSkipWrappers(obj);
         if (recv === undefined || this.rustExprIsArrayType(recv)) return undefined;
         const isBearer = isIdentifier(recv) && this.rustDictBearerDeclaration(recv) !== undefined;
@@ -34955,8 +34955,8 @@ export class RustTranspiler extends BaseTranspiler {
         if (isBearer) return `Value::Bool(matches!(${this.ensureRef(keyExpr)}, Value::Str(__k) if ${String(recv.text)}.contains_key(__k.as_ref())))`;
         return `Value::Bool(matches!((${this.ensureRef(objExpr)}, ${this.ensureRef(keyExpr)}), (Value::Dict(__d), Value::Str(__k)) if __d.contains_key(__k.as_ref())))`;
     }
-    printH141R06TestEquality(left: any, right: any, op: any): string | undefined {
-        if (!this.rustH140R07Enabled(left)) return undefined;
+    printTestEquality(left: any, right: any, op: any): string | undefined {
+        if (!this.rustTestVecHelpersEnabled(left)) return undefined;
         const operator = (op === SyntaxKind.EqualsEqualsToken || op === SyntaxKind.EqualsEqualsEqualsToken) ? '==' : '!=';
         const leftLiteral = this.literalKindOfNode(left);
         const rightLiteral = this.literalKindOfNode(right);
@@ -35003,10 +35003,10 @@ export class RustTranspiler extends BaseTranspiler {
         const rightText = wrap(right, this.printNode(right, 0));
         return `${leftText} ${operator} ${rightText}`;
     }
-    private static readonly H141R07_MUTATING_METHODS = new Set([
+    private static readonly RUST_TEST_MUTATING_METHODS = new Set([
         'push', 'pop', 'shift', 'unshift', 'splice', 'append', 'store', 'storeArray', 'limit', 'reset', 'clear',
     ]);
-    private rustH141R07IsWriteTarget(node: any): boolean {
+    private rustTestIsWriteTarget(node: any): boolean {
         const parent: any = node?.parent;
         if (parent === undefined) return false;
         if (isDeleteExpression(parent)) return true;
@@ -35014,9 +35014,9 @@ export class RustTranspiler extends BaseTranspiler {
             && parent.operatorToken.kind >= SyntaxKind.FirstAssignment
             && parent.operatorToken.kind <= SyntaxKind.LastAssignment) return true;
         return isPropertyAccessExpression(parent) && parent.expression === node
-            && RustTranspiler.H141R07_MUTATING_METHODS.has(String(parent.name.text));
+            && RustTranspiler.RUST_TEST_MUTATING_METHODS.has(String(parent.name.text));
     }
-    private rustH141R07IsOrderBookReceiver(receiverNode: any, depth = 0): boolean {
+    private rustTestIsOrderBookReceiver(receiverNode: any, depth = 0): boolean {
         const stripped: any = this.rustSkipWrappers(receiverNode);
         if (stripped === undefined || depth > 4) return false;
         const type = this.typeOfNodeIfAny(stripped);
@@ -35029,22 +35029,22 @@ export class RustTranspiler extends BaseTranspiler {
                 && RustTranspiler.RUST_ORDERBOOK_CLASSES.has(String(init.expression.text))) return true;
             if (isCallExpression(init) && isPropertyAccessExpression(init.expression)) {
                 const mName = String(init.expression.name.text);
-                if ((mName === 'limit' || mName === 'reset') && this.rustH141R07IsOrderBookReceiver(init.expression.expression, depth + 1)) return true;
+                if ((mName === 'limit' || mName === 'reset') && this.rustTestIsOrderBookReceiver(init.expression.expression, depth + 1)) return true;
                 if (/^(?:indexed|counted)?[Oo]rderBook$/.test(mName)) return true;
             }
         }
         return false;
     }
-    private rustH141R07IsOrderBookSide(receiverNode: any): boolean {
+    private rustTestIsOrderBookSide(receiverNode: any): boolean {
         if (this.rustIsOrderBookSide(receiverNode)) return true;
         const stripped: any = this.rustSkipWrappers(receiverNode);
         if (stripped !== undefined && isElementAccessExpression(stripped) && isStringLiteralLikeNode(stripped.argumentExpression)) {
             const k = String(stripped.argumentExpression.text);
-            return (k === 'bids' || k === 'asks') && this.rustH141R07IsOrderBookReceiver(stripped.expression);
+            return (k === 'bids' || k === 'asks') && this.rustTestIsOrderBookReceiver(stripped.expression);
         }
         return false;
     }
-    private rustH141R07WrapRecv(expr: string): string {
+    private rustTestWrapRecv(expr: string): string {
         const t = expr.trim();
         if (/^(?:&|\*|!|-|if\b|match\b)/.test(t)) return `(${t})`;
         let depth = 0;
@@ -35062,7 +35062,7 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return t;
     }
-    private rustH141R07IsNumericExpr(node: any, depth = 0): boolean {
+    private rustTestIsNumericExpr(node: any, depth = 0): boolean {
         const stripped: any = this.rustSkipWrappers(node);
         if (stripped === undefined || depth > 3) return false;
         if (isNumericLiteral(stripped) || this.rustI64CounterUse(stripped)) return true;
@@ -35071,33 +35071,33 @@ export class RustTranspiler extends BaseTranspiler {
         if (isBinaryExpression(stripped)) {
             const op = stripped.operatorToken.kind;
             if (op === SyntaxKind.MinusToken || op === SyntaxKind.AsteriskToken || op === SyntaxKind.SlashToken || op === SyntaxKind.PercentToken) return true;
-            if (op === SyntaxKind.PlusToken && this.rustH141R07IsNumericExpr(stripped.left, depth + 1) && this.rustH141R07IsNumericExpr(stripped.right, depth + 1)) return true;
+            if (op === SyntaxKind.PlusToken && this.rustTestIsNumericExpr(stripped.left, depth + 1) && this.rustTestIsNumericExpr(stripped.right, depth + 1)) return true;
         }
         if (isIdentifier(stripped)) {
             const decl: any = this.rustSingleLocalDeclaration(stripped);
             if (decl !== undefined && isVariableDeclaration(decl) && decl.initializer !== undefined) {
-                return this.rustH141R07IsNumericExpr(decl.initializer, depth + 1);
+                return this.rustTestIsNumericExpr(decl.initializer, depth + 1);
             }
         }
         return false;
     }
-    printH141R07TestCacheRow(link: any, outerNode: any): string | undefined {
-        if (!this.rustH140R07Enabled(link) || this.rustH141R07IsWriteTarget(outerNode)) return undefined;
+    printTestCacheRow(link: any, outerNode: any): string | undefined {
+        if (!this.rustTestVecHelpersEnabled(link) || this.rustTestIsWriteTarget(outerNode)) return undefined;
         const recv: any = this.unwrapParens(link.expression);
         if (!isIdentifier(recv) || this.rustWsCacheLocal(this.rustDeclarationOfIdentifier(recv)) !== 'cache') return undefined;
         const idx = this.rustWsCacheRowIndex(link.argumentExpression);
         if (idx === undefined) return undefined;
         return `${super.printIdentifier(recv)}.row(${idx})`;
     }
-    printH141R07TestElementAccess(acc: string, receiver: any, key: any, link: any, outerNode: any): string | undefined {
-        if (!this.rustH140R07Enabled(link) || this.rustH141R07IsWriteTarget(outerNode)) return undefined;
+    printTestElementAccess(acc: string, receiver: any, key: any, link: any, outerNode: any): string | undefined {
+        if (!this.rustTestVecHelpersEnabled(link) || this.rustTestIsWriteTarget(outerNode)) return undefined;
         const trimmedAcc = acc.trim();
-        const recvExpr = this.rustH141R07WrapRecv(trimmedAcc);
+        const recvExpr = this.rustTestWrapRecv(trimmedAcc);
         const keyUnwrapped: any = this.rustSkipWrappers(key);
         if (keyUnwrapped !== undefined && isStringLiteralLikeNode(keyUnwrapped)) {
             const kText = String(keyUnwrapped.text);
             const lit = this.escapeRustStringLiteral(kText);
-            if (RustTranspiler.RUST_ORDERBOOK_READ_FIELDS.has(kText) && this.rustH141R07IsOrderBookReceiver(receiver)) {
+            if (RustTranspiler.RUST_ORDERBOOK_READ_FIELDS.has(kText) && this.rustTestIsOrderBookReceiver(receiver)) {
                 return `${recvExpr}.book_field("${lit}")`;
             }
             if (this.rustDictBearerDeclaration(receiver) !== undefined || this.rustMapParamDeclaration(receiver) !== undefined) {
@@ -35105,13 +35105,13 @@ export class RustTranspiler extends BaseTranspiler {
             }
             return `${recvExpr}.as_map().and_then(|__m| __m.get("${lit}")).cloned().unwrap_or(Value::Null)`;
         }
-        if (this.rustH141R07IsOrderBookSide(receiver)) {
+        if (this.rustTestIsOrderBookSide(receiver)) {
             const kArg = this.rustI64HelperKeyText(key, outerNode) ?? this.printNode(key, 0).trim();
             return `ccxt::pro::order_book::Side::of(${trimmedAcc}).level(&${kArg})`;
         }
         const isVec = this.rustVecLocalDeclarationOf(receiver) !== undefined
-            || this.rustH140R07TestVecLocalOf(receiver) !== undefined
-            || this.rustH140R07TestVecField(receiver);
+            || this.rustTestVecLocalOf(receiver) !== undefined
+            || this.rustTestVecField(receiver);
         if (keyUnwrapped !== undefined && isNumericLiteral(keyUnwrapped)) {
             const idx = Number(keyUnwrapped.text);
             if (Number.isInteger(idx) && idx >= 0) {
@@ -35147,8 +35147,8 @@ export class RustTranspiler extends BaseTranspiler {
                 ? `${rawKey}.and_then(|__i| usize::try_from(__i).ok()).and_then(|__i| ${recvExpr}.get(__i)).cloned().unwrap_or(Value::Null)`
                 : `${recvExpr}.as_array().and_then(|__arr| ${rawKey}.and_then(|__i| usize::try_from(__i).ok()).and_then(|__i| __arr.get(__i)).cloned()).unwrap_or(Value::Null)`;
         }
-        const kExpr = this.rustH141R07WrapRecv(rawKey);
-        if (this.rustH141R07IsNumericExpr(keyUnwrapped) || isVec) {
+        const kExpr = this.rustTestWrapRecv(rawKey);
+        if (this.rustTestIsNumericExpr(keyUnwrapped) || isVec) {
             return isVec
                 ? `${kExpr}.as_i64().and_then(|__i| usize::try_from(__i).ok()).and_then(|__i| ${recvExpr}.get(__i)).cloned().unwrap_or(Value::Null)`
                 : `${recvExpr}.as_array().and_then(|__arr| ${kExpr}.as_i64().and_then(|__i| usize::try_from(__i).ok()).and_then(|__i| __arr.get(__i)).cloned()).unwrap_or(Value::Null)`;
@@ -35168,9 +35168,9 @@ export class RustTranspiler extends BaseTranspiler {
             ? `${kExpr}.as_str().and_then(|__k| ${recvExpr}.get(__k)).cloned().unwrap_or(Value::Null)`
             : `${recvExpr}.as_map().and_then(|__m| ${kExpr}.as_str().and_then(|__k| __m.get(__k)).cloned()).unwrap_or(Value::Null)`;
     }
-    private rustH142R02HasBookLimitCall(declaration: any): boolean {
+    private rustHasBookLimitCall(declaration: any): boolean {
         if (declaration === undefined || !isIdentifier(declaration.name)) return false;
-        const scope = this.rustEnclosingFunction(declaration);
+        const scope = this.enclosingFunction(declaration);
         if (scope === undefined) return false;
         for (const n of this.rustScopeNameNodes(scope, String(declaration.name.text)) as any[]) {
             if (n === declaration.name || !isIdentifier(n) || this.rustDeclarationOfIdentifier(n) !== declaration) continue;
@@ -35179,7 +35179,7 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return false;
     }
-    rustH142R02WatchedBookLocal(declaration: any): boolean {
+    rustWatchedBookLocal(declaration: any): boolean {
         if (declaration === undefined || !isVariableDeclaration(declaration) || !isIdentifier(declaration.name)) return false;
         const file = String(declaration.getSourceFile?.()?.fileName ?? '').replace(/\\/g, '/');
         if (!/(?:^|\/)ts\/src\/(?:pro|prediction)\//.test(file) || /(?:^|\/)test\//.test(file) || this.isTestSource(declaration)) return false;
@@ -35191,23 +35191,23 @@ export class RustTranspiler extends BaseTranspiler {
         if (!isSelfCall && !isFlightIdent) return false;
         const type: any = declaration.type;
         const declaredBook = type?.kind === SyntaxKind.TypeReference && isIdentifier(type.typeName) && String(type.typeName.text) === 'WsOrderBook';
-        return declaredBook || (isSelfCall && this.rustH142R02EnclosingReturnsOrderBook(declaration) && this.rustH142R02HasBookLimitCall(declaration));
+        return declaredBook || (isSelfCall && this.rustEnclosingReturnsOrderBook(declaration) && this.rustHasBookLimitCall(declaration));
     }
-    private rustH142R02EnclosingReturnsOrderBook(declaration: any): boolean {
-        const fn: any = this.rustEnclosingFunction(declaration);
+    private rustEnclosingReturnsOrderBook(declaration: any): boolean {
+        const fn: any = this.enclosingFunction(declaration);
         const ret: any = fn?.type;
         if (ret?.kind !== SyntaxKind.TypeReference || !isIdentifier(ret.typeName) || String(ret.typeName.text) !== 'Promise' || ret.typeArguments?.length !== 1) return false;
         const inner: any = ret.typeArguments[0];
         return inner?.kind === SyntaxKind.TypeReference && isIdentifier(inner.typeName) && String(inner.typeName.text) === 'OrderBook';
     }
-    rustH142R02WatchedBookInit(node: any): boolean {
+    rustWatchedBookInit(node: any): boolean {
         let up: any = node;
         while (isParenthesizedExpression(up?.parent) || isAsExpression(up?.parent) || isNonNullExpression(up?.parent)) up = up.parent;
         const decl: any = up?.parent;
-        return decl !== undefined && isVariableDeclaration(decl) && decl.initializer === up && this.rustH142R02WatchedBookLocal(decl);
+        return decl !== undefined && isVariableDeclaration(decl) && decl.initializer === up && this.rustWatchedBookLocal(decl);
     }
-    rustH142R04CryptoReceiver(node: any): string { return findAncestor(node, isClassDeclaration) !== undefined ? 'self' : 'exchange'; }
-    rustH142R04StrArg(arg: any, identation: number): string {
+    rustCryptoReceiver(node: any): string { return findAncestor(node, isClassDeclaration) !== undefined ? 'self' : 'exchange'; }
+    rustCryptoStrArg(arg: any, identation: number): string {
         if (arg === undefined) return '""';
         const u: any = this.unwrapParens(arg);
         if (isStringLiteralLikeNode(u) && !(u.text in this.StringLiteralReplacements)) return this.quotedStringLiteral(u.text);
@@ -35236,7 +35236,7 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return `${printed}.as_str().unwrap_or("")`;
     }
-    rustH142R04OptStrArg(arg: any, identation: number): string {
+    rustCryptoOptStrArg(arg: any, identation: number): string {
         if (arg === undefined) return 'None';
         const u: any = this.unwrapParens(arg);
         if (this.literalKindOfNode(u) === 'null') return 'None';
@@ -35256,7 +35256,7 @@ export class RustTranspiler extends BaseTranspiler {
         if (litMatch) return `Some(${litMatch[1]})`;
         return `${printed}.as_str()`;
     }
-    rustH142R04BoolArg(arg: any, identation: number): string {
+    rustCryptoBoolArg(arg: any, identation: number): string {
         if (arg === undefined) return 'false';
         const u: any = this.unwrapParens(arg);
         if (u.kind === SyntaxKind.TrueKeyword) return 'true';
@@ -35269,13 +35269,13 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return `matches!(${printed}, Value::Bool(true))`;
     }
-    rustH142R04EncodeArg(arg: any, identation: number): string {
+    rustCryptoEncodeArg(arg: any, identation: number): string {
         if (arg === undefined) return '&crate::value::NULL';
         const printed = this.printNode(arg, identation).trim();
         if (printed.startsWith('&') || printed.includes('(')) return printed;
         return `&${printed}`;
     }
-    rustH142R04DictRefArg(arg: any, identation: number): string {
+    rustCryptoDictRefArg(arg: any, identation: number): string {
         if (arg === undefined) return '&indexmap::IndexMap::new()';
         const u: any = this.unwrapParens(arg);
         if (isObjectLiteralExpression(u)) return `&(${this.rustObjectLiteralBlock(u, identation)})`;
@@ -35286,7 +35286,7 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return `&${printed}`;
     }
-    rustH142R04OptDictRefArg(arg: any, identation: number): string {
+    rustCryptoOptDictRefArg(arg: any, identation: number): string {
         if (arg === undefined) return 'None';
         const u: any = this.unwrapParens(arg);
         if (this.literalKindOfNode(u) === 'null') return 'None';
@@ -35299,53 +35299,53 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return `${printed}.as_map()`;
     }
-    printRustH142R04CryptoCall(node: any, identation: number): string | undefined {
+    printRustCryptoCall(node: any, identation: number): string | undefined {
         const callee: any = node.expression;
         if (isPropertyAccessExpression(callee) && this.rustScalarReceiver(callee.expression)
             && String(callee.name.text) === 'crc32' && this.rustCalleeIsRuntimeBase(node)) {
             const recv = callee.expression.kind === SyntaxKind.ThisKeyword ? 'self' : this.printNode(callee.expression, identation).trim();
-            return `${recv}.crc32(${this.rustH142R04StrArg(node.arguments[0], identation)}, ${this.rustH142R04BoolArg(node.arguments[1], identation)})`;
+            return `${recv}.crc32(${this.rustCryptoStrArg(node.arguments[0], identation)}, ${this.rustCryptoBoolArg(node.arguments[1], identation)})`;
         }
         if (!isIdentifier(callee)) return undefined;
         const name = String(callee.text);
         if (name !== 'totp' && name !== 'rsa' && name !== 'crc32' && name !== 'eddsa' && name !== 'jwt' && name !== 'ecdsa') return undefined;
         if (!this.rustBaseFunctionCall(node, name)) return undefined;
-        const recv = this.rustH142R04CryptoReceiver(node);
+        const recv = this.rustCryptoReceiver(node);
         if (name === 'crc32') {
-            const call = `${recv}.crc32(${this.rustH142R04StrArg(node.arguments[0], identation)}, ${this.rustH142R04BoolArg(node.arguments[1], identation)})`;
+            const call = `${recv}.crc32(${this.rustCryptoStrArg(node.arguments[0], identation)}, ${this.rustCryptoBoolArg(node.arguments[1], identation)})`;
             return this.rustBaseTypedBare.has(node) ? call : `Value::Int(${call})`;
         }
-        if (name === 'totp') return `${recv}.totp(${this.rustH142R04StrArg(node.arguments[0], identation)})`;
+        if (name === 'totp') return `${recv}.totp(${this.rustCryptoStrArg(node.arguments[0], identation)})`;
         if (name === 'rsa') {
-            return `${recv}.rsa(${this.rustH142R04StrArg(node.arguments[0], identation)}, ${this.rustH142R04StrArg(node.arguments[1], identation)}, ${this.rustH142R04StrArg(node.arguments[2], identation)})`;
+            return `${recv}.rsa(${this.rustCryptoStrArg(node.arguments[0], identation)}, ${this.rustCryptoStrArg(node.arguments[1], identation)}, ${this.rustCryptoStrArg(node.arguments[2], identation)})`;
         }
         if (name === 'eddsa') {
             const req = node.arguments[0] === undefined ? 'crate::value::Bytes::default()' : this.printNode(node.arguments[0], identation).trim();
-            return `${recv}.eddsa(${req}, ${this.rustH142R04EncodeArg(node.arguments[1], identation)}, ${this.rustH142R04StrArg(node.arguments[2], identation)})`;
+            return `${recv}.eddsa(${req}, ${this.rustCryptoEncodeArg(node.arguments[1], identation)}, ${this.rustCryptoStrArg(node.arguments[2], identation)})`;
         }
         if (name === 'jwt') {
-            return `${recv}.jwt(${this.rustH142R04DictRefArg(node.arguments[0], identation)}, ${this.rustH142R04EncodeArg(node.arguments[1], identation)}, ${this.rustH142R04StrArg(node.arguments[2], identation)}, ${this.rustH142R04BoolArg(node.arguments[3], identation)}, ${this.rustH142R04OptDictRefArg(node.arguments[4], identation)})`;
+            return `${recv}.jwt(${this.rustCryptoDictRefArg(node.arguments[0], identation)}, ${this.rustCryptoEncodeArg(node.arguments[1], identation)}, ${this.rustCryptoStrArg(node.arguments[2], identation)}, ${this.rustCryptoBoolArg(node.arguments[3], identation)}, ${this.rustCryptoOptDictRefArg(node.arguments[4], identation)})`;
         }
-        return `${recv}.ecdsa(${this.rustH142R04StrArg(node.arguments[0], identation)}, ${this.rustH142R04StrArg(node.arguments[1], identation)}, ${this.rustH142R04StrArg(node.arguments[2], identation)}, ${this.rustH142R04OptStrArg(node.arguments[3], identation)})`;
+        return `${recv}.ecdsa(${this.rustCryptoStrArg(node.arguments[0], identation)}, ${this.rustCryptoStrArg(node.arguments[1], identation)}, ${this.rustCryptoStrArg(node.arguments[2], identation)}, ${this.rustCryptoOptStrArg(node.arguments[3], identation)})`;
     }
-    private rustH142R05IsShadowed(ident: any): boolean {
+    private rustTestHelperIsShadowed(ident: any): boolean {
         const decl: any = this.rustDeclarationOfIdentifier(ident);
         if (decl === undefined) return false;
         if (decl.kind === SyntaxKind.Parameter || decl.kind === SyntaxKind.VariableDeclaration || decl.kind === SyntaxKind.BindingElement) return true;
-        const fn: any = this.rustEnclosingFunction(ident);
+        const fn: any = this.enclosingFunction(ident);
         return decl.kind === SyntaxKind.FunctionDeclaration && fn !== undefined && findAncestor(decl, (m: any) => m === fn) !== undefined;
     }
-    private rustH142R05HelperArg(node: any, name: string): any {
-        if (!this.rustH140R07Enabled(node) || !isCallExpression(node) || node.arguments.length !== 1) return undefined;
+    private rustTestHelperArg(node: any, name: string): any {
+        if (!this.rustTestVecHelpersEnabled(node) || !isCallExpression(node) || node.arguments.length !== 1) return undefined;
         if (!isIdentifier(node.expression) || String(node.expression.text) !== name) return undefined;
-        if (this.rustH142R05IsShadowed(node.expression)) return undefined;
+        if (this.rustTestHelperIsShadowed(node.expression)) return undefined;
         return node.arguments[0];
     }
-    private rustH142R05ToJsonValueExpr(argNode: any): string | undefined {
+    private rustTestToJsonValueExpr(argNode: any): string | undefined {
         const unwrapped: any = this.rustSkipWrappers(argNode);
         if (unwrapped !== undefined && isIdentifier(unwrapped)) {
             const ident = super.transformIdentifier(unwrapped, this.ReservedKeywordsReplacements[unwrapped.text] ?? unwrapped.text);
-            if (this.rustVecLocalDeclarationOf(unwrapped) !== undefined || this.rustH140R07TestVecLocalOf(unwrapped) !== undefined) {
+            if (this.rustVecLocalDeclarationOf(unwrapped) !== undefined || this.rustTestVecLocalOf(unwrapped) !== undefined) {
                 return `serde_json::Value::Array(${ident}.iter().map(serde_json::Value::from).collect())`;
             }
             if (this.rustDictBearerDeclaration(unwrapped) !== undefined || this.rustMapParamDeclaration(unwrapped) !== undefined) {
@@ -35360,14 +35360,14 @@ export class RustTranspiler extends BaseTranspiler {
         }
         const argText = this.printNode(argNode, 0).trim();
         if (argText === '' || argText.includes('\n')) return undefined;
-        const refExpr = argText.startsWith('&') ? argText : `&${this.rustH141R07WrapRecv(argText)}`;
+        const refExpr = argText.startsWith('&') ? argText : `&${this.rustTestWrapRecv(argText)}`;
         return `serde_json::Value::from(${refExpr})`;
     }
-    printH142R05TestHelperCall(node: any): string | undefined {
-        if (!this.rustH140R07Enabled(node) || !isCallExpression(node) || node.arguments.length !== 1 || !isIdentifier(node.expression)) return undefined;
+    printTestHelperCall(node: any): string | undefined {
+        if (!this.rustTestVecHelpersEnabled(node) || !isCallExpression(node) || node.arguments.length !== 1 || !isIdentifier(node.expression)) return undefined;
         const name = String(node.expression.text);
         if (name !== 'getRootException' && name !== 'convertAscii' && name !== 'exceptionMessage' && name !== 'jsonStringify' && name !== 'jsonParse') return undefined;
-        if (this.rustH142R05IsShadowed(node.expression)) return undefined;
+        if (this.rustTestHelperIsShadowed(node.expression)) return undefined;
         const arg: any = node.arguments[0];
         if (name === 'getRootException' || name === 'convertAscii') {
             const argText = this.printNode(arg, 0).trim();
@@ -35381,13 +35381,13 @@ export class RustTranspiler extends BaseTranspiler {
             return `Value::from(${super.printIdentifier(unwrapped)}.message())`;
         }
         if (name === 'jsonStringify') {
-            const jsonExpr = this.rustH142R05ToJsonValueExpr(arg);
+            const jsonExpr = this.rustTestToJsonValueExpr(arg);
             if (jsonExpr === undefined) return undefined;
             return `Value::Str(serde_json::to_string(&${jsonExpr}).unwrap_or_default().into())`;
         }
-        const innerStringify = this.rustH142R05HelperArg(this.unwrapParens(arg), 'jsonStringify');
+        const innerStringify = this.rustTestHelperArg(this.unwrapParens(arg), 'jsonStringify');
         if (innerStringify !== undefined) {
-            const jsonExpr = this.rustH142R05ToJsonValueExpr(innerStringify);
+            const jsonExpr = this.rustTestToJsonValueExpr(innerStringify);
             if (jsonExpr !== undefined) return `Value::from(${jsonExpr})`;
         }
         const unwrapped: any = this.rustSkipWrappers(arg);
@@ -35406,15 +35406,15 @@ export class RustTranspiler extends BaseTranspiler {
         }
         const argText = this.printNode(arg, 0).trim();
         if (argText === '' || argText.includes('\n')) return undefined;
-        return `${this.rustH141R07WrapRecv(argText)}.as_str().and_then(|__s| serde_json::from_str::<serde_json::Value>(__s).ok()).map(Value::from).unwrap_or(Value::Null)`;
+        return `${this.rustTestWrapRecv(argText)}.as_str().and_then(|__s| serde_json::from_str::<serde_json::Value>(__s).ok()).map(Value::from).unwrap_or(Value::Null)`;
     }
-    private static readonly H142R06_BOOL_FREE_FNS = new Set([
+    private static readonly RUST_TEST_BOOL_FREE_FNS = new Set([
         'isSync', 'isWindows', 'isLinux', 'isAmd64', 'wsClientHasPendingFutures', 'isWsTestCompleted', 'wsHasQueuedMessages',
     ]);
-    private static readonly H142R06_BOOL_METHODS = new Set([
+    private static readonly RUST_TEST_BOOL_METHODS = new Set([
         'inArray', 'isJsonEncodedObject', 'isTemporaryFailure',
     ]);
-    private rustH142R06IsNativeBoolAssignTarget(node: any): boolean {
+    private rustTestIsNativeBoolAssignTarget(node: any): boolean {
         const top: any = this.rustClimbLogicalWrappers(node);
         const parent: any = top?.parent;
         if (parent === undefined || !isBinaryExpression(parent) || parent.right !== top || parent.operatorToken.kind !== SyntaxKind.EqualsToken) return false;
@@ -35423,34 +35423,34 @@ export class RustTranspiler extends BaseTranspiler {
         const decl: any = this.rustDeclaredNode(lhs);
         return (decl !== undefined && this.rustBoolDeclaredLocals.has(decl)) || this.rustScalarLocalOf(lhs)?.kind === 'bool';
     }
-    rustH142R06TestValueLogical(node: any): boolean {
-        return this.rustH140R07Enabled(node) && !this.isBooleanPosition(node)
-            && this.unwrapParens(this.rustClimbLogicalWrappers(node)) === node && !this.rustH142R06IsNativeBoolAssignTarget(node);
+    rustTestValueLogical(node: any): boolean {
+        return this.rustTestVecHelpersEnabled(node) && !this.isBooleanPosition(node)
+            && this.unwrapParens(this.rustClimbLogicalWrappers(node)) === node && !this.rustTestIsNativeBoolAssignTarget(node);
     }
-    printH142R06TestValueNot(node: any): string | undefined {
-        if (!this.rustH140R07Enabled(node) || this.isBooleanPosition(node)
-            || this.unwrapParens(this.rustClimbLogicalWrappers(node)) !== node || this.rustH142R06IsNativeBoolAssignTarget(node)) return undefined;
+    printTestValueNot(node: any): string | undefined {
+        if (!this.rustTestVecHelpersEnabled(node) || this.isBooleanPosition(node)
+            || this.unwrapParens(this.rustClimbLogicalWrappers(node)) !== node || this.rustTestIsNativeBoolAssignTarget(node)) return undefined;
         return `Value::Bool(!${this.printCondition(node.operand, 0)})`;
     }
-    printH142R06TestAssertCall(node: any, identation: number): string | undefined {
-        if (!this.rustH140R07Enabled(node) || !isIdentifier(node.expression) || String(node.expression.text) !== 'assert' || node.arguments.length < 1) return undefined;
+    printTestAssertCall(node: any, identation: number): string | undefined {
+        if (!this.rustTestVecHelpersEnabled(node) || !isIdentifier(node.expression) || String(node.expression.text) !== 'assert' || node.arguments.length < 1) return undefined;
         const cond = this.printCondition(node.arguments[0], 0).trim();
         const rest = node.arguments.slice(1).map((a: any) => this.printNode(a, identation).trim());
         return `assert(${[ cond, ...rest ].join(', ')})`;
     }
-    private rustH142R06IsNegated(node: any): boolean {
+    private rustTestIsNegated(node: any): boolean {
         let current: any = node;
         while (current.parent !== undefined && isParenthesizedExpression(current.parent)) current = current.parent;
         return current.parent?.kind === SyntaxKind.PrefixUnaryExpression && current.parent.operator === SyntaxKind.ExclamationToken;
     }
-    private rustH142R06TextIsNativeBool(text: string): boolean {
+    private rustTestTextIsNativeBool(text: string): boolean {
         if (text === 'true' || text === 'false') return true;
         if (/^!?matches!\(/.test(text)) return true;
         if (/\.(?:is_some|is_none)\(\)$/.test(text)) return true;
         return /^![^=]/.test(text);
     }
-    printH142R06TestCondition(node: any, printedExpr: string): string | undefined {
-        if (!this.rustH140R07Enabled(node)) return undefined;
+    printTestCondition(node: any, printedExpr: string): string | undefined {
+        if (!this.rustTestVecHelpersEnabled(node)) return undefined;
         const inner: any = this.unwrapParens(node);
         if (inner === undefined) return undefined;
         if (inner.kind === SyntaxKind.TrueKeyword) return 'true';
@@ -35477,48 +35477,48 @@ export class RustTranspiler extends BaseTranspiler {
             }
             if (scalarKind === 'obool' || this.rustNilLocalKind(decl) === 'bool') {
                 const cond = `${trimmed} == Some(true)`;
-                return this.rustH142R06IsNegated(node) ? `(${cond})` : cond;
+                return this.rustTestIsNegated(node) ? `(${cond})` : cond;
             }
         }
         if (isCallExpression(inner)) {
-            if (isIdentifier(inner.expression) && RustTranspiler.H142R06_BOOL_FREE_FNS.has(String(inner.expression.text))) return trimmed;
-            if (isPropertyAccessExpression(inner.expression) && RustTranspiler.H142R06_BOOL_METHODS.has(String(inner.expression.name.text))) return trimmed;
+            if (isIdentifier(inner.expression) && RustTranspiler.RUST_TEST_BOOL_FREE_FNS.has(String(inner.expression.text))) return trimmed;
+            if (isPropertyAccessExpression(inner.expression) && RustTranspiler.RUST_TEST_BOOL_METHODS.has(String(inner.expression.name.text))) return trimmed;
             if (this.rustCallPrintsBool(inner)) return trimmed;
         }
-        if (this.rustH142R06TextIsNativeBool(trimmed)) return trimmed;
+        if (this.rustTestTextIsNativeBool(trimmed)) return trimmed;
         const recv = (isBinaryExpression(inner) || inner.kind === SyntaxKind.ConditionalExpression) ? `(${trimmed})` : trimmed;
         const cond = `${recv}.as_bool() == Some(true)`;
-        return this.rustH142R06IsNegated(node) ? `(${cond})` : cond;
+        return this.rustTestIsNegated(node) ? `(${cond})` : cond;
     }
-    private static readonly RUST_H143R02_TEST_OPT_BOOL_READERS: Record<string, { k?: string, any?: string }> = { safeBool: { k: 'safe_bool_k_opt', any: 'safe_bool_opt' } };
-    private rustH143R02OmitOptBoolTail = false;
-    rustH143R02IsSafeMethodsTest(node: any): boolean { return /[\\/]tests?\.safeMethods\.ts$/.test(String(node?.getSourceFile?.()?.fileName ?? '')); }
-    rustH143R02BoolOptReceiverOk(node: any): boolean {
+    private static readonly RUST_TEST_OPT_BOOL_READERS: Record<string, { k?: string, any?: string }> = { safeBool: { k: 'safe_bool_k_opt', any: 'safe_bool_opt' } };
+    private rustOmitOptBoolTail = false;
+    rustIsSafeMethodsTest(node: any): boolean { return /[\\/]tests?\.safeMethods\.ts$/.test(String(node?.getSourceFile?.()?.fileName ?? '')); }
+    rustBoolOptReceiverOk(node: any): boolean {
         const callee: any = node?.expression;
         if (!isPropertyAccessExpression(callee)) return false;
         if (callee.expression.kind === SyntaxKind.ThisKeyword) return true;
-        return isIdentifier(callee.expression) && this.rustCallsTestExchange(node) && !this.rustH143R02IsSafeMethodsTest(node);
+        return isIdentifier(callee.expression) && this.rustCallsTestExchange(node) && !this.rustIsSafeMethodsTest(node);
     }
-    rustH143R02OptBoolWithFallbackText(node: any, fallback: any): string | undefined {
+    rustOptBoolWithFallbackText(node: any, fallback: any): string | undefined {
         const callee: any = node?.expression;
         if (!isPropertyAccessExpression(callee) || callee.expression.kind !== SyntaxKind.ThisKeyword || String(callee.name.text) !== 'safeBool') return undefined;
         if (!isIdentifier(fallback) || this.literalKindOfNode(fallback) !== undefined || !this.printsValueExpression(fallback)) return undefined;
         const key: any = node.arguments?.[1];
         if (key === undefined || isStringLiteralLikeNode(key)) return undefined;
         const savedBool = this.rustOptBoolReading;
-        const savedOmit = this.rustH143R02OmitOptBoolTail;
+        const savedOmit = this.rustOmitOptBoolTail;
         this.rustOptBoolReading = true;
-        this.rustH143R02OmitOptBoolTail = true;
+        this.rustOmitOptBoolTail = true;
         let text: string | undefined;
-        try { text = this.rustOptReaderCallText(node); } finally { this.rustOptBoolReading = savedBool; this.rustH143R02OmitOptBoolTail = savedOmit; }
+        try { text = this.rustOptReaderCallText(node); } finally { this.rustOptBoolReading = savedBool; this.rustOmitOptBoolTail = savedOmit; }
         if (text === undefined) return undefined;
         const fbText = this.printNode(fallback, 0).trim();
         return `${text}.or(${fbText}.as_bool())`;
     }
-    rustH143R02OptBoolTruthiness(node: any): string | undefined {
+    rustOptBoolTruthiness(node: any): string | undefined {
         const inner: any = this.unwrapParens(node);
         if (inner === undefined || !isCallExpression(inner) || !isPropertyAccessExpression(inner.expression)) return undefined;
-        if (String(inner.expression.name.text) !== 'safeBool' || !this.rustH143R02BoolOptReceiverOk(inner)) return undefined;
+        if (String(inner.expression.name.text) !== 'safeBool' || !this.rustBoolOptReceiverOk(inner)) return undefined;
         const args: any[] = Array.from(inner.arguments ?? []);
         if (args.length === 2) {
             const text = this.rustOptBoolReaderText('obool', inner);
@@ -35529,17 +35529,17 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return undefined;
     }
-    rustH143R02OptBoolNullCompare(other: any, operator: string): string | undefined {
+    rustOptBoolNullCompare(other: any, operator: string): string | undefined {
         const inner: any = this.unwrapParens(other);
         if (inner === undefined || !isCallExpression(inner) || !isPropertyAccessExpression(inner.expression)) return undefined;
-        if (String(inner.expression.name.text) !== 'safeBool' || (inner.arguments?.length ?? 0) !== 2 || !this.rustH143R02BoolOptReceiverOk(inner)) return undefined;
+        if (String(inner.expression.name.text) !== 'safeBool' || (inner.arguments?.length ?? 0) !== 2 || !this.rustBoolOptReceiverOk(inner)) return undefined;
         const text = this.rustOptBoolReaderText('obool', inner);
         return text !== undefined ? `${text}.${operator === '==' ? 'is_none' : 'is_some'}()` : undefined;
     }
-    rustH143R02OptBoolLiteralCompare(other: any, operator: string, value: string): string | undefined {
+    rustOptBoolLiteralCompare(other: any, operator: string, value: string): string | undefined {
         const inner: any = this.unwrapParens(other);
         if (inner === undefined || !isCallExpression(inner) || !isPropertyAccessExpression(inner.expression)) return undefined;
-        if (String(inner.expression.name.text) !== 'safeBool' || !this.rustH143R02BoolOptReceiverOk(inner)) return undefined;
+        if (String(inner.expression.name.text) !== 'safeBool' || !this.rustBoolOptReceiverOk(inner)) return undefined;
         const args: any[] = Array.from(inner.arguments ?? []);
         if (args.length === 2) {
             const text = this.rustOptBoolReaderText('obool', inner);
@@ -35551,13 +35551,13 @@ export class RustTranspiler extends BaseTranspiler {
         }
         return undefined;
     }
-    rustH143R02IsSafeBoolInit(init: any): boolean {
+    rustIsSafeBoolInit(init: any): boolean {
         const n: any = this.unwrapParens(init);
         return n !== undefined && isCallExpression(n) && isPropertyAccessExpression(n.expression)
-            && String(n.expression.name.text) === 'safeBool' && this.rustH143R02BoolOptReceiverOk(n);
+            && String(n.expression.name.text) === 'safeBool' && this.rustBoolOptReceiverOk(n);
     }
     rustBoxedOptBoolCall(node: any, receiver: string, methodName: string, fixed: number, firstArg: string, requiredArgs: string, checkRecv: boolean): string | undefined {
-        if (methodName !== 'safeBool' || fixed !== 2 || this.rustOptReaderPrint.has(node) || this.rustScalarSolving.size > 0 || (checkRecv && !this.rustH143R02BoolOptReceiverOk(node))) return undefined;
+        if (methodName !== 'safeBool' || fixed !== 2 || this.rustOptReaderPrint.has(node) || this.rustScalarSolving.size > 0 || (checkRecv && !this.rustBoolOptReceiverOk(node))) return undefined;
         const args: any[] = Array.from(node.arguments ?? []);
         const isTwo = args.length === 2;
         if (!isTwo && !(args.length === 3 && this.literalKindOfNode(this.unwrapParens(args[2])) === 'boolean')) return undefined;
@@ -35571,13 +35571,14 @@ export class RustTranspiler extends BaseTranspiler {
         if (isTwo) return `${call}.map_or(Value::Null, Value::Bool)`;
         return `Value::Bool(${call}.unwrap_or(${this.unwrapParens(args[2]).kind === SyntaxKind.TrueKeyword ? 'true' : 'false'}))`;
     }
-    rustH143R04KeyToString(expr: string): string {
+    rustKeyToString(expr: string): string {
         const t = expr.trim();
         return /^[A-Za-z_][A-Za-z0-9_]*$/.test(t) ? `${t}.to_string()` : `(${t}).to_string()`;
     }
 }
 
-// ==== Unused Mut Pass ====
+// ==== Self-Tests & Exports ====
+// --- Unused Mut Pass ---
 // Final text pass over printed Rust: `let mut x` becomes `let x` when nothing in the binding's scope can mutate x.
 // Any doubt (reassignment, `&mut x`, a method outside the read-only list, an index store, a call of x) keeps `mut`.
 
