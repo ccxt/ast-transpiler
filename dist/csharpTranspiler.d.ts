@@ -150,7 +150,7 @@ export declare class CSharpTranspiler extends BaseTranspiler {
     csharpReferenceFieldType(node: any): string | undefined;
     csharpDeclaredBaseFieldType(name: string): string | undefined;
     csharpDeclaredMember(node: any, owner: 'this' | 'client', name: string): CsharpDeclaredMember | undefined;
-    csharpIdentifierIsWritten(node: any): boolean;
+    identifierIsWritten(node: any): boolean;
     csharpTypedForCounterIncrement(node: any, initializer: string): boolean;
     csharpIdentifierPrintsBool(node: any): boolean;
     csharpTypeHasValueScalar(type: any): boolean;
@@ -168,7 +168,7 @@ export declare class CSharpTranspiler extends BaseTranspiler {
     csharpTypeOfInitializer(initializer: any): string | undefined;
     csharpClassIsOrExtends(cls: any, owner: any): boolean;
     csharpCheckerTypeIsStringOrNull(checker: any, expression: any): boolean;
-    csharpTypeNameIsShadowed(scope: any, csharpType: string): boolean;
+    typeNameIsShadowed(scope: any, csharpType: string): boolean;
     csharpTypeIsList(csharpType: string): boolean;
     csharpTypeIsStringType(csharpType: string): boolean;
     csharpReceiverBinding(receiver: any): import("typescript/ast").DeclarationBase;
@@ -214,9 +214,9 @@ export declare class CSharpTranspiler extends BaseTranspiler {
     csharpNativeModLiteralEquality(left: any, right: any, isEquality: boolean): string | undefined;
     printSliceCall(node: any, identation: any, name?: any, parsedArg?: any, parsedArg2?: any): string;
     csharpNativeSliceCall(node: any, name: any): string;
-    csharpSliceLiteralBound(node: any): any;
-    csharpSliceBoundExpression(value: any, length: any): string;
-    csharpSliceBoundOperand(node: any, isEnd?: boolean): {
+    sliceLiteralBound(node: any): any;
+    sliceBoundExpression(value: any, length: any): string;
+    sliceBoundOperand(node: any, isEnd?: boolean): {
         kind: string;
         value: any;
         text?: undefined;
@@ -244,7 +244,7 @@ export declare class CSharpTranspiler extends BaseTranspiler {
     csharpStringMethodReceiver(node: any, name: any): any;
     printIncludesCall(node: any, identation: any, name?: any, parsedArg?: any): string;
     printIndexOfCall(node: any, identation: any, name?: any, parsedArg?: any): string;
-    csharpNativeIndexOfCall(node: any, name?: any, parsedArg?: any): string | undefined;
+    nativeIndexOfCall(node: any, name?: any, parsedArg?: any): string | undefined;
     csharpIndexOfReceiverHoldsString(node: any, receiver: any, declared: any): boolean;
     csharpIndexOfReceiverIsCheckedString(receiver: any): boolean;
     csharpNativeIndexOfNeedle(key: any, printed?: any): string | undefined;
@@ -268,7 +268,7 @@ export declare class CSharpTranspiler extends BaseTranspiler {
     printPadStartCall(node: any, identation: any, name: any, parsedArg: any, parsedArg2: any): string;
     printDateNowCall(node: any, identation: any): string;
     csharpLengthReceiverIdentifier(node: any): any;
-    csharpIsAssignmentOperator(kind: any): boolean;
+    isAssignmentOperator(kind: any): boolean;
     printPostFixUnaryExpression(node: any, identation: any): string;
     printPrefixUnaryExpression(node: any, identation: any): any;
     csharpBoolCallTyped(node: any): boolean;
@@ -362,7 +362,7 @@ export declare class CSharpTranspiler extends BaseTranspiler {
     csharpBoolOptionSlotCall(call: any, target?: any): boolean;
     printDeleteExpression(node: any, identation: any): string;
     printNewExpression(node: any, identation: any): string;
-    h30t01BindingCall(ifStatement: any): any;
+    arrayGuardBindingCall(ifStatement: any): any;
     csharpIsArrayLengthGuard(ifStatement: any): string | undefined;
     csharpIsArrayGuardedLengthRead(identifier: any, ifStatement: any, negated: boolean): boolean;
     csharpIsArrayGuardedLength(expression: any): string | undefined;
@@ -372,8 +372,8 @@ export declare class CSharpTranspiler extends BaseTranspiler {
     csharpDeclaredDictCallKeyRead(expression: any, argumentExpression: any): string | undefined;
     csharpStringMethodReturnsString(expr: any, printed: string): boolean;
     csharpNativeParseJsonCall(node: any): string | undefined;
-    csharpH141C02CacheOrSideLength(expression: any): string | undefined;
-    csharpH141C02ConjArrayGuardLength(expression: any): string | undefined;
+    csharpCacheOrSideLength(expression: any): string | undefined;
+    csharpConjArrayGuardLength(expression: any): string | undefined;
     csharpH141C02FindConjArrayCall(expr: any, targetIdent: any): any;
     printConstructorDeclaration(node: any, identation: any): string;
     printBlock(node: any, identation: any, chainBlock?: boolean): string;
@@ -455,7 +455,7 @@ export declare class CSharpTranspiler extends BaseTranspiler {
     csharpDestructuringTempType(initializer: any): string | undefined;
     csharpDestructuringTempNeedsCast(initializer: any, printedExpression: string): boolean;
     csharpConditionOperandType(node: any): string;
-    csharpNativeCondition(node: any, identation: any): string;
+    nativeCondition(node: any, identation: any): string;
     csharpNegatedConditionOperand(operand: any): string;
     csharpConditionPositionAllowsNative(node: any): boolean;
     csharpBooleanReturnType(node: any): string | undefined;
@@ -470,7 +470,7 @@ export declare class CSharpTranspiler extends BaseTranspiler {
     csharpTextHasTopLevelConditional(text: string): boolean;
     csharpPrintedConditionIsBoolean(text: string): boolean;
     printIfStatement(node: any, identation: any): string;
-    csharpDeclaredLocalType(node: any): string | undefined;
+    declaredLocalType(node: any): string | undefined;
     csharpDeclaredLocalValueType(node: any): string | undefined;
     csharpIsSafeFiniteDoubleLocal(ident: any): boolean;
     csharpTernaryNullGuardAdmitsRead(node: any, symbol: any): boolean;
@@ -509,15 +509,15 @@ export declare class CSharpTranspiler extends BaseTranspiler {
     csharpDictOrNullTupleSlot(node: any, depth: number): boolean;
     csharpMemberKeyVariable(key: any): string;
     csharpLocalHoldsInferredCollection(declaration: any): boolean;
-    csharpLocalIsSafeToType(scope: any, declaration: any, varName: string, csharpType: string, safeAccessor?: boolean): boolean;
+    localIsSafeToType(scope: any, declaration: any, varName: string, csharpType: string, safeAccessor?: boolean): boolean;
     csharpBoolOptionSlotTarget(pattern: any): any;
     csharpBoolOptionSlotWriteIsTyped(pattern: any): boolean;
     printThrowStatement(node: any, identation: any): string;
-    h30t01GuardedIf(listName: Node, call: any): any;
-    h30t01IsArrayBinding(node: any, parsedArg: any): string | undefined;
-    h30c05GuardingIf(call: any): any;
-    h30c05BoundListLoopRead(expression: any, argumentExpression: any): string | undefined;
-    h30c05JsonValueLocal(x: any): boolean;
+    arrayGuardBindingIf(listName: Node, call: any): any;
+    arrayGuardIsArrayBinding(node: any, parsedArg: any): string | undefined;
+    boundListGuardingIf(call: any): any;
+    boundListLoopRead(expression: any, argumentExpression: any): string | undefined;
+    isJsonValueLocal(x: any): boolean;
     csharpIsArrayGuardIndex(index: any): boolean;
     csharpIsArrayGuardReads(range: any, declaration: any): any[];
     csharpIsArrayGuardStable(ifStatement: any, declaration: any): boolean;
@@ -552,14 +552,14 @@ export declare class CSharpTranspiler extends BaseTranspiler {
     csharpFindTypeOfStringGuard(expr: any, argName: string): any;
     csharpStringGuardJsonParseBinding(call: any): string | undefined;
     csharpStringGuardFixIdentName(node: any): string | undefined;
-    csharpH141C02ConjGuardIf(call: any): any;
+    csharpConjGuardIf(call: any): any;
     csharpH141C02ConjArrayGuardName(call: any): string | undefined;
     binaryExpressionsWrappers: any;
     csharpMethodsByName(classDecl: any): Map<string, Node>;
     csharpIsSameDeclaration(identifier: any, declaration: any): boolean;
     csharpWalkIdentifiers(node: any, visit: any): void;
     csharpIsWriteTarget(node: any): boolean;
-    csharpEnclosingClass(node: any): any | undefined;
+    enclosingClass(node: any): any | undefined;
     csharpContains(outer: any, inner: any): boolean;
     csharpHandlerMessageType(param: any): string | undefined;
     csharpIsHandlerMessageIdentifier(node: any): boolean;
@@ -697,12 +697,12 @@ export declare class CSharpTranspiler extends BaseTranspiler {
     csharpAnnotatedReturnType(node: any, cache: WeakMap<Node, string | undefined>, self: (n: any) => string | undefined, classify: (members: readonly any[]) => string | undefined, veto?: (result: string) => boolean): string | undefined;
     csharpQuotedLiteralEnd(text: string, start: number): number;
     csharpMatchingParenIndex(text: string, start: number): number;
-    csharpIsStringFieldFunctionTest(condition: any): boolean;
+    isStringFieldFunctionTest(condition: any): boolean;
     csharpParameterDeclaration(node: any): ParameterDeclaration | undefined;
     csharpParameterOperandType(node: any): string | undefined;
     csharpDeclarationPrintsNullComparable(declaration: any): boolean;
     csharpDeclarationHasValueScalar(declaration: any): boolean;
-    csharpNumericLiteralKind(node: any): string | undefined;
+    numericLiteralKind(node: any): string | undefined;
     csharpDeclaredTypeOfBinding(node: any): string | undefined;
     csharpIsNullComparableType(csharpType: any): boolean;
     csharpOperandIsNullComparable(node: any): boolean;
@@ -711,7 +711,7 @@ export declare class CSharpTranspiler extends BaseTranspiler {
     csharpResolvedReadType(node: any): string | undefined;
     csharpPrintedBoolParamType(node: any): string | undefined;
     csharpDeclaredNullTestType(node: any): string | undefined;
-    csharpIntegerLiteralKind(node: any): string | undefined;
+    integerLiteralKind(node: any): string | undefined;
     csharpNumericKindHoldsLiteral(callKind: string, literalKind: string): boolean;
     csharpExpressionTypeOf(node: any): string | undefined;
     csharpOperandIsNumberLiteralUnion(operand: any): boolean;
@@ -801,7 +801,7 @@ export declare class CSharpTranspiler extends BaseTranspiler {
     csharpDictionaryIndexWriteNeedsNoCast(node: any): boolean | undefined;
     csharpPascalName(name: string): string;
     csharpNativeStringKey(key: any): string | undefined;
-    csharpIsDictionaryType(type: any): boolean;
+    isDictionaryType(type: any): boolean;
     csharpNullableDictionaryType(type: any): boolean;
     csharpIsAnyValuedDictionaryType(type: any): boolean;
     csharpNativeDictionaryReceiver(obj: any): {
@@ -836,30 +836,30 @@ export declare class CSharpTranspiler extends BaseTranspiler {
     csharpIsPlainRead(node: any): boolean;
     csharpDeclaredKeyType(key: any): string | undefined;
     csharpInt64ListLiteralRead(expression: any, argumentExpression: any): string | undefined;
-    h30t01BindingName(name: string): string;
-    h30t01BoundListArg(call: any, argument: any): string | undefined;
-    h30c05BoundListTest(call: any): string | undefined;
-    h30c05Name(ifStatement: any): string;
-    h30c05BoundListName(expression: any): string | undefined;
-    h30c05JsonOrigin(receiver: any): boolean;
-    h30c05WritesAll(scope: any, declaration: any, accept: any): boolean;
-    h30c05AssignedBeforeUse(scope: any, declaration: any): boolean;
+    arrayGuardBindingName(name: string): string;
+    arrayGuardBoundListArg(call: any, argument: any): string | undefined;
+    boundListTest(call: any): string | undefined;
+    boundListBindingName(ifStatement: any): string;
+    boundListName(expression: any): string | undefined;
+    hasJsonResponseOrigin(receiver: any): boolean;
+    allDeclarationWritesMatch(scope: any, declaration: any, accept: any): boolean;
+    jsonLocalAssignedBeforeUse(scope: any, declaration: any): boolean;
     csharpNonNullIntegerSumArgument(argument: any): string | undefined;
     csharpAnnotatedListReceiverType(node: any): string | undefined;
     csharpDeclaredDictListElementRead(node: any): string | undefined;
     csharpUnindexedFilterToArray(node: any, identation: any): string | undefined;
     csharpSortListTernary(node: any): string | undefined;
     csharpDeadListStringTypeOfTest(condition: any): boolean;
-    h131c02TypedDictToReadOnlyListArg(argument: any, text: string): {
+    typedDictToReadOnlyListArg(argument: any, text: string): {
         text: string;
         tight: boolean;
     } | undefined;
-    h131c02PromiseAllSafeListTargets(statements: any, index: number, declaration: any, elements: any): string[] | undefined;
+    promiseAllSafeListTargets(statements: any, index: number, declaration: any, elements: any): string[] | undefined;
     csharpJsonStringIdentType(arg: any): string | undefined;
     csharpEnclosingTypeOfStringIf(typeOfBinary: any): {
         ifStmt: any;
         argName: string;
     } | undefined;
-    csharpH141C02NewClassName(ident: any): string | undefined;
+    csharpNewClassName(ident: any): string | undefined;
     csharpH143C04ToArray(node: any): string | undefined;
 }
