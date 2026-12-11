@@ -429,7 +429,7 @@ function csharpCensusSourceFiles(program): any[] {
     return files;
 }
 function csharpMultiMapAdd(table: Map<string, any[]>, key: string, value: any) { const row = table.get(key); if (row === undefined) { table.set(key, [ value ]); } else { row.push(value); } }
-const H30_T01_BOUND_LIST_CALLEES = [ 'parseTickersList', 'parseLastPricesList', 'parseTrades' ];
+const BOUND_LIST_CALLEES = [ 'parseTickersList', 'parseLastPricesList', 'parseTrades' ];
 const CSHARP_BASE_LIST_PARAM_DICT_OVERRIDES: { [name: string]: number[] } = { parseOHLCVs: [ 0 ], };
 function csharpListParamInTradingTier (node): boolean {
     const owner: any = findAncestor(node, (n) => isClassDeclaration(n));
@@ -860,14 +860,14 @@ export class CSharpTranspiler extends BaseTranspiler {
         const root = csharpRuntimeRoot(node);
         return (root === undefined) ? undefined : csharpReadDeclaredMembers(root, owner).get(name);
     }
-    csharpIdentifierIsWritten(node): boolean {
+    identifierIsWritten(node): boolean {
         const parent: any = node.parent;
         if (parent === undefined) { return false; }
-        if (parent.kind === SyntaxKind.BinaryExpression && parent.left === node && this.csharpIsAssignmentOperator(parent.operatorToken.kind)) { return true; }
+        if (parent.kind === SyntaxKind.BinaryExpression && parent.left === node && this.isAssignmentOperator(parent.operatorToken.kind)) { return true; }
         if ((parent.kind === SyntaxKind.PrefixUnaryExpression || parent.kind === SyntaxKind.PostfixUnaryExpression) && (parent.operator === SyntaxKind.PlusPlusToken || parent.operator === SyntaxKind.MinusMinusToken)) return true;
         if (parent.kind === SyntaxKind.ArrayLiteralExpression || parent.kind === SyntaxKind.PropertyAccessExpression) {
             const grand: any = parent.parent;
-            return grand?.kind === SyntaxKind.BinaryExpression && grand.left === parent && this.csharpIsAssignmentOperator(grand.operatorToken.kind);
+            return grand?.kind === SyntaxKind.BinaryExpression && grand.left === parent && this.isAssignmentOperator(grand.operatorToken.kind);
         }
         return false;
     }
@@ -939,9 +939,9 @@ export class CSharpTranspiler extends BaseTranspiler {
         return declaration === undefined ? undefined : this.csharpTypedLocals.get(declaration);
     }
     csharpTypedLengthExpression(expression): string | undefined {
-        const h30c05 = this.h30c05BoundListName(expression); if (h30c05 !== undefined) { return `${h30c05}.Count`; }
+        const boundListResult = this.boundListName(expression); if (boundListResult !== undefined) { return `${boundListResult}.Count`; }
         const guardName = this.csharpIsArrayGuardName(expression); if (guardName !== undefined) { return `${guardName}.Count`; }
-        const cacheLen = this.csharpH141C02CacheOrSideLength(expression); if (cacheLen !== undefined) { return cacheLen; }
+        const cacheLen = this.csharpCacheOrSideLength(expression); if (cacheLen !== undefined) { return cacheLen; }
         if (csharpListParamDeclaration(this, expression)) {
             const declared = this.csharpDeclaredLengthExpression(expression);
             if (declared !== undefined) { return declared; }
@@ -1104,7 +1104,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         const members = type.isUnionType() ? type.getTypes() : [ type ];
         return members.every((m) => ((m.flags & (TypeFlags.Undefined | TypeFlags.Null)) !== 0) || this.isStringType(m.flags));
     }
-    csharpTypeNameIsShadowed(scope, csharpType: string): boolean {
+    typeNameIsShadowed(scope, csharpType: string): boolean {
         if (scope === undefined) { return false; }
         let relevant = csharpTypeNamesRelevantCache.get(csharpType);
         if (relevant === undefined) {
@@ -1248,7 +1248,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         const cached = this.csharpHandlerCalled.get(method);
         if (cached !== undefined) { return cached; }
         let called = true; // no symbol answer: keep the box
-        const cls = this.csharpEnclosingClass(method);
+        const cls = this.enclosingClass(method);
         let file: any;
         try { file = method.getSourceFile(); } catch (e) { file = undefined; }
         if ((cls !== undefined) && (file !== undefined)) {
@@ -1314,7 +1314,7 @@ export class CSharpTranspiler extends BaseTranspiler {
     printArgsForCallExpression(node, identation) {
         const printed = this.csharpListParamArgs(node, identation);
         if (node.kind === SyntaxKind.CallExpression && node.arguments?.length > 0 && printed.length > 0) {
-            const bound = this.h30t01BoundListArg(node, this.csharpUnwrapAssertion(node.arguments[0]));
+            const bound = this.arrayGuardBoundListArg(node, this.csharpUnwrapAssertion(node.arguments[0]));
             if (bound !== undefined) { printed[0] = bound; }
         }
         return this.csharpCallSiteArgs(node, printed);
@@ -1357,7 +1357,7 @@ export class CSharpTranspiler extends BaseTranspiler {
             return { text: '((string)' + this.csharpCastOperand(argument, text) + ')', tight: true };
         }
         if (wanted === 'IList<object>') { return test ? undefined : this.csharpTypedCollectionToListArg(argument, text); }
-        if (wanted === 'IReadOnlyList<object>') { return test ? undefined : this.h131c02TypedDictToReadOnlyListArg(argument, text); }
+        if (wanted === 'IReadOnlyList<object>') { return test ? undefined : this.typedDictToReadOnlyListArg(argument, text); }
         if (wanted === 'IList<Int64>') {
             const listNode = this.csharpCallSiteOperand(argument);
             if (isArrayLiteralExpression(listNode) && listNode.elements.every((e) => isNumericLiteral(e) && /^\d+$/.test((e as any).text))) {
@@ -1443,7 +1443,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         if (!isPropertyAccessExpression(callee) || (callee.expression.kind !== SyntaxKind.ThisKeyword) || !isIdentifier(callee.name) || (callee.name.text !== 'omit') || (call.arguments.length !== 2) || !isStringLiteral(call.arguments[1])) return false;
         const receiver = this.csharpUnparenthesized(call.arguments[0]);
         const binding: any = isIdentifier(receiver) ? this.csharpReceiverBinding(receiver) : undefined;
-        const type = ((binding !== undefined) && isVariableDeclaration(binding)) ? (this.csharpResolvedReadType(receiver) ?? this.csharpDeclaredLocalType(receiver)) : undefined;
+        const type = ((binding !== undefined) && isVariableDeclaration(binding)) ? (this.csharpResolvedReadType(receiver) ?? this.declaredLocalType(receiver)) : undefined;
         return (typeof type === 'string') && /^I?Dictionary<string, object>$/.test(type.trim());
     }
     csharpProFileCallKinds(method, index: number, dict = false): string[] | undefined {
@@ -1540,7 +1540,7 @@ export class CSharpTranspiler extends BaseTranspiler {
             if (written || (n === undefined)) { return; }
             const parent = n.parent;
             if (isIdentifier(n) && (n.text === argument.text) && parent !== undefined
-                && ((isBinaryExpression(parent) && (parent.left === n) && this.csharpIsAssignmentOperator(parent.operatorToken.kind))
+                && ((isBinaryExpression(parent) && (parent.left === n) && this.isAssignmentOperator(parent.operatorToken.kind))
                     || isPostfixUnaryExpression(parent) || isPrefixUnaryExpression(parent))) {
                 written = true;
                 return;
@@ -1582,7 +1582,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         const rightKind = this.csharpScalarFieldKind(right);
         if ((leftKind === undefined) === (rightKind === undefined)) { return undefined; }
         const fieldKind = (leftKind === undefined) ? rightKind : leftKind;
-        const literalKind = this.csharpIntegerLiteralKind((leftKind === undefined) ? left : right);
+        const literalKind = this.integerLiteralKind((leftKind === undefined) ? left : right);
         if ((literalKind === undefined) || !this.csharpNumericKindHoldsLiteral(fieldKind, literalKind)) { return undefined; }
         return isEquality ? `(${leftText} == ${rightText})` : `(${leftText} != ${rightText})`;
     }
@@ -1604,7 +1604,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         const modIsLeft = isBinaryExpression(l) && (l.operatorToken.kind === SyntaxKind.PercentToken);
         const mod = modIsLeft ? l : r;
         const literal = modIsLeft ? r : l;
-        if (!isBinaryExpression(mod) || (mod.operatorToken.kind !== SyntaxKind.PercentToken) || (this.csharpIntegerLiteralKind(literal) === undefined)) { return undefined; }
+        if (!isBinaryExpression(mod) || (mod.operatorToken.kind !== SyntaxKind.PercentToken) || (this.integerLiteralKind(literal) === undefined)) { return undefined; }
         const int64 = (n) => CSHARP_INT64_LIKE_TYPES.has(this.csharpArithmeticOperandType(n) as string);
         const operand = (n) => isIdentifier(n) && int64(n);
         const divisor = mod.right;
@@ -1624,10 +1624,10 @@ export class CSharpTranspiler extends BaseTranspiler {
     csharpNativeSliceCall(node, name) {
         const args = node?.arguments ?? [];
         if ((args.length < 1) || (args.length > 2)) { return undefined; }
-        const startBound = this.csharpSliceBoundOperand(args[0], false);
+        const startBound = this.sliceBoundOperand(args[0], false);
         if (startBound === undefined) { return undefined; }
         const hasEnd = args.length === 2;
-        const endBound = hasEnd ? this.csharpSliceBoundOperand(args[1], true) : { kind: 'open' };
+        const endBound = hasEnd ? this.sliceBoundOperand(args[1], true) : { kind: 'open' };
         if (endBound === undefined) { return undefined; }
         const openEnd = (endBound.kind === 'open');
         const start = (startBound.kind === 'literal') ? startBound.value : undefined;
@@ -1640,14 +1640,14 @@ export class CSharpTranspiler extends BaseTranspiler {
         const isString = (kind === 'string');
         const cast = (isString && name.startsWith('((string)')) ? name : `((${isString ? 'string' : 'List<object>'})${name})`;
         const length = `${cast}.${isString ? 'Length' : 'Count'}`;
-        const from = (start !== undefined) ? this.csharpSliceBoundExpression(start, length) : this.csharpSliceClampExpression(startBound, length);
+        const from = (start !== undefined) ? this.sliceBoundExpression(start, length) : this.csharpSliceClampExpression(startBound, length);
         const guard = `(${this.csharpNullComparison(name, true)} ? null : `;
         const method = isString ? 'Substring' : 'GetRange';
         if (!hasEnd || openEnd) {
             const open = isString ? `Substring(${from})` : `GetRange(${from}, ${from === '0' ? length : `${length} - ${from}`})`;
             return `${guard}${cast}.${open})`;
         }
-        const to = (end !== undefined) ? this.csharpSliceBoundExpression(end, length) : this.csharpSliceClampExpression(endBound, length);
+        const to = (end !== undefined) ? this.sliceBoundExpression(end, length) : this.csharpSliceClampExpression(endBound, length);
         const literals = (start !== undefined) && (end !== undefined);
         const ordered = literals && ((start === 0) || ((start >= 0) && (end >= 0) && (start <= end)) || ((start < 0) && (end < 0) && (start <= end)));
         let count = ordered ? `${to} - ${from}` : `Math.Max(${to} - ${from}, 0)`;
@@ -1658,7 +1658,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         }
         return `${guard}${cast}.${method}(${from}, ${count}))`;
     }
-    csharpSliceLiteralBound(node) {
+    sliceLiteralBound(node) {
         if (node === undefined) { return undefined; }
         if (isNumericLiteral(node)) {
             const text = String(node.text);
@@ -1666,12 +1666,12 @@ export class CSharpTranspiler extends BaseTranspiler {
             const value = Number(text);
             return value <= 2147483647 ? value : undefined;
         }
-        if (isPrefixUnaryExpression(node) && (node.operator === SyntaxKind.MinusToken)) { const inner = this.csharpSliceLiteralBound(node.operand); return inner === undefined ? undefined : -inner; }
+        if (isPrefixUnaryExpression(node) && (node.operator === SyntaxKind.MinusToken)) { const inner = this.sliceLiteralBound(node.operand); return inner === undefined ? undefined : -inner; }
         return undefined;
     }
-    csharpSliceBoundExpression(value, length) { if (value === 0) { return '0'; } return value > 0 ? `Math.Min(${value}, ${length})` : `Math.Max(${length} - ${-value}, 0)`; }
-    csharpSliceBoundOperand(node, isEnd = false) {
-        const literal = this.csharpSliceLiteralBound(node);
+    sliceBoundExpression(value, length) { if (value === 0) { return '0'; } return value > 0 ? `Math.Min(${value}, ${length})` : `Math.Max(${length} - ${-value}, 0)`; }
+    sliceBoundOperand(node, isEnd = false) {
+        const literal = this.sliceLiteralBound(node);
         if (literal !== undefined) { return { kind: 'literal', value: literal }; }
         if (isEnd && this.csharpOperandIsNullLiteral(node)) { return { kind: 'open' }; }
         const arithmetic = this.csharpSliceArithmeticBound(node);
@@ -1696,7 +1696,7 @@ export class CSharpTranspiler extends BaseTranspiler {
             const kind = ((left.kind === 'int') && (right.kind === 'int')) ? 'int' : 'Int64';
             return { kind: kind, text: `(${left.text} ${op} ${right.text})` };
         }
-        const literal = this.csharpSliceLiteralBound(node);
+        const literal = this.sliceLiteralBound(node);
         if (literal !== undefined) { return { kind: 'int', text: literal < 0 ? `(${literal})` : String(literal) }; }
         const kind = this.csharpArithmeticOperandKind(this.csharpArithmeticOperandType(node));
         const raw = this.csharpArithmeticOperandType(node);
@@ -1709,7 +1709,7 @@ export class CSharpTranspiler extends BaseTranspiler {
             const op = node.operatorToken?.kind;
             return ((op === SyntaxKind.PlusToken) || (op === SyntaxKind.MinusToken)) && this.csharpSliceArithmeticOperandsArePure(node.left) && this.csharpSliceArithmeticOperandsArePure(node.right);
         }
-        if (this.csharpSliceLiteralBound(node) !== undefined) { return true; }
+        if (this.sliceLiteralBound(node) !== undefined) { return true; }
         if (!this.csharpSliceReceiverIsSideEffectFree(node)) { return false; }
         const type = this.csharpArithmeticOperandType(node);
         return (type !== undefined) && (type.endsWith('?') === false);
@@ -1741,11 +1741,11 @@ export class CSharpTranspiler extends BaseTranspiler {
     }
     printIncludesCall(node, identation, name = undefined, parsedArg = undefined) { return `${name}.Contains(${parsedArg})`; }
     printIndexOfCall(node, identation, name = undefined, parsedArg = undefined) {
-        const native = this.csharpNativeIndexOfCall(node, name, parsedArg);
+        const native = this.nativeIndexOfCall(node, name, parsedArg);
         if (native !== undefined) { return native; }
         return `${this.INDEXOF_WRAPPER_OPEN}${name}, ${parsedArg}${this.INDEXOF_WRAPPER_CLOSE}`;
     }
-    csharpNativeIndexOfCall(node, name = undefined, parsedArg = undefined): string | undefined {
+    nativeIndexOfCall(node, name = undefined, parsedArg = undefined): string | undefined {
         const receiver = node?.expression?.expression;
         if (receiver === undefined || name === undefined) { return undefined; }
         const declared = this.csharpExpressionTypeOf(receiver);
@@ -1820,7 +1820,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         }
         return current;
     }
-    csharpIsAssignmentOperator(kind): boolean { return (kind >= SyntaxKind.FirstAssignment) && (kind <= SyntaxKind.LastAssignment); }
+    isAssignmentOperator(kind): boolean { return (kind >= SyntaxKind.FirstAssignment) && (kind <= SyntaxKind.LastAssignment); }
     printPostFixUnaryExpression(node, identation) {
         const {operand, operator} = node;
         if (operand.kind === SyntaxKind.NumericLiteral) { return super.printPostFixUnaryExpression(node, identation); }
@@ -1918,7 +1918,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         case SyntaxKind.NullKeyword: return 'null';
         case SyntaxKind.TrueKeyword:
         case SyntaxKind.FalseKeyword: return 'bool';
-        case SyntaxKind.NumericLiteral: return this.csharpNumericLiteralKind(node);
+        case SyntaxKind.NumericLiteral: return this.numericLiteralKind(node);
         case SyntaxKind.ParenthesizedExpression: return this.csharpEqualityOperandType(node.expression);
         case SyntaxKind.Identifier:
             if (node.text === 'undefined') { return 'null'; }
@@ -1997,8 +1997,8 @@ export class CSharpTranspiler extends BaseTranspiler {
     csharpNativeNumericCallEquality(left, right, leftText: string, rightText: string, isEquality: boolean): string | undefined {
         const leftKind = this.csharpNumericCallKind(left);
         const rightKind = this.csharpNumericCallKind(right);
-        const leftLiteral = (leftKind === undefined) ? this.csharpIntegerLiteralKind(left) : undefined;
-        const rightLiteral = (rightKind === undefined) ? this.csharpIntegerLiteralKind(right) : undefined;
+        const leftLiteral = (leftKind === undefined) ? this.integerLiteralKind(left) : undefined;
+        const rightLiteral = (rightKind === undefined) ? this.integerLiteralKind(right) : undefined;
         const callOnLeft = (leftKind !== undefined) && (rightLiteral !== undefined) && this.csharpNumericKindHoldsLiteral(leftKind, rightLiteral);
         const callOnRight = (rightKind !== undefined) && (leftLiteral !== undefined) && this.csharpNumericKindHoldsLiteral(rightKind, leftLiteral);
         if (!callOnLeft && !callOnRight) { return undefined; }
@@ -2028,7 +2028,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         if ((leftKind === undefined) && (rightKind === undefined)) { return undefined; }
         const arithmeticKind = (leftKind === undefined) ? rightKind : leftKind;
         const other = (leftKind === undefined) ? left : right;
-        const literalKind = this.csharpIntegerLiteralKind(other);
+        const literalKind = this.integerLiteralKind(other);
         const literalText = (leftKind === undefined) ? leftText : rightText;
         const arithmeticText = (leftKind === undefined) ? csharpStripOuterParens(rightText) : csharpStripOuterParens(leftText);
         if ((literalKind !== undefined) && this.csharpNumericKindHoldsLiteral(arithmeticKind, literalKind)) { return isEquality ? `(${arithmeticText} == ${literalText})` : `(${arithmeticText} != ${literalText})`; }
@@ -2041,7 +2041,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         const mod = this.csharpUnparenthesized(modSide);
         if (mod?.kind !== SyntaxKind.BinaryExpression || mod.operatorToken.kind !== SyntaxKind.PercentToken || !isIdentifier(mod.left)) { return undefined; }
         const divisor = csharpLiteralNumericValue(mod.right);
-        const expected = this.csharpIntegerLiteralKind(literal);
+        const expected = this.integerLiteralKind(literal);
         if ((divisor === undefined) || !Number.isInteger(divisor) || (divisor <= 0) || (divisor > 999999999) || (expected === undefined)) { return undefined; }
         const type = this.csharpArithmeticOperandType(mod.left);
         const text = this.printNode(mod.left, 0);
@@ -2561,7 +2561,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         if (this.printNode(node, 0).trim() !== receiverText.trim()) { return undefined; }
         return `(${receiverText}?.${member} ?? 0)`;
     }
-    csharpNativeLengthExpression(expression): string | undefined { return this.csharpTypedLengthExpression(expression) ?? this.csharpIsArrayGuardedLength(expression) ?? this.csharpH141C02ConjArrayGuardLength(expression); }
+    csharpNativeLengthExpression(expression): string | undefined { return this.csharpTypedLengthExpression(expression) ?? this.csharpIsArrayGuardedLength(expression) ?? this.csharpConjArrayGuardLength(expression); }
     csharpLengthReceiverType(expression): string | undefined { return undefined; }
     printAsExpression(node, identation) {
         const type = node.type;
@@ -2581,8 +2581,8 @@ export class CSharpTranspiler extends BaseTranspiler {
         return listOpen + printed.substring('new List<object>'.length);
     }
     printArrayIsArrayCall(node, identation, parsedArg = undefined) {
-        const h30t01 = this.h30t01IsArrayBinding(node, parsedArg); if (h30t01 !== undefined) return h30t01;
-        const h30c05 = this.h30c05BoundListTest(node); if (h30c05 !== undefined) { return h30c05; }
+        const arrayBinding = this.arrayGuardIsArrayBinding(node, parsedArg); if (arrayBinding !== undefined) return arrayBinding;
+        const boundListResult = this.boundListTest(node); if (boundListResult !== undefined) { return boundListResult; }
         const listAssign = this.csharpArrayGuardAssignTest(node); if (listAssign !== undefined) { return listAssign; }
         const guardTest = this.csharpIsArrayGuardTest(node, parsedArg); if (guardTest !== undefined) { return guardTest; }
         const guardedLength = this.csharpIsArrayLengthGuard(this.csharpIsArrayGuardingIf(node));
@@ -2644,7 +2644,7 @@ export class CSharpTranspiler extends BaseTranspiler {
             const isStringOrUnknownKey = this.isStringType(type.flags) || (type.flags === TypeFlags.Any) || (isUnion && (type as any).getTypes().some((t) => this.isStringType(t.flags)));
             if (!isStringOrUnknownKey) { return `${this.printNode(node.expression, 0)}[Convert.ToInt32(${this.printNode(node.argumentExpression, 0)})]`; }
         }
-        if (this.csharpIsPlainIndexWrite(node) && (this.csharpDeclaredLocalType(node.expression) === 'ccxt.pro.ArrayCache')) {
+        if (this.csharpIsPlainIndexWrite(node) && (this.declaredLocalType(node.expression) === 'ccxt.pro.ArrayCache')) {
             const type = this.getChecker().getTypeAtLocation(node.argumentExpression);
             if ((type.flags & (TypeFlags.NumberLike)) !== 0 && (type.flags & TypeFlags.Union) === 0) {
                 return `((IList<object>)${this.printNode(node.expression, 0)})[Convert.ToInt32(${this.printNode(node.argumentExpression, 0)})]`;
@@ -2684,7 +2684,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         const inBound = this.csharpInOpBoundRead(node); if (inBound !== undefined) { return inBound; }
         const int64Read = this.csharpInt64ListLiteralRead(expression, argumentExpression);
         if (int64Read !== undefined) { return int64Read; }
-        const h30c05 = this.h30c05BoundListLoopRead(expression, argumentExpression); if (h30c05 !== undefined) { return h30c05; }
+        const boundListResult = this.boundListLoopRead(expression, argumentExpression); if (boundListResult !== undefined) { return boundListResult; }
         const guardRead = this.csharpIsArrayGuardRead(node); if (guardRead !== undefined) { return guardRead; }
         const tupleSlot = this.csharpTupleElementSlotRead(node); if (tupleSlot !== undefined) { return tupleSlot; }
         const isStringKey = isStringLiteralLikeNode(argumentExpression);
@@ -2760,8 +2760,8 @@ export class CSharpTranspiler extends BaseTranspiler {
         if (cacheMapRead !== undefined) { return cacheMapRead; }
         const dictValues = this.csharpDeclaredDictToArray(node); // toArray of a declared dictionary
         if (dictValues !== undefined) { return dictValues; }
-        const h143ToArray = this.csharpH143C04ToArray(node); // exchange.toArray(dict) / this.toArray(List<object>)
-        if (h143ToArray !== undefined) { return h143ToArray; }
+        const nativeToArray = this.csharpH143C04ToArray(node); // exchange.toArray(dict) / this.toArray(List<object>)
+        if (nativeToArray !== undefined) { return nativeToArray; }
         const listFilter = this.csharpUnindexedFilterToArray(node, identation); // toArray of a list-returning filterByArray
         if (listFilter !== undefined) { return listFilter; }
         const indexedFilter = this.csharpGuardedIndexedFilterToArray(node); // toArray of a guarded indexed filterByArray
@@ -2892,7 +2892,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         const newToken = this.NEW_TOKEN ? this.NEW_TOKEN + " " : "";
         return newToken + expression + this.LEFT_PARENTHESIS + args + this.RIGHT_PARENTHESIS;
     }
-    h30t01BindingCall(ifStatement: any): any {
+    arrayGuardBindingCall(ifStatement: any): any {
         let test: any = ifStatement.expression;
         test = unwrapParens(test);
         const name = test.arguments[0].text;
@@ -2903,7 +2903,7 @@ export class CSharpTranspiler extends BaseTranspiler {
             if ((isPrefixUnaryExpression(n) || isPostfixUnaryExpression(n)) && isIdentifier(n.operand) && n.operand.text === name) { written = true; }
             if (isFunctionLike(n)) { written = written || n.getText().includes(name); return; }
             if (isCallExpression(n) && isPropertyAccessExpression(n.expression) && isIdentifier(n.expression.name)
-                    && ((n.expression.expression.kind === SyntaxKind.ThisKeyword && H30_T01_BOUND_LIST_CALLEES.includes(n.expression.name.text))
+                    && ((n.expression.expression.kind === SyntaxKind.ThisKeyword && BOUND_LIST_CALLEES.includes(n.expression.name.text))
                         || (isIdentifier(n.expression.expression) && n.expression.name.text === 'storeArray'))
                     && n.arguments.length > 0 && isIdentifier(n.arguments[0]) && n.arguments[0].text === name) {
                 found = n;
@@ -2918,7 +2918,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         if (shape === undefined) { return undefined; }
         const printed = this.printNode(shape.arg, 0).trim();
         if (!/^\w+$/.test(printed)) { return undefined; }
-        if (!shape.negated && shape.flag === undefined && (this.h30t01IsArrayBinding(shape.test, printed) !== undefined || this.h30c05BoundListTest(shape.test) !== undefined)) { return undefined; }
+        if (!shape.negated && shape.flag === undefined && (this.arrayGuardIsArrayBinding(shape.test, printed) !== undefined || this.boundListTest(shape.test) !== undefined)) { return undefined; }
         const declaration: any = this.csharpReceiverBinding(shape.arg);
         if (declaration === undefined || (declaration.kind !== SyntaxKind.VariableDeclaration && !isParameterDeclaration(declaration))) { return undefined; }
         const init: any = declaration.initializer;
@@ -3102,24 +3102,24 @@ export class CSharpTranspiler extends BaseTranspiler {
         }
         return undefined;
     }
-    csharpH141C02CacheOrSideLength(expression): string | undefined {
+    csharpCacheOrSideLength(expression): string | undefined {
         const target: any = this.csharpUnparenthesized(expression);
         if (isIdentifier(target)) {
-            const cls = this.csharpH141C02NewClassName(target);
+            const cls = this.csharpNewClassName(target);
             if (cls !== undefined && CSHARP_WS_CACHE_CLASSES.indexOf(cls) >= 0) { return `${this.printNode(target, 0).trim()}.Count`; }
             return undefined;
         }
         if (isElementAccessExpression(target) && isIdentifier(target.expression) && isStringLiteralLikeNode(target.argumentExpression)) {
             const side = target.argumentExpression.text;
             if (side !== 'bids' && side !== 'asks') { return undefined; }
-            const cls = this.csharpH141C02NewClassName(target.expression);
+            const cls = this.csharpNewClassName(target.expression);
             if (cls !== undefined && CSHARP_WS_ORDERBOOK_CLASSES.indexOf(cls) >= 0) {
                 return `${this.printNode(target.expression, 0).trim()}.${side}.Count`;
             }
         }
         return undefined;
     }
-    csharpH141C02ConjArrayGuardLength(expression): string | undefined {
+    csharpConjArrayGuardLength(expression): string | undefined {
         const x: any = this.csharpUnparenthesized(expression);
         if (!isIdentifier(x)) { return undefined; }
         let node: any = x;
@@ -3224,7 +3224,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         }
         if (allImplicit && (implicitTypes.size === 1) && ((skipped.length === 1) || ((skipped.length === 0) && implicitTypes.has('List<object>')))) { return undefined; }
         for (const stmt of skipped) { this.csharpPromiseAllSkippedStatements.add(stmt); }
-        const directSafeListTargets = (skipped.length === 0) ? this.h131c02PromiseAllSafeListTargets(statements, index, declarations[0], elements) : undefined;
+        const directSafeListTargets = (skipped.length === 0) ? this.promiseAllSafeListTargets(statements, index, declarations[0], elements) : undefined;
         return { statement, declaration: declarations[0], elements: parsed, declarations: taskDeclarations, directSafeListTargets };
     }
     csharpPromiseAllFixedLocalList(statements, index, initializer): { elements: any[], skipped: any[], firstIndex: number } | undefined {
@@ -3624,7 +3624,7 @@ export class CSharpTranspiler extends BaseTranspiler {
             }
             const declaration: any = this.getChecker().getSymbolAtLocation(value)?.valueDeclaration?.resolve();
             if (declaration?.kind !== SyntaxKind.Parameter) {
-                const local = this.csharpDeclaredLocalType(value);
+                const local = this.declaredLocalType(value);
                 return (local === 'bool') || (local === 'bool?');
             }
             const method: any = findAncestor(declaration, (n) => isMethodDeclaration(n));
@@ -3805,7 +3805,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         if ((file.indexOf('ts/src/test/') >= 0) || (file.indexOf('examples/') >= 0)) {
             return false; // generated tests and examples keep the helper form
         }
-        if (this.csharpTypeNameIsShadowed(this.csharpEnclosingFunction(declaration), 'Int64')) { return false; }
+        if (this.typeNameIsShadowed(this.csharpEnclosingFunction(declaration), 'Int64')) { return false; }
         const classified = this.csharpFinalDeclaredLocalType(declaration); // re-entry answers no above: this is the build layer's own type
         if ((classified !== undefined) && (classified !== this.VAR_TOKEN) && (classified !== 'var')) { return false; }
         const checker: any = this.checkerOrUndefined();
@@ -3865,7 +3865,7 @@ export class CSharpTranspiler extends BaseTranspiler {
             && (element.dotDotDotToken === undefined) && (element.initializer === undefined) && (element.name?.kind === SyntaxKind.Identifier)
             && (declaration?.kind === SyntaxKind.VariableDeclaration) && (declaration.name === pattern)
             && this.csharpIsSingleDeclarator(declaration) && this.csharpBoolOptionSlotCall(declaration.initializer)
-            && this.csharpLocalIsSafeToType(this.csharpEnclosingFunction(element), element, element.name.text, 'bool');
+            && this.localIsSafeToType(this.csharpEnclosingFunction(element), element, element.name.text, 'bool');
         this.boolSlotBindings.set(element, proven);
         return proven;
     }
@@ -3890,7 +3890,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         this.conditionOperandTypes.set(declaration, result ?? '');
         return result;
     }
-    csharpNativeCondition(node, identation) {
+    nativeCondition(node, identation) {
         const type = this.csharpConditionOperandType(node);
         if (type === undefined) { return undefined; }
         const text = this.printNode(node, 0);
@@ -3940,7 +3940,7 @@ export class CSharpTranspiler extends BaseTranspiler {
     csharpNullableBoolCondition(node): string | undefined {
         const value = unwrapParens(node);
         const nullable = (value?.kind === SyntaxKind.Identifier)
-            ? (this.csharpDeclaredLocalType(value) === 'bool?' || this.csharpDeclaredLocalResolverType(value) === 'bool?')
+            ? (this.declaredLocalType(value) === 'bool?' || this.csharpDeclaredLocalResolverType(value) === 'bool?')
             : ((value?.kind === SyntaxKind.CallExpression) && this.csharpCallPrintsNullableBool(value));
         return nullable ? `(${this.printNode(value, 0)} == true)` : undefined;
     }
@@ -3958,7 +3958,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         }
         const nullableBool = this.csharpNullableBoolCondition(node);
         if (nullableBool !== undefined) { return `${this.getIden(identation)}${nullableBool}`; }
-        const native = this.csharpConditionPositionAllowsNative(node) ? this.csharpNativeCondition(node, identation) : undefined;
+        const native = this.csharpConditionPositionAllowsNative(node) ? this.nativeCondition(node, identation) : undefined;
         if (native !== undefined) { return native; }
         const printed = this.printNode(node, 0);
         if (this.csharpConditionPrintsBool(node)) { return `${this.getIden(identation)}${this.csharpConditionParensIfNeeded(node, printed)}`; }
@@ -4016,12 +4016,12 @@ export class CSharpTranspiler extends BaseTranspiler {
         const elseStatement = node.elseStatement;
         const foldable = (node.parent?.kind !== SyntaxKind.IfStatement) && ((elseStatement === undefined) || (elseStatement.kind === SyntaxKind.Block));
         const deadTypeOf = (elseStatement === undefined) && this.csharpDeadListStringTypeOfTest(node.expression);
-        if (!foldable || (!this.csharpIsStringFieldFunctionTest(node.expression) && !deadTypeOf)) { return super.printIfStatement(node, identation); }
+        if (!foldable || (!this.isStringFieldFunctionTest(node.expression) && !deadTypeOf)) { return super.printIfStatement(node, identation); }
         const statements = elseStatement?.statements ?? [];
         if (statements.some((s) => s.kind !== SyntaxKind.ExpressionStatement)) { return super.printIfStatement(node, identation); }
         return this.printNodeCommentsIfAny(node, identation, statements.map((s) => this.printNode(s, identation)).join("\n"));
     }
-    csharpDeclaredLocalType(node): string | undefined {
+    declaredLocalType(node): string | undefined {
         const provided = this.csharpExpressionTypeResolver ? this.csharpExpressionTypeResolver(node) : undefined;
         if (provided !== undefined) { return provided; }
         const declaration = this.getChecker().getSymbolAtLocation(node)?.valueDeclaration?.resolve();
@@ -4139,7 +4139,7 @@ export class CSharpTranspiler extends BaseTranspiler {
             if (isIdentifier(n) && n.text === identifier.text && n !== declaration.name && n.parent?.kind !== SyntaxKind.PropertyAccessExpression
                 && this.getChecker().getSymbolAtLocation(n) === symbol) {
                 const parent: any = n.parent;
-                if (parent?.kind === SyntaxKind.BinaryExpression && parent.left === n && this.csharpIsAssignmentOperator(parent.operatorToken.kind)) {
+                if (parent?.kind === SyntaxKind.BinaryExpression && parent.left === n && this.isAssignmentOperator(parent.operatorToken.kind)) {
                     const op = parent.operatorToken.kind;
                     if (op !== SyntaxKind.PlusEqualsToken && (op !== SyntaxKind.EqualsToken || !this.csharpIsStringValued(parent.right, depth + 1))) { ok = false; }
                 } else if ((parent?.kind === SyntaxKind.PrefixUnaryExpression || parent?.kind === SyntaxKind.PostfixUnaryExpression)
@@ -4201,7 +4201,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         if (sourceName === undefined) { return this.VAR_TOKEN; }
         const scope = this.csharpEnclosingFunction(declaration);
         const safeAccessor = this.csharpIsSafeAccessorCall(declaration.initializer);
-        if (this.csharpTypeNameIsShadowed(scope, csharpType) || !this.csharpLocalIsSafeToType(scope, declaration, sourceName, csharpType, safeAccessor)) { return this.VAR_TOKEN; }
+        if (this.typeNameIsShadowed(scope, csharpType) || !this.localIsSafeToType(scope, declaration, sourceName, csharpType, safeAccessor)) { return this.VAR_TOKEN; }
         return csharpType;
     }
     csharpWriteKeepsLocalType(right, csharpType: string): boolean {
@@ -4367,7 +4367,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         if (!sourceOk) { return undefined; }
         const scope = this.csharpEnclosingFunction(declaration);
         const type = 'IDictionary<string, object>';
-        if (scope === undefined || this.csharpTypeNameIsShadowed(scope, type)) { return undefined; }
+        if (scope === undefined || this.typeNameIsShadowed(scope, type)) { return undefined; }
         let bindings = 0;
         let reads = 0;
         let bad = false;
@@ -4402,7 +4402,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         if (element === undefined || (element.flags & TypeFlags.Object) === 0 || !checker.isTupleType(element)) { return undefined; }
         const scope = this.csharpEnclosingFunction(declaration);
         const type = 'IList<object>';
-        if (scope === undefined || this.csharpTypeNameIsShadowed(scope, type)) { return undefined; }
+        if (scope === undefined || this.typeNameIsShadowed(scope, type)) { return undefined; }
         const name = declaration.name.text;
         let bindings = 0;
         let reads = 0;
@@ -4451,7 +4451,7 @@ export class CSharpTranspiler extends BaseTranspiler {
             return undefined; // only the printer's own guarded read of a declared list
         }
         const scope = this.csharpEnclosingFunction(node);
-        if (scope === undefined || this.csharpTypeNameIsShadowed(scope, 'IList<object>')) { return undefined; }
+        if (scope === undefined || this.typeNameIsShadowed(scope, 'IList<object>')) { return undefined; }
         const name = `${receiver}Slot${node.pos}`;
         return `(${receiver} != null && ${index} < ${receiver}.Count && ${receiver}[${index}] is IList<object> ${name} && ${slot} < ${name}.Count ? ${name}[${slot}] : null)`;
     }
@@ -4623,7 +4623,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         }
         return false;
     }
-    csharpLocalIsSafeToType(scope, declaration, varName: string, csharpType: string, safeAccessor = false): boolean {
+    localIsSafeToType(scope, declaration, varName: string, csharpType: string, safeAccessor = false): boolean {
         if (scope === undefined) { return false; }
         const ids = this.csharpGetScopeIndex(scope).identifiersByName.get(varName);
         if (ids === undefined) { return true; }
@@ -4716,7 +4716,7 @@ export class CSharpTranspiler extends BaseTranspiler {
             return super.printThrowStatement(node, identation);
         }
     }
-    h30t01GuardedIf(listName: Node, call: any): any {
+    arrayGuardBindingIf(listName: Node, call: any): any {
         let walk: any = call;
         while (walk !== undefined && walk.parent !== undefined) {
             const parent: any = walk.parent;
@@ -4731,29 +4731,29 @@ export class CSharpTranspiler extends BaseTranspiler {
         }
         return undefined;
     }
-    h30t01IsArrayBinding(node: any, parsedArg: any): string | undefined {
+    arrayGuardIsArrayBinding(node: any, parsedArg: any): string | undefined {
         const printed = String(parsedArg ?? '').trim();
         let top: any = node;
         while (isParenthesizedExpression(top.parent)) { top = top.parent; }
         const ifStatement: any = top.parent;
         if (!/^\w+$/.test(printed) || !isIfStatement(ifStatement) || ifStatement.expression !== top || node.arguments?.length !== 1 || !isIdentifier(node.arguments[0])) return undefined;
-        if (this.h30t01BindingCall(ifStatement) === undefined) { return undefined; }
-        return `(${printed} is IList<object> ${this.h30t01BindingName(printed)})`;
+        if (this.arrayGuardBindingCall(ifStatement) === undefined) { return undefined; }
+        return `(${printed} is IList<object> ${this.arrayGuardBindingName(printed)})`;
     }
-    h30c05GuardingIf(call): any {
+    boundListGuardingIf(call): any {
         let node: any = call;
         while (node.parent !== undefined && isParenthesizedExpression(node.parent)) { node = node.parent; }
         const parent: any = node.parent;
         return (parent !== undefined && isIfStatement(parent) && parent.expression === node) ? parent : undefined;
     }
-    h30c05BoundListLoopRead(expression, argumentExpression): string | undefined {
+    boundListLoopRead(expression, argumentExpression): string | undefined {
         if (!isIdentifier(argumentExpression) || this.csharpExpressionTypeOf(argumentExpression) !== 'int') { return undefined; }
-        const name = this.h30c05BoundListName(expression);
+        const name = this.boundListName(expression);
         const loop = name === undefined ? undefined : this.csharpCounterRangeLoop(argumentExpression, expression);
         if (loop === undefined || !this.csharpCounterUnwrittenIn(loop.statement, argumentExpression) || !this.csharpReceiverIntactIn(loop.statement, expression)) { return undefined; }
         return `${name}[${this.printNode(argumentExpression, 0)}]`;
     }
-    h30c05JsonValueLocal(x): boolean {
+    isJsonValueLocal(x): boolean {
         const declaration: any = this.csharpReceiverBinding(x);
         if (declaration?.kind !== SyntaxKind.VariableDeclaration || ((declaration.parent?.flags & NodeFlags.Const) === 0) || !this.csharpIsSingleDeclarator(declaration)) { return false; }
         const init: any = declaration.initializer;
@@ -4762,7 +4762,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         if (!isStringLiteral(key) || !isIdentifier(receiver)) { return false; }
         const emptyFallback = (fallback === undefined) || (isObjectLiteralExpression(fallback) && fallback.properties.length === 0) || (isArrayLiteralExpression(fallback) && fallback.elements.length === 0);
         if (!emptyFallback) { return false; }
-        return this.h30c05JsonOrigin(receiver);
+        return this.hasJsonResponseOrigin(receiver);
     }
     csharpIsArrayGuardIndex(index): boolean {
         if (isNumericLiteral(index)) { return /^\d{1,9}$/.test((index as any).text); }
@@ -4810,14 +4810,14 @@ export class CSharpTranspiler extends BaseTranspiler {
     csharpIsArrayGuardTest(call, parsedArg): string | undefined {
         const printed = String(parsedArg ?? '').trim();
         const arg = call?.arguments?.length === 1 ? this.csharpUnparenthesized(call.arguments[0]) : undefined;
-        const ifStatement = this.h30c05GuardingIf(call);
+        const ifStatement = this.boundListGuardingIf(call);
         if (!/^\w+$/.test(printed) || !isIdentifier(arg) || ifStatement === undefined) { return undefined; }
         const declaration: any = this.csharpReceiverBinding(arg);
         if (declaration?.kind !== SyntaxKind.VariableDeclaration && declaration?.kind !== SyntaxKind.Parameter) { return undefined; }
-        const known = this.csharpPrintedParamType(arg) ?? this.csharpDeclaredLocalType(arg) ?? this.csharpDeclaredLocalResolverType(arg);
+        const known = this.csharpPrintedParamType(arg) ?? this.declaredLocalType(arg) ?? this.csharpDeclaredLocalResolverType(arg);
         if (known !== undefined && known !== 'object') { return undefined; }
         if (this.csharpIsArrayGuardReads(ifStatement.thenStatement, declaration).length === 0 || !this.csharpIsArrayGuardStable(ifStatement, declaration)) { return undefined; }
-        const name = this.h30c05Name(ifStatement);
+        const name = this.boundListBindingName(ifStatement);
         this.csharpIsArrayGuards.set(ifStatement, { name, declaration });
         return `(${printed} is System.Collections.IList ${name} && ((${printed} is IList<object>) || (${printed}.GetType().IsGenericType && ${printed}.GetType().GetGenericTypeDefinition().IsAssignableFrom(typeof(List<>)))))`;
     }
@@ -4864,7 +4864,7 @@ export class CSharpTranspiler extends BaseTranspiler {
             if (scope === undefined || flagDeclaration.kind !== SyntaxKind.VariableDeclaration || ((flagDeclaration.parent?.flags & NodeFlags.Const) === 0) || flagDeclaration.initializer === undefined) { return undefined; }
             const init: any = this.csharpUnparenthesized(flagDeclaration.initializer);
             const tested: any = (isCallExpression(init) && init.arguments.length === 1) ? this.csharpReceiverBinding(this.csharpUnparenthesized(init.arguments[0])) : undefined;
-            if (tested === undefined || !this.h30c05WritesAll(scope, tested, () => false)) { return undefined; }
+            if (tested === undefined || !this.allDeclarationWritesMatch(scope, tested, () => false)) { return undefined; }
             flag = this.printNode(test, 0).trim();
             test = init;
         }
@@ -4882,7 +4882,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         const access: any = identifier.parent;
         if (access === undefined || !isElementAccessExpression(access) || access.expression !== identifier || this.csharpIsWriteTarget(access)) { return false; }
         if (!this.csharpIsArrayGuardIndex(access.argumentExpression) || this.csharpExpressionTypeOf(access.argumentExpression) !== 'int') { return false; }
-        const known = this.csharpPrintedParamType(identifier) ?? this.csharpDeclaredLocalType(identifier) ?? this.csharpDeclaredLocalResolverType(identifier);
+        const known = this.csharpPrintedParamType(identifier) ?? this.declaredLocalType(identifier) ?? this.csharpDeclaredLocalResolverType(identifier);
         if (known !== undefined && known !== 'object') { return false; }
         return findAncestor(access, (n) => n === ifStatement.thenStatement || isFunctionLike(n)) === ifStatement.thenStatement;
     }
@@ -4934,7 +4934,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         if (!fileName.includes('ts/src/') || fileName.includes('ts/src/test/') || fileName.includes('examples/')) { return undefined; }
         const scope = this.csharpEnclosingFunction(declaration);
         const type = 'IList<object>';
-        if (scope === undefined || this.csharpTypeNameIsShadowed(scope, type)) { return undefined; }
+        if (scope === undefined || this.typeNameIsShadowed(scope, type)) { return undefined; }
         const name = declaration.name.text;
         let bindings = 0;
         let reads = 0;
@@ -5005,7 +5005,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         let ok = true;
         const visit = (n) => {
             if (!ok) { return; }
-            if (isBinaryExpression(n) && this.csharpIsAssignmentOperator(n.operatorToken.kind) && isIdentifier(n.left) && n.left.text === name) {
+            if (isBinaryExpression(n) && this.isAssignmentOperator(n.operatorToken.kind) && isIdentifier(n.left) && n.left.text === name) {
                 const right: any = n.right;
                 if (n.operatorToken.kind !== SyntaxKind.EqualsToken || right.kind !== SyntaxKind.NewExpression || !isIdentifier(right.expression) || CSHARP_ARRAY_CACHE_FAMILY.indexOf(String(right.expression.text)) < 0) { ok = false; }
             }
@@ -5179,7 +5179,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         const guard = this.csharpFindTypeOfStringGuard(ifStmt.expression, node.text);
         return (guard === undefined) ? undefined : `hxStr${guard.pos}`;
     }
-    csharpH141C02ConjGuardIf(call): any {
+    csharpConjGuardIf(call): any {
         let node: any = call;
         let sawAnd = false;
         while (node.parent !== undefined) {
@@ -5197,7 +5197,7 @@ export class CSharpTranspiler extends BaseTranspiler {
     }
     csharpH141C02ConjArrayGuardName(call): string | undefined {
         if (!isCallExpression(call) || call.expression?.getText() !== 'Array.isArray' || call.arguments.length !== 1) { return undefined; }
-        const ifStmt = this.csharpH141C02ConjGuardIf(call);
+        const ifStmt = this.csharpConjGuardIf(call);
         if (ifStmt === undefined) { return undefined; }
         const arg: any = this.csharpUnparenthesized(call.arguments[0]);
         if (!isIdentifier(arg)) { return undefined; }
@@ -5215,7 +5215,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         });
         return (!written && reads > 0) ? `hxLen${call.pos}` : undefined;
     }
-    // ==== Return/Param/Signature Typing & C#-Specific Lowering ====
+    // ==== Return, Param & Signature Typing and Language Lowering ====
     binaryExpressionsWrappers;
     csharpMethodsByName(classDecl): Map<string, Node> {
         let byName = this.csharpClassMethodsByName.get(classDecl);
@@ -5237,7 +5237,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         if ((isPrefixUnaryExpression(parent) || isPostfixUnaryExpression(parent)) && parent.operand === value) return (parent.operator === SyntaxKind.PlusPlusToken) || (parent.operator === SyntaxKind.MinusMinusToken);
         return isDeleteExpression(parent);
     }
-    csharpEnclosingClass(node): any | undefined {
+    enclosingClass(node): any | undefined {
         let current: any = node?.parent;
         while (current !== undefined) { if (isClassDeclaration(current) || isClassExpression(current)) { return current; } current = current.parent; }
         return undefined;
@@ -5270,7 +5270,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         } catch (e) { return false; }
     }
     csharpClassHasListRoute(method): boolean {
-        const cls = this.csharpEnclosingClass(method);
+        const cls = this.enclosingClass(method);
         if (cls === undefined) {
             return true; // no class, no proof
         }
@@ -5600,7 +5600,7 @@ export class CSharpTranspiler extends BaseTranspiler {
             if (written) { return; }
             if ((n.kind === SyntaxKind.Identifier) && (n.text === name)) {
                 const parent = n.parent;
-                if (((parent?.kind === SyntaxKind.BinaryExpression) && (parent.left === n) && this.csharpIsAssignmentOperator(parent.operatorToken.kind))
+                if (((parent?.kind === SyntaxKind.BinaryExpression) && (parent.left === n) && this.isAssignmentOperator(parent.operatorToken.kind))
                     || (((parent?.kind === SyntaxKind.PostfixUnaryExpression) || (parent?.kind === SyntaxKind.PrefixUnaryExpression))
                         && ((parent.operator === SyntaxKind.PlusPlusToken) || (parent.operator === SyntaxKind.MinusMinusToken)))) {
                     written = true;
@@ -5840,7 +5840,7 @@ export class CSharpTranspiler extends BaseTranspiler {
             const argType = this.getChecker().getTypeAtLocation(inner);
             const objectCacheLocal = isIdentifier(inner) && (proven === undefined) && isVariableDeclaration(this.csharpReceiverBinding(inner) as any) && this.csharpClassExtendsArray(argType, 0);
             if (!objectCacheLocal && !this.csharpArgumentMayBeList(argType)) { return printed; }
-            const h30t01 = this.h30t01BoundListArg(node, inner); if (h30t01 !== undefined) return h30t01;
+            const arrayBinding = this.arrayGuardBoundListArg(node, inner); if (arrayBinding !== undefined) return arrayBinding;
             const nativeCollection = this.csharpTypedCollectionToListArg(inner, printed);
             if (nativeCollection !== undefined) { return nativeCollection.text; }
             return `this.toArray(${printed})`;
@@ -5855,7 +5855,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         if (rebound === undefined) {
             rebound = new Set<string>();
             const walk = (node: any) => {
-                if (isBinaryExpression(node) && isIdentifier(node.left) && this.csharpIsAssignmentOperator(node.operatorToken.kind)) {
+                if (isBinaryExpression(node) && isIdentifier(node.left) && this.isAssignmentOperator(node.operatorToken.kind)) {
                     rebound.add(node.left.text);
                 } else if ((isPrefixUnaryExpression(node) || isPostfixUnaryExpression(node)) && isIdentifier(node.operand)) { rebound.add(node.operand.text); }
                 node.forEachChild(walk);
@@ -6107,7 +6107,7 @@ export class CSharpTranspiler extends BaseTranspiler {
                     target = target.parent;
                 }
                 const parent: any = target.parent;
-                if ((parent !== undefined) && (((isBinaryExpression(parent) && (parent.left === target) && this.csharpIsAssignmentOperator(parent.operatorToken.kind)))
+                if ((parent !== undefined) && (((isBinaryExpression(parent) && (parent.left === target) && this.isAssignmentOperator(parent.operatorToken.kind)))
                     || isPostfixUnaryExpression(parent) || isPrefixUnaryExpression(parent) && (parent.operator !== SyntaxKind.ExclamationToken))) {
                     written = true;
                     return;
@@ -6129,7 +6129,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         if ((binding !== undefined) && (binding.kind === SyntaxKind.Parameter) && this.csharpIsDictParamsBag(binding)) { return true; }
         if ((binding !== undefined) && (binding.kind === SyntaxKind.Parameter) && dict(this.csharpVenueNumberParamCensus().get(binding))) { return true; }
         if ((binding !== undefined) && (binding.kind === SyntaxKind.BindingElement) && dict(this.csharpDestructuredDictSlotType(binding))) { return true; }
-        return dict(this.csharpResolvedReadType(value)) || ((binding !== undefined) && isVariableDeclaration(binding) && dict(this.csharpDeclaredLocalType(value)));
+        return dict(this.csharpResolvedReadType(value)) || ((binding !== undefined) && isVariableDeclaration(binding) && dict(this.declaredLocalType(value)));
     }
     csharpProDictArgumentKind(method, call, index: number): string | undefined {
         const args: any[] = Array.from(call.arguments ?? []);
@@ -6328,12 +6328,12 @@ export class CSharpTranspiler extends BaseTranspiler {
         const isField = (n) => isPropertyAccessExpression(n) && n.expression?.kind === SyntaxKind.ThisKeyword && n.name?.text === name;
         const visit = (n) => {
             if (!ok) { return; }
-            if (isBinaryExpression(n) && this.csharpIsAssignmentOperator(n.operatorToken.kind) && isField(n.left)) {
+            if (isBinaryExpression(n) && this.isAssignmentOperator(n.operatorToken.kind) && isField(n.left)) {
                 writes++;
                 const right = n.right;
                 const nullish = this.csharpOperandIsNullLiteral(right);
                 const type = this.getChecker().getTypeAtLocation(right);
-                if ((n.operatorToken.kind !== SyntaxKind.EqualsToken) || !(nullish || isObjectLiteralExpression(right) || this.csharpIsDictionaryType(type) || this.csharpNullableDictionaryType(type))) { ok = false; }
+                if ((n.operatorToken.kind !== SyntaxKind.EqualsToken) || !(nullish || isObjectLiteralExpression(right) || this.isDictionaryType(type) || this.csharpNullableDictionaryType(type))) { ok = false; }
             }
             n.forEachChild(visit);
         };
@@ -6702,7 +6702,7 @@ export class CSharpTranspiler extends BaseTranspiler {
             if (voided || n === undefined) { return; }
             if (n.kind === SyntaxKind.Identifier) {
                 const symbol = this.csharpIdentifierSymbol(n);
-                if (symbol === indexSymbol && this.csharpIdentifierIsWritten(n)) { voided = true; return; }
+                if (symbol === indexSymbol && this.identifierIsWritten(n)) { voided = true; return; }
                 if (symbol === receiverSymbol && !this.csharpReceiverUseKeepsBound(n)) { voided = true; return; }
             }
             n.forEachChild(visit);
@@ -6717,7 +6717,7 @@ export class CSharpTranspiler extends BaseTranspiler {
     }
     csharpIsElementWrite(node): boolean {
         const parent = node.parent;
-        if (parent?.kind === SyntaxKind.BinaryExpression && parent.left === node && this.csharpIsAssignmentOperator(parent.operatorToken.kind)) { return true; }
+        if (parent?.kind === SyntaxKind.BinaryExpression && parent.left === node && this.isAssignmentOperator(parent.operatorToken.kind)) { return true; }
         return parent?.kind === SyntaxKind.DeleteExpression || ((parent?.kind === SyntaxKind.PrefixUnaryExpression || parent?.kind === SyntaxKind.PostfixUnaryExpression)
             && (parent.operator === SyntaxKind.PlusPlusToken || parent.operator === SyntaxKind.MinusMinusToken));
     }
@@ -6748,7 +6748,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         }
         return -1;
     }
-    csharpIsStringFieldFunctionTest(condition): boolean {
+    isStringFieldFunctionTest(condition): boolean {
         const test = this.csharpUnparenthesized(condition);
         if ((test?.kind !== SyntaxKind.BinaryExpression) || (test.left?.kind !== SyntaxKind.TypeOfExpression)) { return false; }
         const op = test.operatorToken?.kind;
@@ -6783,7 +6783,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         }
         return this.csharpTypeHasValueScalar(checker.getTypeAtLocation(declaration));
     }
-    csharpNumericLiteralKind(node): string | undefined { const value = Number(node.text); if (!Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value))) { return undefined; } return 'number'; }
+    numericLiteralKind(node): string | undefined { const value = Number(node.text); if (!Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value))) { return undefined; } return 'number'; }
     csharpDeclaredTypeOfBinding(node): string | undefined {
         const declaration: any = (this.checkerOrUndefined() as any)?.getSymbolAtLocation(node)?.valueDeclaration?.resolve();
         if (declaration?.kind === SyntaxKind.VariableDeclaration) { return this.getCSharpLocalType(declaration); }
@@ -6831,7 +6831,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         if ((declaration === undefined) || !isVariableDeclaration(declaration) || !this.csharpIsSingleDeclarator(declaration)) { return undefined; }
         return this.csharpFinalDeclaredLocalType(declaration);
     }
-    csharpIntegerLiteralKind(node): string | undefined {
+    integerLiteralKind(node): string | undefined {
         let value;
         if (node?.kind === SyntaxKind.PrefixUnaryExpression) {
             if ((node.operator !== SyntaxKind.MinusToken) || (node.operand?.kind !== SyntaxKind.NumericLiteral)) { return undefined; }
@@ -6948,7 +6948,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         if (isNumericLiteral(inner)) {
             if (!/^\d{1,15}$/.test(inner.text)) { return undefined; }
             return { kind: 'literal', node: inner, literal: true, zero: !negative && (Number(inner.text) === 0),
-                small: !negative && /^[1-9]\d{0,8}$/.test(inner.text), literalKind: this.csharpIntegerLiteralKind(negative ? signed : inner) };
+                small: !negative && /^[1-9]\d{0,8}$/.test(inner.text), literalKind: this.integerLiteralKind(negative ? signed : inner) };
         }
         if (!negative && isCallExpression(inner) && ((inner.expression as any)?.expression?.kind === SyntaxKind.ThisKeyword)
             && ((inner.expression as any)?.name?.text === 'parseToInt') && this.csharpCalleeResolves(inner)) {
@@ -7301,7 +7301,7 @@ export class CSharpTranspiler extends BaseTranspiler {
             if (found) { return; }
             if (n.kind === SyntaxKind.AwaitExpression || n.kind === SyntaxKind.FunctionExpression || n.kind === SyntaxKind.ArrowFunction
                 || n.kind === SyntaxKind.NewExpression || n.kind === SyntaxKind.YieldExpression || n.kind === SyntaxKind.DeleteExpression
-                || (n.kind === SyntaxKind.BinaryExpression && this.csharpIsAssignmentOperator(n.operatorToken.kind))
+                || (n.kind === SyntaxKind.BinaryExpression && this.isAssignmentOperator(n.operatorToken.kind))
                 || ((n.kind === SyntaxKind.PrefixUnaryExpression || n.kind === SyntaxKind.PostfixUnaryExpression)
                     && (n.operator === SyntaxKind.PlusPlusToken || n.operator === SyntaxKind.MinusMinusToken))) {
                 found = true;
@@ -7788,19 +7788,19 @@ export class CSharpTranspiler extends BaseTranspiler {
         if (!printed.startsWith('((string)')) { return undefined; }
         return this.isStringType(this.getChecker().getTypeAtLocation(key).flags) ? printed : undefined;
     }
-    csharpIsDictionaryType(type): boolean { if (type === undefined || this.isAnyType(type.flags)) { return false; } return this.getChecker().getIndexTypeOfType(type, IndexKind.String) !== undefined; }
+    isDictionaryType(type): boolean { if (type === undefined || this.isAnyType(type.flags)) { return false; } return this.getChecker().getIndexTypeOfType(type, IndexKind.String) !== undefined; }
     csharpNullableDictionaryType(type): boolean {
         if (type === undefined || ((type.flags & TypeFlags.Union) === 0)) { return false; }
         let dictionaries = 0;
         for (const member of (type as UnionType).getTypes() ?? []) {
             if ((member.flags & (TypeFlags.Undefined | TypeFlags.Null)) !== 0) { continue; }
-            if (!this.csharpIsDictionaryType(member)) { return false; }
+            if (!this.isDictionaryType(member)) { return false; }
             dictionaries++;
         }
         return dictionaries > 0;
     }
     csharpIsAnyValuedDictionaryType(type): boolean {
-        if (!this.csharpIsDictionaryType(type)) { return false; }
+        if (!this.isDictionaryType(type)) { return false; }
         const value = this.getChecker().getIndexTypeOfType(type, IndexKind.String);
         return (value !== undefined) && this.isAnyType(value.flags);
     }
@@ -7827,7 +7827,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         const printed = this.printNode(obj, 0);
         const text = `((IDictionary<string, object>)${printed})`;
         if ((declaration as ParameterDeclaration).initializer?.kind === SyntaxKind.ObjectLiteralExpression) { return { text }; }
-        if ((!this.csharpIsDictionaryType(type) && !nullable) || !this.csharpIsAnyValuedDictionaryType(type)) { return undefined; }
+        if ((!this.isDictionaryType(type) && !nullable) || !this.csharpIsAnyValuedDictionaryType(type)) { return undefined; }
         return { text, nullTest: printed };
     }
     csharpNativeInExpression(key, obj): string | undefined {
@@ -8166,7 +8166,7 @@ export class CSharpTranspiler extends BaseTranspiler {
     }
     csharpIsPlainRead(node): boolean {
         const parent: any = node?.parent;
-        if (parent?.kind === SyntaxKind.BinaryExpression && parent.left === node && this.csharpIsAssignmentOperator(parent.operatorToken.kind)) { return false; }
+        if (parent?.kind === SyntaxKind.BinaryExpression && parent.left === node && this.isAssignmentOperator(parent.operatorToken.kind)) { return false; }
         return !isDeleteExpression(parent) && !isPrefixUnaryExpression(parent) && !isPostfixUnaryExpression(parent);
     }
     csharpDeclaredKeyType(key): string | undefined {
@@ -8185,24 +8185,24 @@ export class CSharpTranspiler extends BaseTranspiler {
         const index = argumentExpression.text;
         return `(${receiver} != null && ${index} < ${receiver}.Count ? ${receiver}[${index}] : (Int64?)null)`;
     }
-    h30t01BindingName(name: string): string { return name + 'AsList'; }
-    h30t01BoundListArg(call: any, argument: any): string | undefined {
+    arrayGuardBindingName(name: string): string { return name + 'AsList'; }
+    arrayGuardBoundListArg(call: any, argument: any): string | undefined {
         if (!isIdentifier(argument) || call.arguments[0] !== argument) { return undefined; }
-        const ifStatement = this.h30t01GuardedIf(argument, call);
-        if (ifStatement === undefined || this.h30t01BindingCall(ifStatement) !== call) { return undefined; }
+        const ifStatement = this.arrayGuardBindingIf(argument, call);
+        if (ifStatement === undefined || this.arrayGuardBindingCall(ifStatement) !== call) { return undefined; }
         const printed = this.printNode(argument, 0).trim();
-        return /^\w+$/.test(printed) ? this.h30t01BindingName(printed) : undefined;
+        return /^\w+$/.test(printed) ? this.arrayGuardBindingName(printed) : undefined;
     }
-    h30c05BoundListTest(call): string | undefined {
+    boundListTest(call): string | undefined {
         const arg = call?.arguments?.length === 1 ? this.csharpUnparenthesized(call.arguments[0]) : undefined;
-        const ifStatement = this.h30c05GuardingIf(call);
-        if (!isIdentifier(arg) || ifStatement === undefined || !this.h30c05JsonValueLocal(arg)) { return undefined; }
-        return `(${arg.text} is IList<object> ${this.h30c05Name(ifStatement)})`;
+        const ifStatement = this.boundListGuardingIf(call);
+        if (!isIdentifier(arg) || ifStatement === undefined || !this.isJsonValueLocal(arg)) { return undefined; }
+        return `(${arg.text} is IList<object> ${this.boundListBindingName(ifStatement)})`;
     }
-    h30c05Name(ifStatement): string { return 'hxList' + ifStatement.pos; }
-    h30c05BoundListName(expression): string | undefined {
+    boundListBindingName(ifStatement): string { return 'hxList' + ifStatement.pos; }
+    boundListName(expression): string | undefined {
         const x = this.csharpUnparenthesized(expression);
-        if (!isIdentifier(x) || !this.h30c05JsonValueLocal(x)) { return undefined; }
+        if (!isIdentifier(x) || !this.isJsonValueLocal(x)) { return undefined; }
         const declaration = this.csharpReceiverBinding(x);
         let node: any = x;
         while (node.parent !== undefined) {
@@ -8212,14 +8212,14 @@ export class CSharpTranspiler extends BaseTranspiler {
                 const test = this.csharpUnparenthesized(parent.expression);
                 if (isCallExpression(test) && test.expression?.getText() === 'Array.isArray' && test.arguments.length === 1) {
                     const arg = this.csharpUnparenthesized(test.arguments[0]);
-                    if (isIdentifier(arg) && this.csharpIsSameDeclaration(arg, declaration)) { return this.h30c05Name(parent); }
+                    if (isIdentifier(arg) && this.csharpIsSameDeclaration(arg, declaration)) { return this.boundListBindingName(parent); }
                 }
             }
             node = parent;
         }
         return undefined;
     }
-    h30c05JsonOrigin(receiver): boolean {
+    hasJsonResponseOrigin(receiver): boolean {
         const declaration: any = this.csharpReceiverBinding(receiver);
         const scope: any = declaration === undefined ? undefined : findAncestor(declaration, (n) => isFunctionLike(n));
         if (scope === undefined) { return false; }
@@ -8229,16 +8229,16 @@ export class CSharpTranspiler extends BaseTranspiler {
             const params = method?.parameters ?? [];
             return isMethodDeclaration(method) && /^handle[A-Z]/.test(name) && params.length >= 2 && params[1] === declaration
                 && params[0].name?.getText() === 'client' && declaration.name?.getText() === 'message'
-                && this.h30c05WritesAll(scope, declaration, () => false);
+                && this.allDeclarationWritesMatch(scope, declaration, () => false);
         }
         if (declaration.kind !== SyntaxKind.VariableDeclaration || !this.csharpIsSingleDeclarator(declaration)) { return false; }
         const isEndpoint = (value) => { const v = this.csharpUnparenthesized(value); return v?.kind === SyntaxKind.AwaitExpression && this.csharpImplicitApiTaskType(v.expression) !== undefined; };
         if (declaration.initializer !== undefined && !isEndpoint(declaration.initializer)) { return false; }
         let writes = declaration.initializer === undefined ? 0 : 1;
-        const ok = this.h30c05WritesAll(scope, declaration, (value) => { writes++; return isEndpoint(value); });
-        return ok && writes > 0 && this.h30c05AssignedBeforeUse(scope, declaration);
+        const ok = this.allDeclarationWritesMatch(scope, declaration, (value) => { writes++; return isEndpoint(value); });
+        return ok && writes > 0 && this.jsonLocalAssignedBeforeUse(scope, declaration);
     }
-    h30c05WritesAll(scope, declaration, accept): boolean {
+    allDeclarationWritesMatch(scope, declaration, accept): boolean {
         let ok = true;
         this.csharpWalkIdentifiers(scope, (identifier: any) => {
             if (!ok || identifier === declaration.name || !this.csharpIsSameDeclaration(identifier, declaration)) { return; }
@@ -8249,7 +8249,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         });
         return ok;
     }
-    h30c05AssignedBeforeUse(scope, declaration): boolean {
+    jsonLocalAssignedBeforeUse(scope, declaration): boolean {
         if (declaration.initializer !== undefined) { return true; }
         const statement: any = declaration.parent?.parent;
         const block: any = statement?.parent;
@@ -8357,7 +8357,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         const operand = this.csharpUnparenthesized(test.left.expression);
         return isIdentifier(operand) && (this.csharpExpressionTypeOf(operand) === 'List<object>');
     }
-    h131c02TypedDictToReadOnlyListArg(argument, text: string): { text: string, tight: boolean } | undefined {
+    typedDictToReadOnlyListArg(argument, text: string): { text: string, tight: boolean } | undefined {
         const operand = this.csharpUnwrapAssertion(argument);
         if (!isIdentifier(operand) || !/^\w+$/.test(text)) { return undefined; }
         const declared = this.csharpExpressionTypeOf(operand) ?? this.csharpDeclaredLocalDictType(operand);
@@ -8366,7 +8366,7 @@ export class CSharpTranspiler extends BaseTranspiler {
         }
         return undefined;
     }
-    h131c02PromiseAllSafeListTargets(statements, index: number, declaration, elements): string[] | undefined {
+    promiseAllSafeListTargets(statements, index: number, declaration, elements): string[] | undefined {
         if ((declaration?.name?.kind !== SyntaxKind.Identifier) || (index + elements.length >= statements.length)) { return undefined; }
         for (const element of elements) {
             const callee = (element?.kind === SyntaxKind.CallExpression) ? element.expression : undefined;
@@ -8422,13 +8422,13 @@ export class CSharpTranspiler extends BaseTranspiler {
         }
         return undefined;
     }
-    csharpH141C02NewClassName(ident): string | undefined {
+    csharpNewClassName(ident): string | undefined {
         const decl: any = this.csharpReceiverBinding(ident);
         if (decl?.kind !== SyntaxKind.VariableDeclaration || decl.initializer === undefined) { return undefined; }
         const init: any = this.csharpUnparenthesized(decl.initializer);
         if (init?.kind !== SyntaxKind.NewExpression || !isIdentifier(init.expression)) { return undefined; }
         const scope: any = this.csharpEnclosingFunction(decl);
-        if (scope === undefined || !this.h30c05WritesAll(scope, decl, () => false)) { return undefined; }
+        if (scope === undefined || !this.allDeclarationWritesMatch(scope, decl, () => false)) { return undefined; }
         return init.expression.text;
     }
     csharpH143C04ToArray(node): string | undefined {
