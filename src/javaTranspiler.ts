@@ -447,7 +447,7 @@ const JAVA_TEST_DOUBLE_EXCHANGE_CALLS = new Set(['safeFloat', 'safeFloat2', 'saf
 const JAVA_CRC32_SET = new Set(['crc32']), JAVA_PARSE_FLOAT_SET = new Set(['parseFloat']), JAVA_IS_NULL_VALUE_SET = new Set(['isNullValue']), JAVA_CONVERT_ASCII_SET = new Set(['convertAscii']);
 const JAVA_SAFE_VALUE_NAMES = new Set(['safeValue', 'safeValue2', 'safeValueN']);
 export class JavaTranspiler extends BaseTranspiler {
-    // ==== Class Fields, Constructor & Init Config ====
+    // ==== Class Fields, Constructor & InitConfig ====
     // override lookups repeat per method on every printed call and hook; the answer is fixed per node
     private methodOverrideCache = new WeakMap<Node, Node | typeof JAVA_MEMO_UNDEFINED>();
     private overrideChainCache = new WeakMap<Node, Map<string, Node>[] | null>();
@@ -623,7 +623,7 @@ export class JavaTranspiler extends BaseTranspiler {
             if (catchCause !== undefined) { return catchCause; }
         }
         if (JAVA_TEST_CRYPTO_ALGOS.has(idValue)) {
-            const cryptoAlgo = this.h142J05TestCryptoAlgoIdentifier(node, idValue);
+            const cryptoAlgo = this.testCryptoAlgoIdentifier(node, idValue);
             if (cryptoAlgo !== undefined) { return cryptoAlgo; }
         }
         // class references print `X.class`; the syntactic parent checks run first to skip the checker lookup
@@ -711,7 +711,7 @@ export class JavaTranspiler extends BaseTranspiler {
     }
     getMethodOverride(node: Node): Node {
         if (node === undefined || node === null) { return super.getMethodOverride(node); }
-        return this.javaMemo(this.methodOverrideCache, node, () => this.javaMethodOverrideFromIndex(node));
+        return this.memo(this.methodOverrideCache, node, () => this.javaMethodOverrideFromIndex(node));
     }
     private javaMethodOverrideFromIndex(node: Node): Node {
         const classDeclaration = node.parent;
@@ -767,7 +767,7 @@ export class JavaTranspiler extends BaseTranspiler {
         const type = this.getChecker().getTypeAtLocation(callee.expression);
         return (type.flags & TypeFlags.Any) !== 0 ? methods[0] : undefined;
     }
-    baseExchangeMethodsByName(): Map<string, any[]> { const program = this.getProgram(); return this.javaMemo(this._baseExchangeMethodsByName, program, () => this.javaBaseExchangeMethods(program)); }
+    baseExchangeMethodsByName(): Map<string, any[]> { const program = this.getProgram(); return this.memo(this._baseExchangeMethodsByName, program, () => this.javaBaseExchangeMethods(program)); }
     javaBaseExchangeMethods(program): Map<string, any[]> {
         const names = new Map<string, any[]>();
         const fileName = program.getSourceFileNames() .find((f) => /(^|[\\/])ts[\\/]src[\\/]base[\\/]Exchange\.ts$/.test(f));
@@ -1013,7 +1013,7 @@ export class JavaTranspiler extends BaseTranspiler {
         if (declaration === undefined || !isVariableDeclaration(declaration) || !isIdentifier(declaration.name) || (declaration.parent as any)?.declarations?.length !== 1 || declaration.parent?.parent?.kind === SyntaxKind.ForStatement) return false;
         const intLiteral = (n) => n !== undefined && isNumericLiteral(n) && /^\d+$/.test(n.text) && this.printNumericLiteral(n) === n.text;
         if (!intLiteral(declaration.initializer)) { return false; }
-        const scope = this.javaEnclosingFunction(declaration);
+        const scope = this.enclosingFunction(declaration);
         const checker: any = this.checkerOrUndefined();
         if (scope === undefined || checker === undefined) { return false; }
         const name = declaration.name.text;
@@ -1044,7 +1044,7 @@ export class JavaTranspiler extends BaseTranspiler {
     }
     javaLongLimitLiteralLocalCached(declaration): boolean {
         if (declaration === undefined || !isVariableDeclaration(declaration)) { return false; }
-        return this.javaMemo(this.javaLongLimitLiteralLocalCache, declaration, () => this.javaTry(() => this.javaLongLimitLiteralLocal(declaration), false));
+        return this.memo(this.javaLongLimitLiteralLocalCache, declaration, () => this.javaTry(() => this.javaLongLimitLiteralLocal(declaration), false));
     }
     javaConvertToCoreType(type: string, printed: string, node): string {
         const proven = this.javaCoreArgument(type, printed, node);
@@ -1115,7 +1115,7 @@ export class JavaTranspiler extends BaseTranspiler {
         // an element-read local the embedding layer declares with the parameter's json-box type
         if (type === JAVA_NATIVE_RETURN_MAP_TYPE && isIdentifier(arg) && String(this.javaDeclaredElementLocalType(arg, arg.text) ?? '').replace(/\s+/g, '').replace(/^java\.util\./, '') === 'Map<String,Object>') return true;
         // an object literal prints a `HashMap<String, Object>` instance, already a Map
-        if (type === JAVA_NATIVE_RETURN_MAP_TYPE && (isObjectLiteralExpression(arg) || this.javaBaseMapOverloadCall(arg) || this.h131J05TestExchangeMapCall(arg) || this.javaBaseDeclaredMapCacheField(this.unwrapPrintTransparentExpression(arg)))) return true;
+        if (type === JAVA_NATIVE_RETURN_MAP_TYPE && (isObjectLiteralExpression(arg) || this.javaBaseMapOverloadCall(arg) || this.isTestExchangeMapCall(arg) || this.javaBaseDeclaredMapCacheField(this.unwrapPrintTransparentExpression(arg)))) return true;
         if (type === JAVA_NATIVE_RETURN_MAP_TYPE && this.isTestTierFile(arg) && (this.javaIsUndefinedLiteral(arg) || (this.javaDeclaredMapReceiver(arg) && this.javaIdentifierPrintsDeclaredName(arg)))) return true;
         // a parameter of the enclosing method printed with this very Map type, read under its own name
         if (type === JAVA_NATIVE_RETURN_MAP_TYPE && isIdentifier(arg) && this.javaArgumentHasType(arg, type) && this.printNode(arg, 0).trim() === this.javaTry(() => this.printNode(this.javaDeclarationOfIdentifier(arg)?.name, 0).trim())) return true;
@@ -1138,7 +1138,7 @@ export class JavaTranspiler extends BaseTranspiler {
         if (this.javaTestTierTypedPromises && type === 'java.util.List<?>' && isIdentifier(arg) && JAVA_DECLARED_LIST_TYPES.test(this.javaDeclaredTypeOf(arg) ?? '')) { return true; }
         if (this.javaTestTierTypedPromises && (type === 'io.github.ccxt.types.Order' || type === JAVA_STRING_LIST_TYPE || type === 'Exchange') && isIdentifier(arg) && this.javaDeclaredTypeOf(arg) === type) { return true; }
         if (type === 'boolean') {
-            if (this.h140J05ExprPrintsPrimitiveBoolean(arg)) { return true; }
+            if (this.exprPrintsPrimitiveBoolean(arg)) { return true; }
             if (isIdentifier(arg)) {
                 const declared = this.javaDeclaredTypeOf(arg);
                 if (declared === 'boolean' || declared === 'Boolean') { return true; }
@@ -1147,7 +1147,7 @@ export class JavaTranspiler extends BaseTranspiler {
             return false;
         }
         if (type !== 'String') { return false; }
-        if (isStringLiteralLikeNode(arg) || this.h140J02TestDtoStringRead(arg)) { return true; }
+        if (isStringLiteralLikeNode(arg) || this.testDtoStringRead(arg)) { return true; }
         // an element-read local the embedding layer declares a Java String
         return this.javaProvableString(arg) || (isIdentifier(arg) && this.javaDeclaredStringElementLocal(arg, arg.text));
     }
@@ -1159,18 +1159,18 @@ export class JavaTranspiler extends BaseTranspiler {
         return parameters === undefined ? [] : this.javaArgumentNativeTypes(node, parameters, 0);
     }
     printExpressionStatement(node, identation) {
-        const h30j04 = this.h30J04FieldStoreStatement(node, identation); if (h30j04 !== undefined) return h30j04;
+        const fieldStoreResult = this.printFieldStoreStatement(node, identation); if (fieldStoreResult !== undefined) return fieldStoreResult;
         const handlerDispatch = this.printJavaHandlerDispatch(node.expression, identation);
         if (handlerDispatch !== undefined) { return this.printNodeCommentsIfAny(node, identation, handlerDispatch); }
         return super.printExpressionStatement(node, identation);
     }
     printCallExpression(node, identation) {
-        return javaFeeTierLiteral(node) ?? this.printJavaWsReceiverCall(node, identation) ?? this.javaSpawnAsyncDirectCall(node, identation) ?? this.h141J03TestHelperCall(node, identation) ?? this.h142J05TestHelperCall(node, identation) ?? this.h143J03TestHelperCall(node, identation) ?? super.printCallExpression(node, identation);
+        return javaFeeTierLiteral(node) ?? this.printJavaWsReceiverCall(node, identation) ?? this.javaSpawnAsyncDirectCall(node, identation) ?? this.printTestEqualsHelperCall(node, identation) ?? this.printTestBaseHelperCall(node, identation) ?? this.printTestJwtHelperCall(node, identation) ?? super.printCallExpression(node, identation);
     }
     printDynamicCall(node, identation) {
-        const testConst = this.h140J02PrintTestConstDynamicCall(node, identation);
+        const testConst = this.printTestConstDynamicCall(node, identation);
         if (testConst !== undefined) { return testConst; }
-        const testClosedList = this.h142J02PrintTestClosedListDynamicCall(node, identation);
+        const testClosedList = this.printTestClosedListDynamicCall(node, identation);
         if (testClosedList !== undefined) { return testClosedList; }
         // reflection helper: the Java runtime provides callDynamically(Object, String, Object[])
         const elementAccess = node.expression;
@@ -1236,7 +1236,7 @@ export class JavaTranspiler extends BaseTranspiler {
         return undefined;
     }
     javaThisCallsInFile(file, name: string): any[] {
-        const index = this.javaMemo(this.javaThisCallIndex, file, () => {
+        const index = this.memo(this.javaThisCallIndex, file, () => {
             const calls = new Map<string, any[]>();
             this.javaTreeSome(file, (n) => {
                 if (isCallExpression(n) && isPropertyAccessExpression(n.expression)
@@ -1253,7 +1253,7 @@ export class JavaTranspiler extends BaseTranspiler {
         return index.get(name) ?? [];
     }
     javaThisCallNumericKind(node): string | undefined {
-        const name = this.javaThisCallName(node);
+        const name = this.thisCallName(node);
         const kind = typeof name === 'string' ? JAVA_THIS_RETURN_TYPES[name] : undefined;
         if (kind === undefined) { return undefined; }
         const declaration = this.javaCalleeDeclaration(node);
@@ -1262,12 +1262,12 @@ export class JavaTranspiler extends BaseTranspiler {
         return kind;
     }
     // the method name of a `this.<name>(...)` call, or undefined for any other node
-    javaThisCallName(node) {
+    thisCallName(node) {
         const callee = node?.kind === SyntaxKind.CallExpression ? node.expression : undefined;
         if (callee?.kind !== SyntaxKind.PropertyAccessExpression || callee.expression.kind !== SyntaxKind.ThisKeyword) { return undefined; }
         return callee.name?.text;
     }
-    javaCalleeResolves(node): boolean { return this.checkerOrUndefined()?.getResolvedSignature(node)?.declaration !== undefined; }
+    calleeResolves(node): boolean { return this.checkerOrUndefined()?.getResolvedSignature(node)?.declaration !== undefined; }
     javaNativeParameterType(node): string | undefined {
         if (node !== undefined && this.javaParamTypeProbing === 0) { const hit = this.javaNativeParamTypeCache.get(node); if (hit !== undefined) { return hit === JAVA_MEMO_UNDEFINED ? undefined : hit; } }
         let result: string | undefined;
@@ -1351,7 +1351,7 @@ export class JavaTranspiler extends BaseTranspiler {
         const name = (node.name as any)?.text;
         const methodName = (method.name as any)?.text;
         if (!JAVA_NATIVE_PARAMETER_GENERATED_FILES.test(file.fileName.replace(/\\/g, '/'))
-            || node.type?.kind !== SyntaxKind.UnionType || !this.h30J04DictTypeNode(node.type)
+            || node.type?.kind !== SyntaxKind.UnionType || !this.isFieldStoreDictTypeNode(node.type)
             || !this.javaIsUndefinedLiteral(node.initializer) || name === undefined || methodName === undefined) {
             return false;
         }
@@ -1448,7 +1448,7 @@ export class JavaTranspiler extends BaseTranspiler {
         const method = node.parent;
         const name = (node.name as any)?.text;
         if (method?.body === undefined || name === undefined) { return false; }
-        const tested = this.javaMemo(this.javaMethodTypeofNamesCache, method, () => {
+        const tested = this.memo(this.javaMethodTypeofNamesCache, method, () => {
             const names = new Set<string>();
             this.javaTreeSome(method.body, (n) => { if (isTypeOfExpression(n) && isIdentifier(n.expression)) { names.add(n.expression.text as string); } return undefined; });
             return names;
@@ -1459,7 +1459,7 @@ export class JavaTranspiler extends BaseTranspiler {
         const method = node.parent;
         const name = (node.name as any)?.text;
         if (method?.body === undefined || name === undefined) { return false; }
-        const assigned = this.javaMemo(this.javaMethodAssignedNames, method, () => {
+        const assigned = this.memo(this.javaMethodAssignedNames, method, () => {
             const names = new Set<string>();
             this.javaTreeSome(method.body, (n) => {
                 if (isBinaryExpression(n) && n.operatorToken.kind !== SyntaxKind.EqualsToken
@@ -1532,7 +1532,7 @@ export class JavaTranspiler extends BaseTranspiler {
         const slot = this.javaParameterSlot(node, method, testTier);
         if (slot === undefined) { return undefined; }
         const { checker, type } = slot;
-        if (testTier && this.h131J05TestSkippedPropertiesParam(node)) { return JAVA_NATIVE_DICT_PARAMETER_TYPE; }
+        if (testTier && this.isTestSkippedPropertiesParam(node)) { return JAVA_NATIVE_DICT_PARAMETER_TYPE; }
         const baseList = testTier ? undefined : this.javaBaseListParameterTypeOf(node, method, type, checker);
         if (baseList !== undefined) { return baseList; }
         const symbol = this.javaParameterAliasSymbol(node, type, checker);
@@ -1791,7 +1791,7 @@ export class JavaTranspiler extends BaseTranspiler {
             if (value !== undefined && isPrefixUnaryExpression(value) && value.operator === SyntaxKind.MinusToken) { value = value.operand; }
             const literal = value !== undefined && (isStringLiteralLikeNode(value) || isNumericLiteral(value) || value.kind === SyntaxKind.TrueKeyword || value.kind === SyntaxKind.FalseKeyword);
             if (!literal || !isIdentifier(param.name)) { return; }
-            const symbol = this.javaSymbolOf(param.name);
+            const symbol = this.symbolOf(param.name);
             if (symbol === undefined) { return; }
             const name = this.printNode(param.name, 0);
             this.javaDefaultedLocalNames.set(symbol, `java.util.Objects.requireNonNullElse(${name}, ${this.javaCoreDefaultArgument(param, types[i])})`);
@@ -1814,9 +1814,9 @@ export class JavaTranspiler extends BaseTranspiler {
         const funcParams = node.parameters ?? [];
         const bodyStatements = node.body.statements;
         const isAsync = this.isAsyncFunction(node);
-        const boolOverloads = this.h140J05TestBoolOptionalOverloads(node);
+        const boolOverloads = this.testBoolOptionalOverloads(node);
         const splitCore = isMethodDeclaration(node) || this.javaPrivateTestFullArity(node) || this.javaTestTypedDefaultFunction(node) || boolOverloads;
-        const initParams = splitCore ? (boolOverloads ? this.h140J05BoolOverloadDefaultInits(node) : this.javaDefaultedParameterLocals(node)) : [];
+        const initParams = splitCore ? (boolOverloads ? this.boolOverloadDefaultInits(node) : this.javaDefaultedParameterLocals(node)) : [];
         let processedParts;
         try {
             processedParts = this.javaPrintBodyStatements(bodyStatements, identation + 1);
@@ -1832,7 +1832,7 @@ export class JavaTranspiler extends BaseTranspiler {
             const initializer = param.initializer;
             if (initializer) {
                 if (splitCore) {
-                    if (!this.isPureInitializer(initializer) && !this.javaDefaultedLocalNames.has(this.javaSymbolOf(param.name))) {
+                    if (!this.isPureInitializer(initializer) && !this.javaDefaultedLocalNames.has(this.symbolOf(param.name))) {
                         const name = this.printNode(param.name, 0);
                         initParams.push(`if (${name} == null) { ${name} = ${this.printNode(initializer, 0)}; }`);
                     }
@@ -1963,9 +1963,9 @@ export class JavaTranspiler extends BaseTranspiler {
         if (returnType === 'java.util.concurrent.CompletableFuture') { returnType = 'java.util.concurrent.CompletableFuture<Object>'; }
         if (returnType === 'java.util.concurrent.CompletableFuture<Object>' && this.javaAsyncVoidName(node)) { returnType = 'java.util.concurrent.CompletableFuture<Void>'; }
         if (returnType === this.DEFAULT_RETURN_TYPE) { const native = this.javaNativeReturnType(node); if (native !== undefined) { returnType = native; } }
-        if (returnType === this.DEFAULT_RETURN_TYPE && this.h141J04TestLongReturn(node)) { returnType = 'long'; }
-        if (returnType === this.DEFAULT_RETURN_TYPE && this.h141J04BaseNumberReturn(node)) { returnType = 'Number'; }
-        if (returnType === 'java.util.concurrent.CompletableFuture<Object>' && this.h140J05TestAsyncBooleanReturn(node)) { returnType = 'java.util.concurrent.CompletableFuture<Boolean>'; }
+        if (returnType === this.DEFAULT_RETURN_TYPE && this.isTestLongReturn(node)) { returnType = 'long'; }
+        if (returnType === this.DEFAULT_RETURN_TYPE && this.isBaseTestNumberReturn(node)) { returnType = 'Number'; }
+        if (returnType === 'java.util.concurrent.CompletableFuture<Object>' && this.testAsyncBooleanReturn(node)) { returnType = 'java.util.concurrent.CompletableFuture<Boolean>'; }
         const modifiers = this.METHOD_DEFAULT_ACCESS ? this.METHOD_DEFAULT_ACCESS + " " : "";
         const parsedArgs = paramsPrinter ? paramsPrinter(node) : this.printMethodParameters(node);
         returnType = returnType ? returnType + " " : returnType;
@@ -2416,7 +2416,7 @@ export class JavaTranspiler extends BaseTranspiler {
     }
     javaReassignsParameter(node): boolean {
         if ((node.parameters ?? []).some((p) => p.initializer !== undefined && !this.isPureInitializer(p.initializer) && this.isAsyncFunction(node))) { return true; }
-        const symbols = new Set<any>((node.parameters ?? []).map((p) => this.javaSymbolOf(p.name)).filter((symbol) => symbol !== undefined));
+        const symbols = new Set<any>((node.parameters ?? []).map((p) => this.symbolOf(p.name)).filter((symbol) => symbol !== undefined));
         return symbols.size > 0 && node.body !== undefined && this.javaWriteSiteSome(node.body, {
             assigns: (op) => this.isAssignmentOperator(op),
             write: (target, site) => !isForOfStatement(site) && !isForInStatement(site) && this.javaTargetWritesSymbol(target, symbols, isBinaryExpression(site) && site.operatorToken.kind === SyntaxKind.EqualsToken),
@@ -2432,10 +2432,10 @@ export class JavaTranspiler extends BaseTranspiler {
             return (target !== undefined && rule.write(target, n)) || undefined;
         });
     }
-    javaSymbolOf(node): any | undefined { return this.getChecker().getSymbolAtLocation(node); }
+    symbolOf(node): any | undefined { return this.getChecker().getSymbolAtLocation(node); }
     javaTargetWritesSymbol(target, symbols: Set<any>, destructuring: boolean): boolean {
         if (isParenthesizedExpression(target) || isNonNullExpression(target) || isAsExpression(target)) { return this.javaTargetWritesSymbol(target.expression, symbols, destructuring); }
-        if (isIdentifier(target)) { const symbol = this.javaSymbolOf(target); return symbol !== undefined && symbols.has(symbol); }
+        if (isIdentifier(target)) { const symbol = this.symbolOf(target); return symbol !== undefined && symbols.has(symbol); }
         if (!destructuring) { return false; }
         if (isArrayLiteralExpression(target)) { return target.elements.some((e) => this.javaTargetWritesSymbol(isSpreadElement(e) ? e.expression : e, symbols, true)); }
         if (isObjectLiteralExpression(target)) {
@@ -2502,7 +2502,7 @@ export class JavaTranspiler extends BaseTranspiler {
         return classes && `${notOperator}(${classes.map((c) => `${target} instanceof ${c}`).join(' || ')})`;
     }
     // true for `typeof this.<name> === 'function'` on a member of JAVA_STRING_DECLARED_FIELDS
-    javaIsStringFieldFunctionTest(condition): boolean {
+    isStringFieldFunctionTest(condition): boolean {
         const test = unwrapParens(condition);
         if (test?.kind !== SyntaxKind.BinaryExpression || test.left?.kind !== SyntaxKind.TypeOfExpression) { return false; }
         const op = test.operatorToken?.kind;
@@ -2514,7 +2514,7 @@ export class JavaTranspiler extends BaseTranspiler {
     printIfStatement(node, identation) {
         const elseStatement = node.elseStatement;
         const foldable = node.parent?.kind !== SyntaxKind.IfStatement && (elseStatement === undefined || elseStatement.kind === SyntaxKind.Block);
-        if (!foldable || !this.javaIsStringFieldFunctionTest(node.expression)) { return super.printIfStatement(node, identation); }
+        if (!foldable || !this.isStringFieldFunctionTest(node.expression)) { return super.printIfStatement(node, identation); }
         const statements = elseStatement?.statements ?? [];
         if (statements.some((s) => s.kind !== SyntaxKind.ExpressionStatement)) { return super.printIfStatement(node, identation); }
         return this.printNodeCommentsIfAny(node, identation, statements.map((s) => this.printNode(s, identation)).join("\n"));
@@ -2549,7 +2549,7 @@ export class JavaTranspiler extends BaseTranspiler {
         return this.javaTreeSome(node, (child) => (child.kind === SyntaxKind.Identifier && (symName === undefined || child.text === symName) && this.getChecker().getSymbolAtLocation(child) === symbol) || undefined);
     }
     // `compute(key)` once per key; an undefined answer is cached too
-    javaMemo<T>(cache: WeakMap<object, T | typeof JAVA_MEMO_UNDEFINED>, key, compute: () => T): T {
+    memo<T>(cache: WeakMap<object, T | typeof JAVA_MEMO_UNDEFINED>, key, compute: () => T): T {
         const cached = cache.get(key);
         if (cached !== undefined) { return cached === JAVA_MEMO_UNDEFINED ? undefined : cached; }
         const result = compute();
@@ -2655,7 +2655,7 @@ export class JavaTranspiler extends BaseTranspiler {
     }
     javaCheckedBoxLocalTypeCached(declaration): string | undefined {
         if (declaration === undefined) { return undefined; }
-        return this.javaMemo(this.javaCheckedBoxLocalTypeCache, declaration, () => this.javaTry(() => this.javaCheckedBoxLocalType(declaration)));
+        return this.memo(this.javaCheckedBoxLocalTypeCache, declaration, () => this.javaTry(() => this.javaCheckedBoxLocalType(declaration)));
     }
     javaLocalUsesKeepContainerType(node): boolean {
         const checker: any = this.checkerOrUndefined();
@@ -2814,7 +2814,7 @@ export class JavaTranspiler extends BaseTranspiler {
         if (testTyped !== undefined) { return testTyped; }
         if (this.javaAnnotatedListLocal(declaration)) { return JAVA_ANNOTATED_LIST_LOCAL_TYPE; }
         if (this.javaAwaitedDictCallKeyLocal(declaration)) { return JAVA_ELEMENT_WRITE_MAP_TYPE; }
-        const h29j04 = this.h29J04RowLocal(declaration) || this.h29J04RowContainer(declaration) ? JAVA_ELEMENT_WRITE_MAP_TYPE : undefined; if (h29j04 !== undefined) return h29j04;
+        const rowMapResult = this.isRowMapLocal(declaration) || this.isRowMapContainer(declaration) ? JAVA_ELEMENT_WRITE_MAP_TYPE : undefined; if (rowMapResult !== undefined) return rowMapResult;
         if (this.javaLongLimitLiteralLocalCached(declaration)) { return 'Long'; }
         if (this.javaDeclaredLocalTypeResolver !== undefined) { const type = this.javaTry(() => this.javaDeclaredLocalType(declaration)); if (typeof type === 'string' && type.trim().length > 0) { return type.trim(); } }
         // a local the printer itself declared with the map type it proved (javaElementWriteMapLocalType)
@@ -2829,7 +2829,7 @@ export class JavaTranspiler extends BaseTranspiler {
         if (isParameterDeclaration(declaration)) {
             const fixed = this.javaNativeParameterType(declaration);
             if (fixed !== undefined) { return fixed; }
-            if (this.h140J05IsOptionalBoolParam(declaration)) { return 'boolean'; }
+            if (this.isOptionalBoolParam(declaration)) { return 'boolean'; }
             if (this.javaTestTierFile(declaration)) {
                 if (declaration.initializer === undefined) {
                     const printed = this.javaTry(() => this.printParameterType(declaration));
@@ -2839,7 +2839,7 @@ export class JavaTranspiler extends BaseTranspiler {
                     if (opt !== undefined) { return opt; }
                 }
             }
-            const optional = this.javaMemo(this.javaOptionalParameterTypeCache, declaration, () => this.javaTry(() => this.javaOptionalParameterType(declaration)));
+            const optional = this.memo(this.javaOptionalParameterTypeCache, declaration, () => this.javaTry(() => this.javaOptionalParameterType(declaration)));
             if (optional === this.STRING_KEYWORD && isStringLiteral(declaration.initializer)) {
                 return optional; // read through its literal default, never null
             }
@@ -3019,11 +3019,11 @@ export class JavaTranspiler extends BaseTranspiler {
         const declaration = node.declarations[0];
         if ( this.removeVariableDeclarationForFunctionExpression && declaration?.initializer && isFunctionExpression(declaration.initializer) ) { return this.printNode(declaration.initializer, identation).trimEnd(); }
         const indent = this.getIden(identation);
-        const h30j06 = this.h30J06Declaration(declaration, indent); if (h30j06 !== undefined) return h30j06;
-        const h29j06 = this.h29J06LiteralJoinDeclaration(node, declaration, identation, indent); if (h29j06 !== undefined) return h29j06;
-        const h28j06 = this.h28J06SeededListDeclaration(declaration, indent); if (h28j06 !== undefined) return h28j06;
-        const h29j04 = this.h29J04RowMapDeclaration(declaration, indent); if (h29j04 !== undefined) return h29j04;
-        const h27j06 = this.h27J06FutureListDeclaration(declaration, indent); if (h27j06 !== undefined) return h27j06;
+        const promiseListResult = this.printPromiseListDeclaration(declaration, indent); if (promiseListResult !== undefined) return promiseListResult;
+        const literalJoinResult = this.printLiteralJoinDeclaration(node, declaration, identation, indent); if (literalJoinResult !== undefined) return literalJoinResult;
+        const seededListResult = this.printSeededFutureListDeclaration(declaration, indent); if (seededListResult !== undefined) return seededListResult;
+        const rowMapResult = this.printRowMapDeclaration(declaration, indent); if (rowMapResult !== undefined) return rowMapResult;
+        const futureListResult = this.printFutureListDeclaration(declaration, indent); if (futureListResult !== undefined) return futureListResult;
         // array destructuring in variable declaration
         if (declaration?.name.kind === SyntaxKind.ArrayBindingPattern) {
             const elements = declaration.name.elements;
@@ -3279,7 +3279,7 @@ export class JavaTranspiler extends BaseTranspiler {
             return isCallExpression(call) && isPropertyAccessExpression(call.expression)
                 && call.expression.expression.kind === SyntaxKind.ThisKeyword && call.expression.name.text === 'safeDict'
                 && call.arguments.length === 3 && this.javaIsOhlcvsField(call.arguments[0]) && isSymbol(call.arguments[1])
-                && emptyLiteral(call.arguments[2]) && this.javaCalleeResolves(call)
+                && emptyLiteral(call.arguments[2]) && this.calleeResolves(call)
                 && JAVA_THIS_RETURN_TYPES_BASE_FILE.test(this.javaCalleeFileName(call, checker) ?? '');
         };
         const rowPut = (candidate): boolean => {
@@ -3431,7 +3431,7 @@ export class JavaTranspiler extends BaseTranspiler {
     }
     // `x[k]` on a declared java Map with a non-literal key: the get behind the helper's null/String tests
     javaDeclaredMapElementRead(node) {
-        if (this.javaElementReadClaimed(node) || !this.javaDeclaredMapReceiver(node.expression) && !this.javaTypedViewReceiver(node.expression) && !this.h53J40ContainerRowRead(node.expression)) return undefined;
+        if (this.javaElementReadClaimed(node) || !this.javaDeclaredMapReceiver(node.expression) && !this.javaTypedViewReceiver(node.expression) && !this.printContainerRowRead(node.expression)) return undefined;
         const key = node.argumentExpression;
         const operand = isAsExpression(key) && key.type?.kind === SyntaxKind.StringKeyword ? key.expression : key;
         if (!isIdentifier(operand) || !this.javaRepeatableOperand(operand)) {
@@ -3442,7 +3442,7 @@ export class JavaTranspiler extends BaseTranspiler {
         }
         const keyType = this.javaTry(() => this.getChecker().getTypeAtLocation(key));
         if (keyType === undefined || this.getChecker().isArrayType(keyType) || this.getChecker().isTupleType(keyType)) { return undefined; }
-        const target = this.h53J40RowText(node.expression) ?? this.printNode(node.expression, 0);
+        const target = this.printRowMapText(node.expression) ?? this.printNode(node.expression, 0);
         const keyText = this.printNode(key, 0);
         if (keyType.getAliasSymbol?.() === undefined && keyType.flags === TypeFlags.String) {
             return this.javaNullGuardedGet(target, this.printNode(operand, 0), keyText);
@@ -3519,8 +3519,8 @@ export class JavaTranspiler extends BaseTranspiler {
     printCheckerTypedElementAccessRead(node) {
         const wsClientRead = this.javaWsClientMapRead(node);
         if (wsClientRead !== undefined) { return wsClientRead; }
-        const h140J04Read = this.h140J04TestElementRead(node);
-        if (h140J04Read !== undefined) { return h140J04Read; }
+        const testElementReadResult = this.testElementRead(node);
+        if (testElementReadResult !== undefined) { return testElementReadResult; }
         const key = node.argumentExpression;
         const isStringKey = isStringLiteralLikeNode(key);
         const isNumberKey = isNumericLiteral(key);
@@ -3578,7 +3578,7 @@ export class JavaTranspiler extends BaseTranspiler {
         const keyText = this.printNode(key, 0);
         return `(${target} == null || ${keyText} >= ${list}.size() ? null : ${list}.get(${keyText}))`;
     }
-    printElementAccessExpression(node, identation) { return this.h140J02PrintTestDtoStringRead(node) ?? this.printJavaHandlerElementRead(node) ?? this.printCheckerTypedElementAccessRead(node) ?? super.printElementAccessExpression(node, identation); }
+    printElementAccessExpression(node, identation) { return this.printTestDtoStringRead(node) ?? this.printJavaHandlerElementRead(node) ?? this.printCheckerTypedElementAccessRead(node) ?? super.printElementAccessExpression(node, identation); }
     printJavaHandlerElementRead(node) {
         if (!isElementAccessExpression(node) || !isIdentifier(node.expression)) { return undefined; }
         this.javaScanHandlerTables(node);
@@ -3685,7 +3685,7 @@ export class JavaTranspiler extends BaseTranspiler {
     javaElementWriteMapSource(value): boolean {
         const node = this.unwrapPrintTransparentExpression(value);
         if (node === undefined) { return false; }
-        return isObjectLiteralExpression(node) || this.javaFreshExtendMap(node) || this.javaFreshMapBaseCall(node) || this.h131J05TestExchangeMapCall(node);
+        return isObjectLiteralExpression(node) || this.javaFreshExtendMap(node) || this.javaFreshMapBaseCall(node) || this.isTestExchangeMapCall(node);
     }
     // a value whose Java print can never be null: non-null literals and fresh containers
     javaPrintsNonNullValue(node): boolean {
@@ -3760,9 +3760,9 @@ export class JavaTranspiler extends BaseTranspiler {
         return `${this.ARRAY_OPENING_TOKEN}${elements}${this.ARRAY_CLOSING_TOKEN}`;
     }
     printArrayPushCall(_node, _identation, name = undefined, parsedArg = undefined) {
-        const h30j06 = this.h30J06ListPush(_node, name, parsedArg); if (h30j06 !== undefined) return h30j06;
-        const h28j06 = this.h28J06SeededListPush(_node, name, parsedArg); if (h28j06 !== undefined) return h28j06;
-        const h27j06 = this.h27J06FutureListPush(_node, name, parsedArg); if (h27j06 !== undefined) return h27j06;
+        const promiseListResult = this.printPromiseListPush(_node, name, parsedArg); if (promiseListResult !== undefined) return promiseListResult;
+        const seededListResult = this.printSeededFutureListPush(_node, name, parsedArg); if (seededListResult !== undefined) return seededListResult;
+        const futureListResult = this.printFutureListPush(_node, name, parsedArg); if (futureListResult !== undefined) return futureListResult;
         // a receiver whose declaration is already List<Object> needs no checkcast
         const receiver = _node?.expression?.expression;
         if (parsedArg !== undefined && isIdentifier(receiver) && name === receiver.text
@@ -4073,7 +4073,7 @@ export class JavaTranspiler extends BaseTranspiler {
                 return negated ? `(${boxes.map((box) => `${box} == null`).join(' || ')} || ${compare})` : `(${boxes.map((box) => `${box} != null`).join(' && ')} && ${compare})`;
             }
         }
-        return this.h141J04PrintTestEquality(node, leftText, rightText, negated);
+        return this.printTestEquality(node, leftText, rightText, negated);
     }
     javaPrimitiveOperandKind(node) {
         if (node === undefined || node === null) { return undefined; }
@@ -4135,8 +4135,8 @@ export class JavaTranspiler extends BaseTranspiler {
                         : this.javaWsClientMapReadText(baseExpr, keys[0]));
         let acc = firstRead ?? containerStr;
         for (let i = firstRead === undefined ? 0 : 1; i < keyStrs.length - 1; i++) {
-            const h53j40 = i === 1 ? this.h53J40RowKeyRead(baseExpr, keys, acc) : undefined;
-            acc = h53j40 ?? `${this.ELEMENT_ACCESS_WRAPPER_OPEN}${acc}, ${keyStrs[i]}${this.ELEMENT_ACCESS_WRAPPER_CLOSE}`;
+            const rowKeyReadResult = i === 1 ? this.printRowMapKeyRead(baseExpr, keys, acc) : undefined;
+            acc = rowKeyReadResult ?? `${this.ELEMENT_ACCESS_WRAPPER_OPEN}${acc}, ${keyStrs[i]}${this.ELEMENT_ACCESS_WRAPPER_CLOSE}`;
         }
         const lastKey = keyStrs[keyStrs.length - 1];
         const rhs     = this.printNode(right, 0);
@@ -4180,7 +4180,7 @@ export class JavaTranspiler extends BaseTranspiler {
         }
         const rowPut = this.javaRowContainerPut(left, baseExpr, keys, right, lastKey, rhs); if (rowPut !== undefined) { return rowPut; }
         if (keys.length === 1 && this.javaLoopBoundedListWrite(node, baseExpr, keys[0])) { return `${acc}.set(${lastKey}, ${rhs})`; }
-        const h140Write = this.h140J01PrintTestElementWrite(left, baseExpr, keys, right, acc, lastKey, rhs); if (h140Write !== undefined) { return h140Write; }
+        const testElementWriteResult = this.printTestElementWrite(left, baseExpr, keys, right, acc, lastKey, rhs); if (testElementWriteResult !== undefined) { return testElementWriteResult; }
         return `Helpers.addElementToObject(${acc}, ${lastKey}, ${rhs})`;
     }
     javaTypedViewReceiver(expression): boolean {
@@ -4200,7 +4200,7 @@ export class JavaTranspiler extends BaseTranspiler {
         const keyType = this.getChecker().getTypeAtLocation(left);
         const objText = this.printNode(right, 0);
         const keyText = this.printNode(left, 0);
-        const testIn = this.h131J05PrintTestInExpression(left, right, keyType, objText, keyText);
+        const testIn = this.printTestInExpression(left, right, keyType, objText, keyText);
         if (testIn !== undefined) { return testIn; }
         let guarded: string | undefined;
         if (this.isJavaStringType(keyType) || this.javaDeclaredStringType(left)) {
@@ -4527,7 +4527,7 @@ export class JavaTranspiler extends BaseTranspiler {
     }
     javaBaseParseToIntCall(node): boolean {
         if (this.javaTestExchangeCallName(node) === 'parseToInt' && (node.arguments?.length ?? 0) === 1) { return true; }
-        if (this.javaThisCallName(node) !== 'parseToInt') { return false; }
+        if (this.thisCallName(node) !== 'parseToInt') { return false; }
         const fileName = this.javaTry(() => this.javaCalleeFileName(node)) ?? '';
         return /(^|[\\/])ts[\\/]src[\\/]base[\\/]Exchange(\.nooverloads\.\d+)?\.ts$/.test(fileName);
     }
@@ -4637,7 +4637,7 @@ export class JavaTranspiler extends BaseTranspiler {
             && node.expression.name?.text === 'now' && (node.arguments?.length ?? 0) === 0) { return true; }
         if (this.javaTestExchangeCallName(node) === 'milliseconds' || this.javaTestExchangeCallName(node) === 'seconds') { return true; }
         if (this.javaTestTierExchangeCall(node, ['milliseconds', 'seconds'])) { return true; }
-        const name = this.javaThisCallName(node);
+        const name = this.thisCallName(node);
         if (name !== 'milliseconds' && name !== 'seconds') { return false; }
         const declaration = this.javaCalleeDeclaration(node);
         if (declaration === undefined) { return false; }
@@ -4647,7 +4647,7 @@ export class JavaTranspiler extends BaseTranspiler {
     javaBaseIntCall(node) {
         if (this.javaTestExchangeCallName(node) === 'parseTimeframe') { return true; }
         if (this.javaTestTierExchangeCall(node, ['parseTimeframe'])) { return true; }
-        if (this.javaThisCallName(node) !== 'parseTimeframe') { return false; }
+        if (this.thisCallName(node) !== 'parseTimeframe') { return false; }
         const declaration = this.javaTry(() => this.javaCalleeDeclaration(node, this.getChecker()));
         if (declaration === undefined) { return false; }
         const fileName = declaration.getSourceFile?.()?.fileName ?? '';
@@ -4964,7 +4964,7 @@ export class JavaTranspiler extends BaseTranspiler {
         return kind === 'long' ? 'Long' : (kind === 'double' ? 'Double' : undefined);
     }
     // the enclosing function-like node: the write scan scope of a typed local
-    javaEnclosingFunction(node) {
+    enclosingFunction(node) {
         let current = node?.parent;
         while (current !== undefined) {
             const kind = current.kind;
@@ -5062,7 +5062,7 @@ export class JavaTranspiler extends BaseTranspiler {
         if (!isIdentifier(declaration.name) || declaration.initializer === undefined) { return undefined; }
         const javaType = this.javaNativeArithmeticType(declaration.initializer);
         if (javaType === undefined) { return undefined; }
-        const scope = this.javaEnclosingFunction(declaration);
+        const scope = this.enclosingFunction(declaration);
         return this.javaArithmeticLocalIsSafeToType(scope, declaration, javaType) ? javaType : undefined;
     }
     // the operand prints as an integral Java number: `+ - Math.min Math.max` and `(int)` compile on it
@@ -5237,12 +5237,12 @@ export class JavaTranspiler extends BaseTranspiler {
     javaResolvedString(node): boolean { if (node === undefined || this.javaExpressionTypeResolver === undefined) { return false; } return this.javaTry(() => this.javaExpressionTypeResolver(node) === 'String', false); }
     javaNativeConcat(node): boolean {
         if (node?.operatorToken?.kind !== SyntaxKind.PlusToken) { return false; }
-        if (this.h140J03TestTierStringConcat(node.left, node.right)) { return true; }
+        if (this.testTierStringConcat(node.left, node.right)) { return true; }
         if (this.javaScalarFamily(node.left) !== 'string' || this.javaScalarFamily(node.right) !== 'string') return false;
         return this.javaProvableString(node.left) || this.javaProvableString(node.right);
     }
     javaStringConcatIsProvable(left, right, leftFamily, rightFamily) {
-        if (this.h140J03TestTierStringConcat(left, right)) { return true; }
+        if (this.testTierStringConcat(left, right)) { return true; }
         const leftProvable = this.javaProvableString(left);
         const rightProvable = this.javaProvableString(right);
         if (leftFamily === 'string' && rightFamily === 'string' && (leftProvable || rightProvable)) { return true; }
@@ -5372,7 +5372,7 @@ export class JavaTranspiler extends BaseTranspiler {
     }
     printJsonStringifyCall(_node, _identation, parsedArg = undefined) { return `Helpers.json(${parsedArg})`; }
     printIncludesCall(_node, _identation, name = undefined, parsedArg = undefined) { return `${name}.contains(${parsedArg})`; }
-    javaNativeIndexOfCall(node, name, parsedArg) {
+    nativeIndexOfCall(node, name, parsedArg) {
         if (node === undefined || name === undefined || parsedArg === undefined) { return undefined; }
         const receiver = node?.expression?.expression;
         if (receiver === undefined) { return undefined; }
@@ -5404,7 +5404,7 @@ export class JavaTranspiler extends BaseTranspiler {
         return undefined;
     }
     printIndexOfCall(node, _identation, name = undefined, parsedArg = undefined) {
-        return this.javaNativeIndexOfCall(node, name, parsedArg) ?? this.javaNarrowedIndexOf(node, name, parsedArg) ?? `${this.INDEXOF_WRAPPER_OPEN}${name}, ${parsedArg}${this.INDEXOF_WRAPPER_CLOSE}`;
+        return this.nativeIndexOfCall(node, name, parsedArg) ?? this.javaNarrowedIndexOf(node, name, parsedArg) ?? `${this.INDEXOF_WRAPPER_OPEN}${name}, ${parsedArg}${this.INDEXOF_WRAPPER_CLOSE}`;
     }
     printSearchCall(node, _identation, name = undefined, parsedArg = undefined) { return `${this.javaStringReceiverText(node?.expression?.expression, name)}.indexOf(${parsedArg})`; }
     printStartsWithCall(node, _identation, name = undefined, parsedArg = undefined) {
@@ -5432,7 +5432,7 @@ export class JavaTranspiler extends BaseTranspiler {
         if (parsedArg2 === undefined) { parsedArg2 = "null"; }
         return `Helpers.slice(${name}, ${parsedArg}, ${parsedArg2})`;
     }
-    javaSliceLiteralBound(node) {
+    sliceLiteralBound(node) {
         if (node === undefined) { return undefined; }
         if (isNumericLiteral(node)) {
             const text = String(node.text);
@@ -5440,17 +5440,17 @@ export class JavaTranspiler extends BaseTranspiler {
             const value = Number(text);
             return value <= 2147483647 ? value : undefined;
         }
-        if (isPrefixUnaryExpression(node) && node.operator === SyntaxKind.MinusToken) { const inner = this.javaSliceLiteralBound(node.operand); return inner === undefined ? undefined : -inner; }
+        if (isPrefixUnaryExpression(node) && node.operator === SyntaxKind.MinusToken) { const inner = this.sliceLiteralBound(node.operand); return inner === undefined ? undefined : -inner; }
         return undefined;
     }
-    javaSliceBoundExpression(value, length) { if (value === 0) { return '0'; } return value > 0 ? `Math.min(${value}, ${length})` : `Math.max(${length} - ${-value}, 0)`; }
+    sliceBoundExpression(value, length) { if (value === 0) { return '0'; } return value > 0 ? `Math.min(${value}, ${length})` : `Math.max(${length} - ${-value}, 0)`; }
     nativeSliceCallIfProvable(node, name) {
         const args = node?.arguments ?? [];
         if (args.length < 1 || args.length > 2) { return undefined; }
-        const start = this.javaSliceLiteralBound(args[0]);
+        const start = this.sliceLiteralBound(args[0]);
         if (start === undefined) { return undefined; }
         const hasEnd = args.length === 2;
-        const end = hasEnd ? this.javaSliceLiteralBound(args[1]) : undefined;
+        const end = hasEnd ? this.sliceLiteralBound(args[1]) : undefined;
         if (hasEnd && end === undefined) { return undefined; }
         const receiverExpression = isPropertyAccessExpression(node?.expression) ? node.expression.expression : undefined;
         if (!this.sideEffectFreeReceiver(receiverExpression)) { return undefined; }
@@ -5462,8 +5462,8 @@ export class JavaTranspiler extends BaseTranspiler {
         if (kind === undefined) { return undefined; }
         const cast = kind === 'String' ? `((String)${name})` : `((java.util.List<Object>)${name})`;
         const length = kind === 'String' ? `${cast}.length()` : `${cast}.size()`;
-        const startText = this.javaSliceBoundExpression(start, length);
-        const endText = hasEnd ? this.javaSliceBoundExpression(end, length) : length;
+        const startText = this.sliceBoundExpression(start, length);
+        const endText = hasEnd ? this.sliceBoundExpression(end, length) : length;
         const ordered = start === 0 || !hasEnd || (start >= 0 && end >= 0 && start <= end) || (start < 0 && end < 0 && start <= end);
         const fromText = ordered ? startText : `Math.min(${startText}, ${endText})`;
         const argumentsText = hasEnd || kind === 'List' ? `${fromText}, ${endText}` : fromText;
@@ -5542,7 +5542,7 @@ export class JavaTranspiler extends BaseTranspiler {
         default: return false;
         }
     }
-    javaSliceBoundOperand(node, printed): { text: string } | undefined {
+    sliceBoundOperand(node, printed): { text: string } | undefined {
         if (this.javaPrintsIntegralNumber(node) || this.javaIntCounterBound(node)) { return { text: this.javaIsAtomOperand(node) ? printed : `(${printed})` }; }
         const n = unwrapParens(node);
         if (n === undefined || n.kind !== SyntaxKind.Identifier || this.javaScalarFamily(n) !== 'number') { return undefined; }
@@ -5562,7 +5562,7 @@ export class JavaTranspiler extends BaseTranspiler {
         const bounds: { text: string }[] = [];
         for (let i = 0; i < args.length; i++) {
             if (!this.javaIsRepeatableBound(args[i])) { return undefined; }
-            const bound = this.javaSliceBoundOperand(args[i], printedBounds[i]);
+            const bound = this.sliceBoundOperand(args[i], printedBounds[i]);
             if (bound === undefined) { return undefined; }
             bounds.push(bound);
         }
@@ -5571,15 +5571,15 @@ export class JavaTranspiler extends BaseTranspiler {
         const length = `${recv}.length()`;
         // JS slice: a negative start counts from the end and never lands below 0
         const startText = () => {
-            const value = this.javaSliceLiteralBound(args[0]);
-            if (value !== undefined) { return this.javaSliceBoundExpression(value, length); }
+            const value = this.sliceLiteralBound(args[0]);
+            if (value !== undefined) { return this.sliceBoundExpression(value, length); }
             const t = bounds[0].text;
             if (this.javaSliceNonNegativeBound(args[0])) { return `Math.min(${t}, ${length})`; }
             return `Math.min(Math.max(${t} < 0 ? ${length} + ${t} : ${t}, 0), ${length})`;
         };
         // the end clamps to the length but, like the helper, may land below 0 (both forms then throw)
         const endText = () => {
-            const value = this.javaSliceLiteralBound(args[1]);
+            const value = this.sliceLiteralBound(args[1]);
             if (value !== undefined && value >= 0) { return `Math.min(${value}, ${length})`; }
             if (value !== undefined) { return `${length} - ${-value}`; }
             if (this.javaSliceIsOwnLength(args[1], receiver)) { return length; }
@@ -5590,7 +5590,7 @@ export class JavaTranspiler extends BaseTranspiler {
         const open = args.length === 1;
         const to = open ? length : endText();
         // a literal 0 start never exceeds a clamped end, so the pair needs no ordering min
-        const from = open ? startText() : (this.javaSliceLiteralBound(args[0]) === 0 ? '0' : `Math.min(${startText()}, ${to})`);
+        const from = open ? startText() : (this.sliceLiteralBound(args[0]) === 0 ? '0' : `Math.min(${startText()}, ${to})`);
         const cast = (text) => (text === '0' ? '0' : `(int) ${text}`);
         const full = open ? `(${name} == null ? null : ${recv}.substring(${cast(from)}))` : `(${name} == null ? null : ${recv}.substring(${cast(from)}, (int) ${to}))`;
         // an open-end form shares its line with the surrounding expression: keep it short
@@ -5618,7 +5618,7 @@ export class JavaTranspiler extends BaseTranspiler {
             const forStatement = this.javaForCounterStatement(declaration);
             if (forStatement !== undefined) {
                 const symbol = this.getChecker().getSymbolAtLocation(n);
-                const start = this.javaSliceLiteralBound(declaration.initializer);
+                const start = this.sliceLiteralBound(declaration.initializer);
                 const step = forStatement.incrementor;
                 return start !== undefined && start >= 0 && step?.kind === SyntaxKind.PostfixUnaryExpression
                     && step.operator === SyntaxKind.PlusPlusToken && isIdentifier(step.operand) && step.operand.text === n.text
@@ -5718,7 +5718,7 @@ export class JavaTranspiler extends BaseTranspiler {
         if (this.javaProvableString(arg)) { return `((String)${name}).indexOf(${parsedArg})`; }
         return undefined;
     }
-    // ==== Return/Param/Signature Typing & Java-Specific Lowering ====
+    // ==== Return, Param & Signature Typing and Language Lowering ====
     printBlock(node, identation, chainBlock = false) {
         const managed = this.finalVarScopeStack.length > 0;
         if (managed) this.finalVarScopeStack.push(new Set<string>());
@@ -5772,8 +5772,8 @@ export class JavaTranspiler extends BaseTranspiler {
         return `(${receiver} == null ? new java.util.ArrayList<Object>() : ${this.javaArrayListCopy(receiver, 'keySet')})`;
     }
     printObjectValuesCall(node, _identation, parsedArg = undefined) {
-        const h140Values = this.h140J01PrintTestObjectValues(node);
-        if (h140Values !== undefined) { return h140Values; }
+        const testObjectValuesResult = this.printTestObjectValues(node);
+        if (testObjectValuesResult !== undefined) { return testObjectValuesResult; }
         const argument = node?.arguments?.[0];
         if (argument !== undefined && this.javaWsClientMapReceiver(argument)) { return this.javaArrayListCopy(this.printNode(argument, 0), 'values'); }
         const single = argument !== undefined && node.arguments.length === 1 && isIdentifier(argument);
@@ -5872,10 +5872,10 @@ export class JavaTranspiler extends BaseTranspiler {
         return `${allOf}.thenApply(promiseAllValue -> ${collectList})`;
     }
     printPromiseAllCall(node, identation, parsedArg = undefined) {
-        const h30j06 = this.h30J06ListJoin(node); if (h30j06 !== undefined) return h30j06;
-        const h29j06 = this.h29J06LiteralJoin(node); if (h29j06 !== undefined) return h29j06;
-        const h28j06 = this.h28J06SeededListJoin(node); if (h28j06 !== undefined) return h28j06;
-        const h27j06 = this.h27J06FutureListJoin(node); if (h27j06 !== undefined) return h27j06;
+        const promiseListResult = this.printPromiseListJoin(node); if (promiseListResult !== undefined) return promiseListResult;
+        const literalJoinResult = this.printLiteralJoin(node); if (literalJoinResult !== undefined) return literalJoinResult;
+        const seededListResult = this.printSeededFutureListJoin(node); if (seededListResult !== undefined) return seededListResult;
+        const futureListResult = this.printFutureListJoin(node); if (futureListResult !== undefined) return futureListResult;
         return this.printNativePromiseAllCall(node) ?? this.printJavaPromiseAllStream(node, parsedArg) ?? `Helpers.promiseAll(${parsedArg})`;
     }
     printJavaPromiseAllStream(node, parsedArg) {
@@ -5951,8 +5951,8 @@ export class JavaTranspiler extends BaseTranspiler {
     }
     // `this.<name>(...)` resolving to a method proven by javaMethodReturnsNonNullBoolean
     javaCallPrintsNonNullBoolean(node, depth: number): boolean {
-        if (this.isArrayIsArrayCall(node) || this.javaPreciseBooleanCall(node) || this.javaStringAffixCall(node) || this.h140J05IsNumberIsIntegerCall(node)) { return true; }
-        const name = this.javaThisCallName(node);
+        if (this.isArrayIsArrayCall(node) || this.javaPreciseBooleanCall(node) || this.javaStringAffixCall(node) || this.isNumberIsIntegerCall(node)) { return true; }
+        const name = this.thisCallName(node);
         const declaration: any = name === undefined ? undefined : this.javaTry(() => this.javaCalleeDeclaration(node, this.getChecker()));
         if (declaration === undefined || declaration.kind !== SyntaxKind.MethodDeclaration) { return false; }
         if (JAVA_THIS_BOOLEAN_METHODS.has(String(name))) { return this.javaCallBooleanKind(node) === 'boolean'; }
@@ -6084,7 +6084,7 @@ export class JavaTranspiler extends BaseTranspiler {
         const callee = node.expression;
         if (callee?.kind !== SyntaxKind.PropertyAccessExpression || callee.expression?.kind !== SyntaxKind.ThisKeyword) { return undefined; }
         const kind = this.javaBooleanValueKind(node);
-        if (kind === undefined || !this.javaCalleeResolves(node)) { return undefined; }
+        if (kind === undefined || !this.calleeResolves(node)) { return undefined; }
         const name = callee.name?.text as string;
         if (JAVA_THIS_BOOLEAN_METHODS.has(name)) {
             return kind === 'boolean' ? 'boolean' : undefined;
@@ -6104,7 +6104,7 @@ export class JavaTranspiler extends BaseTranspiler {
         if (this.javaBooleanCondition(node)) {
             return (this.getChecker().getTypeAtLocation(node).flags & TypeFlags.Boolean) !== 0;
         }
-        return this.javaPreciseBooleanCall(node) || this.h140J05IsNumberIsIntegerCall(node);
+        return this.javaPreciseBooleanCall(node) || this.isNumberIsIntegerCall(node);
     }
     javaBooleanBoxType(type: any): boolean {
         if (type === undefined || type.getAliasSymbol?.() !== undefined) { return false; }
@@ -6152,7 +6152,7 @@ export class JavaTranspiler extends BaseTranspiler {
         return this.javaEveryReturn(declaration.body, (statement) => statement.expression !== undefined && this.javaPrintsBooleanValue(statement.expression, next, depth + 1));
     }
     javaPrintsBooleanCall(node, seen: Set<any> = new Set(), depth = 0): boolean {
-        if (this.isArrayIsArrayCall(node) || this.javaPreciseBooleanCall(node) || this.javaStringAffixCall(node) || this.h140J05IsNumberIsIntegerCall(node)) { return true; }
+        if (this.isArrayIsArrayCall(node) || this.javaPreciseBooleanCall(node) || this.javaStringAffixCall(node) || this.isNumberIsIntegerCall(node)) { return true; }
         const callee = node.expression;
         if (isPropertyAccessExpression(callee) && callee.expression.kind === SyntaxKind.ThisKeyword && JAVA_BOOLEAN_BASE_CALLS.has(String(callee.name.text))) { return true; }
         return this.javaCallReturnsBooleanBox(node, seen, depth);
@@ -6263,7 +6263,7 @@ export class JavaTranspiler extends BaseTranspiler {
         return false;
     }
     javaBooleanBoxTupleElement(node, index: number): boolean {
-        const name = this.javaThisCallName(node);
+        const name = this.thisCallName(node);
         if (name === undefined || !JAVA_BOOLEAN_BOX_TUPLE_METHODS.has(String(name))) { return false; }
         const declaration: any = this.javaCalleeDeclaration(node, this.getChecker());
         if (declaration?.name?.text !== name) {
@@ -6303,7 +6303,7 @@ export class JavaTranspiler extends BaseTranspiler {
         if (this.javaStringAffixCall(node)) { return this.printNode(node, 0); }
         const field = this.javaBooleanBaseField(node);
         if (field !== undefined) { return field; }
-        const testBool = this.h140J05TestBooleanCondition(node);
+        const testBool = this.printTestBooleanCondition(node);
         if (testBool !== undefined) { return testBool; }
         if (node.kind === SyntaxKind.CallExpression && this.javaCallBooleanKind(node) === undefined && this.javaCallReturnsBooleanBox(node, new Set(), 0)) { return `Boolean.TRUE.equals(${this.printNode(node, 0)})`; }
         if (node.kind === SyntaxKind.Identifier) {
@@ -6354,9 +6354,9 @@ export class JavaTranspiler extends BaseTranspiler {
         if (node.kind !== SyntaxKind.CallExpression) { return false; }
         if (this.javaCallBooleanKind(node) !== undefined) { return true; }
         // safeBool* with a non-literal default: the accessor returns a Boolean member or the default
-        const name = this.javaThisCallName(node);
+        const name = this.thisCallName(node);
         const at = name === undefined ? undefined : JAVA_THIS_BOOLEAN_BOX_METHODS[String(name)];
-        if (at === undefined || this.javaBooleanValueKind(node) === undefined || !this.javaCalleeResolves(node) || this.javaBaseThisCallDeclaration(node) === undefined) { return false; }
+        if (at === undefined || this.javaBooleanValueKind(node) === undefined || !this.calleeResolves(node) || this.javaBaseThisCallDeclaration(node) === undefined) { return false; }
         const fallback = node.arguments?.[at];
         return fallback !== undefined && this.javaBoxValue(fallback, seen, depth);
     }
@@ -6367,7 +6367,7 @@ export class JavaTranspiler extends BaseTranspiler {
     }
     // the resolved declaration of a `this.<name>(...)` call when it is the base class's own `<name>`
     javaBaseThisCallDeclaration(node): any {
-        const name = this.javaThisCallName(node);
+        const name = this.thisCallName(node);
         const declaration: any = name === undefined ? undefined : this.javaTry(() => this.javaCalleeDeclaration(node, this.getChecker()));
         if (declaration?.name?.text !== name || !JAVA_THIS_RETURN_TYPES_BASE_FILE.test(declaration?.getSourceFile?.()?.fileName ?? '')) { return undefined; }
         return declaration;
@@ -6744,13 +6744,13 @@ export class JavaTranspiler extends BaseTranspiler {
         while (parent !== undefined && isParenthesizedExpression(parent)) { child = parent; parent = parent.parent; }
         return parent?.kind === SyntaxKind.CallExpression && parent.arguments?.length === 1 && parent.arguments[0] === child && this.javaBaseParseToIntCall(parent);
     }
-    h27J06Cache: WeakMap<any, boolean>;
-    h27J06FutureList(declaration): boolean {
-        this.h27J06Cache ??= new WeakMap<any, boolean>();
-        if (!this.h27J06Cache.has(declaration)) { let ok = false; try { ok = this.h27J06FutureListProof(declaration); } catch (e) { ok = false; } this.h27J06Cache.set(declaration, ok); }
-        return this.h27J06Cache.get(declaration);
+    futureListCache: WeakMap<any, boolean>;
+    isFutureList(declaration): boolean {
+        this.futureListCache ??= new WeakMap<any, boolean>();
+        if (!this.futureListCache.has(declaration)) { let ok = false; try { ok = this.proveFutureList(declaration); } catch (e) { ok = false; } this.futureListCache.set(declaration, ok); }
+        return this.futureListCache.get(declaration);
     }
-    h27J06FutureListProof(declaration): boolean {
+    proveFutureList(declaration): boolean {
         const list = declaration?.parent;
         if (declaration === undefined || !isVariableDeclaration(declaration) || !isIdentifier(declaration.name)
             || !isArrayLiteralExpression(declaration.initializer) || declaration.initializer.elements.length !== 0
@@ -6791,20 +6791,20 @@ export class JavaTranspiler extends BaseTranspiler {
     h27J06Declaration(identifier) {
         if (identifier === undefined || !isIdentifier(identifier)) { return undefined; }
         const declaration = this.getChecker().getSymbolAtLocation(identifier)?.valueDeclaration?.resolve();
-        return declaration !== undefined && this.h27J06FutureList(declaration) ? declaration : undefined;
+        return declaration !== undefined && this.isFutureList(declaration) ? declaration : undefined;
     }
-    h27J06FutureListDeclaration(declaration, indent: string): string | undefined {
-        if (declaration === undefined || !this.h27J06FutureList(declaration)) { return undefined; }
+    printFutureListDeclaration(declaration, indent: string): string | undefined {
+        if (declaration === undefined || !this.isFutureList(declaration)) { return undefined; }
         const future = 'java.util.concurrent.CompletableFuture';
         return `${indent}java.util.List<${future}<?>> ${this.printNode(declaration.name, 0)} = new java.util.ArrayList<${future}<?>>()`;
     }
-    h27J06FutureListPush(node, name, parsedArg): string | undefined {
+    printFutureListPush(node, name, parsedArg): string | undefined {
         const receiver = node?.expression?.expression;
         if (parsedArg === undefined || this.h27J06Declaration(receiver) === undefined || name !== receiver.text) { return undefined; }
         return `${name}.add(${parsedArg})`;
     }
     // allOf waits for every future, then the values are read in list order (the helper's answer)
-    h27J06FutureListJoin(node): string | undefined {
+    printFutureListJoin(node): string | undefined {
         const argument = node?.arguments?.[0];
         if (node?.parent?.kind !== SyntaxKind.AwaitExpression || this.h27J06Declaration(argument) === undefined) { return undefined; }
         const future = 'java.util.concurrent.CompletableFuture';
@@ -6814,13 +6814,13 @@ export class JavaTranspiler extends BaseTranspiler {
         }
         return `${future}.allOf(${list}.toArray(new ${future}<?>[0])).thenApply((promiseAllDone) -> ` + `new java.util.ArrayList<Object>(${list}.stream().<Object>map(${future}::join).toList()))`;
     }
-    h28J06Cache: WeakMap<any, boolean>;
-    h28J06SeededList(declaration): boolean {
-        this.h28J06Cache ??= new WeakMap<any, boolean>();
-        if (!this.h28J06Cache.has(declaration)) { let ok = false; try { ok = this.h28J06SeededListProof(declaration); } catch (e) { ok = false; } this.h28J06Cache.set(declaration, ok); }
-        return this.h28J06Cache.get(declaration);
+    seededFutureListCache: WeakMap<any, boolean>;
+    isSeededFutureList(declaration): boolean {
+        this.seededFutureListCache ??= new WeakMap<any, boolean>();
+        if (!this.seededFutureListCache.has(declaration)) { let ok = false; try { ok = this.proveSeededFutureList(declaration); } catch (e) { ok = false; } this.seededFutureListCache.set(declaration, ok); }
+        return this.seededFutureListCache.get(declaration);
     }
-    h28J06SeededListProof(declaration): boolean {
+    proveSeededFutureList(declaration): boolean {
         const list = declaration?.parent;
         if (declaration === undefined || !isVariableDeclaration(declaration) || !isIdentifier(declaration.name)
             || !isArrayLiteralExpression(declaration.initializer) || declaration.initializer.elements.length === 0
@@ -6860,21 +6860,21 @@ export class JavaTranspiler extends BaseTranspiler {
     h28J06Declaration(identifier) {
         if (identifier === undefined || !isIdentifier(identifier)) { return undefined; }
         const declaration = this.getChecker().getSymbolAtLocation(identifier)?.valueDeclaration?.resolve();
-        return declaration !== undefined && this.h28J06SeededList(declaration) ? declaration : undefined;
+        return declaration !== undefined && this.isSeededFutureList(declaration) ? declaration : undefined;
     }
-    h28J06SeededListDeclaration(declaration, indent: string): string | undefined {
-        if (declaration === undefined || !this.h28J06SeededList(declaration)) { return undefined; }
+    printSeededFutureListDeclaration(declaration, indent: string): string | undefined {
+        if (declaration === undefined || !this.isSeededFutureList(declaration)) { return undefined; }
         const future = 'java.util.concurrent.CompletableFuture';
         const seeds = (declaration.initializer.elements as unknown as Expression[]).map((element) => this.printNode(element, 0).trim());
         return `${indent}java.util.List<${future}<?>> ${this.printNode(declaration.name, 0)} = ` + `new java.util.ArrayList<${future}<?>>(java.util.Arrays.<${future}<?>>asList(${seeds.join(', ')}))`;
     }
-    h28J06SeededListPush(node, name, parsedArg): string | undefined {
+    printSeededFutureListPush(node, name, parsedArg): string | undefined {
         const receiver = node?.expression?.expression;
         if (parsedArg === undefined || this.h28J06Declaration(receiver) === undefined || name !== receiver.text) { return undefined; }
         return `${name}.add(${parsedArg})`;
     }
     // allOf waits for every future, then the values are read in list order (the helper's answer)
-    h28J06SeededListJoin(node): string | undefined {
+    printSeededFutureListJoin(node): string | undefined {
         const argument = node?.arguments?.[0];
         if (node?.parent?.kind !== SyntaxKind.AwaitExpression || this.h28J06Declaration(argument) === undefined) { return undefined; }
         const future = 'java.util.concurrent.CompletableFuture';
@@ -6884,26 +6884,26 @@ export class JavaTranspiler extends BaseTranspiler {
         }
         return `${future}.allOf(${list}.toArray(new ${future}<?>[0])).thenApply((promiseAllDone) -> ` + `new java.util.ArrayList<Object>(${list}.stream().<Object>map(${future}::join).toList()))`;
     }
-    h29J04RowContainer(declaration): boolean {
+    isRowMapContainer(declaration): boolean {
         if (declaration === undefined || !isVariableDeclaration(declaration) || !isIdentifier(declaration.name) || !declaration.initializer || !isVariableDeclarationList(declaration.parent) || (declaration.parent.flags & NodeFlags.Const) === 0) return false;
         const init = this.unwrapPrintTransparentExpression(declaration.initializer);
         if (!isObjectLiteralExpression(init) || init.properties.length !== 0) { return false; }
-        return this.javaMemo(this.h29J04ContainerCache, declaration, () => this.javaTry(() => this.h29J04ContainerUsesOk(declaration), false));
+        return this.memo(this.rowMapContainerCache, declaration, () => this.javaTry(() => this.rowMapContainerUsesOk(declaration), false));
     }
-    h29J04ContainerCache: WeakMap<Node, boolean | typeof JAVA_MEMO_UNDEFINED> = new WeakMap();
-    h29J04ContainerUsesOk(declaration): boolean {
+    rowMapContainerCache: WeakMap<Node, boolean | typeof JAVA_MEMO_UNDEFINED> = new WeakMap();
+    rowMapContainerUsesOk(declaration): boolean {
         const checker: any = this.getChecker();
         const symbol = checker.getSymbolAtLocation(declaration.name);
         const scope = this.javaFunctionOrFile(declaration);
         if (symbol === undefined || !scope) { return false; }
         const declName = declaration.name.text;
         let uses = 0;
-        const bad = this.javaTreeSome(scope, (current) => { if (!isIdentifier(current) || current === declaration.name || current.text !== declName || checker.getSymbolAtLocation(current) !== symbol) { return undefined; } uses++; return !this.h29J04ContainerUseOk(current); });
+        const bad = this.javaTreeSome(scope, (current) => { if (!isIdentifier(current) || current === declaration.name || current.text !== declName || checker.getSymbolAtLocation(current) !== symbol) { return undefined; } uses++; return !this.rowMapContainerUseOk(current); });
         return !bad && uses > 0;
     }
-    h29J04ContainerUseOk(node): boolean {
+    rowMapContainerUseOk(node): boolean {
         const parent: any = node.parent;
-        const h30j04 = this.h30J04FieldStoreUse(node); if (h30j04 !== undefined) return h30j04;
+        const fieldStoreResult = this.fieldStoreUse(node); if (fieldStoreResult !== undefined) return fieldStoreResult;
         if (isBinaryExpression(parent) && parent.right === node && parent.operatorToken.kind === SyntaxKind.InKeyword) { return true; }
         if (isCallExpression(parent) && parent.arguments.includes(node)) {
             // Object.keys (c) or a `this.m (c, ..)` call taking it as an Object argument
@@ -6919,7 +6919,7 @@ export class JavaTranspiler extends BaseTranspiler {
         // any other read hands out the stored row map (or null) as an Object value
         return grand?.kind !== SyntaxKind.DeleteExpression && !(isBinaryExpression(grand) && grand.left === parent) && !isPostfixUnaryExpression(grand) && !isPrefixUnaryExpression(grand);
     }
-    h29J04RowLocal(declaration): boolean {
+    isRowMapLocal(declaration): boolean {
         if (declaration === undefined || !isVariableDeclaration(declaration) || !isIdentifier(declaration.name) || !declaration.initializer || !isVariableDeclarationList(declaration.parent) || (declaration.parent.flags & NodeFlags.Const) === 0) return false;
         const read = declaration.initializer;
         if (!isElementAccessExpression(read) || !isIdentifier(read.expression) || !isIdentifier(read.argumentExpression)) { return false; }
@@ -6928,15 +6928,15 @@ export class JavaTranspiler extends BaseTranspiler {
         if (statement?.kind !== SyntaxKind.VariableStatement || !block || !isBlock(block)) { return false; }
         const index = (block.statements as readonly any[]).indexOf(statement);
         const guard: any = index > 0 ? block.statements[index - 1] : undefined;
-        if (!this.h29J04SeedGuard(guard, read.expression.text, read.argumentExpression.text)) { return false; }
+        if (!this.isRowMapSeedGuard(guard, read.expression.text, read.argumentExpression.text)) { return false; }
         const container = this.javaDeclarationOfIdentifier(read.expression);
         if (container === undefined || !isVariableDeclaration(container) || this.javaFunctionOrFile(container) !== this.javaFunctionOrFile(declaration)) { return false; }
         const init = container.initializer ? this.unwrapPrintTransparentExpression(container.initializer) : undefined;
         if (!init || !isObjectLiteralExpression(init) || init.properties.length !== 0 || (container.parent.flags & NodeFlags.Const) === 0) { return false; }
-        return this.javaLocalUsesKeepContainerType(declaration.name) && this.h29J04RowContainer(container);
+        return this.javaLocalUsesKeepContainerType(declaration.name) && this.isRowMapContainer(container);
     }
     // `if (!(k in c)) { c[k] = { .. }; }` with no else
-    h29J04SeedGuard(guard, containerName: string, keyName: string): boolean {
+    isRowMapSeedGuard(guard, containerName: string, keyName: string): boolean {
         if (!guard || !isIfStatement(guard) || guard.elseStatement !== undefined) { return false; }
         let test: any = guard.expression;
         if (!isPrefixUnaryExpression(test) || test.operator !== SyntaxKind.ExclamationToken) { return false; }
@@ -6951,32 +6951,32 @@ export class JavaTranspiler extends BaseTranspiler {
             && isObjectLiteralExpression(this.unwrapPrintTransparentExpression(write.right));
     }
     // `c[k]` with c a row container and k a name: prints the guarded `c.get(k)`, a `Map<String, Object>` or null
-    h53J40ContainerRowRead(expression): boolean {
+    printContainerRowRead(expression): boolean {
         const read = unwrapParens(expression);
         if (read === undefined || !isElementAccessExpression(read) || !isIdentifier(read.expression) || !isIdentifier(read.argumentExpression) || !this.javaRepeatableOperand(read.argumentExpression)) { return false; }
         const container = this.javaDeclarationOfIdentifier(read.expression);
-        return container !== undefined && read.expression.text === container.name?.text && this.h29J04RowContainer(container) && this.printNode(read, 0).trim().endsWith(`.get(${read.argumentExpression.text}))`);
+        return container !== undefined && read.expression.text === container.name?.text && this.isRowMapContainer(container) && this.printNode(read, 0).trim().endsWith(`.get(${read.argumentExpression.text}))`);
     }
     // `c[k1][k2] = ..` (deeper chains too): the row `c.get(k1)` is a `Map<String, Object>` or null
-    h53J40RowKeyRead(baseExpr, keys, rowText: string): string | undefined {
+    printRowMapKeyRead(baseExpr, keys, rowText: string): string | undefined {
         const key = keys[1];
-        if (!isIdentifier(baseExpr) || !isElementAccessExpression(key?.parent?.expression) || !isIdentifier(key) || !this.javaRepeatableOperand(key) || this.javaKeyPrintsPrimitive(key) || !this.h53J40ContainerRowRead(key.parent.expression)) return undefined;
-        return this.javaNullGuardedGet(this.h53J40RowText(key.parent.expression) ?? rowText, this.printNode(key, 0), this.printNode(key, 0));
+        if (!isIdentifier(baseExpr) || !isElementAccessExpression(key?.parent?.expression) || !isIdentifier(key) || !this.javaRepeatableOperand(key) || this.javaKeyPrintsPrimitive(key) || !this.printContainerRowRead(key.parent.expression)) return undefined;
+        return this.javaNullGuardedGet(this.printRowMapText(key.parent.expression) ?? rowText, this.printNode(key, 0), this.printNode(key, 0));
     }
     // the row `c.get(k)` of a const row container: c is a fresh HashMap (never null) and its puts take the same key
-    h53J40RowText(expression): string | undefined {
+    printRowMapText(expression): string | undefined {
         const read = unwrapParens(expression);
-        return this.h53J40ContainerRowRead(expression) ? `${read.expression.text}.get(${read.argumentExpression.text})` : undefined;
+        return this.printContainerRowRead(expression) ? `${read.expression.text}.get(${read.argumentExpression.text})` : undefined;
     }
-    h29J04RowMapDeclaration(declaration, indent: string): string | undefined {
+    printRowMapDeclaration(declaration, indent: string): string | undefined {
         const row = 'Map<String, Object>';
-        if (this.h29J04RowLocal(declaration)) { return `${indent}${row} ${this.printNode(declaration.name, 0)} = ${this.printNode(declaration.initializer, 0).trim()}`; }
-        if (!this.h29J04RowContainer(declaration)) { return undefined; }
+        if (this.isRowMapLocal(declaration)) { return `${indent}${row} ${this.printNode(declaration.name, 0)} = ${this.printNode(declaration.initializer, 0).trim()}`; }
+        if (!this.isRowMapContainer(declaration)) { return undefined; }
         return `${indent}java.util.Map<String, ${row}> ${this.printNode(declaration.name, 0)} = new java.util.HashMap<String, ${row}>()`;
     }
-    h29J06Lists: WeakMap<any, string>;
-    h29J06Busy: boolean;
-    h29J06LiteralCall(declaration) {
+    literalJoinLists: WeakMap<any, string>;
+    literalJoinBusy: boolean;
+    isLiteralJoinCall(declaration) {
         const awaited = declaration?.initializer;
         const call = awaited?.kind === SyntaxKind.AwaitExpression ? awaited.expression : undefined;
         const literal = call?.arguments?.[0];
@@ -6991,10 +6991,10 @@ export class JavaTranspiler extends BaseTranspiler {
         const ok = (literal.elements as unknown as Expression[]).every((e) => isCallExpression(e) && this.isPromiseType(checker.getTypeAtLocation(e)));
         return ok ? call : undefined;
     }
-    h29J06LiteralJoinDeclaration(node, declaration, identation, indent: string): string | undefined {
-        if (this.h29J06Busy || node.declarations.length !== 1) { return undefined; }
+    printLiteralJoinDeclaration(node, declaration, identation, indent: string): string | undefined {
+        if (this.literalJoinBusy || node.declarations.length !== 1) { return undefined; }
         let call;
-        try { call = this.h29J06LiteralCall(declaration); } catch (e) { call = undefined; }
+        try { call = this.isLiteralJoinCall(declaration); } catch (e) { call = undefined; }
         if (call === undefined) { return undefined; }
         const base = isIdentifier(declaration.name) ? declaration.name.text : declaration.name.kind === SyntaxKind.ArrayBindingPattern ? declaration.name.elements.map((e: any) => e.name?.text ?? '').join('') : undefined;
         const name = `${base}Futures`;
@@ -7002,26 +7002,26 @@ export class JavaTranspiler extends BaseTranspiler {
         const future = 'java.util.concurrent.CompletableFuture';
         const calls = call.arguments[0].elements.map((e) => this.printNode(e, 0).trim());
         const statement = `${indent}java.util.List<${future}<?>> ${name} = ` + `new java.util.ArrayList<${future}<?>>(java.util.Arrays.<${future}<?>>asList(${calls.join(', ')}));\n`;
-        this.h29J06Lists ??= new WeakMap<any, string>();
-        this.h29J06Lists.set(call, name);
-        this.h29J06Busy = true;
-        try { return statement + this.printVariableDeclarationList(node, identation); } finally { this.h29J06Busy = false; }
+        this.literalJoinLists ??= new WeakMap<any, string>();
+        this.literalJoinLists.set(call, name);
+        this.literalJoinBusy = true;
+        try { return statement + this.printVariableDeclarationList(node, identation); } finally { this.literalJoinBusy = false; }
     }
     // allOf waits for every future, then the values are read in list order (the helper's answer)
-    h29J06LiteralJoin(node): string | undefined {
-        const list = this.h29J06Lists?.get(node);
+    printLiteralJoin(node): string | undefined {
+        const list = this.literalJoinLists?.get(node);
         if (list === undefined) { return undefined; }
         const future = 'java.util.concurrent.CompletableFuture';
         return `${future}.allOf(${list}.toArray(new ${future}<?>[0])).thenApply((promiseAllDone) -> ` + `new java.util.ArrayList<Object>(${list}.stream().<Object>map(${future}::join).toList()))`;
     }
-    h30J04FieldStore(statement): any {
+    fieldStoreKind(statement): any {
         if (statement === undefined || !isExpressionStatement(statement)) { return undefined; }
         const assign: any = statement.expression;
         if (!isBinaryExpression(assign) || assign.operatorToken.kind !== SyntaxKind.EqualsToken || !isPropertyAccessExpression(assign.left) || assign.left.expression.kind !== SyntaxKind.ThisKeyword || !isIdentifier(assign.right)) return undefined;
         const checker: any = this.getChecker();
         const field = checker.getSymbolAtLocation(assign.left.name);
         const fieldDeclaration: any = field?.valueDeclaration?.resolve() ?? field?.declarations?.[0]?.resolve();
-        if (!this.h30J04DictTypeNode(fieldDeclaration?.type)) { return undefined; }
+        if (!this.isFieldStoreDictTypeNode(fieldDeclaration?.type)) { return undefined; }
         const symbol = checker.getSymbolAtLocation(assign.right);
         const declaration: any = symbol?.valueDeclaration?.resolve();
         if (declaration === undefined || !isVariableDeclaration(declaration) || declaration.parent?.parent?.parent !== statement.parent) { return undefined; }
@@ -7030,38 +7030,38 @@ export class JavaTranspiler extends BaseTranspiler {
         const later = this.javaTreeSome(scope, (current) => (isIdentifier(current) && current.pos >= statement.end && current.text === rightName && checker.getSymbolAtLocation(current) === symbol) || undefined);
         return later ? undefined : { assign, declaration };
     }
-    h30J04DictTypeNode(type): boolean {
+    isFieldStoreDictTypeNode(type): boolean {
         if (type?.kind === SyntaxKind.UnionType) {
             const kept = type.types.filter((t) => t.kind !== SyntaxKind.UndefinedKeyword && !(t.kind === SyntaxKind.LiteralType && t.literal?.kind === SyntaxKind.NullKeyword));
-            return kept.length === 1 && this.h30J04DictTypeNode(kept[0]);
+            return kept.length === 1 && this.isFieldStoreDictTypeNode(kept[0]);
         }
         if (type === undefined || !isTypeReferenceNode(type) || !isIdentifier(type.typeName)) { return false; }
         const args = type.typeArguments ?? [];
         return (type.typeName.text === 'Dict' && args.length === 0) || (type.typeName.text === 'Dictionary' && args.length === 1 && args[0].kind === SyntaxKind.AnyKeyword);
     }
-    h30J04FieldStoreUse(node): boolean | undefined { const store = this.h30J04FieldStore(node.parent?.parent); return store !== undefined && store.assign.right === node ? true : undefined; }
-    h30J04FieldStoreStatement(node, identation): string | undefined {
-        const store = this.h30J04FieldStore(node);
-        if (store === undefined || !this.h29J04RowContainer(store.declaration)) { return undefined; }
+    fieldStoreUse(node): boolean | undefined { const store = this.fieldStoreKind(node.parent?.parent); return store !== undefined && store.assign.right === node ? true : undefined; }
+    printFieldStoreStatement(node, identation): string | undefined {
+        const store = this.fieldStoreKind(node);
+        if (store === undefined || !this.isRowMapContainer(store.declaration)) { return undefined; }
         const left = this.printNode(store.assign.left, 0).trim();
         const right = this.printNode(store.assign.right, 0).trim();
         return this.printNodeCommentsIfAny(node, identation, `${this.getIden(identation)}${left} = new java.util.HashMap<String, Object>(${right})${this.LINE_TERMINATOR}`);
     }
-    h30J06Cache: WeakMap<any, boolean>;
-    h30J06List(declaration): boolean {
-        this.h30J06Cache ??= new WeakMap<any, boolean>();
-        if (!this.h30J06Cache.has(declaration)) { let ok = false; try { ok = this.h30J06ListProof(declaration); } catch (e) { ok = false; } this.h30J06Cache.set(declaration, ok); }
-        return this.h30J06Cache.get(declaration);
+    promiseListCache: WeakMap<any, boolean>;
+    isPromiseList(declaration): boolean {
+        this.promiseListCache ??= new WeakMap<any, boolean>();
+        if (!this.promiseListCache.has(declaration)) { let ok = false; try { ok = this.provePromiseList(declaration); } catch (e) { ok = false; } this.promiseListCache.set(declaration, ok); }
+        return this.promiseListCache.get(declaration);
     }
-    h30J06FutureCall(element): boolean { return isCallExpression(element) && this.isPromiseType(this.getChecker().getTypeAtLocation(element)); }
+    isPromiseFutureCall(element): boolean { return isCallExpression(element) && this.isPromiseType(this.getChecker().getTypeAtLocation(element)); }
     // a const local initialised by a Promise-typed call whose only use is one seed of `list`
-    h30J06SeedLocal(element, list): boolean {
+    promiseSeedLocal(element, list): boolean {
         if (!isIdentifier(element)) { return false; }
         const checker = this.getChecker();
         const symbol = checker.getSymbolAtLocation(element);
         const declaration = symbol?.valueDeclaration?.resolve();
         if (declaration === undefined || !isVariableDeclaration(declaration) || !isIdentifier(declaration.name)
-            || !this.h30J06FutureCall(declaration.initializer) || !isVariableDeclarationList(declaration.parent)
+            || !this.isPromiseFutureCall(declaration.initializer) || !isVariableDeclarationList(declaration.parent)
             || declaration.parent.declarations.length !== 1
             || (getCombinedNodeFlags(declaration) & NodeFlags.Const) !== NodeFlags.Const) {
             return false;
@@ -7079,7 +7079,7 @@ export class JavaTranspiler extends BaseTranspiler {
         if (hit === undefined) { const text = this.javaTry(() => scope.getText(), ''); hit = text.includes('Promise.all'); this.javaScopeHasPromiseAllCache.set(scope, hit); }
         return hit;
     }
-    h30J06ListProof(declaration): boolean {
+    provePromiseList(declaration): boolean {
         const list = declaration?.parent;
         if (declaration === undefined || !isVariableDeclaration(declaration) || !isIdentifier(declaration.name)
             || !isArrayLiteralExpression(declaration.initializer)
@@ -7093,7 +7093,7 @@ export class JavaTranspiler extends BaseTranspiler {
         if (JAVA_TEST_TIER_FILES.test(fileName)) { return false; }
         const elements = declaration.initializer.elements as unknown as Expression[];
         let seeds = 0;
-        for (const element of elements) { if (this.h30J06SeedLocal(element, declaration)) { seeds++; } else if (!this.h30J06FutureCall(element)) { return false; } }
+        for (const element of elements) { if (this.promiseSeedLocal(element, declaration)) { seeds++; } else if (!this.isPromiseFutureCall(element)) { return false; } }
         const checker = this.getChecker();
         const symbol = checker.getSymbolAtLocation(declaration.name);
         if (symbol === undefined) { return false; }
@@ -7107,7 +7107,7 @@ export class JavaTranspiler extends BaseTranspiler {
             const call = parent?.parent;
             if (isPropertyAccessExpression(parent) && parent.expression === current && parent.name.text === 'push'
                 && isCallExpression(call) && call.expression === parent && call.arguments.length === 1
-                && isExpressionStatement(call.parent) && this.h30J06FutureCall(call.arguments[0])) {
+                && isExpressionStatement(call.parent) && this.isPromiseFutureCall(call.arguments[0])) {
                 pushes++;
                 return false;
             }
@@ -7123,26 +7123,26 @@ export class JavaTranspiler extends BaseTranspiler {
         });
         return !rejected && joins > 0 && (elements.length > 0 || pushes > 0) && (lengths > 0 || seeds > 0);
     }
-    h30J06ListDeclarationOf(identifier) {
+    promiseListDeclarationOf(identifier) {
         if (identifier === undefined || !isIdentifier(identifier)) { return undefined; }
         const declaration = this.getChecker().getSymbolAtLocation(identifier)?.valueDeclaration?.resolve();
-        return declaration !== undefined && this.h30J06List(declaration) ? declaration : undefined;
+        return declaration !== undefined && this.isPromiseList(declaration) ? declaration : undefined;
     }
-    h30J06Declaration(declaration, indent: string): string | undefined {
+    printPromiseListDeclaration(declaration, indent: string): string | undefined {
         if (declaration === undefined || !isVariableDeclaration(declaration) || !isIdentifier(declaration.name)) { return undefined; }
         const future = 'java.util.concurrent.CompletableFuture';
         const name = this.printNode(declaration.name, 0);
-        if (this.h30J06List(declaration)) {
+        if (this.isPromiseList(declaration)) {
             const seeds = ((declaration.initializer as any).elements as Expression[]).map((element) => this.printNode(element, 0).trim());
             const init = seeds.length === 0 ? '' : `java.util.Arrays.<${future}<?>>asList(${seeds.join(', ')})`;
             return `${indent}java.util.List<${future}<?>> ${name} = new java.util.ArrayList<${future}<?>>(${init})`;
         }
-        const seedOf = declaration.initializer !== undefined && isCallExpression(declaration.initializer) ? this.h30J06SeedListOf(declaration) : undefined;
+        const seedOf = declaration.initializer !== undefined && isCallExpression(declaration.initializer) ? this.promiseSeedListOf(declaration) : undefined;
         if (seedOf !== undefined) { return `${indent}${future}<?> ${name} = ${this.printNode(declaration.initializer, 0).trim()}`; }
         return undefined;
     }
     // the Promise.all list whose literal holds the only use of this future local
-    h30J06SeedListOf(declaration) {
+    promiseSeedListOf(declaration) {
         const scope = this.javaFunctionOrFile(declaration);
         if (!this.javaScopeHasPromiseAll(scope)) { return undefined; }
         const checker = this.getChecker();
@@ -7152,25 +7152,25 @@ export class JavaTranspiler extends BaseTranspiler {
         let found;
         this.javaTreeSome(scope, (current) => { if (isIdentifier(current) && current !== declaration.name && current.text === declName && checker.getSymbolAtLocation(current) === symbol) { found = current; return true; } return undefined; });
         const literal = found?.parent;
-        if (literal === undefined || !isArrayLiteralExpression(literal) || !isVariableDeclaration(literal.parent) || literal.parent.initializer !== literal || !this.h30J06List(literal.parent)) { return undefined; }
-        return this.h30J06SeedLocal(found, literal.parent) ? literal.parent : undefined;
+        if (literal === undefined || !isArrayLiteralExpression(literal) || !isVariableDeclaration(literal.parent) || literal.parent.initializer !== literal || !this.isPromiseList(literal.parent)) { return undefined; }
+        return this.promiseSeedLocal(found, literal.parent) ? literal.parent : undefined;
     }
-    h30J06ListPush(node, name, parsedArg): string | undefined {
+    printPromiseListPush(node, name, parsedArg): string | undefined {
         const receiver = node?.expression?.expression;
-        if (parsedArg === undefined || this.h30J06ListDeclarationOf(receiver) === undefined || name !== receiver.text) { return undefined; }
+        if (parsedArg === undefined || this.promiseListDeclarationOf(receiver) === undefined || name !== receiver.text) { return undefined; }
         return `${name}.add(${parsedArg})`;
     }
     // allOf waits for every future, then the values are read in list order (the helper's answer)
-    h30J06ListJoin(node): string | undefined {
+    printPromiseListJoin(node): string | undefined {
         const argument = node?.arguments?.[0];
-        if (node?.parent?.kind !== SyntaxKind.AwaitExpression || this.h30J06ListDeclarationOf(argument) === undefined) { return undefined; }
+        if (node?.parent?.kind !== SyntaxKind.AwaitExpression || this.promiseListDeclarationOf(argument) === undefined) { return undefined; }
         const future = 'java.util.concurrent.CompletableFuture';
         const list = this.printNode(argument, 0);
         return `${future}.allOf(${list}.toArray(new ${future}<?>[0])).thenApply((promiseAllDone) -> ` + `new java.util.ArrayList<Object>(${list}.stream().<Object>map(${future}::join).toList()))`;
     }
     javaRowContainerPut(left, baseExpr, keys: any[], right, lastKey: string, rhs: string): string | undefined {
         if (keys.length !== 2 || !isIdentifier(baseExpr) || !isIdentifier(keys[1]) || !this.javaDeclaredStringType(keys[1]) || !this.javaFreshMapLocalValue(right)) { return undefined; }
-        const row = this.h53J40RowText(left.expression);
+        const row = this.printRowMapText(left.expression);
         return row === undefined ? undefined : `${row}.put(${lastKey}, ${rhs})`;
     }
     javaLoopBoundedListWrite(node, baseExpr, key): boolean {
@@ -7202,7 +7202,7 @@ export class JavaTranspiler extends BaseTranspiler {
     }
     javaAnnotatedListLocal(declaration): boolean {
         if (declaration === undefined || declaration === null || !isVariableDeclaration(declaration) || !isIdentifier(declaration.name) || declaration.initializer === undefined) { return false; }
-        return this.javaMemo(this.javaAnnotatedListLocalCache, declaration, () => this.javaTry(() => {
+        return this.memo(this.javaAnnotatedListLocalCache, declaration, () => this.javaTry(() => {
             const annotation: any = declaration.type;
             if (annotation === undefined || !isTypeReferenceNode(annotation) || !isIdentifier(annotation.typeName) || annotation.typeName.text !== 'List' || annotation.typeArguments !== undefined) { return false; }
             if ((getCombinedNodeFlags(declaration) & NodeFlags.Const) !== NodeFlags.Const) { return false; }
@@ -7236,7 +7236,7 @@ export class JavaTranspiler extends BaseTranspiler {
     // is cast to the map once on the declaration and each read is the map's own get.
     javaAwaitedDictCallKeyLocal(declaration): boolean {
         if (declaration === undefined || declaration === null || !isVariableDeclaration(declaration) || !isIdentifier(declaration.name) || declaration.initializer?.kind !== SyntaxKind.AwaitExpression) { return false; }
-        return this.javaMemo(this.javaAwaitedDictCallKeyLocalCache, declaration, () => this.javaTry(() => {
+        return this.memo(this.javaAwaitedDictCallKeyLocalCache, declaration, () => this.javaTry(() => {
             if (declaration.type !== undefined || (getCombinedNodeFlags(declaration) & NodeFlags.Const) !== NodeFlags.Const) { return false; }
             const call: any = unwrapParens((declaration.initializer as any).expression);
             if (!isCallExpression(call) || !isPropertyAccessExpression(call.expression) || call.expression.expression.kind !== SyntaxKind.ThisKeyword) { return false; }
@@ -7439,8 +7439,8 @@ export class JavaTranspiler extends BaseTranspiler {
             if (returnType === 'java.util.concurrent.CompletableFuture') { returnType = 'java.util.concurrent.CompletableFuture<Void>'; }
             const fnKeyword = this.withSpace(this.FUNCTION_TOKEN);
             printed = this.getIden(identation) + modifiers + this.withSpace(returnType) + fnKeyword + name + '(' + parsedArgs + ')';
-        } else if (this.h140J05TestBoolOptionalOverloads(node)) {
-            printed = this.h140J05PrintBoolOverloadDefinition(node, identation, node.parameters.length);
+        } else if (this.testBoolOptionalOverloads(node)) {
+            printed = this.printBoolOverloadDefinition(node, identation, node.parameters.length);
         } else {
             printed = super.printFunctionDefinition(node, identation);
         }
@@ -7471,7 +7471,7 @@ export class JavaTranspiler extends BaseTranspiler {
                 });
                 return allDoubleLists ? `${this.PROMISE_TYPE_KEYWORD}<java.util.List<Double>>` : undefined;
             }
-            if (this.h140J05SyncFunctionReturnsBoolean(fn)) { return 'boolean'; }
+            if (this.syncFunctionReturnsBoolean(fn)) { return 'boolean'; }
             if (!this.javaPrivateTestFullArity(fn)) { return undefined; }
             const allDouble = this.javaEveryReturn(fn.body, (stmt) => {
                 const exp = this.unwrapPrintTransparentExpression(stmt.expression);
@@ -7483,7 +7483,7 @@ export class JavaTranspiler extends BaseTranspiler {
         }
     }
     javaEnclosingTestDoubleListReturn(node): boolean {
-        const fn = this.javaEnclosingFunction(node);
+        const fn = this.enclosingFunction(node);
         return fn !== undefined && this.javaTestFunctionNativeReturnType(fn) === `${this.PROMISE_TYPE_KEYWORD}<java.util.List<Double>>`;
     }
     javaResolveTestFunctionCallee(call): any {
@@ -7559,7 +7559,7 @@ export class JavaTranspiler extends BaseTranspiler {
     javaTestListOnlyReadOnlyUses(declaration, allowInArray = false): boolean {
         const checker: any = this.checkerOrUndefined();
         const sym = checker?.getSymbolAtLocation(declaration.name);
-        const scope = this.javaEnclosingFunction(declaration);
+        const scope = this.enclosingFunction(declaration);
         if (sym === undefined || scope === undefined) { return false; }
         return !this.javaTreeSome(scope, (n) => {
             if (!isIdentifier(n) || n === declaration.name || n.text !== declaration.name.text || checker.getSymbolAtLocation(n) !== sym) { return undefined; }
@@ -7601,14 +7601,14 @@ export class JavaTranspiler extends BaseTranspiler {
             if (init === undefined) { return undefined; }
             if (isConst && !this.javaLocalHasWriteAtAll(declaration.name)) {
                 if (this.javaBaseIntCall(init)) { return 'int'; }
-                if (this.h140J05IsBaseTestBoolCall(init) || this.h141J03IsNativeEqualsCall(init)) { return 'boolean'; }
-                if (this.h141J03IsJsonStringifyCall(init)) { return 'String'; }
-                const h142Type = this.h142J05TestTypedLocalType(init);
-                if (h142Type !== undefined) { return h142Type; }
-                const h143Type = this.h143J03TestTypedLocalType(init);
-                if (h143Type !== undefined) { return h143Type; }
-                if (this.h140J05IsExchangeSafeBoolCall(init)) { return 'Boolean'; }
-                if (this.h140J05IsAwaitedTestAsyncBoolCall(init)) { return 'Boolean'; }
+                if (this.isBaseTestBoolCall(init) || this.isNativeTestEqualsCall(init)) { return 'boolean'; }
+                if (this.isTestJsonStringifyCall(init)) { return 'String'; }
+                const testBaseHelperType = this.testBaseHelperTypedLocalType(init);
+                if (testBaseHelperType !== undefined) { return testBaseHelperType; }
+                const testJwtHelperType = this.testJwtTypedLocalType(init);
+                if (testJwtHelperType !== undefined) { return testJwtHelperType; }
+                if (this.isExchangeSafeBoolCall(init)) { return 'Boolean'; }
+                if (this.isAwaitedTestAsyncBoolCall(init)) { return 'Boolean'; }
                 const exCall = this.javaTestExchangeCallName(init);
                 if (exCall === 'networkCodeToId' || exCall === 'networkIdToCode') { return 'String'; }
                 if (isElementAccessExpression(init) && isIdentifier(init.expression) && this.javaTestTypedListLocalType(this.javaDeclarationOfIdentifier(init.expression)) === 'java.util.List<Long>') {
@@ -7622,10 +7622,10 @@ export class JavaTranspiler extends BaseTranspiler {
                 return 'String';
             }
             const initUndef = init.kind === SyntaxKind.NullKeyword || this.javaIsUndefinedLiteral(init);
-            if (this.javaNullableBooleanDeclaration(declaration) && (initUndef || this.h140J05ExprPrintsPrimitiveBoolean(init))
+            if (this.javaNullableBooleanDeclaration(declaration) && (initUndef || this.exprPrintsPrimitiveBoolean(init))
                 && !this.javaLocalIsReassigned(declaration.name, (rhs) => {
                     const r = this.unwrapPrintTransparentExpression(rhs);
-                    return r !== undefined && (r.kind === SyntaxKind.NullKeyword || this.javaIsUndefinedLiteral(r) || this.h140J05ExprPrintsPrimitiveBoolean(r));
+                    return r !== undefined && (r.kind === SyntaxKind.NullKeyword || this.javaIsUndefinedLiteral(r) || this.exprPrintsPrimitiveBoolean(r));
                 }, false)) {
                 return 'Boolean';
             }
@@ -7645,7 +7645,7 @@ export class JavaTranspiler extends BaseTranspiler {
                     this.javaTestDoubleAssumed.delete(declaration);
                 }
             }
-            return this.h141J04TestTypedLocalType(declaration);
+            return this.testNumericTypedLocalType(declaration);
         } finally {
             this.javaTestLocalProbing.delete(declaration);
         }
@@ -7805,7 +7805,7 @@ export class JavaTranspiler extends BaseTranspiler {
                 return calls.length > 0 && calls.every((call) => call.arguments[idx] !== undefined && this.javaTestNonNullDoubleExpr(call.arguments[idx]));
             }
             if (!isVariableDeclaration(decl) || decl.initializer === undefined) { return false; }
-            const scope = this.javaEnclosingFunction(decl);
+            const scope = this.enclosingFunction(decl);
             const checker: any = this.checkerOrUndefined();
             const sym = checker?.getSymbolAtLocation(decl.name);
             if (scope === undefined || sym === undefined) { return false; }
@@ -8337,14 +8337,14 @@ export class JavaTranspiler extends BaseTranspiler {
     javaIsShadowedLocal(node): boolean {
         return this.javaTry(() => { const d = this.getChecker().getSymbolAtLocation(node)?.valueDeclaration?.resolve(); return d !== undefined && (isVariableDeclaration(d) || isParameterDeclaration(d)); }, false);
     }
-    h131J05TestSkippedPropertiesParam(node): boolean {
+    isTestSkippedPropertiesParam(node): boolean {
         const fileName = this.javaSourceFilePath(node);
         if (fileName.endsWith('/tests.helpers.ts')) { return false; }
         return (node?.name as any)?.text === 'skippedProperties'
             && (node.type?.kind === SyntaxKind.ObjectKeyword || node.type?.kind === SyntaxKind.AnyKeyword);
     }
     // BaseExchange.extend(a, b), deepExtend(...), and safeDict(o, k, {}) return Map<String, Object>
-    h131J05TestExchangeMapCall(arg): boolean {
+    isTestExchangeMapCall(arg): boolean {
         const node = this.unwrapPrintTransparentExpression(arg);
         if (node === undefined || !this.isTestTierFile(node) || !isCallExpression(node)
             || !isPropertyAccessExpression(node.expression) || !isIdentifier(node.expression.expression)
@@ -8357,7 +8357,7 @@ export class JavaTranspiler extends BaseTranspiler {
             || name === 'deepExtend'
             || (name === 'safeDict' && args.length === 3 && isObjectLiteralExpression(this.unwrapPrintTransparentExpression(args[2])));
     }
-    h131J05TestMapReceiver(right): boolean {
+    isTestMapReceiver(right): boolean {
         const node = unwrapParens(right);
         if (node === undefined || !isPropertyAccessExpression(node) || !this.isTestTierFile(node)) { return false; }
         const field = node.name.text;
@@ -8375,9 +8375,9 @@ export class JavaTranspiler extends BaseTranspiler {
         }
         return false;
     }
-    h131J05PrintTestInExpression(left, right, keyType, objText: string, keyText: string): string | undefined {
+    printTestInExpression(left, right, keyType, objText: string, keyText: string): string | undefined {
         if (!this.isTestTierFile(right)) { return undefined; }
-        if (!this.javaDeclaredMapReceiver(right) && !this.h131J05TestMapReceiver(right)) { return undefined; }
+        if (!this.javaDeclaredMapReceiver(right) && !this.isTestMapReceiver(right)) { return undefined; }
         let guarded: string | undefined;
         if (this.isJavaStringType(keyType) || this.javaDeclaredStringType(left) || this.javaOperandPrintsPrimitiveNumber(left)) {
             guarded = '';
@@ -8389,17 +8389,17 @@ export class JavaTranspiler extends BaseTranspiler {
         return `(${objText} != null && ${guarded}${objText}.containsKey(${keyText}))`;
     }
     // Java test-tier native objectValues and map writes
-    h140J01IsTestMapField(access): boolean {
+    isTestMapField(access): boolean {
         const name = String(access?.name?.text ?? '');
         const isExchangeMap = this.javaTestExchangeReceiver(access?.expression)
             && ['markets', 'has', 'timeframes', 'features', 'options', 'currencies', 'urls'].includes(name);
         const isTestFiles = access?.expression?.kind === SyntaxKind.ThisKeyword && name === 'testFiles';
         return isExchangeMap || isTestFiles;
     }
-    h140J01PrintTestObjectValues(node): string | undefined {
+    printTestObjectValues(node): string | undefined {
         if (!this.javaTestTierTypedPromises || !this.isTestTierFile(node) || node?.arguments?.length !== 1) { return undefined; }
         const argument = node.arguments[0];
-        if (isPropertyAccessExpression(argument) && this.h140J01IsTestMapField(argument)) {
+        if (isPropertyAccessExpression(argument) && this.isTestMapField(argument)) {
             const receiver = this.printNode(argument, 0);
             return `(${receiver} == null ? new java.util.ArrayList<Object>() : ${this.javaArrayListCopy(receiver, 'values')})`;
         }
@@ -8413,17 +8413,17 @@ export class JavaTranspiler extends BaseTranspiler {
         }
         return undefined;
     }
-    h140J01IsPlainTestMapExpr(expr): boolean {
+    isPlainTestMapExpr(expr): boolean {
         const node = this.unwrapPrintTransparentExpression(expr);
-        return node !== undefined && (isObjectLiteralExpression(node) || this.h131J05TestExchangeMapCall(node));
+        return node !== undefined && (isObjectLiteralExpression(node) || this.isTestExchangeMapCall(node));
     }
-    h140J01IsPlainTestMapLocal(baseExpr): boolean {
+    isPlainTestMapLocal(baseExpr): boolean {
         const decl: any = this.javaDeclarationOfIdentifier(baseExpr);
         if (decl === undefined || !isVariableDeclaration(decl) || decl.initializer === undefined) { return false; }
-        if (!this.h140J01IsPlainTestMapExpr(decl.initializer)) { return false; }
-        return !this.javaLocalIsReassigned(baseExpr, (rhs) => this.h140J01IsPlainTestMapExpr(rhs));
+        if (!this.isPlainTestMapExpr(decl.initializer)) { return false; }
+        return !this.javaLocalIsReassigned(baseExpr, (rhs) => this.isPlainTestMapExpr(rhs));
     }
-    h140J01PrintTestElementWrite(left, baseExpr, keys: any[], right, acc: string, lastKey: string, rhs: string): string | undefined {
+    printTestElementWrite(left, baseExpr, keys: any[], right, acc: string, lastKey: string, rhs: string): string | undefined {
         if (!this.javaTestTierTypedPromises || !this.isTestTierFile(left) || keys.length !== 1) { return undefined; }
         const key = keys[0];
         const stringKey = isStringLiteralLikeNode(key) || this.javaDeclaredStringType(key)
@@ -8435,16 +8435,16 @@ export class JavaTranspiler extends BaseTranspiler {
             if (nonNullVal) { return `${acc}.put(${lastKey}, ${rhs})`; }
             return undefined;
         }
-        if (this.h131J05TestMapReceiver(baseExpr) && nonNullVal) {
+        if (this.isTestMapReceiver(baseExpr) && nonNullVal) {
             return `${acc}.put(${lastKey}, ${rhs})`;
         }
-        if (isIdentifier(baseExpr) && this.javaDeclaredMapReceiver(baseExpr) && this.h140J01IsPlainTestMapLocal(baseExpr)) {
+        if (isIdentifier(baseExpr) && this.javaDeclaredMapReceiver(baseExpr) && this.isPlainTestMapLocal(baseExpr)) {
             return `${acc}.put(${lastKey}, ${rhs})`;
         }
         return undefined;
     }
     // typed test-tier exchange dispatch
-    h140J02TestDtoStringRead(node): boolean {
+    testDtoStringRead(node): boolean {
         const u = this.unwrapPrintTransparentExpression(node);
         if (u === undefined || !isElementAccessExpression(u) || !this.javaTestFile(u)) { return false; }
         const key = this.unwrapPrintTransparentExpression(u.argumentExpression);
@@ -8454,12 +8454,12 @@ export class JavaTranspiler extends BaseTranspiler {
         const declType = this.javaDeclaredTypeOf(recv);
         return declType === 'io.github.ccxt.types.Order' || declType === 'io.github.ccxt.types.LedgerEntry';
     }
-    h140J02PrintTestDtoStringRead(node): string | undefined {
-        if (this.isLeftSideOfAssignment(node) || !this.h140J02TestDtoStringRead(node)) { return undefined; }
+    printTestDtoStringRead(node): string | undefined {
+        if (this.isLeftSideOfAssignment(node) || !this.testDtoStringRead(node)) { return undefined; }
         const target = this.printNode(node.expression, 0).trim();
         return `(${target} == null ? null : ${target}.id)`;
     }
-    h140J02PrintTestConstDynamicCall(node, identation): string | undefined {
+    printTestConstDynamicCall(node, identation): string | undefined {
         if (!this.javaTestFile(node)) { return undefined; }
         const elementAccess = node.expression;
         if (elementAccess?.kind !== SyntaxKind.ElementAccessExpression) { return undefined; }
@@ -8488,7 +8488,7 @@ export class JavaTranspiler extends BaseTranspiler {
         return `${target}.${this.transformMethodNameIfNeeded(methodName)}(${args})`;
     }
     // typed test-tier string concatenation
-    h140J03TestTierLeftIsString(node): boolean {
+    testTierLeftIsString(node): boolean {
         const inner = unwrapParens(node);
         if (inner === undefined) { return false; }
         if (isStringLiteralLikeNode(inner) || this.javaProvableString(inner)) { return true; }
@@ -8499,30 +8499,30 @@ export class JavaTranspiler extends BaseTranspiler {
         if (isCallExpression(inner) && this.javaTestExchangeCallName(inner) === 'json') { return true; }
         return isIdentifier(inner) && this.javaIdentifierPrintsDeclaredName(inner) && this.javaIdentifierKeepsDeclaredName(inner) && this.javaDeclaredStringType(inner);
     }
-    h140J03TestTierConcatRightSafe(node): boolean {
+    testTierConcatRightSafe(node): boolean {
         const inner = unwrapParens(node);
         if (inner === undefined) { return false; }
-        if (this.javaConcatOperandPrintsAsValue(inner) || this.h140J03TestTierLeftIsString(inner)) { return true; }
+        if (this.javaConcatOperandPrintsAsValue(inner) || this.testTierLeftIsString(inner)) { return true; }
         if (isAsExpression(inner) || inner.kind === SyntaxKind.NonNullExpression) {
-            return this.h140J03TestTierConcatRightSafe(inner.expression);
+            return this.testTierConcatRightSafe(inner.expression);
         }
         return false;
     }
-    h140J03TestTierStringConcat(left, right): boolean {
+    testTierStringConcat(left, right): boolean {
         if (!this.javaTestTierFile(left)) { return false; }
-        return this.h140J03TestTierLeftIsString(left) && this.h140J03TestTierConcatRightSafe(right);
+        return this.testTierLeftIsString(left) && this.testTierConcatRightSafe(right);
     }
     // typed test-tier Map/List element reads
-    h140J04TestElementRead(node): string | undefined {
+    testElementRead(node): string | undefined {
         if (!this.isTestTierFile(node) || this.javaElementReadClaimed(node)) { return undefined; }
-        return this.h140J04TestExchangeIdRead(node) ?? this.h140J04TestMapFieldRead(node) ?? this.h140J04TestListRead(node) ?? this.h140J04TestStringMapRead(node) ?? this.h140J04TestMapAsRead(node) ?? this.h140J04TestMapListKeyRead(node);
+        return this.testExchangeIdRead(node) ?? this.testMapFieldRead(node) ?? this.testListRead(node) ?? this.testStringMapRead(node) ?? this.testMapAsRead(node) ?? this.testMapListKeyRead(node);
     }
-    h140J04TestExchangeIdRead(node): string | undefined {
+    testExchangeIdRead(node): string | undefined {
         if (!isIdentifier(node.expression) || node.expression.text !== 'exchange') { return undefined; }
         if (!isStringLiteralLikeNode(node.argumentExpression) || node.argumentExpression.text !== 'id') { return undefined; }
         return 'exchange.id';
     }
-    h140J04TestMapKeyRead(target: string, key): string | undefined {
+    testMapKeyRead(target: string, key): string | undefined {
         if (isStringLiteralLikeNode(key)) {
             return `(${target} == null ? null : ${target}.get(${this.printNode(key, 0)}))`;
         }
@@ -8549,31 +8549,31 @@ export class JavaTranspiler extends BaseTranspiler {
         }
         return undefined;
     }
-    h140J04TestMapFieldRead(node): string | undefined {
-        if (!this.h131J05TestMapReceiver(node.expression)) { return undefined; }
-        return this.h140J04TestMapKeyRead(this.printNode(node.expression, 0), node.argumentExpression);
+    testMapFieldRead(node): string | undefined {
+        if (!this.isTestMapReceiver(node.expression)) { return undefined; }
+        return this.testMapKeyRead(this.printNode(node.expression, 0), node.argumentExpression);
     }
-    h140J04TestStringMapRead(node): string | undefined {
+    testStringMapRead(node): string | undefined {
         const expr = node.expression;
         if (!isIdentifier(expr) || !this.javaIdentifierKeepsDeclaredName(expr)) { return undefined; }
         const declared = this.javaDeclaredTypeOf(expr);
         if (declared === undefined || !/^(java\.util\.)?(Map|HashMap)\s*<\s*String\s*,\s*String\s*>$/.test(declared)) { return undefined; }
-        return this.h140J04TestMapKeyRead(this.printNode(expr, 0), node.argumentExpression);
+        return this.testMapKeyRead(this.printNode(expr, 0), node.argumentExpression);
     }
-    h140J04TestMapAsRead(node): string | undefined {
+    testMapAsRead(node): string | undefined {
         const unwrapped = unwrapParens(node.expression);
         if (unwrapped === undefined || !isAsExpression(unwrapped)) { return undefined; }
         const inner = unwrapParens(unwrapped.expression);
         if (inner === undefined || !isIdentifier(inner) || !this.javaDeclaredMapReceiver(inner)) { return undefined; }
-        return this.h140J04TestMapKeyRead(this.printNode(inner, 0), node.argumentExpression);
+        return this.testMapKeyRead(this.printNode(inner, 0), node.argumentExpression);
     }
-    h140J04TestMapListKeyRead(node): string | undefined {
+    testMapListKeyRead(node): string | undefined {
         if (!this.javaDeclaredMapReceiver(node.expression)) { return undefined; }
         const key = node.argumentExpression;
         if (!isElementAccessExpression(key) || !this.javaPrimitiveCounterIndex(key.argumentExpression)) { return undefined; }
-        return this.h140J04TestMapKeyRead(this.printNode(node.expression, 0), key);
+        return this.testMapKeyRead(this.printNode(node.expression, 0), key);
     }
-    h140J04TestListRead(node): string | undefined {
+    testListRead(node): string | undefined {
         let recv = node.expression;
         const unwrapped = unwrapParens(recv);
         if (unwrapped !== undefined && isAsExpression(unwrapped)) {
@@ -8626,12 +8626,12 @@ export class JavaTranspiler extends BaseTranspiler {
         return undefined;
     }
     // Concrete boolean typing for test-tier conditions, locals, returns, and optional bool overloads
-    h140J05IsBaseTestBoolCall(node): boolean {
+    isBaseTestBoolCall(node): boolean {
         const inner = unwrapParens(node);
         if (inner === undefined || !isCallExpression(inner) || !isIdentifier(inner.expression) || !JAVA_BASE_TEST_BOOL_FNS.has(inner.expression.text)) { return false; }
         return !this.javaIsShadowedLocal(inner.expression);
     }
-    h140J05IsExchangeSafeBoolCall(node): boolean {
+    isExchangeSafeBoolCall(node): boolean {
         const inner = unwrapParens(node);
         if (inner === undefined || !isCallExpression(inner) || !isPropertyAccessExpression(inner.expression)) { return false; }
         const recv = inner.expression.expression;
@@ -8641,17 +8641,17 @@ export class JavaTranspiler extends BaseTranspiler {
         if (defIdx === undefined) { return false; }
         const defArg = inner.arguments?.[defIdx];
         return defArg === undefined || defArg.kind === SyntaxKind.NullKeyword
-            || this.javaIsUndefinedLiteral(defArg) || this.h140J05IsBoolLiteral(defArg);
+            || this.javaIsUndefinedLiteral(defArg) || this.isBoolLiteral(defArg);
     }
-    h140J05ExprPrintsPrimitiveBoolean(expr): boolean {
+    exprPrintsPrimitiveBoolean(expr): boolean {
         const inner = this.unwrapPrintTransparentExpression(expr);
         if (inner === undefined) { return false; }
-        if (this.h140J05IsBoolLiteral(inner)) { return true; }
+        if (this.isBoolLiteral(inner)) { return true; }
         if (isPrefixUnaryExpression(inner) && inner.operator === SyntaxKind.ExclamationToken) { return true; }
         if (isBinaryExpression(inner) && JAVA_BOOLEAN_OPERATOR_KINDS.has(inner.operatorToken.kind)) { return true; }
         return false;
     }
-    h140J05SyncFunctionReturnsBoolean(fn): boolean {
+    syncFunctionReturnsBoolean(fn): boolean {
         if (fn === undefined || !isFunctionDeclaration(fn) || this.isAsyncFunction(fn)
             || fn.body === undefined || !this.isTestTierFile(fn)) {
             return false;
@@ -8659,9 +8659,9 @@ export class JavaTranspiler extends BaseTranspiler {
         const stmts = fn.body.statements ?? [];
         const endsWithReturn = stmts.length > 0 && stmts[stmts.length - 1].kind === SyntaxKind.ReturnStatement;
         if (!endsWithReturn && fn.type?.kind !== SyntaxKind.BooleanKeyword) { return false; }
-        return this.javaEveryReturn(fn.body, (stmt) => stmt.expression !== undefined && this.h140J05ExprPrintsPrimitiveBoolean(stmt.expression));
+        return this.javaEveryReturn(fn.body, (stmt) => stmt.expression !== undefined && this.exprPrintsPrimitiveBoolean(stmt.expression));
     }
-    h140J05TestAsyncBooleanReturn(node): boolean {
+    testAsyncBooleanReturn(node): boolean {
         if (node === undefined || !isMethodDeclaration(node) || !this.isAsyncFunction(node)
             || node.body === undefined || !this.isTestTierFile(node)) {
             return false;
@@ -8671,19 +8671,19 @@ export class JavaTranspiler extends BaseTranspiler {
         return this.javaEveryReturn(node.body, (stmt) => {
             const exp = this.unwrapPrintTransparentExpression(stmt.expression);
             if (exp === undefined) { return false; }
-            if (this.h140J05ExprPrintsPrimitiveBoolean(exp)) { return true; }
+            if (this.exprPrintsPrimitiveBoolean(exp)) { return true; }
             if (isIdentifier(exp)) {
                 const decl = this.javaDeclarationOfIdentifier(exp);
                 return decl !== undefined && isVariableDeclaration(decl) && this.javaNullableBooleanDeclaration(decl)
                     && !this.javaLocalIsReassigned(decl.name, (rhs) => {
                         const r = this.unwrapPrintTransparentExpression(rhs);
-                        return r !== undefined && (r.kind === SyntaxKind.NullKeyword || this.javaIsUndefinedLiteral(r) || this.h140J05ExprPrintsPrimitiveBoolean(r));
+                        return r !== undefined && (r.kind === SyntaxKind.NullKeyword || this.javaIsUndefinedLiteral(r) || this.exprPrintsPrimitiveBoolean(r));
                     }, false);
             }
             return false;
         });
     }
-    h140J05IsAwaitedTestAsyncBoolCall(node): boolean {
+    isAwaitedTestAsyncBoolCall(node): boolean {
         const inner = this.unwrapPrintTransparentExpression(node);
         if (inner === undefined || inner.kind !== SyntaxKind.AwaitExpression) { return false; }
         const call = this.unwrapPrintTransparentExpression(inner.expression);
@@ -8692,19 +8692,19 @@ export class JavaTranspiler extends BaseTranspiler {
             return false;
         }
         const decl = this.javaTry(() => this.javaCalleeDeclaration(call, this.getChecker()));
-        return decl !== undefined && this.h140J05TestAsyncBooleanReturn(decl);
+        return decl !== undefined && this.testAsyncBooleanReturn(decl);
     }
-    h140J05IsNumberIsIntegerCall(node): boolean {
+    isNumberIsIntegerCall(node): boolean {
         const inner = unwrapParens(node);
         return inner !== undefined && isCallExpression(inner) && inner.arguments.length === 1
             && isPropertyAccessExpression(inner.expression)
             && isIdentifier(inner.expression.expression) && inner.expression.expression.text === 'Number'
             && inner.expression.name.text === 'isInteger';
     }
-    h140J05IsBoolLiteral(node): boolean {
+    isBoolLiteral(node): boolean {
         return node !== undefined && (node.kind === SyntaxKind.TrueKeyword || node.kind === SyntaxKind.FalseKeyword);
     }
-    h140J05TestBoolOptionalOverloads(node): boolean {
+    testBoolOptionalOverloads(node): boolean {
         if (node === undefined || !isFunctionDeclaration(node) || this.isAsyncFunction(node)
             || node.body === undefined || !this.isTestTierFile(node)
             || this.javaPrivateTestFullArity(node) || this.javaTestTypedDefaultFunction(node)) {
@@ -8717,32 +8717,32 @@ export class JavaTranspiler extends BaseTranspiler {
         if (!tail.every((p) => p.initializer !== undefined && this.isPureInitializer(p.initializer) && p.dotDotDotToken === undefined)) {
             return false;
         }
-        return tail.some((p) => this.h140J05IsBoolLiteral(p.initializer) && !this.javaParameterIsWritten(p));
+        return tail.some((p) => this.isBoolLiteral(p.initializer) && !this.javaParameterIsWritten(p));
     }
-    h140J05IsOptionalBoolParam(decl): boolean {
+    isOptionalBoolParam(decl): boolean {
         return isParameterDeclaration(decl) && decl.initializer !== undefined
-            && this.h140J05IsBoolLiteral(decl.initializer) && !this.javaParameterIsWritten(decl)
-            && this.h140J05TestBoolOptionalOverloads(decl.parent);
+            && this.isBoolLiteral(decl.initializer) && !this.javaParameterIsWritten(decl)
+            && this.testBoolOptionalOverloads(decl.parent);
     }
-    h140J05BoolOverloadDefaultInits(node): string[] {
+    boolOverloadDefaultInits(node): string[] {
         const inits: string[] = [];
         for (const param of node.parameters ?? []) {
             const init = param.initializer;
-            if (init === undefined || this.h140J05IsBoolLiteral(init)) { continue; }
+            if (init === undefined || this.isBoolLiteral(init)) { continue; }
             if (this.javaIsUndefinedLiteral(init) || init.kind === SyntaxKind.NullKeyword) { continue; }
             const name = this.printNode(param.name, 0);
             inits.push(`if (${name} == null) { ${name} = ${this.printNode(init, 0)}; }`);
         }
         return inits;
     }
-    h140J05PrintBoolOverloadParam(param): string {
+    printBoolOverloadParam(param): string {
         if (param.initializer === undefined) { return this.printParameter(param); }
-        if (this.h140J05IsBoolLiteral(param.initializer) && !this.javaParameterIsWritten(param)) {
+        if (this.isBoolLiteral(param.initializer) && !this.javaParameterIsWritten(param)) {
             return `boolean ${this.printNode(param.name, 0)}`;
         }
         return `Object ${this.printNode(param.name, 0)}`;
     }
-    h140J05BoolOverloadReturnType(node): string {
+    boolOverloadReturnType(node): string {
         let returnType = this.printFunctionType(node);
         if (returnType === this.DEFAULT_RETURN_TYPE && this.javaTestTierTypedPromises) {
             const native = this.javaNativeReturnType(node);
@@ -8750,33 +8750,33 @@ export class JavaTranspiler extends BaseTranspiler {
         }
         return returnType;
     }
-    h140J05PrintBoolOverloadDefinition(node, identation, arity: number): string {
+    printBoolOverloadDefinition(node, identation, arity: number): string {
         const name = this.transformFunctionNameIfNeeded(node.name?.text ?? '');
-        const parsedArgs = node.parameters.slice(0, arity).map((p) => this.h140J05PrintBoolOverloadParam(p)).join(', ');
+        const parsedArgs = node.parameters.slice(0, arity).map((p) => this.printBoolOverloadParam(p)).join(', ');
         const modifiers = this.withSpace(this.printModifiers(node)) + (this.FUNCTION_TOKEN ? '' : 'public ');
-        const returnType = this.h140J05BoolOverloadReturnType(node);
+        const returnType = this.boolOverloadReturnType(node);
         const fnKeyword = this.withSpace(this.FUNCTION_TOKEN);
         return this.getIden(identation) + modifiers + this.withSpace(returnType) + fnKeyword + name + '(' + parsedArgs + ')';
     }
     printFunctionDeclaration(node, identation) {
-        if (isArrowFunction(node) || !this.h140J05TestBoolOptionalOverloads(node)) {
+        if (isArrowFunction(node) || !this.testBoolOptionalOverloads(node)) {
             return super.printFunctionDeclaration(node, identation);
         }
         const params = node.parameters ?? [];
         const firstOpt = params.findIndex((p) => p.initializer !== undefined);
         const name = this.transformFunctionNameIfNeeded(node.name?.text ?? '');
-        const returnType = this.h140J05BoolOverloadReturnType(node);
+        const returnType = this.boolOverloadReturnType(node);
         const isVoid = returnType === 'void' || returnType === '';
         const overloads: string[] = [];
         for (let arity = firstOpt; arity < params.length; arity++) {
-            const sig = this.h140J05PrintBoolOverloadDefinition(node, identation, arity);
+            const sig = this.printBoolOverloadDefinition(node, identation, arity);
             const callArgs = params.map((p, idx) => (idx < arity ? this.printNode(p.name, 0) : this.printNode(p.initializer, 0))).join(', ');
             const stmt = this.getIden(identation + 1) + (isVoid ? '' : 'return ') + `${name}(${callArgs});\n`;
             overloads.push(sig + this.getBlockOpen(identation) + stmt + this.getBlockClose(identation));
         }
         return overloads.join('\n') + '\n' + super.printFunctionDeclaration(node, identation);
     }
-    h140J05TestBooleanCondition(node): string | undefined {
+    printTestBooleanCondition(node): string | undefined {
         if (!this.isTestTierFile(node)) { return undefined; }
         const inner = unwrapParens(node);
         if (inner === undefined) { return undefined; }
@@ -8798,7 +8798,7 @@ export class JavaTranspiler extends BaseTranspiler {
             return undefined;
         }
         if (!isCallExpression(inner)) { return undefined; }
-        if (this.h140J05IsBaseTestBoolCall(inner) || this.h141J03IsNativeEqualsCall(inner)) { return this.printNode(node, 0); }
+        if (this.isBaseTestBoolCall(inner) || this.isNativeTestEqualsCall(inner)) { return this.printNode(node, 0); }
         if (!isPropertyAccessExpression(inner.expression)) { return undefined; }
         const recv = inner.expression.expression;
         const name = inner.expression.name.text;
@@ -8807,7 +8807,7 @@ export class JavaTranspiler extends BaseTranspiler {
             if (name === 'isEmptyString' || name === 'isTickPrecision') {
                 return `Boolean.TRUE.equals(${this.printNode(node, 0)})`;
             }
-            if (this.h140J05IsExchangeSafeBoolCall(inner)) {
+            if (this.isExchangeSafeBoolCall(inner)) {
                 return `Boolean.TRUE.equals(${this.printNode(node, 0)})`;
             }
         }
@@ -8825,7 +8825,7 @@ export class JavaTranspiler extends BaseTranspiler {
         return undefined;
     }
     // native Java test-tier isNullValue / jsonStringify / equals
-    h141J03IsUnshadowedTestCall(node, name: string, argCount: number): boolean {
+    isUnshadowedTestCall(node, name: string, argCount: number): boolean {
         const inner = unwrapParens(node);
         if (inner === undefined || !isCallExpression(inner) || !this.isTestTierFile(inner)
             || !isIdentifier(inner.expression) || inner.expression.text !== name) {
@@ -8838,8 +8838,8 @@ export class JavaTranspiler extends BaseTranspiler {
         const shadowed = this.javaIsShadowedLocal(inner.expression);
         return !shadowed;
     }
-    h141J03IsNativeEqualsCall(node): boolean {
-        if (!this.h141J03IsUnshadowedTestCall(node, 'equals', 2)) { return false; }
+    isNativeTestEqualsCall(node): boolean {
+        if (!this.isUnshadowedTestCall(node, 'equals', 2)) { return false; }
         const inner = unwrapParens(node);
         const declFile = this.javaTry(() => {
             const d = this.getChecker().getSymbolAtLocation(inner.expression)?.valueDeclaration?.resolve();
@@ -8847,17 +8847,17 @@ export class JavaTranspiler extends BaseTranspiler {
         }, undefined);
         return declFile === undefined || /(?:^|\/)ts\/src\/test\/base\/.*\.ts$/.test(declFile);
     }
-    h141J03IsJsonStringifyCall(node): boolean {
-        return this.h141J03IsUnshadowedTestCall(node, 'jsonStringify', 1);
+    isTestJsonStringifyCall(node): boolean {
+        return this.isUnshadowedTestCall(node, 'jsonStringify', 1);
     }
-    h141J03TestHelperCall(node, identation): string | undefined {
-        if (this.h141J03IsUnshadowedTestCall(node, 'isNullValue', 1)) {
+    printTestEqualsHelperCall(node, identation): string | undefined {
+        if (this.isUnshadowedTestCall(node, 'isNullValue', 1)) {
             return `java.util.Objects.equals(${this.printNode(node.arguments[0], identation).trim()}, null)`;
         }
-        if (this.h141J03IsJsonStringifyCall(node)) {
+        if (this.isTestJsonStringifyCall(node)) {
             return `io.github.ccxt.base.Functions.json(${this.printNode(node.arguments[0], identation).trim()})`;
         }
-        if (this.h141J03IsNativeEqualsCall(node)) {
+        if (this.isNativeTestEqualsCall(node)) {
             const left = this.printNode(node.arguments[0], identation).trim();
             const right = this.printNode(node.arguments[1], identation).trim();
             return `java.util.Objects.equals(${left}, ${right})`;
@@ -8865,7 +8865,7 @@ export class JavaTranspiler extends BaseTranspiler {
         return undefined;
     }
     // concrete test-tier equality typing
-    h141J04IsUnshadowedBareCall(node, names: Set<string>): boolean {
+    isUnshadowedBareTestCall(node, names: Set<string>): boolean {
         const inner = this.unwrapPrintTransparentExpression(node);
         if (inner === undefined || !isCallExpression(inner) || !isIdentifier(inner.expression) || !names.has(inner.expression.text)) {
             return false;
@@ -8873,7 +8873,7 @@ export class JavaTranspiler extends BaseTranspiler {
         const shadowed = this.javaIsShadowedLocal(inner.expression);
         return !shadowed;
     }
-    h141J04IsIntCounterDecl(decl): boolean {
+    isTestIntCounterDecl(decl): boolean {
         if (decl === undefined || !isVariableDeclaration(decl) || !isIdentifier(decl.name) || decl.initializer === undefined || this.javaForCounterStatement(decl) !== undefined) {
             return false;
         }
@@ -8894,7 +8894,7 @@ export class JavaTranspiler extends BaseTranspiler {
             return false;
         }, false);
     }
-    h141J04BaseNumberReturn(node): boolean {
+    isBaseTestNumberReturn(node): boolean {
         if (node === undefined || !isMethodDeclaration(node) || this.isAsyncFunction(node) || node.body === undefined || !isIdentifier(node.name) || node.name.text !== 'parseToNumeric') {
             return false;
         }
@@ -8906,7 +8906,7 @@ export class JavaTranspiler extends BaseTranspiler {
                 && (exp.expression.text === 'parseFloat' || exp.expression.text === 'parseInt');
         });
     }
-    h141J04TestLongReturn(node): boolean {
+    isTestLongReturn(node): boolean {
         if (node === undefined || !isMethodDeclaration(node) || this.isAsyncFunction(node) || node.body === undefined || !this.isTestTierFile(node)) {
             return false;
         }
@@ -8915,16 +8915,16 @@ export class JavaTranspiler extends BaseTranspiler {
         return this.javaEveryReturn(node.body, (stmt) => {
             const exp = this.unwrapPrintTransparentExpression(stmt.expression);
             if (exp === undefined || !isIdentifier(exp)) { return false; }
-            return this.h141J04IsIntCounterDecl(this.javaDeclarationOfIdentifier(exp));
+            return this.isTestIntCounterDecl(this.javaDeclarationOfIdentifier(exp));
         });
     }
-    h141J04TestTypedLocalType(declaration): string | undefined {
+    testNumericTypedLocalType(declaration): string | undefined {
         if (declaration === undefined || !isVariableDeclaration(declaration) || !isIdentifier(declaration.name)
             || declaration.initializer === undefined || !this.isTestTierFile(declaration)) {
             return undefined;
         }
         const enclosing = this.enclosingFunctionLike(declaration);
-        if (enclosing !== undefined && this.h141J04IsIntCounterDecl(declaration) && this.h141J04TestLongReturn(enclosing)) {
+        if (enclosing !== undefined && this.isTestIntCounterDecl(declaration) && this.isTestLongReturn(enclosing)) {
             return 'long';
         }
         const init = this.unwrapPrintTransparentExpression(declaration.initializer);
@@ -8941,7 +8941,7 @@ export class JavaTranspiler extends BaseTranspiler {
                 return false;
             }
             const decl = this.javaTry(() => this.javaCalleeDeclaration(r, this.getChecker()));
-            if (decl !== undefined && this.h141J04TestLongReturn(decl)) {
+            if (decl !== undefined && this.isTestLongReturn(decl)) {
                 sawLongCall = true;
                 return true;
             }
@@ -8949,14 +8949,14 @@ export class JavaTranspiler extends BaseTranspiler {
         }, false);
         return !bad && sawLongCall ? 'long' : undefined;
     }
-    h141J04IsNumericLiteral(node): boolean {
+    isTestNumericLiteral(node): boolean {
         const n = this.unwrapPrintTransparentExpression(node);
         if (n === undefined) { return false; }
         if (isNumericLiteral(n)) { return !/^0[xXbBoO]/.test(n.text); }
         return isPrefixUnaryExpression(n) && n.operator === SyntaxKind.MinusToken
             && isNumericLiteral(n.operand) && !/^0[xXbBoO]/.test(n.operand.text);
     }
-    h141J04IntLiteralAsLong(node, text: string): string | undefined {
+    testIntLiteralAsLong(node, text: string): string | undefined {
         const n = this.unwrapPrintTransparentExpression(node);
         if (n === undefined) { return undefined; }
         const lit = isPrefixUnaryExpression(n) && n.operator === SyntaxKind.MinusToken ? n.operand : n;
@@ -8965,27 +8965,27 @@ export class JavaTranspiler extends BaseTranspiler {
         if (!/^-?\d+L?$/.test(trimmed)) { return undefined; }
         return trimmed.endsWith('L') ? trimmed : `${trimmed}L`;
     }
-    h141J04NumericLiteralAsDouble(node, text: string): string | undefined {
-        if (!this.h141J04IsNumericLiteral(node)) { return undefined; }
+    testNumericLiteralAsDouble(node, text: string): string | undefined {
+        if (!this.isTestNumericLiteral(node)) { return undefined; }
         const trimmed = text.trim();
         if (/^-?\d+L?$/.test(trimmed)) { return `${trimmed.replace(/L$/, '')}.0`; }
         return /^-?\d*(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(trimmed) ? trimmed : undefined;
     }
-    h141J04TestLongCall(node): boolean {
+    isTestLongCall(node): boolean {
         const n = this.unwrapPrintTransparentExpression(node);
         if (n === undefined || !isCallExpression(n)) { return false; }
-        if (this.h141J04IsUnshadowedBareCall(n, JAVA_CRC32_SET)) { return true; }
+        if (this.isUnshadowedBareTestCall(n, JAVA_CRC32_SET)) { return true; }
         const ex = this.javaTestExchangeCallName(n);
         return ex !== undefined && JAVA_TEST_LONG_EXCHANGE_CALLS.has(ex);
     }
-    h141J04TestDoubleCall(node): boolean {
+    isTestDoubleCall(node): boolean {
         const n = this.unwrapPrintTransparentExpression(node);
         if (n === undefined || !isCallExpression(n)) { return false; }
-        if (this.h141J04IsUnshadowedBareCall(n, JAVA_PARSE_FLOAT_SET)) { return true; }
+        if (this.isUnshadowedBareTestCall(n, JAVA_PARSE_FLOAT_SET)) { return true; }
         const ex = this.javaTestExchangeCallName(n);
         return ex !== undefined && JAVA_TEST_DOUBLE_EXCHANGE_CALLS.has(ex);
     }
-    h141J04TestCanonicalNumeric(node): boolean {
+    isTestCanonicalNumeric(node): boolean {
         const n = this.unwrapPrintTransparentExpression(node);
         if (n === undefined) { return false; }
         if (isCallExpression(n) && this.javaTestExchangeCallName(n) === 'parseToNumeric') { return true; }
@@ -8996,7 +8996,7 @@ export class JavaTranspiler extends BaseTranspiler {
         return init !== undefined && isCallExpression(init) && this.javaTestExchangeCallName(init) === 'parseToNumeric'
             && !this.javaLocalHasWriteAtAll(decl.name);
     }
-    h141J04IsTrackerPair(source, tracker): boolean {
+    isTestTrackerPair(source, tracker): boolean {
         if (!isIdentifier(source) || !isIdentifier(tracker)) { return false; }
         const sourceSym = this.javaTry(() => this.getChecker().getSymbolAtLocation(source));
         const decl = this.javaDeclarationOfIdentifier(tracker);
@@ -9017,7 +9017,7 @@ export class JavaTranspiler extends BaseTranspiler {
         }, false);
         return !bad && sawWrite;
     }
-    h141J04IsDedupMapFieldPair(mapRead, fieldRead): boolean {
+    isTestDedupMapFieldPair(mapRead, fieldRead): boolean {
         if (!isElementAccessExpression(mapRead) || !isElementAccessExpression(fieldRead)) { return false; }
         if (!isStringLiteral(fieldRead.argumentExpression) || !isIdentifier(mapRead.expression)) { return false; }
         const fieldKey = fieldRead.argumentExpression.text;
@@ -9050,7 +9050,7 @@ export class JavaTranspiler extends BaseTranspiler {
         });
         return !bad && sawWrite;
     }
-    h141J04IsSanitizedLocal(node): boolean {
+    isTestSanitizedLocal(node): boolean {
         if (!isIdentifier(node)) { return false; }
         const decl = this.javaDeclarationOfIdentifier(node);
         if (decl === undefined || !isVariableDeclaration(decl) || !isIdentifier(decl.name) || decl.initializer === undefined) {
@@ -9059,22 +9059,22 @@ export class JavaTranspiler extends BaseTranspiler {
         if (this.javaLocalHasWriteAtAll(decl.name)) { return false; }
         const init = this.unwrapPrintTransparentExpression(decl.initializer);
         if (init === undefined || !isConditionalExpression(init)) { return false; }
-        return this.h141J04IsUnshadowedBareCall(init.condition, JAVA_IS_NULL_VALUE_SET);
+        return this.isUnshadowedBareTestCall(init.condition, JAVA_IS_NULL_VALUE_SET);
     }
-    h141J04IsParsedSanitizedLocal(node): boolean {
+    isTestParsedSanitizedLocal(node): boolean {
         if (!isIdentifier(node)) { return false; }
         const decl = this.javaDeclarationOfIdentifier(node);
         if (decl === undefined || !isVariableDeclaration(decl) || !isIdentifier(decl.name) || decl.initializer === undefined) {
             return false;
         }
         const init = this.unwrapPrintTransparentExpression(decl.initializer);
-        if (init === undefined || !this.h141J04IsSanitizedLocal(init)) { return false; }
+        if (init === undefined || !this.isTestSanitizedLocal(init)) { return false; }
         return !this.javaLocalIsReassigned(decl.name, (rhs) => {
             const r = this.unwrapPrintTransparentExpression(rhs);
             return r !== undefined && isCallExpression(r) && this.javaTestExchangeCallName(r) === 'parseToNumeric';
         }, false);
     }
-    h141J04IsJsonEmptyZeroCheck(eqNode, ident, lit): boolean {
+    isTestJsonEmptyZeroCheck(eqNode, ident, lit): boolean {
         if (!isIdentifier(ident) || !isNumericLiteral(lit) || lit.text !== '0') { return false; }
         const decl = this.javaDeclarationOfIdentifier(ident);
         if (decl === undefined || !isVariableDeclaration(decl) || !isIdentifier(decl.name) || decl.initializer === undefined || this.javaLocalHasWriteAtAll(decl.name)) {
@@ -9105,61 +9105,61 @@ export class JavaTranspiler extends BaseTranspiler {
         }
         return false;
     }
-    h141J04PrintTestEquality(node, leftText: string, rightText: string, negated: boolean): string | undefined {
+    printTestEquality(node, leftText: string, rightText: string, negated: boolean): string | undefined {
         if (!this.isTestTierFile(node)) { return undefined; }
         const left = this.unwrapPrintTransparentExpression(node.left);
         const right = this.unwrapPrintTransparentExpression(node.right);
         if (left === undefined || right === undefined) { return undefined; }
         const eq = (l: string, r: string) => `${negated ? '!' : ''}java.util.Objects.equals(${l}, ${r})`;
-        const leftLong = this.h141J04TestLongCall(left);
-        const rightLong = this.h141J04TestLongCall(right);
+        const leftLong = this.isTestLongCall(left);
+        const rightLong = this.isTestLongCall(right);
         if (leftLong && rightLong) { return eq(leftText, rightText); }
         if (leftLong) {
-            const lit = this.h141J04IntLiteralAsLong(right, rightText);
+            const lit = this.testIntLiteralAsLong(right, rightText);
             if (lit !== undefined) { return eq(leftText, lit); }
         }
         if (rightLong) {
-            const lit = this.h141J04IntLiteralAsLong(left, leftText);
+            const lit = this.testIntLiteralAsLong(left, leftText);
             if (lit !== undefined) { return eq(lit, rightText); }
         }
-        const leftDouble = this.h141J04TestDoubleCall(left);
-        const rightDouble = this.h141J04TestDoubleCall(right);
+        const leftDouble = this.isTestDoubleCall(left);
+        const rightDouble = this.isTestDoubleCall(right);
         if (leftDouble && rightDouble) { return eq(leftText, rightText); }
         if (leftDouble) {
-            const lit = this.h141J04NumericLiteralAsDouble(right, rightText);
+            const lit = this.testNumericLiteralAsDouble(right, rightText);
             if (lit !== undefined) { return eq(leftText, lit); }
         }
         if (rightDouble) {
-            const lit = this.h141J04NumericLiteralAsDouble(left, leftText);
+            const lit = this.testNumericLiteralAsDouble(left, leftText);
             if (lit !== undefined) { return eq(lit, rightText); }
         }
-        if (this.h141J04IsUnshadowedBareCall(left, JAVA_CONVERT_ASCII_SET) || this.h141J04IsUnshadowedBareCall(right, JAVA_CONVERT_ASCII_SET)) {
+        if (this.isUnshadowedBareTestCall(left, JAVA_CONVERT_ASCII_SET) || this.isUnshadowedBareTestCall(right, JAVA_CONVERT_ASCII_SET)) {
             return eq(leftText, rightText);
         }
-        if (this.h141J04TestCanonicalNumeric(left) && this.h141J04TestCanonicalNumeric(right)) {
+        if (this.isTestCanonicalNumeric(left) && this.isTestCanonicalNumeric(right)) {
             return `(${leftText}.doubleValue() ${negated ? '!=' : '=='} ${rightText}.doubleValue())`;
         }
         const isSafeVal = (n) => isCallExpression(n) && JAVA_SAFE_VALUE_NAMES.has(this.javaTestExchangeCallName(n) ?? '');
-        if ((isSafeVal(left) && this.h141J04IsNumericLiteral(right)) || (isSafeVal(right) && this.h141J04IsNumericLiteral(left))) {
+        if ((isSafeVal(left) && this.isTestNumericLiteral(right)) || (isSafeVal(right) && this.isTestNumericLiteral(left))) {
             return eq(leftText, rightText);
         }
-        if (this.h141J04IsTrackerPair(left, right) || this.h141J04IsTrackerPair(right, left)) {
+        if (this.isTestTrackerPair(left, right) || this.isTestTrackerPair(right, left)) {
             return eq(leftText, rightText);
         }
-        if (this.h141J04IsDedupMapFieldPair(left, right) || this.h141J04IsDedupMapFieldPair(right, left)) {
+        if (this.isTestDedupMapFieldPair(left, right) || this.isTestDedupMapFieldPair(right, left)) {
             return eq(leftText, rightText);
         }
-        if ((this.h141J04IsSanitizedLocal(left) && this.h141J04IsSanitizedLocal(right))
-            || (this.h141J04IsParsedSanitizedLocal(left) && this.h141J04IsParsedSanitizedLocal(right))) {
+        if ((this.isTestSanitizedLocal(left) && this.isTestSanitizedLocal(right))
+            || (this.isTestParsedSanitizedLocal(left) && this.isTestParsedSanitizedLocal(right))) {
             return eq(leftText, rightText);
         }
-        if (this.h141J04IsJsonEmptyZeroCheck(node, left, right) || this.h141J04IsJsonEmptyZeroCheck(node, right, left)) {
+        if (this.isTestJsonEmptyZeroCheck(node, left, right) || this.isTestJsonEmptyZeroCheck(node, right, left)) {
             return eq(leftText, rightText);
         }
         return undefined;
     }
     // typed Java test-tier closed-list exchange dispatch
-    h142J02IsImmutableStringList(listDecl): string[] | undefined {
+    isImmutableStringList(listDecl): string[] | undefined {
         if (listDecl === undefined || !isVariableDeclaration(listDecl) || !isIdentifier(listDecl.name) || listDecl.initializer === undefined) { return undefined; }
         if ((getCombinedNodeFlags(listDecl) & NodeFlags.Const) !== NodeFlags.Const) { return undefined; }
         const listInit = this.unwrapPrintTransparentExpression(listDecl.initializer);
@@ -9183,7 +9183,7 @@ export class JavaTranspiler extends BaseTranspiler {
         });
         return mutated ? undefined : names;
     }
-    h142J02ArgumentMatchesSlot(arg, slot: 'String' | 'Long' | 'Map'): boolean {
+    testClosedListArgMatchesSlot(arg, slot: 'String' | 'Long' | 'Map'): boolean {
         const inner = this.unwrapPrintTransparentExpression(arg);
         if (inner === undefined) { return false; }
         if (inner.kind === SyntaxKind.NullKeyword || this.javaIsUndefinedLiteral(inner)) { return true; }
@@ -9204,7 +9204,7 @@ export class JavaTranspiler extends BaseTranspiler {
         }
         return false;
     }
-    h142J02PrintTestClosedListDynamicCall(node, identation): string | undefined {
+    printTestClosedListDynamicCall(node, identation): string | undefined {
         if (!this.javaTestFile(node)) { return undefined; }
         const elementAccess = node.expression;
         if (elementAccess?.kind !== SyntaxKind.ElementAccessExpression) { return undefined; }
@@ -9217,14 +9217,14 @@ export class JavaTranspiler extends BaseTranspiler {
         if ((getCombinedNodeFlags(keyDecl) & NodeFlags.Const) !== NodeFlags.Const || this.javaLocalHasWriteAtAll(keyDecl.name)) { return undefined; }
         const keyInit = this.unwrapPrintTransparentExpression(keyDecl.initializer);
         if (keyInit === undefined || !isElementAccessExpression(keyInit) || !isIdentifier(keyInit.expression)) { return undefined; }
-        const names = this.h142J02IsImmutableStringList(this.javaDeclarationOfIdentifier(keyInit.expression));
+        const names = this.isImmutableStringList(this.javaDeclarationOfIdentifier(keyInit.expression));
         if (names === undefined) { return undefined; }
         const callArgs = node.arguments ?? [];
         for (const name of names) {
             const spec = JAVA_SHARED_SURFACE_DISPATCH_SPECS[name];
             if (spec === undefined || callArgs.length > spec.params.length) { return undefined; }
             for (let i = 0; i < callArgs.length; i++) {
-                if (!this.h142J02ArgumentMatchesSlot(callArgs[i], spec.params[i])) { return undefined; }
+                if (!this.testClosedListArgMatchesSlot(callArgs[i], spec.params[i])) { return undefined; }
             }
         }
         const target = this.printNode(recv, 0);
@@ -9253,7 +9253,7 @@ export class JavaTranspiler extends BaseTranspiler {
         ].join('\n');
     }
     // native Java test-tier BaseTest wrapper elimination
-    h142J05IsUnshadowedTestCallRange(node, name: string, minArgs: number, maxArgs: number): boolean {
+    isUnshadowedTestCallRange(node, name: string, minArgs: number, maxArgs: number): boolean {
         const inner = unwrapParens(node);
         if (inner === undefined || !isCallExpression(inner) || !this.isTestTierFile(inner)
             || !isIdentifier(inner.expression) || inner.expression.text !== name) {
@@ -9266,41 +9266,41 @@ export class JavaTranspiler extends BaseTranspiler {
         const shadowed = this.javaIsShadowedLocal(inner.expression);
         return !shadowed;
     }
-    h142J05IsStringOrNullishArg(arg): boolean {
+    isTestStringOrNullishArg(arg): boolean {
         const inner = this.unwrapPrintTransparentExpression(arg);
         if (inner === undefined) { return false; }
         return inner.kind === SyntaxKind.NullKeyword || this.javaIsUndefinedLiteral(inner)
             || isStringLiteralLikeNode(inner) || this.javaDeclaredStringType(inner);
     }
-    h142J05TestCryptoAlgoIdentifier(node, idValue: string): string | undefined {
+    testCryptoAlgoIdentifier(node, idValue: string): string | undefined {
         const parent = node?.parent;
         if (!this.isTestTierFile(node) || !JAVA_TEST_CRYPTO_ALGOS.has(idValue) || parent === undefined || !isCallExpression(parent) || parent.expression === node) { return undefined; }
         const shadowed = this.javaIsShadowedLocal(node);
         return shadowed ? undefined : `"${idValue}"`;
     }
-    h142J05TestTypedLocalType(init): string | undefined {
+    testBaseHelperTypedLocalType(init): string | undefined {
         const inner = unwrapParens(init);
         if (inner === undefined || !isCallExpression(inner) || !isIdentifier(inner.expression)) { return undefined; }
         const spec = JAVA_TEST_HELPER_TYPE_SPECS[inner.expression.text];
-        if (spec === undefined || !this.h142J05IsUnshadowedTestCallRange(init, inner.expression.text, spec[0], spec[1])) { return undefined; }
-        if (inner.expression.text === 'hmac' && inner.arguments.length >= 4 && !this.h142J05IsStringOrNullishArg(inner.arguments[3])) { return undefined; }
+        if (spec === undefined || !this.isUnshadowedTestCallRange(init, inner.expression.text, spec[0], spec[1])) { return undefined; }
+        if (inner.expression.text === 'hmac' && inner.arguments.length >= 4 && !this.isTestStringOrNullishArg(inner.arguments[3])) { return undefined; }
         return spec[2];
     }
-    h142J05TestHelperCall(node, identation): string | undefined {
+    printTestBaseHelperCall(node, identation): string | undefined {
         if (!this.isTestTierFile(node) || !isCallExpression(node) || !isIdentifier(node.expression)) { return undefined; }
         const name = node.expression.text;
         const args = node.arguments ?? [];
         const p = (idx: number) => this.printNode(args[idx], identation).trim();
         const cryptoSpec = JAVA_TEST_CRYPTO_CALL_SPECS[name];
-        if (cryptoSpec !== undefined && this.h142J05IsUnshadowedTestCallRange(node, name, cryptoSpec[0], cryptoSpec[1])) {
-            if (name === 'hmac' && args.length === 4 && !this.h142J05IsStringOrNullishArg(args[3])) { return undefined; }
+        if (cryptoSpec !== undefined && this.isUnshadowedTestCallRange(node, name, cryptoSpec[0], cryptoSpec[1])) {
+            if (name === 'hmac' && args.length === 4 && !this.isTestStringOrNullishArg(args[3])) { return undefined; }
             const pad = name === 'rsa' && args.length === 4 ? [ p(0), p(1), p(2), p(3) ] : cryptoSpec[3].map((def, i) => (i < args.length ? p(i) : def));
             return `${cryptoSpec[2]}(${pad.join(', ')})`;
         }
-        if (name === 'isLinux' && this.h142J05IsUnshadowedTestCallRange(node, 'isLinux', 0, 0)) { return 'System.getProperty("os.name").toLowerCase().contains("linux")'; }
-        if (name === 'getEnvVars' && this.h142J05IsUnshadowedTestCallRange(node, 'getEnvVars', 0, 0)) { return 'System.getenv()'; }
-        if (name === 'getRootException' && this.h142J05IsUnshadowedTestCallRange(node, 'getRootException', 1, 1)) { return `io.github.ccxt.BaseExchange.unwrap(${p(0)})`; }
-        if ((name === 'convertAscii' || name === 'encode') && this.h142J05IsUnshadowedTestCallRange(node, name, 1, 1)) {
+        if (name === 'isLinux' && this.isUnshadowedTestCallRange(node, 'isLinux', 0, 0)) { return 'System.getProperty("os.name").toLowerCase().contains("linux")'; }
+        if (name === 'getEnvVars' && this.isUnshadowedTestCallRange(node, 'getEnvVars', 0, 0)) { return 'System.getenv()'; }
+        if (name === 'getRootException' && this.isUnshadowedTestCallRange(node, 'getRootException', 1, 1)) { return `io.github.ccxt.BaseExchange.unwrap(${p(0)})`; }
+        if ((name === 'convertAscii' || name === 'encode') && this.isUnshadowedTestCallRange(node, name, 1, 1)) {
             const raw = this.unwrapPrintTransparentExpression(args[0]);
             const simpleStr = raw !== undefined && (isStringLiteralLikeNode(raw) || (isIdentifier(raw) && this.javaDeclaredStringType(raw)));
             if (name === 'convertAscii') { return simpleStr ? p(0) : `java.util.Objects.toString(${p(0)}, null)`; }
@@ -9310,27 +9310,27 @@ export class JavaTranspiler extends BaseTranspiler {
         return undefined;
     }
     // native Java test-tier jwt & jsonParse
-    h143J03IsDirectJwtCall(node): boolean {
-        if (!this.h142J05IsUnshadowedTestCallRange(node, 'jwt', 2, 5)) { return false; }
+    isDirectTestJwtCall(node): boolean {
+        if (!this.isUnshadowedTestCallRange(node, 'jwt', 2, 5)) { return false; }
         const inner = unwrapParens(node);
         const args = inner.arguments ?? [];
-        return args.length < 4 || this.h140J05ExprPrintsPrimitiveBoolean(args[3]);
+        return args.length < 4 || this.exprPrintsPrimitiveBoolean(args[3]);
     }
-    h143J03TestTypedLocalType(init): string | undefined {
-        if (this.h143J03IsDirectJwtCall(init)) { return 'String'; }
+    testJwtTypedLocalType(init): string | undefined {
+        if (this.isDirectTestJwtCall(init)) { return 'String'; }
         return undefined;
     }
-    h143J03JsonParseStringArg(arg): boolean {
+    isTestJsonParseStringArg(arg): boolean {
         const inner = this.unwrapPrintTransparentExpression(arg);
         if (inner === undefined) { return false; }
-        if (isStringLiteralLikeNode(inner) || this.h141J03IsJsonStringifyCall(inner)) { return true; }
+        if (isStringLiteralLikeNode(inner) || this.isTestJsonStringifyCall(inner)) { return true; }
         if (isIdentifier(inner) && this.javaIdentifierPrintsDeclaredName(inner)
             && this.javaIdentifierKeepsDeclaredName(inner) && this.javaDeclaredStringType(inner)) {
             return true;
         }
         return false;
     }
-    h143J03JsonParseSplitElementExpr(node, arg): string | undefined {
+    testJsonParseSplitElementExpr(node, arg): string | undefined {
         const unwrappedArg = unwrapParens(arg);
         if (unwrappedArg === undefined || !isIdentifier(unwrappedArg)) { return undefined; }
         const assign = node.parent;
@@ -9369,8 +9369,8 @@ export class JavaTranspiler extends BaseTranspiler {
         const recv = init.expression.text;
         return `io.github.ccxt.base.JsonHelper.deserialize((${recv} == null || ${idx.text} >= ${recv}.size() ? null : ${recv}.get(${idx.text})))`;
     }
-    h143J03HasExchangeBinding(node): boolean {
-        const fn = this.javaEnclosingFunction(node);
+    hasTestExchangeBinding(node): boolean {
+        const fn = this.enclosingFunction(node);
         if (fn === undefined) { return false; }
         if (fn.parameters?.some((p: any) => isIdentifier(p.name) && p.name.text === 'exchange')) {
             return true;
@@ -9387,28 +9387,28 @@ export class JavaTranspiler extends BaseTranspiler {
         }
         return false;
     }
-    h143J03TestHelperCall(node, identation): string | undefined {
+    printTestJwtHelperCall(node, identation): string | undefined {
         if (!this.isTestTierFile(node) || !isCallExpression(node) || !isIdentifier(node.expression)) {
             return undefined;
         }
         const name = node.expression.text;
         const args = node.arguments ?? [];
         const p = (idx: number) => this.printNode(args[idx], identation).trim();
-        if (name === 'jwt' && this.h143J03IsDirectJwtCall(node)) {
+        if (name === 'jwt' && this.isDirectTestJwtCall(node)) {
             const a2 = args.length >= 3 ? p(2) : 'null';
             const a3 = args.length >= 4 ? p(3) : 'false';
             const a4 = args.length >= 5 ? p(4) : 'null';
             return `io.github.ccxt.base.Crypto.Jwt(${p(0)}, ${p(1)}, ${a2}, ${a3}, ${a4})`;
         }
-        if (name === 'jsonParse' && this.h142J05IsUnshadowedTestCallRange(node, 'jsonParse', 1, 1)) {
-            if (this.h143J03JsonParseStringArg(args[0])) {
+        if (name === 'jsonParse' && this.isUnshadowedTestCallRange(node, 'jsonParse', 1, 1)) {
+            if (this.isTestJsonParseStringArg(args[0])) {
                 return `io.github.ccxt.base.JsonHelper.deserialize(${p(0)})`;
             }
-            const splitExpr = this.h143J03JsonParseSplitElementExpr(node, args[0]);
+            const splitExpr = this.testJsonParseSplitElementExpr(node, args[0]);
             if (splitExpr !== undefined) {
                 return splitExpr;
             }
-            if (this.h143J03HasExchangeBinding(node)) {
+            if (this.hasTestExchangeBinding(node)) {
                 return `exchange.parseJson(${p(0)})`;
             }
         }
@@ -9429,7 +9429,7 @@ function javaFeeTierLiteral(node: any): string | undefined {
     return undefined;
 }
 // SharedExchangeSurface full-arity contracts for closed-list test dispatch
-// ==== Exports & Dispatch Specs ====
+// ==== Self-Tests & Exports ====
 const JAVA_TYPEOF_CLASSES: Record<string, readonly string[]> = { string: ['String'], number: ['Long', 'Integer', 'Float', 'Double'], boolean: ['Boolean'], object: ['java.util.Map'], function: ['java.util.concurrent.Callable'] };
 const JAVA_MATH_CALL_KINDS: Record<string, readonly [number, string]> = { round: [1, 'long'], floor: [1, 'double'], ceil: [1, 'double'], pow: [2, 'double'] };
 const JAVA_TEST_CRYPTO_ALGOS = new Set(['sha1', 'sha256', 'md5', 'secp256k1']);
