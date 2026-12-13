@@ -5824,7 +5824,7 @@ export class JavaTranspiler extends BaseTranspiler {
         // a toLowerCase/toUpperCase/trim receiver is a non-null String (or throws first, as the helper's argument would)
         const callee = node?.expression?.expression;
         // generated library tiers only (exchanges, pro, prediction, base); tests keep the helpers
-        const file = node?.getSourceFile?.()?.fileName ?? '';
+        const file = String(node?.getSourceFile?.()?.fileName ?? '').replace(/\\/g, '/');
         if (pattern !== undefined && replacement !== undefined && file.includes('ts/src/') && !file.includes('ts/src/test/')
             && isCallExpression(callee) && isPropertyAccessExpression(callee.expression) && callee.arguments.length === 0
             && ['toLowerCase', 'toUpperCase', 'trim'].includes(callee.expression.name.text)

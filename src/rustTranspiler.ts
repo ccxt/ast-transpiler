@@ -5503,7 +5503,7 @@ export class RustTranspiler extends BaseTranspiler {
         return (name === 'milliseconds' || name === 'seconds' || name === 'microseconds') && this.rustArithCallKind(node) === 'int';
     }
     rustVenueReturnTypesHas(node, name: string): boolean {
-        const file = String(node.getSourceFile?.()?.fileName ?? '');
+        const file = String(node.getSourceFile?.()?.fileName ?? '').replace(/\\/g, '/');
         const at = file.lastIndexOf('/ts/src/');
         if (at < 0) return false;
         return this.rustVenueReturnTypes(file.slice(0, at) + '/ts/src').has(name);
@@ -14670,7 +14670,7 @@ export class RustTranspiler extends BaseTranspiler {
         decl = decl?.resolve?.() ?? decl;
         // an `any` receiver prints as a `Value`, whose handle methods are these four
         if (decl === undefined) return ['resolve', 'reject', 'future', 'call'].includes(node.expression.name.text) && (this.getChecker().getTypeAtLocation(node.expression.expression).flags & TypeFlags.Any) !== 0;
-        const file = String(decl?.getSourceFile?.()?.fileName ?? '');
+        const file = String(decl?.getSourceFile?.()?.fileName ?? '').replace(/\\/g, '/');
         if (/ts[/]src[/]base[/]ws[/](?:Client|Future)\.ts$/.test(file)) return true;
         return node.expression.name.text === 'call' && /lib\.[\w.]*\.d\.ts$/.test(file);
     }
@@ -14706,7 +14706,7 @@ export class RustTranspiler extends BaseTranspiler {
                 if (d === undefined) return undefined;
             }
             const sourceFile = d.getSourceFile?.();
-            const file = String(sourceFile?.fileName ?? '');
+            const file = String(sourceFile?.fileName ?? '').replace(/\\/g, '/');
             if (!/ts[/]src[/]/.test(file) || /ts[/]src[/](?:test|abstract|base[/]ws)[/]/.test(file)) return undefined;
             if (/ts[/]src[/]base[/]/.test(file)) { const marker = String(sourceFile.text ?? '').indexOf('METHODS BELOW THIS LINE ARE TRANSPILED FROM TYPESCRIPT'); if (marker < 0 || d.end < marker) return undefined; }
             return d;

@@ -7276,7 +7276,7 @@ export class CSharpTranspiler extends BaseTranspiler {
     // `key in x` on a box the request / response pipeline only fills with parsed JSON (a string-keyed dictionary, a list, a scalar or null): the dictionary test plus ContainsKey.
     // Every other kind answers false, as `in` does on a non-object; a null identifier key answers false like the helper
     csharpJsonBoxInExpression(key, obj): string | undefined {
-        const source: string = obj.getSourceFile?.()?.fileName ?? '';
+        const source: string = String(obj.getSourceFile?.()?.fileName ?? '').replace(/\\/g, '/');
         if (!source.includes('ts/src/') || source.includes('ts/src/test/') || source.includes('examples/')) { return undefined; }
         let printedKey: string | undefined;
         if (isStringLiteralLikeNode(key)) {
@@ -7350,7 +7350,7 @@ export class CSharpTranspiler extends BaseTranspiler {
     }
     // `"k" in x` on an `object` local every write of which is a params bag, a declared dictionary, `this.omit (<such>, ...)`, a ternary of two such values or slot 1 of a base handlePa...
     csharpDictOrNullInExpression(key, obj): string | undefined {
-        const source: string = obj.getSourceFile?.()?.fileName ?? '';
+        const source: string = String(obj.getSourceFile?.()?.fileName ?? '').replace(/\\/g, '/');
         if (!isStringLiteralLikeNode(key) || !isIdentifier(obj) || !source.includes('ts/src/') || source.includes('ts/src/test/') || source.includes('examples/')) { return undefined; }
         const declaration: any = this.checkerOrUndefined()?.getSymbolAtLocation(obj)?.valueDeclaration?.resolve();
         if ((declaration === undefined) || !isVariableDeclaration(declaration) || (!this.csharpDictOrNullValue(obj, 0) && !this.csharpIsDictionaryNarrowed(obj, declaration))) { return undefined; }
