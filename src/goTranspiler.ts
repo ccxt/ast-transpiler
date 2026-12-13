@@ -63,6 +63,12 @@ interface GoSharedTsRoot {
     declarers?: Map<string, Set<string>>;
 }
 const GO_SHARED_TS_ROOT_CACHE = new Map<string, GoSharedTsRoot> ();
+
+// `path.resolve` / `path.join` print backslashes on Windows: compare against `/ts/src/`-style markers
+// only after this. Map keys built with the native `path` (goSharedTsSrcRoot, relativeOf) stay native.
+function goSlashPath (fileName: string): string {
+    return String (fileName).replace (/\\/g, '/');
+}
 const GO_ABSTRACT_PARENT_CACHE = new Map<string, string | undefined> ();
 
 function goSharedTsSrcRoot (root: string): GoSharedTsRoot {
@@ -2770,8 +2776,9 @@ const CCXT_GO_RETURN_TYPE_CACHE = new Map ();
 // every method name declared on the go/v4 interface files (their signatures must stay byte-identical);
 // empty for in-memory sources
 function ccxtGoReservedMethodNames (node) {
-    const fileName = node?.getSourceFile?. ()?.fileName;
-    if (typeof fileName !== 'string') { return undefined; }
+    const rawFileName = node?.getSourceFile?. ()?.fileName;
+    if (typeof rawFileName !== 'string') { return undefined; }
+    const fileName = goSlashPath (rawFileName);
     const marker = '/ts/src/';
     const at = fileName.lastIndexOf (marker);
     if (at < 0) { return undefined; }
@@ -2876,7 +2883,7 @@ function ccxtGoGeneralAnnotatedReturnTypes (node, type, key) {
 
 // the ts/src tree of this root: each file's text and the files it imports (resolved)
 function ccxtGoTsSrcImportGraph (fileName) {
-    const resolved = path.resolve (fileName);
+    const resolved = goSlashPath (path.resolve (fileName)); // the graph keys stay native: goSharedTsSrcRoot re-resolves the root
     const marker = '/ts/src/';
     const at = resolved.lastIndexOf (marker);
     if (at < 0) { return undefined; }
@@ -6488,8 +6495,8 @@ function ccxtGoTupleImporterIds (shared: GoSharedTsRoot, fileName: string): Set<
 }
 
 function ccxtGoTupleOverridesAgree (declaration, name, index, goType) {
-    // drivers pass relative names (`ts/src/x.ts`): resolve so the marker matches
-    const fileName = path.resolve (declaration.getSourceFile ().fileName);
+    // drivers pass relative names (`ts/src/x.ts`): resolve so the marker matches (forward slashes on Windows too)
+    const fileName = goSlashPath (path.resolve (declaration.getSourceFile ().fileName));
     const at = fileName.lastIndexOf ('/ts/src/');
     if (at < 0) { return false; }
     // the scanned file set depends on the declaring file, so it is part of the key
@@ -20276,8 +20283,9 @@ ${this.getIden(identation)}PanicOnError(${varName})`;
 
     // Lazily read the ts/src tree this file belongs to: the call sites of every
     goTsSrcTree(file): any {
-        // drivers pass relative names (`ts/src/x.ts`): resolve so the marker and relativeOf match
-        const fileName: string = path.resolve(file.fileName);
+        // drivers pass relative names (`ts/src/x.ts`): resolve so the marker matches; forward slashes so
+        // the marker also matches on Windows (goSharedTsSrcRoot re-resolves the root natively for the relativeOf keys)
+        const fileName: string = goSlashPath(path.resolve(file.fileName));
         const marker = '/ts/src/';
         const at = fileName.lastIndexOf(marker);
         if (at < 0) { return undefined; } // in-memory source (tests): no sibling files to prove
